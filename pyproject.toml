@@ -33,6 +33,10 @@ dependencies = [
 dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
+    "respx",
+    "vcrpy",
+    "freezegun",
+    "ruff",
 ]
 
 [project.scripts]
@@ -50,3 +54,9 @@ include = ["kagent*"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 filterwarnings = ["ignore::DeprecationWarning"]
+markers = [
+    "live: 需要实时 opentdx 或本地网关（CI 默认跳过）",
+    "integration: 需要 PostgreSQL/Redis（docker compose）",
+    "slow: 分钟级性能/影子运行",
+]
+addopts = "-m 'not live and not integration'"

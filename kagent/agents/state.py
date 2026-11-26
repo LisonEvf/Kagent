@@ -7,6 +7,11 @@
 - ``recursion_limit=50``（编译时设置）
 - ``cost_used`` 成本预算，超限强制进入 CLOSE
 - ``signal_events`` 用 ``Annotated[list, operator.add]`` 追加合并，配合单写者去重
+
+⚠️ B1/C1（AUDIT 2026-11-26）：LangGraph 对 TypedDict 中**未声明**的键会静默丢弃。
+节点读写的每一个键都必须在这里声明（否则整条状态机"空转"：`sector_anomalies`
+被丢 → Sentinel 早退 → `signal_events=[]`；`journal_entry` 被丢 → 收盘无日志）。
+`invoke_orchestrator` 入口用 ``_UNKNOWN_KEYS`` 校验输入，杜绝未知键混入。
 """
 
 from __future__ import annotations
@@ -17,28 +22,75 @@ from typing import Annotated, TypedDict
 from kagent.contracts.signal import SignalEvent
 
 
-class AgentState(TypedDict):
-    """状态机共享状态。"""
+class MarketInputs(TypedDict, total=False):
+    """数据层输入（DataAdapter 输出）。"""
 
-    # 当前阶段（状态机节点）
-    phase: str
-    # 数据层输入（DataAdapter 输出，只不追加/覆盖）
+    trade_date: str
     market_snapshot: dict
     limit_up_pool: list
     yesterday_limit_premium: dict
-    # Agent 产出
+    sector_anomalies: list
+    divergences: list
+    size_bias_minutes: int
+    intraday: dict
+    key_levels: dict
+    holdings: list
+    market_trend: str
+    data_quality: str
+    announcements: list
+    sector_stats: list
+
+
+class PlanContext(TypedDict, total=False):
+    """复盘/预案上下文（AFTER_HOURS 产出）。"""
+
     review_card: dict
     structure_hypothesis: dict
     scenario_plan: dict
+    watchlist: dict
+
+
+class RuntimeCtl(TypedDict, total=False):
+    """运行时控制 + 验证/日志产出。"""
+
+    phase: str
+    risk_halt: bool
+    cost_used: float
+    budget_tokens: int
+    human_confirm: bool
+    cash_position: float
+    plan_scenario: str
+    actual_scenario: str | None
+    execution_note: str
+    verify_hit_num: int
+    verify_total: int
+    degraded_alerts: list
     auction_verdict: dict
     open30_verdict: dict
     risk_verdict: dict
     trade_intent: dict
-    # 追加型：信号事件（单写者去重后写入）
+    journal_entry: dict
+    deviation_records: list
+
+
+class AgentState(MarketInputs, PlanContext, RuntimeCtl, total=False):
+    """状态机共享状态（所有键必须显式声明，见模块注释）。"""
+
     signal_events: Annotated[list[SignalEvent], operator.add]
-    # 讨论流（SSE 推送给 UI）
     discussion: Annotated[list[dict], operator.add]
-    # 风控/成本
-    risk_halt: bool
-    cost_used: float
-    human_confirm: bool
+    verification_records: Annotated[list[dict], operator.add]
+
+
+# 供 invoke_orchestrator 校验输入：未知键会被 LangGraph 静默丢弃，必须显式报错。
+UNKNOWN_KEYS_GUARD = set(AgentState.__annotations__)
+
+
+def _validate_initial(initial: dict) -> dict:
+    """拒绝未知状态键（会被 LangGraph 丢弃）。"""
+    unknown = set(initial) - UNKNOWN_KEYS_GUARD
+    if unknown:
+        raise ValueError(
+            f"未知状态键（会被 LangGraph 静默丢弃）：{sorted(unknown)}。"
+            f"合法键见 AgentState.__annotations__。"
+        )
+    return initial

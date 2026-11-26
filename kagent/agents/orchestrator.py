@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from langgraph.graph import END, START, StateGraph
 
-from kagent.agents.state import AgentState
+from kagent.agents.state import UNKNOWN_KEYS_GUARD, AgentState, _validate_initial
 
 # 阶段常量（plan §5.1）
 PHASES = {
@@ -258,9 +258,13 @@ def compile_orchestrator() -> "CompiledStateGraph":  # type: ignore[name-defined
 
 
 def invoke_orchestrator(initial: dict | None = None) -> dict:
-    """带 recursion_limit 运行状态机（防死循环）。"""
+    """带 recursion_limit 运行状态机（防死循环）。
+
+    入口校验未知状态键（B1/C1）：LangGraph 会静默丢弃未声明键，混入未知键
+    会让整条状态机"空转"，故在此显式报错。
+    """
     config = {"recursion_limit": RECURSION_LIMIT}
-    return orchestrator.invoke(initial or {"phase": "IDLE"}, config=config)
+    return orchestrator.invoke(_validate_initial(initial or {"phase": "IDLE"}), config=config)
 
 
 # 单例：供其它模块直接引用
