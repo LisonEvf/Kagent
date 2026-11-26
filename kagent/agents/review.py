@@ -214,19 +214,14 @@ class ReviewAgent:
 
     @staticmethod
     def _max_boards(snapshot: MarketSnapshot) -> int:
-        # MVP：从 top_sectors 取最高连板（若无则 0）
+        # MVP：从 top_sectors 取最高连板（A8 改从 LimitUpStore.max_boards(date) 取）
         best = 0
-        for sec in getattr(snapshot, "top_sectors", []) or []:
-            boards = getattr(sec, "boards", 0)
-            if boards > best:
-                best = boards
+        for sec in snapshot.top_sectors:
+            if sec.boards > best:
+                best = sec.boards
         return best
 
     @staticmethod
     def _top_sector_limit_up(snapshot: MarketSnapshot) -> int:
-        best = 0
-        for sec in getattr(snapshot, "top_sectors", []) or []:
-            n = getattr(sec, "limit_up_count", 0)
-            if n > best:
-                best = n
-        return best
+        # A3：从 sector_stats 取最高板块涨停数（旧 top_sectors 兜底已删）
+        return max((s.limit_up_count for s in snapshot.sector_stats), default=0)

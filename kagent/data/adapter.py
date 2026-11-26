@@ -31,6 +31,7 @@ from kagent.contracts.market import (
     SectorAnomaly,
     SectorLimitStats,
     SectorMember,
+    SectorStats,
     YesterdayLimitPremium,
     SizeBiasTimer,
 )
@@ -221,11 +222,18 @@ class DataAdapter:
 
     # ---------- 全市场快照 ----------
     def build_snapshot(self, as_of: str | None = None) -> MarketSnapshot:
-        """聚合板块成分股，派生涨跌家数 / 涨停率 / 涨跌比 / 板块资金流。"""
+        """聚合板块成分股，派生涨跌家数 / 涨停率 / 涨跌比 / 板块资金流 / 板块统计。
+
+        plan A3：新增 sector_stats（逐板块涨停统计）、limit_up_st / limit_up_ex_st
+        （ST / 非 ST 涨停分类计数）。
+        """
         as_of = as_of or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         members: list[SectorMember] = []
+        sector_stats: list[SectorStats] = []
         for symbol in SECTOR_NAMES:
-            members.extend(self.get_sector_members(symbol))
+            group = self.get_sector_members(symbol)
+            members.extend(group)
+            sector_stats.append(self._sector_stats_for(symbol, group))
 
         advance = sum(1 for m in members if m.change_pct > 0)
         decline = sum(1 for m in members if m.change_pct < 0)
@@ -238,6 +246,9 @@ class DataAdapter:
             name = m.name or m.code
             sector_inflow[name] = sector_inflow.get(name, 0.0) + (m.main_net or 0.0)
 
+        limit_up_st = sum(1 for m in members if m.is_limit_up and is_st(m.name))
+        limit_up_ex_st = limit_up - limit_up_st
+
         return MarketSnapshot(
             as_of=as_of,
             limit_up=limit_up,
@@ -248,6 +259,37 @@ class DataAdapter:
             limit_up_ratio=round(limit_up / total, 4),
             top_sectors=sorted(members, key=lambda x: x.amount, reverse=True)[:5],
             sector_inflow=sector_inflow,
+            sector_stats=sector_stats,
+            limit_up_st=limit_up_st,
+            limit_up_ex_st=limit_up_ex_st,
+        )
+
+    def _sector_stats_for(self, symbol: str, group: list[SectorMember]) -> SectorStats:
+        """单板块成分股派生 SectorStats（plan A3）。
+
+        limit_up_count 不含 ST（ST 涨停计入 limit_up_st_count）；
+        leader_code 为涨幅最大者、vanguard_code 为成交额最大者、
+        mid_cap_code 为成交额中位代表；max_boards 待 A8 连板推导。
+        """
+        ups = [m for m in group if m.is_limit_up]
+        st_ups = [m for m in ups if is_st(m.name)]
+        non_st_ups = [m for m in ups if not is_st(m.name)]
+        leaders = sorted(group, key=lambda x: x.change_pct, reverse=True)
+        by_amount = sorted(group, key=lambda x: x.amount, reverse=True)
+        inflow = sum((x.main_net or 0.0) for x in group)
+        mid = by_amount[len(by_amount) // 2] if by_amount else None
+        return SectorStats(
+            board_symbol=symbol,
+            board_name=SECTOR_NAMES.get(symbol, symbol),
+            member_count=len(group),
+            limit_up_count=len(non_st_ups),
+            limit_up_st_count=len(st_ups),
+            max_boards=1 if ups else 0,
+            change_pct=round(sum(g.change_pct for g in group) / len(group), 2) if group else 0.0,
+            inflow=round(inflow, 2),
+            leader_code=leaders[0].code if leaders else None,
+            vanguard_code=by_amount[0].code if by_amount else None,
+            mid_cap_code=mid.code if mid else None,
         )
 
     # ---------- §3.2 别名（供 Agent 工具清单调用）----------

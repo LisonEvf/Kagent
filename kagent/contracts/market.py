@@ -9,6 +9,8 @@ from __future__ import annotations
 from datetime import datetime
 from pydantic import BaseModel, Field
 
+from kagent.contracts.provenance import Provenance
+
 
 class KlinePoint(BaseModel):
     datetime: str
@@ -76,6 +78,10 @@ class MarketSnapshot(BaseModel):
     large_small_diff: float = 0.0
     top_sectors: list[SectorMember] = Field(default_factory=list)
     sector_inflow: dict[str, float] = Field(default_factory=dict)
+    sector_stats: list[SectorStats] = Field(default_factory=list)   # A3：板块级统计
+    limit_up_st: int = 0                                             # A3：ST 涨停数
+    limit_up_ex_st: int = 0                                          # A3：非 ST 涨停数
+    golden_sample: bool = False                                      # A3：测试 golden 标记
     timestamp: datetime = Field(default_factory=datetime.now)
 
 
@@ -91,6 +97,28 @@ class LimitUpStock(BaseModel):
     boards: int = 1
     is_st: bool = False
     amount: float = 0.0
+
+
+class SectorStats(BaseModel):
+    """板块级统计（plan A3 全 A 快照）：逐板块的涨停数 / 连板 / 领涨股。
+
+    ``limit_up_count`` 不含 ST；``limit_up_st_count`` 单独统计 ST 涨停。
+    ``leader_code`` 领涨（涨幅最大）、``vanguard_code`` 首板先锋、
+    ``mid_cap_code`` 中盘代表（按成交额中位附近）。
+    """
+
+    board_symbol: str
+    board_name: str
+    member_count: int = 0
+    limit_up_count: int = 0
+    limit_up_st_count: int = 0
+    max_boards: int = 0
+    change_pct: float = 0.0
+    inflow: float | None = None
+    leader_code: str | None = None
+    vanguard_code: str | None = None
+    mid_cap_code: str | None = None
+    provenance: Provenance | None = None
 
 
 class SectorLimitStats(BaseModel):
