@@ -88,6 +88,23 @@ def test_sector_member_limit_flags():
     assert dn.is_limit_down is True
 
 
+def test_sector_member_limit_98_threshold():
+    """A2/M-02：主板涨停阈值为 9.8%（旧适配器误用 9.5%）。
+
+    用 pre_close/close 派生 change_pct 后交 limit_rules 判定：
+    9.5% 不再判涨停（旧 bug），9.8% 判涨停。
+    """
+    from kagent.data.adapter import DataAdapter
+    m95 = DataAdapter._norm_sector_member(
+        [{"code": "600519", "name": "茅台", "pre_close": 100.0, "close": 109.5, "amount": 1.0}], 0)
+    assert m95.change_pct == 9.5
+    assert m95.is_limit_up is False
+    m98 = DataAdapter._norm_sector_member(
+        [{"code": "600519", "name": "茅台", "pre_close": 100.0, "close": 109.8, "amount": 1.0}], 0)
+    assert m98.change_pct == 9.8
+    assert m98.is_limit_up is True
+
+
 # ---------------- 全市场快照 ----------------
 
 def test_build_snapshot(adapter):

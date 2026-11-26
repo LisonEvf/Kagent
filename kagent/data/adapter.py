@@ -53,6 +53,7 @@ from kagent.data.normalize import (
     norm_tick,
 )
 from kagent.data.health import DataSourceHealth, health_check
+from kagent.data.limit_rules import is_limit_down, is_limit_up, is_st
 
 # 板块代码 -> GBK 名称映射（opentdx board_name 为 GBK）
 SECTOR_NAMES = {"881319": "半导体", "880912": "机器人"}
@@ -200,19 +201,22 @@ class DataAdapter:
 
         opentdx 原始响应含 pre_close/close 而非 change_pct，
         此处派生涨跌幅：(close - pre_close) / pre_close * 100。
+        涨跌停判定交由 limit_rules（分板阈值 + 涨停价，plan A2 / M-02）。
         """
         item = raw[i]
         pre_close = item.get("pre_close") or 0.0
         close = item.get("close") or 0.0
         change_pct = round((close - pre_close) / pre_close * 100, 2) if pre_close else 0.0
+        code = item.get("code", "")
+        name = item.get("name", "")
         return SectorMember(
-            code=item.get("code", ""),
-            name=item.get("name", ""),
+            code=code,
+            name=name,
             change_pct=change_pct,
             amount=item.get("amount", 0.0),
             main_net=item.get("main_net_amount"),
-            is_limit_up=change_pct >= 9.5,
-            is_limit_down=change_pct <= -9.5,
+            is_limit_up=is_limit_up(code, name, change_pct, pre_close or None, close),
+            is_limit_down=is_limit_down(code, name, change_pct, pre_close or None, close),
         )
 
     # ---------- 全市场快照 ----------
@@ -372,7 +376,7 @@ class DataAdapter:
         for symbol in SECTOR_NAMES:
             members.extend(self.get_sector_members(symbol))
         return [LimitUpStock(code=m.code, name=m.name, date=date, boards=1,
-                             is_st=False, amount=m.amount)
+                             is_st=is_st(m.name), amount=m.amount)
                 for m in members if m.is_limit_up]
 
     # ---------- 辅助 ----------
