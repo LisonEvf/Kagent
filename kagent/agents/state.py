@@ -67,6 +67,7 @@ class RuntimeCtl(TypedDict, total=False):
     human_confirm: bool
     cash_position: float
     plan_scenario: str
+    premarket_briefs: list
     actual_scenario: str | None
     execution_note: str
     verify_hit_num: int

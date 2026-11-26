@@ -82,8 +82,22 @@ def node_plan_ready(state: AgentState) -> dict:
 
 
 def node_premarket(state: AgentState) -> dict:
-    # TODO Phase 2: PreMarketAgent 逻辑变更判断
-    return {"phase": "PREMARKET"}
+    """Phase 2：PreMarketAgent 盘前逻辑变更判断（plan §7.8 / C13）。
+
+    由 announcements 判断主线逻辑是否变化，输出 PreMarketBrief，写 declared 键
+    premarket_briefs（list）。LLM 不可用时降级为 logic_changed=false + 需人工确认。
+    """
+    from kagent.agents.premarket import PreMarketAgent
+
+    out: dict = {"phase": "PREMARKET"}
+    brief = PreMarketAgent().run(
+        date=state.get("trade_date", ""),
+        announcements=state.get("announcements"),
+        main_sector_logic=state.get("main_sector_logic", ""),
+        sector_map=state.get("sector_map"),
+    )
+    out["premarket_briefs"] = [brief.model_dump()]
+    return out
 
 
 def node_auction(state: AgentState) -> dict:

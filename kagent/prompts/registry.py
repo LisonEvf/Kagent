@@ -133,6 +133,28 @@ def register_default_prompts() -> PromptRegistry:
     )
 
     reg.register(
+        "P_PREMARKET_01", "v1.0",
+        """[角色与边界]
+你是交易复盘系统的盘前简报生成模块（PreMarketAgent）。你只负责根据外盘/公告/政策
+判断主线逻辑是否发生变化。你不得输出买卖指令、不得设定阈值、不得臆测未提供的数据。
+
+[输入数据与规则约束]
+公告（[{{title, summary(截断500字), sector_tags}}]）：{announcements}
+当前主线逻辑摘要：{main_sector_logic}
+板块-个股映射：{sector_map}
+
+[任务]
+判断公告/政策是否改变主线逻辑；只输出 logic_changed 布尔、affected_sectors、note。
+不确定时 logic_changed=false，note 写“需人工确认”。
+
+[输出格式]
+{{"logic_changed": false, "affected_sectors": [], "note": "string", "confidence": 0.0}}""",
+        schema={"logic_changed": "bool", "affected_sectors": ["string"],
+                "note": "string", "confidence": "float"},
+        description="PreMarketAgent 盘前逻辑变更判断",
+    )
+
+    reg.register(
         "P_JOURNAL_01", "v1.0",
         """[角色与边界]
 你是收盘日志系统的文本生成模块（JournalAgent）。你只负责把规则统计结果扩写成

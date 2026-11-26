@@ -1,6 +1,6 @@
 """Agent 层（plan §5）：Orchestrator 状态机 + 各业务 Agent。
 
-- Phase 2: review.py / flow.py / plan.py
+- Phase 2: review.py / flow.py / plan.py / premarket.py
 - Phase 3: auction.py / open30.py / risk.py
 - Phase 6: sentinel.py / t_trading.py / journal.py
 """
@@ -21,6 +21,7 @@ from kagent.agents.orchestrator import (
 )
 from kagent.agents.open30 import Open30Agent
 from kagent.agents.plan import PlanAgent
+from kagent.agents.premarket import PreMarketAgent
 from kagent.agents.review import ReviewAgent
 from kagent.agents.review_gate import gate as human_review_gate
 from kagent.agents.risk import RiskAgent
@@ -35,4 +36,5 @@ __all__ = [
     "AuctionAgent", "Open30Agent", "RiskAgent",
     "EventDedup", "BadgeMachine",
     "IntradaySentinel", "TTradingAgent", "JournalAgent",
+    "PreMarketAgent",
 ]
