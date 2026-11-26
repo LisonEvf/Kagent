@@ -9,5 +9,18 @@ LLM 只生成 ``guess`` / ``reasoning_chain`` 摘要，结构类型由引擎传�
 from __future__ import annotations
 
 from kagent.rules.engine import RuleEngine, RuleResult
+from kagent.rules.quality_gate import (
+    QualityLevel,
+    QualityVerdict,
+    force_pending_on_degraded,
+    guard,
+)
 
-__all__ = ["RuleEngine", "RuleResult"]
+__all__ = [
+    "RuleEngine",
+    "RuleResult",
+    "QualityLevel",
+    "QualityVerdict",
+    "guard",
+    "force_pending_on_degraded",
+]

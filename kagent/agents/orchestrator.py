@@ -109,6 +109,7 @@ def node_auction(state: AgentState) -> dict:
     """
     from kagent.agents.auction import AuctionAgent
     from kagent.contracts.review import StructureHypothesis
+    from kagent.rules.quality_gate import force_pending_on_degraded
 
     out: dict = {"phase": "AUCTION"}
     hyp_raw = state.get("structure_hypothesis")
@@ -123,8 +124,15 @@ def node_auction(state: AgentState) -> dict:
         structure_type=structure_type,
         hypothesis_id=hypothesis_id,
     )
+    # A6 数据质量闸门：不可信数据强制降级 pending + 记录 degraded_alert
+    verdict = force_pending_on_degraded(verdict, state.get("data_quality", "ok"))
     out["auction_verdict"] = verdict.model_dump()
     out["verification_records"] = [verdict.model_dump()]
+    if state.get("data_quality") != "ok":
+        out["degraded_alerts"] = [{
+            "kind": "degraded_alert",
+            "detail": f"数据质量 {state.get('data_quality')}：竞价验证降级 pending",
+        }]
     return out
 
 
@@ -137,6 +145,7 @@ def node_open_verify(state: AgentState) -> dict:
     """
     from kagent.agents.open30 import Open30Agent
     from kagent.contracts.review import StructureHypothesis
+    from kagent.rules.quality_gate import force_pending_on_degraded
 
     out: dict = {"phase": "OPEN_VERIFY"}
     hyp_raw = state.get("structure_hypothesis")
@@ -151,9 +160,16 @@ def node_open_verify(state: AgentState) -> dict:
         structure_type=structure_type,
         hypothesis_id=hypothesis_id,
     )
+    # A6 数据质量闸门：不可信数据强制降级 pending + 记录 degraded_alert
+    verdict = force_pending_on_degraded(verdict, state.get("data_quality", "ok"))
     out["open30_verdict"] = verdict.model_dump()
     out["open30_hint"] = hint
     out["verification_records"] = [verdict.model_dump()]
+    if state.get("data_quality") != "ok":
+        out["degraded_alerts"] = [{
+            "kind": "degraded_alert",
+            "detail": f"数据质量 {state.get('data_quality')}：开盘验证降级 pending",
+        }]
     return out
 
 
