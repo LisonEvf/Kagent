@@ -41,7 +41,17 @@ from kagent.data.enums import (
     DEFAULT_KLINE_COUNT,
     KLINE_ADJUST,
 )
-from kagent.data.normalize import bare, to_str
+from kagent.data.normalize import (
+    SchemaMismatchError,
+    bare,
+    market_of,
+    norm_auction,
+    norm_belong_board,
+    norm_capital_flow,
+    norm_kline,
+    norm_symbol_info,
+    norm_tick,
+)
 from kagent.data.health import DataSourceHealth, health_check
 
 # 板块代码 -> GBK 名称映射（opentdx board_name 为 GBK）
@@ -73,6 +83,14 @@ class DataAdapter:
         self.health: DataSourceHealth = DataSourceHealth()
 
     # ---------- 连接管理 ----------
+    @staticmethod
+    def _market_for(code: str) -> MARKET:
+        """前缀判市场（plan A1 ``market_of``）：SH→SH、SZ→SZ、BJ→BJ，未知默认 SZ。
+
+        比 ``code.startswith("SH")`` 更完整：覆盖 BJ 板块（北交所）。
+        """
+        return {"SH": MARKET.SH, "SZ": MARKET.SZ, "BJ": MARKET.BJ}.get(market_of(code), MARKET.SZ)
+
     def _ensure_client(self) -> TdxClient:
         if self._client is None:
             self._client = TdxClient()
@@ -112,90 +130,57 @@ class DataAdapter:
 
     # ---------- 个股数据归一化 ----------
     def get_kline(self, code: str, count: int = DEFAULT_KLINE_COUNT) -> list[KlinePoint]:
-        m = MARKET.SH if code.startswith("SH") else MARKET.SZ
+        m = self._market_for(code)
         fx = self._read_fixture_stock(code)
         if fx and fx.get("kline"):
-            return [KlinePoint(**p) for p in fx["kline"]]
+            return [norm_kline(p) for p in fx["kline"]]
         c = self._ensure_client()
         raw = c.stock_kline(m, bare(code), PERIOD.DAILY, start=0, count=count, adjust=KLINE_ADJUST)
-        return [KlinePoint(**p) for p in self._coerce_bars(raw, "datetime")]
+        return [norm_kline(p) for p in raw]
 
     def get_intraday(self, code: str) -> list[IntradayPoint]:
-        m = MARKET.SH if code.startswith("SH") else MARKET.SZ
+        m = self._market_for(code)
         fx = self._read_fixture_stock(code)
         if fx and fx.get("intraday"):
-            return [IntradayPoint(**p) for p in fx["intraday"]]
+            return [norm_tick(p) for p in fx["intraday"]]
         c = self._ensure_client()
         raw = c.stock_tick_chart(m, bare(code))
-        return [IntradayPoint(**p) for p in self._coerce_bars(raw, "time")]
+        return [norm_tick(p) for p in raw]
 
     def get_auction(self, code: str) -> list[AuctionPoint]:
-        m = MARKET.SH if code.startswith("SH") else MARKET.SZ
+        m = self._market_for(code)
         fx = self._read_fixture_stock(code)
         if fx and fx.get("auction"):
-            return [AuctionPoint(**p) for p in fx["auction"].get("items", [])]
+            return [norm_auction(p) for p in fx["auction"].get("items", [])]
         c = self._ensure_client()
         raw = c.stock_auction(m, bare(code))
-        return [AuctionPoint(**p) for p in self._coerce_bars(raw.get("items", []), "time")]
+        return [norm_auction(p) for p in raw.get("items", [])]
 
     def get_capital_flow(self, code: str) -> CapitalFlow:
-        m = MARKET.SH if code.startswith("SH") else MARKET.SZ
+        m = self._market_for(code)
         fx = self._read_fixture_stock(code)
         if fx and fx.get("capital_flow"):
-            return self._norm_capital_flow(fx["capital_flow"])
+            return norm_capital_flow(fx["capital_flow"])
         c = self._ensure_client()
         raw = c.stock_capital_flow(m, bare(code))
-        return self._norm_capital_flow(raw)
-
-    @staticmethod
-    def _norm_capital_flow(raw: dict) -> CapitalFlow:
-        """opentdx capital_flow 字段归一化为 CapitalFlow。
-
-        opentdx 原始响应用 ``*_net_amount`` 后缀，契约用 ``*_net``（无后缀）；
-        ``main_net_ratio`` 同名。pydantic 默认 ignore 未知字段，故必须显式映射，
-        否则 ``main_net`` 等被静默丢弃为 None（Phase 0 实测 bug）。
-        """
-        return CapitalFlow(
-            main_net=raw.get("main_net_amount"),
-            super_large_net=raw.get("super_large_net_amount"),
-            large_net=raw.get("large_net_amount"),
-            medium_net=raw.get("medium_net_amount"),
-            small_net=raw.get("small_net_amount"),
-            main_net_ratio=raw.get("main_net_ratio"),
-        )
-
-    @staticmethod
-    def _coerce_bars(raw: list[dict], time_key: str) -> list[dict]:
-        """B6：live 返回 datetime/time 对象，契约 time/datetime 字段为 str。
-
-        归一化后副本（不动原始 dict），缺失键原样透传，避免契约构造时
-        ``ValidationError``。fixture 路径值已是 str，``to_str`` 原样返回。
-        """
-        out: list[dict] = []
-        for p in raw:
-            p = dict(p)
-            v = p.get(time_key)
-            if v is not None:
-                p[time_key] = to_str(v)
-            out.append(p)
-        return out
+        return norm_capital_flow(raw)
 
     def get_symbol_info(self, code: str) -> dict:
-        m = MARKET.SH if code.startswith("SH") else MARKET.SZ
+        m = self._market_for(code)
         fx = self._read_fixture_stock(code)
         if fx and fx.get("symbol_info"):
-            return fx["symbol_info"]
+            return norm_symbol_info(fx["symbol_info"])
         c = self._ensure_client()
-        return c.stock_symbol_info(m, bare(code))
+        return norm_symbol_info(c.stock_symbol_info(m, bare(code)))
 
     def get_belong_board(self, code: str) -> list[BelongBoard]:
-        m = MARKET.SH if code.startswith("SH") else MARKET.SZ
+        m = self._market_for(code)
         fx = self._read_fixture_stock(code)
         if fx and fx.get("belong_board"):
-            return [BelongBoard(**p) for p in fx["belong_board"]]
+            return [norm_belong_board(p) for p in fx["belong_board"]]
         c = self._ensure_client()
         raw = c.stock_belong_board(m, bare(code))
-        return [BelongBoard(**p) for p in raw]
+        return [norm_belong_board(p) for p in raw]
 
     # ---------- 板块数据归一化 ----------
     def get_sector_members(self, board_symbol: str) -> list[SectorMember]:

@@ -7,6 +7,8 @@ B6/A1：live 通路必须传裸代码（opentdx 0.2.4 不认市场前缀，否�
 
 from __future__ import annotations
 
+import pytest
+
 from kagent.data.adapter import DataAdapter
 from kagent.data.enums import DEFAULT_KLINE_COUNT
 from kagent.contracts.market import CapitalFlow, SectorMember
@@ -127,21 +129,49 @@ def test_to_str_handles_datetime():
     assert to_str(None) == "None"  # 兜底不抛
 
 
-def test_coerce_bars_normalizes_datetime_objects():
-    """B6：live 的 datetime 对象经 _coerce_bars 归一化为 str（契约 time/datetime 为 str）。"""
+def test_norm_kline_coerces_datetime_and_requires_fields():
+    """A1：norm_kline 归一化 datetime + 缺必填字段抛 SchemaMismatchError。"""
     import datetime as _dt
 
-    from kagent.data.adapter import DataAdapter
+    from kagent.data.normalize import SchemaMismatchError, norm_kline
 
     raw_dt = _dt.datetime(2026, 11, 25, 15, 0, 0)
-    raw = [{"datetime": raw_dt, "open": 10.0}]
-    out = DataAdapter._coerce_bars(raw, "datetime")
-    assert out[0]["datetime"] == "2026-11-25 15:00:00"
-    assert isinstance(out[0]["datetime"], str)
-    # 不改动原始 dict
-    assert raw[0]["datetime"] is raw_dt
-    # 缺失键不添加（契约用自身默认值）
-    assert "time" not in DataAdapter._coerce_bars([{"open": 1.0}], "time")[0]
+    pt = norm_kline({"datetime": raw_dt, "open": 10.0, "high": 11.0, "low": 9.0,
+                     "close": 10.5, "vol": 100.0, "amount": 1000.0})
+    assert pt.datetime == "2026-11-25 15:00:00"
+    assert isinstance(pt.datetime, str)
+    assert pt.open == 10.0
+    # 缺必填字段 → SchemaMismatchError（B6：不再静默 0 兜底）
+    with pytest.raises(SchemaMismatchError):
+        norm_kline({"datetime": "2026-11-25 15:00:00", "open": 10.0})  # 缺 high/low/close/vol/amount
+
+
+def test_norm_symbol_info_derives_change_pct():
+    """A1：norm_symbol_info 由 close/pre_close 派生 change_pct。"""
+    from kagent.data.normalize import norm_symbol_info
+
+    # 无 change_pct → 由 close/pre_close 派生
+    info = norm_symbol_info({"code": "600519", "close": 11.0, "pre_close": 10.0})
+    assert info["change_pct"] == 10.0
+    # 有 change_pct → 保留
+    assert norm_symbol_info({"change_pct": 1.5})["change_pct"] == 1.5
+
+
+def test_norm_capital_flow_english_keys():
+    """A1：norm_capital_flow 映射 English key（fixture 契约样本）。"""
+    from kagent.data.normalize import norm_capital_flow
+
+    cf = norm_capital_flow({
+        "main_net_amount": 100.0, "super_large_net_amount": 40.0,
+        "large_net_amount": 30.0, "medium_net_amount": 20.0,
+        "small_net_amount": 10.0, "main_net_ratio": 0.5,
+    })
+    assert cf.main_net == 100.0
+    assert cf.main_net_ratio == 0.5
+    dump = cf.model_dump()
+    assert all(dump[k] is not None for k in (
+        "main_net", "super_large_net", "large_net", "medium_net", "small_net", "main_net_ratio",
+    ))
 
 
 def test_adapter_passes_bare_code_to_client():
