@@ -1,0 +1,17 @@
+{
+  "call_id": "LLM-20261125-1602-001",
+  "agent_id": "ReviewAgent",
+  "prompt_id": "P_REVIEW_01",
+  "prompt_version": "v1.2",
+  "model": "deepseek-chat",
+  "temperature": 0.2,
+  "input_refs": ["snapshot_20261125_1500"],
+  "input_tokens": 812,
+  "output_tokens": 236,
+  "latency_ms": 1840,
+  "raw_response": "{...}",
+  "parsed_output": {"guess": "...", "reasoning_chain": []},
+  "validation": {"schema": "pass", "field_refs": "pass", "forbidden_words": "pass", "consistency": "pass"},
+  "fallback_used": false,
+  "cached": false
+}

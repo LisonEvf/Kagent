@@ -1,0 +1,9 @@
+{
+  "date": "2026-11-26",
+  "expected_scenario": "inline",
+  "actual_scenario": "below",
+  "deviation": "开盘30分钟后炸板率升至0.25，板块涨停9→4",
+  "plan_vs_execution": "未执行预案外交易；持仓按证伪减半",
+  "hypothesis_accuracy": {"structure_correct": true, "verify_point_hit_rate": 0.5},
+  "threshold_suggestion": "炸板率阈值0.20→0.18（待人工确认）"
+}

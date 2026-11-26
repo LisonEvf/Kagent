@@ -1,0 +1,1 @@
+{"event_id":"EVT-20261126-1032-001","type":"BULL_TRAP","target":"龙头A","scenario_judgement":"诱多嫌疑","confidence":0.72,"evidence":{"price":"突破昨高后长上影","volume":"突破5min量能萎缩","structure":"炸板率18%→25%","flow_crosscheck":"资金净流出，仅疑问标注"},"suggested_action":"暂停观察池开仓","falsify_condition":"回踩昨高不破且放量收回","need_human_confirm":true}

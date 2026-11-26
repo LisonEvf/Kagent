@@ -1,0 +1,10 @@
+{
+  "event_id": "EVT-20261126-1420-001",
+  "type": "T_SELL",
+  "target": {"code": "YYYYYY", "name": "持仓中军"},
+  "size_ratio": 0.3,
+  "must_close_today": true,
+  "falsify": "放量突破今日高点则T飞不追回",
+  "reason": "分时偏离均线+4.2%且量能衰减",
+  "risk_precheck": "PASS"
+}

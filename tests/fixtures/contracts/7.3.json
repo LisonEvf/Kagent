@@ -1,0 +1,1 @@
+{"stage":"open30","hypothesis_id":"H-20261125-01","result":"falsified","matched_points":["板块高开家数55%"],"failed_points":["板块涨停9→4","炸板率18%→25%","龙头封板晚于昨日"],"new_structure_hint":"撤退","suggested_action":"仓位≤40%，持仓触发证伪即减仓，暂停观察池开仓"}

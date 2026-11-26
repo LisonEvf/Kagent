@@ -1,0 +1,16 @@
+{
+  "date": "2026-11-25",
+  "structure_type": "抱团",
+  "structure_confidence": 0.75,
+  "evidence": {"limit_up":62,"limit_down":8,"fried_board_rate":0.18,"advance_decline":{"up":2800,"down":1900},"concentration":"机器人9家，其余≤2家","leader_boards":4},
+  "size_bias": {"bias":"小盘","strength":"中","evidence":"中证1000 +1.3% vs 上证50 +0.2%"},
+  "sector_flow": {"outflow":["算力"],"inflow":["机器人"],"switch_confirmed":true,"note":"算力涨停7→2，机器人3→9"},
+  "guess": "存量抱团机器人，非主线失血；若次日龙头溢价维持且板块涨停≥6，则抱团延续",
+  "verify_points": {
+    "auction": ["龙头A竞价高开≥2%且有量","机器人板块高开家数≥50%"],
+    "open30": ["板块涨停≥6","龙头封板不晚于昨日","非主线上涨家数不继续恶化"],
+    "intraday": ["大小盘背离是否持续30分钟","是否有新板块≥3只异动"]
+  },
+  "falsify_conditions": ["龙头A竞价低开或高开无量","开盘30分钟板块涨停<4家","炸板率>25%且跌停增多"],
+  "fallback_structure": "若证伪，优先假设撤退或混沌，仓位≤40%"
+}

@@ -1,0 +1,23 @@
+{
+  "date": "2026-11-25",
+  "market": {
+    "index": {"sh": {"close": 3380.2, "chg": 0.62}, "cyb": {"close": 2210.5, "chg": 1.1}},
+    "volume_vs_prev": 1.08,
+    "advance_decline": {"up": 2800, "down": 1900},
+    "limit_up": 62, "limit_down": 8, "fried_board_rate": 0.18,
+    "fried_board_rate_derived": true
+  },
+  "main_sectors": [{
+    "name": "机器人", "limit_up_count": 9,
+    "leader": {"code": "XXXXXX", "name": "龙头A", "boards": 4},
+    "vanguard": {"code": "XXXXXX", "name": "先锋B"},
+    "mid_cap": {"code": "XXXXXX", "name": "中军C"},
+    "day_started": 3
+  }],
+  "flow_divergence": [{"target": "机器人板块", "type": "价涨+资金净流出", "note": "仅标注待验证"}],
+  "self_review": {
+    "plan_executed": true,
+    "impulse_trades": 0,
+    "good_loss_bad_win_note": "按计划止损1笔，虽亏但流程正确；无冲动盈利单"
+  }
+}

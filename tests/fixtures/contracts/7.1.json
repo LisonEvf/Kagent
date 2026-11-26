@@ -1,0 +1,15 @@
+{
+  "agent_id": "Open30Agent",
+  "event_id": "EVT-20261126-0945-001",
+  "timestamp": "2026-11-26T09:45:00",
+  "rule_version": "v1.3",
+  "input_refs": ["snapshot_20261126_0945", "hypothesis_H-01"],
+  "inputs": [{"field":"sector_limit_up","value":4,"source":"opentdx","collected_at":"09:44:58","quality":"ok","derived":false}],
+  "reasoning_chain": [{"step":1,"input":"sector_limit_up=4","rule":"R_STRUCT_02","conclusion":"低于抱团阈值6"}],
+  "llm_raw": {"prompt_id":"P_OPEN30_01","response_excerpt":"..."},
+  "rules_hit": [{"rule_id":"R_STRUCT_02","result":"fail"}],
+  "conclusion": {"judgement":"falsified","confidence":0.88,"new_structure_hint":"撤退"},
+  "verification_of": "H-20261125-01",
+  "badge_update": {"target":"H-20261125-01","from":"⏳","to":"🔁"},
+  "ui_links": {"chart_marks":[{"time":"09:45","type":"falsify"}]}
+}
