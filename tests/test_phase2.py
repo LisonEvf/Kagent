@@ -88,6 +88,24 @@ def test_flow_agent_only_annotates(snapshot):
         assert f.confirmed is False
 
 
+def test_review_card_wires_flow_divergence():
+    """C3.4：ReviewAgent 把 FlowAgent 标注写入 ReviewCard.flow_divergence（不再丢弃）。"""
+    from kagent.contracts.market import MarketSnapshot
+
+    divergent = MarketSnapshot(
+        as_of="2026-11-25 15:00",
+        limit_up=62, limit_down=4, fail_limit=6,
+        advance_count=3600, decline_count=1200,
+        large_cap_change=0.5, small_cap_change=0.8, large_small_diff=0.3,
+        sector_inflow={"机器人": -5.2},  # 价涨资出 → 背离
+    )
+    card, _ = ReviewAgent().run(divergent, date="2026-11-25", holdings=[])
+    assert len(card.flow_divergence) >= 1
+    for entry in card.flow_divergence:
+        assert entry["confirmed"] is False  # 仅交叉验证，不触发交易
+        assert entry["target"]  # 标注了板块
+
+
 # ---------------- PlanAgent DoD ----------------
 
 def test_plan_three_gears(snapshot, holdings):

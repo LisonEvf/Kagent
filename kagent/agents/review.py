@@ -58,8 +58,8 @@ class ReviewAgent:
         )
         structure_type = result.structure_type
 
-        # 资金背离标注（FlowAgent，只标注）
-        self.flow.run(snapshot)
+        # 资金背离标注（FlowAgent，只标注）—— 结果写入 ReviewCard.flow_divergence（C3.4）
+        divergence = self.flow.run(snapshot, sector_flows=snapshot.sector_inflow or None)
 
         # 2. 生成可证伪 guess（LLM 或规则模板）+ 推理链
         guess, reasoning_chain = self._generate_guess(result, snapshot, structure_type)
@@ -78,6 +78,7 @@ class ReviewAgent:
         card = ReviewCard(
             structure_hypothesis=hyp,
             holdings=holdings or [],
+            flow_divergence=[d.model_dump() for d in divergence],
         )
 
         # 记录最后一次规则结果，供 to_envelope 回填 rules_hit
