@@ -37,8 +37,28 @@ def node_idle(state: AgentState) -> dict:
 
 
 def node_after_hours(state: AgentState) -> dict:
-    # TODO Phase 2: ReviewAgent + FlowAgent 四维复盘
-    return {"phase": "AFTER_HOURS"}
+    """Phase 2：ReviewAgent 四维复盘 + 规则引擎结构判定（plan §7.3 / C13）。
+
+    由 data_quality 决定降级：快照缺失/``data_quality != "ok"`` 时以空快照降级
+    生成（结构判定为 chaos），保证状态机不空转；产出写 declared 键供后续节点引用。
+    """
+    from kagent.agents.review import ReviewAgent
+    from kagent.contracts.market import MarketSnapshot
+
+    out: dict = {"phase": "AFTER_HOURS"}
+    snapshot_dict = state.get("market_snapshot") or {}
+    as_of = snapshot_dict.get("as_of") or state.get("trade_date", "")
+    snapshot = MarketSnapshot(**{**snapshot_dict, "as_of": as_of})
+
+    review_agent = ReviewAgent()
+    card, hyp = review_agent.run(
+        snapshot,
+        date=state.get("trade_date", ""),
+        holdings=state.get("holdings"),
+    )
+    out["review_card"] = card.model_dump()
+    out["structure_hypothesis"] = hyp.model_dump()
+    return out
 
 
 def node_plan_ready(state: AgentState) -> dict:
