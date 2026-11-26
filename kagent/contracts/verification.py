@@ -12,7 +12,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-from .base import VERDICT_TYPE, UnifiedEnvelope
+from .base import ChartMark, STRUCTURE_TYPE, VERDICT_TYPE, UnifiedEnvelope
 
 # 白名单指标（plan 附录 B）：验证点按 ``metric`` 从对应阶段数据取值。
 # 竞价：leader_open_pct / auction_volume_ratio / sector_high_open_ratio / premium
@@ -69,12 +69,19 @@ class VerificationVerdict(BaseModel):
     result: VERDICT_TYPE
     matched_points: list[str] = Field(default_factory=list)
     failed_points: list[str] = Field(default_factory=list)
-    new_structure_hint: str = Field(default="", description="证伪后的备选结构（仅 Open30Agent 填）")
+    # M-12 拆两字段：new_structure_hint 是结构枚举（规则写，仅 Open30Agent 填），
+    # hint_text 是 LLM/降级说明文本（LLM 写）。confirmed 时 new_structure_hint=None。
+    new_structure_hint: STRUCTURE_TYPE | None = Field(
+        default=None, description="证伪后的备选结构枚举（规则写；confirmed 时为 None）"
+    )
+    hint_text: str = Field(default="", description="LLM/降级说明文本（仅 Open30Agent 填）")
     suggested_action: str = Field(default="", description="动作建议（≤仓位数字，仅说明）")
     evidence_refs: list[str] = Field(default_factory=list)
     event_id: str = Field(
         default="", description="本段验证事件 id（ids.next_event_id 生成，供图表核验）"
     )
+    # E 阶段核验面板：每段验证带图表标记（time/stage/result/event_id）。
+    chart_marks: list[ChartMark] = Field(default_factory=list)
     timestamp: datetime = Field(default_factory=datetime.now)
 
     def to_envelope(self, hint_text: str = "", agent: str = "Open30Agent") -> UnifiedEnvelope:

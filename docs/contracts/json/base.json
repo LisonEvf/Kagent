@@ -27,7 +27,7 @@
     "type": "object"
   },
   "ChartMark": {
-    "description": "图表标记（plan §7.1 ``ui_links.chart_marks``）。",
+    "description": "图表标记（plan §7.1 ``ui_links.chart_marks``）。\n\nC6：验证段（open30 等）的 chart_marks 携带 stage/result/event_id，\n供 E 阶段核验面板回溯裁决。",
     "properties": {
       "time": {
         "description": "时间 HH:MM",
@@ -35,8 +35,40 @@
         "type": "string"
       },
       "type": {
-        "description": "标记类型，如 falsify",
+        "description": "标记类型，如 falsify / confirmed",
         "title": "Type",
+        "type": "string"
+      },
+      "stage": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "验证阶段（auction/open30/intraday）",
+        "title": "Stage"
+      },
+      "result": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "裁决结果（confirmed/falsified/pending）",
+        "title": "Result"
+      },
+      "event_id": {
+        "default": "",
+        "description": "关联验证事件 id（供核验面板回溯）",
+        "title": "Event Id",
         "type": "string"
       }
     },
@@ -251,7 +283,7 @@
   "UILinks": {
     "$defs": {
       "ChartMark": {
-        "description": "图表标记（plan §7.1 ``ui_links.chart_marks``）。",
+        "description": "图表标记（plan §7.1 ``ui_links.chart_marks``）。\n\nC6：验证段（open30 等）的 chart_marks 携带 stage/result/event_id，\n供 E 阶段核验面板回溯裁决。",
         "properties": {
           "time": {
             "description": "时间 HH:MM",
@@ -259,8 +291,40 @@
             "type": "string"
           },
           "type": {
-            "description": "标记类型，如 falsify",
+            "description": "标记类型，如 falsify / confirmed",
             "title": "Type",
+            "type": "string"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "验证阶段（auction/open30/intraday）",
+            "title": "Stage"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "裁决结果（confirmed/falsified/pending）",
+            "title": "Result"
+          },
+          "event_id": {
+            "default": "",
+            "description": "关联验证事件 id（供核验面板回溯）",
+            "title": "Event Id",
             "type": "string"
           }
         },
@@ -327,7 +391,7 @@
         "type": "object"
       },
       "ChartMark": {
-        "description": "图表标记（plan §7.1 ``ui_links.chart_marks``）。",
+        "description": "图表标记（plan §7.1 ``ui_links.chart_marks``）。\n\nC6：验证段（open30 等）的 chart_marks 携带 stage/result/event_id，\n供 E 阶段核验面板回溯裁决。",
         "properties": {
           "time": {
             "description": "时间 HH:MM",
@@ -335,8 +399,40 @@
             "type": "string"
           },
           "type": {
-            "description": "标记类型，如 falsify",
+            "description": "标记类型，如 falsify / confirmed",
             "title": "Type",
+            "type": "string"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "验证阶段（auction/open30/intraday）",
+            "title": "Stage"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "裁决结果（confirmed/falsified/pending）",
+            "title": "Result"
+          },
+          "event_id": {
+            "default": "",
+            "description": "关联验证事件 id（供核验面板回溯）",
+            "title": "Event Id",
             "type": "string"
           }
         },

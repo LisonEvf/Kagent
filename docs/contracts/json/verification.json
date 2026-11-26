@@ -1,6 +1,59 @@
 {
   "VerificationResult": {
     "$defs": {
+      "ChartMark": {
+        "description": "图表标记（plan §7.1 ``ui_links.chart_marks``）。\n\nC6：验证段（open30 等）的 chart_marks 携带 stage/result/event_id，\n供 E 阶段核验面板回溯裁决。",
+        "properties": {
+          "time": {
+            "description": "时间 HH:MM",
+            "title": "Time",
+            "type": "string"
+          },
+          "type": {
+            "description": "标记类型，如 falsify / confirmed",
+            "title": "Type",
+            "type": "string"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "验证阶段（auction/open30/intraday）",
+            "title": "Stage"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "裁决结果（confirmed/falsified/pending）",
+            "title": "Result"
+          },
+          "event_id": {
+            "default": "",
+            "description": "关联验证事件 id（供核验面板回溯）",
+            "title": "Event Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "time",
+          "type"
+        ],
+        "title": "ChartMark",
+        "type": "object"
+      },
       "VerificationVerdict": {
         "description": "单段验证裁决。\n\nconfirmed 数 ≥ 2 且无 falsified → confirmed；否则 falsified；否则 pending。\n（对应 plan §12.2 判定规则）",
         "properties": {
@@ -65,9 +118,32 @@
             "type": "array"
           },
           "new_structure_hint": {
+            "anyOf": [
+              {
+                "enum": [
+                  "trend_continuation",
+                  "grouping",
+                  "euphoria",
+                  "reversal",
+                  "speculation",
+                  "chaos",
+                  "range_bound",
+                  "weak"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "证伪后的备选结构枚举（规则写；confirmed 时为 None）",
+            "title": "New Structure Hint"
+          },
+          "hint_text": {
             "default": "",
-            "description": "证伪后的备选结构（仅 Open30Agent 填）",
-            "title": "New Structure Hint",
+            "description": "LLM/降级说明文本（仅 Open30Agent 填）",
+            "title": "Hint Text",
             "type": "string"
           },
           "suggested_action": {
@@ -88,6 +164,13 @@
             "description": "本段验证事件 id（ids.next_event_id 生成，供图表核验）",
             "title": "Event Id",
             "type": "string"
+          },
+          "chart_marks": {
+            "items": {
+              "$ref": "#/$defs/ChartMark"
+            },
+            "title": "Chart Marks",
+            "type": "array"
           },
           "timestamp": {
             "format": "date-time",
@@ -175,6 +258,61 @@
     "type": "object"
   },
   "VerificationVerdict": {
+    "$defs": {
+      "ChartMark": {
+        "description": "图表标记（plan §7.1 ``ui_links.chart_marks``）。\n\nC6：验证段（open30 等）的 chart_marks 携带 stage/result/event_id，\n供 E 阶段核验面板回溯裁决。",
+        "properties": {
+          "time": {
+            "description": "时间 HH:MM",
+            "title": "Time",
+            "type": "string"
+          },
+          "type": {
+            "description": "标记类型，如 falsify / confirmed",
+            "title": "Type",
+            "type": "string"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "验证阶段（auction/open30/intraday）",
+            "title": "Stage"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "裁决结果（confirmed/falsified/pending）",
+            "title": "Result"
+          },
+          "event_id": {
+            "default": "",
+            "description": "关联验证事件 id（供核验面板回溯）",
+            "title": "Event Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "time",
+          "type"
+        ],
+        "title": "ChartMark",
+        "type": "object"
+      }
+    },
     "description": "单段验证裁决。\n\nconfirmed 数 ≥ 2 且无 falsified → confirmed；否则 falsified；否则 pending。\n（对应 plan §12.2 判定规则）",
     "properties": {
       "stage": {
@@ -238,9 +376,32 @@
         "type": "array"
       },
       "new_structure_hint": {
+        "anyOf": [
+          {
+            "enum": [
+              "trend_continuation",
+              "grouping",
+              "euphoria",
+              "reversal",
+              "speculation",
+              "chaos",
+              "range_bound",
+              "weak"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "证伪后的备选结构枚举（规则写；confirmed 时为 None）",
+        "title": "New Structure Hint"
+      },
+      "hint_text": {
         "default": "",
-        "description": "证伪后的备选结构（仅 Open30Agent 填）",
-        "title": "New Structure Hint",
+        "description": "LLM/降级说明文本（仅 Open30Agent 填）",
+        "title": "Hint Text",
         "type": "string"
       },
       "suggested_action": {
@@ -261,6 +422,13 @@
         "description": "本段验证事件 id（ids.next_event_id 生成，供图表核验）",
         "title": "Event Id",
         "type": "string"
+      },
+      "chart_marks": {
+        "items": {
+          "$ref": "#/$defs/ChartMark"
+        },
+        "title": "Chart Marks",
+        "type": "array"
       },
       "timestamp": {
         "format": "date-time",

@@ -19,7 +19,10 @@
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `time` | string | 是 | 时间 HH:MM |
-| `type` | string | 是 | 标记类型，如 falsify |
+| `type` | string | 是 | 标记类型，如 falsify / confirmed |
+| `stage` | ? | 否 | 验证阶段（auction/open30/intraday） |
+| `result` | ? | 否 | 裁决结果（confirmed/falsified/pending） |
+| `event_id` | string | 否 | 关联验证事件 id（供核验面板回溯） |
 
 ### `Conclusion`
 
@@ -374,6 +377,7 @@
 
 **内部定义：**
 
+- `ChartMark`
 - `VerificationVerdict`
 
 ### `VerificationVerdict`
@@ -389,11 +393,17 @@
 | `result` | string | 是 | Result |
 | `matched_points` | array | 否 | Matched Points |
 | `failed_points` | array | 否 | Failed Points |
-| `new_structure_hint` | string | 否 | 证伪后的备选结构（仅 Open30Agent 填） |
+| `new_structure_hint` | ? | 否 | 证伪后的备选结构枚举（规则写；confirmed 时为 None） |
+| `hint_text` | string | 否 | LLM/降级说明文本（仅 Open30Agent 填） |
 | `suggested_action` | string | 否 | 动作建议（≤仓位数字，仅说明） |
 | `evidence_refs` | array | 否 | Evidence Refs |
 | `event_id` | string | 否 | 本段验证事件 id（ids.next_event_id 生成，供图表核验） |
+| `chart_marks` | array | 否 | Chart Marks |
 | `timestamp` | string | 否 | Timestamp |
+
+**内部定义：**
+
+- `ChartMark`
 
 ### `VerifyPoint`
 

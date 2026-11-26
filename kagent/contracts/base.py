@@ -94,10 +94,17 @@ class BadgeUpdate(BaseModel):
 
 
 class ChartMark(BaseModel):
-    """图表标记（plan §7.1 ``ui_links.chart_marks``）。"""
+    """图表标记（plan §7.1 ``ui_links.chart_marks``）。
+
+    C6：验证段（open30 等）的 chart_marks 携带 stage/result/event_id，
+    供 E 阶段核验面板回溯裁决。
+    """
 
     time: str = Field(..., description="时间 HH:MM")
-    type: str = Field(..., description="标记类型，如 falsify")
+    type: str = Field(..., description="标记类型，如 falsify / confirmed")
+    stage: str | None = Field(default=None, description="验证阶段（auction/open30/intraday）")
+    result: str | None = Field(default=None, description="裁决结果（confirmed/falsified/pending）")
+    event_id: str = Field(default="", description="关联验证事件 id（供核验面板回溯）")
 
 
 class UILinks(BaseModel):
