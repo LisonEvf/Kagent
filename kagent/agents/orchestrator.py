@@ -62,8 +62,23 @@ def node_after_hours(state: AgentState) -> dict:
 
 
 def node_plan_ready(state: AgentState) -> dict:
-    # TODO Phase 2: PlanAgent 三档预案 + 人工确认
-    return {"phase": "PLAN_READY"}
+    """Phase 2：PlanAgent 三档预案（plan §7.4 / C13）。
+
+    由 AFTER_HOURS 产出的 structure_hypothesis 生成 ScenarioPlan（三档
+    「如果…就…」预案），写 declared 键供 PREMARKET/交易节点引用。
+    假设卡缺失时（盘后降级）跳过，不阻断状态机。
+    """
+    from kagent.agents.plan import PlanAgent
+    from kagent.contracts.review import StructureHypothesis
+
+    out: dict = {"phase": "PLAN_READY"}
+    hyp_raw = state.get("structure_hypothesis")
+    if not hyp_raw:
+        return out  # AFTER_HOURS 未产出假设卡（data_quality 降级）
+    hyp = StructureHypothesis(**hyp_raw)
+    plan = PlanAgent().run(hypothesis=hyp, holdings=state.get("holdings"))
+    out["scenario_plan"] = plan.model_dump()
+    return out
 
 
 def node_premarket(state: AgentState) -> dict:
