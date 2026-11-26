@@ -118,11 +118,13 @@ def node_auction(state: AgentState) -> dict:
     hypothesis_id = hyp.input_id if hyp else f"H-{state.get('trade_date', 'day')}"
 
     verdict = AuctionAgent().run(
-        leader_open_pct=state.get("auction_leader_open_pct"),
-        auction_volume_ratio=state.get("auction_volume_ratio"),
+        hypothesis=hyp,
+        auction={
+            "leader_open_pct": state.get("auction_leader_open_pct"),
+            "auction_volume_ratio": state.get("auction_volume_ratio"),
+        },
+        premium=state.get("yesterday_limit_premium"),
         sector_high_open_ratio=state.get("sector_high_open_ratio"),
-        structure_type=structure_type,
-        hypothesis_id=hypothesis_id,
     )
     # A6 数据质量闸门：不可信数据强制降级 pending + 记录 degraded_alert
     verdict = force_pending_on_degraded(verdict, state.get("data_quality", "ok"))

@@ -15,6 +15,7 @@ from kagent.rules.quality_gate import (
     force_pending_on_degraded,
     guard,
 )
+from kagent.rules.thresholds import threshold_config
 
 __all__ = [
     "RuleEngine",
@@ -23,4 +24,5 @@ __all__ = [
     "QualityVerdict",
     "guard",
     "force_pending_on_degraded",
+    "threshold_config",
 ]

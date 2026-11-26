@@ -12,21 +12,47 @@ from __future__ import annotations
 
 from kagent.agents import AuctionAgent, BadgeMachine, EventDedup, Open30Agent, RiskAgent
 from kagent.contracts.base import STATUS_BADGE
+from kagent.contracts.review import StructureHypothesis
 from kagent.contracts.risk import RiskVerdict, TradeIntent
 from kagent.contracts.signal import SignalEvent
 from kagent.contracts.verification import VerificationResult, VerificationVerdict
+from kagent.runtime.ids import reset_counters
+
+
+def _auction_hyp(date: str = "2026-11-25") -> StructureHypothesis:
+    """竞价验证假设卡（verify_points.auction 三段，C5）。
+
+    三段：leader_open_pct≥2% / auction_volume_ratio≥1.2 / sector_high_open_ratio≥0.5。
+    """
+    from kagent.contracts.verification import VerifyPoint
+    return StructureHypothesis(
+        guess="若龙头竞价高开≥2%且有量则抱团延续",
+        structure_type="grouping",
+        fallback_structure="range_bound",
+        date=date,
+        verify_points={
+            "auction": [
+                VerifyPoint(stage="auction", text="龙头高开≥2%", metric="leader_open_pct",
+                            comparator="ge", threshold_ref="auction.open_pct_min"),
+                VerifyPoint(stage="auction", text="竞价量≥1.2倍", metric="auction_volume_ratio",
+                            comparator="ge", threshold_ref="auction.volume_ratio_min"),
+                VerifyPoint(stage="auction", text="板块高开≥50%", metric="sector_high_open_ratio",
+                            comparator="ge", threshold_ref="auction.sector_high_open_min"),
+            ],
+        },
+        falsify_conditions=["龙头低开或高开无量", "板块高开家数<50%"],
+    )
 
 
 # ---------------- AuctionAgent ----------------
 
 def test_auction_confirmed():
-    """竞价 confirmed：龙头高开≥2% 且有量，板块高开≥50%。"""
+    """竞价 confirmed：龙头高开≥2% 且有量，板块高开≥50%（C5 逐点判定）。"""
     v = AuctionAgent().run(
-        leader_open_pct=3.5,
-        auction_volume_ratio=1.5,
+        hypothesis=_auction_hyp(),
+        auction={"leader_open_pct": 3.5, "auction_volume_ratio": 1.5},
+        premium={"avg_premium": 2.0},
         sector_high_open_ratio=0.6,
-        structure_type="grouping",
-        hypothesis_id="H-20261125-01",
     )
     assert isinstance(v, VerificationVerdict)
     assert v.stage == "auction"
@@ -34,16 +60,19 @@ def test_auction_confirmed():
     assert v.confirmed == 3
     assert v.falsified == 0
     assert len(v.matched_points) == 3
+    # evidence_refs 用字段名（非中文句子）
+    assert v.evidence_refs == ["leader_open_pct", "auction_volume_ratio", "sector_high_open_ratio"]
+    # event_id 由 ids.next_event_id 生成
+    assert v.event_id.startswith("EVT-2026-11-25-auction-")
 
 
 def test_auction_falsified_no_volume():
     """竞价 falsified：龙头高开但无量（追后排）。"""
     v = AuctionAgent().run(
-        leader_open_pct=4.0,
-        auction_volume_ratio=0.8,   # 无量
+        hypothesis=_auction_hyp(),
+        auction={"leader_open_pct": 4.0, "auction_volume_ratio": 0.8},  # 无量
+        premium={"avg_premium": 2.0},
         sector_high_open_ratio=0.7,
-        structure_type="grouping",
-        hypothesis_id="H-20261125-01",
     )
     assert v.result == "falsified"
     assert v.falsified == 1
@@ -53,11 +82,10 @@ def test_auction_falsified_no_volume():
 def test_auction_falsified_low_open():
     """竞价 falsified：龙头低开（竞价转弱）。"""
     v = AuctionAgent().run(
-        leader_open_pct=-1.0,   # 低开
-        auction_volume_ratio=1.3,
+        hypothesis=_auction_hyp(),
+        auction={"leader_open_pct": -1.0, "auction_volume_ratio": 1.3},  # 低开
+        premium={"avg_premium": 2.0},
         sector_high_open_ratio=0.6,
-        structure_type="grouping",
-        hypothesis_id="H-20261125-01",
     )
     assert v.result == "falsified"
     assert any("高开" in p for p in v.failed_points)
@@ -66,11 +94,10 @@ def test_auction_falsified_low_open():
 def test_auction_pending_missing_data():
     """竞价 pending：数据缺失（≥2 点未知，无法判定）。"""
     v = AuctionAgent().run(
-        leader_open_pct=None,   # 数据缺失
-        auction_volume_ratio=None,  # 数据缺失
+        hypothesis=_auction_hyp(),
+        auction={"leader_open_pct": None, "auction_volume_ratio": None},  # 数据缺失
+        premium={"avg_premium": 2.0},
         sector_high_open_ratio=0.6,
-        structure_type="grouping",
-        hypothesis_id="H-20261125-01",
     )
     assert v.result == "pending"
     assert v.pending == 2
@@ -81,6 +108,29 @@ def test_auction_no_llm_call():
     agent = AuctionAgent()
     # 无 llm 属性或 llm 未调用
     assert not hasattr(agent, "llm") or agent.llm is None
+
+
+def test_auction_threshold_config_override():
+    """M-11：阈值由 threshold_config 读取，可覆盖（非硬编码）。
+
+    默认 auction.open_pct_min=2.0 → 3.5% 高开命中；覆盖为 5.0 → 3.5% 高开未命中。
+    """
+    from kagent.rules.thresholds import reset_threshold_config, upsert_threshold_config
+
+    reset_threshold_config()
+    try:
+        upsert_threshold_config("auction.open_pct_min", 5.0)
+        v = AuctionAgent().run(
+            hypothesis=_auction_hyp(),
+            auction={"leader_open_pct": 3.5, "auction_volume_ratio": 1.5},
+            premium={"avg_premium": 2.0},
+            sector_high_open_ratio=0.6,
+        )
+        assert v.result == "falsified"
+        assert v.falsified == 1
+        assert any("高开" in p for p in v.failed_points)
+    finally:
+        reset_threshold_config()
 
 
 # ---------------- Open30Agent ----------------
@@ -416,8 +466,10 @@ def test_scenario_a_consolidation():
     """情景 A：抱团延续；竞价 pending；开盘 confirmed；收盘徽章✅。"""
     # 竞价：数据缺失 → pending
     auction = AuctionAgent().run(
-        leader_open_pct=None, auction_volume_ratio=1.3, sector_high_open_ratio=0.6,
-        structure_type="grouping", hypothesis_id="H-20261125-01",
+        hypothesis=_auction_hyp(),
+        auction={"leader_open_pct": None, "auction_volume_ratio": 1.3},
+        premium={"avg_premium": 2.0},
+        sector_high_open_ratio=0.6,
     )
     # 开盘：confirmed
     open30, _ = Open30Agent().run(
@@ -440,8 +492,10 @@ def test_scenario_b_falsify_then_r8():
     """情景 B：竞价高开无量 falsified → 开盘板块 9→3、炸板 falsified → R8 拦截。"""
     # 竞价：高开但无量 → falsified
     auction = AuctionAgent().run(
-        leader_open_pct=4.0, auction_volume_ratio=0.8, sector_high_open_ratio=0.7,
-        structure_type="grouping", hypothesis_id="H-20261125-01",
+        hypothesis=_auction_hyp(),
+        auction={"leader_open_pct": 4.0, "auction_volume_ratio": 0.8},
+        premium={"avg_premium": 2.0},
+        sector_high_open_ratio=0.7,
     )
     assert auction.result == "falsified"
 
@@ -467,8 +521,10 @@ def test_scenario_c_style_shift():
     """情景 C：竞价+开盘 confirmed → 盘中结构维度⚠+资金维度⚠ 触发 STYLE_SHIFT。"""
     # 竞价：confirmed
     auction = AuctionAgent().run(
-        leader_open_pct=3.0, auction_volume_ratio=1.4, sector_high_open_ratio=0.6,
-        structure_type="grouping", hypothesis_id="H-20261125-01",
+        hypothesis=_auction_hyp(),
+        auction={"leader_open_pct": 3.0, "auction_volume_ratio": 1.4},
+        premium={"avg_premium": 2.0},
+        sector_high_open_ratio=0.6,
     )
     assert auction.result == "confirmed"
 
