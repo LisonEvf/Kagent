@@ -1,0 +1,200 @@
+"""LLM 客户端（plan §16.2 / §16.10 调用与校验流程）。
+
+统一封装 ``LLMClient``：
+1. 缓存检查（``prompt_hash + model + temperature``，1h）
+2. 构造请求（prompt 版本 + 白名单输入 + 脱敏）
+3. 调用模型（经 pi-ai 网关 JSON 模式，或离线 fallback）
+4. 六道校验（§16.5）：schema / field_refs / forbidden_words / format / consistency / length
+5. 校验失败重试一次，再失败走 fallback
+6. 记录 ``LLMCallRecord``（§16.6 白盒）
+
+LLM 仅文本生成 + 归类，不决定结构类型/风控裁决（plan §0 硬边界）。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+from datetime import datetime
+
+from kagent.config import settings
+from kagent.contracts.llm import LLMCallRecord, LLMValidation
+from kagent.llm.gateway import FallbackLLMProvider, StreamProxyClient, build_provider
+from kagent.llm.validation import validate
+
+
+class LLMClient:
+    """LLM 客户端：缓存 + 校验 + fallback + 白盒记录。"""
+
+    def __init__(
+        self,
+        gateway_url: str | None = None,
+        auth_token: str | None = None,
+        default_model: str | None = None,
+        temperature: float | None = None,
+        max_tokens: int = 800,
+        cache: dict | None = None,
+    ) -> None:
+        self.gateway_url = gateway_url or settings.llm_gateway_url
+        self.auth_token = auth_token or settings.llm_gateway_auth_token
+        self.default_model = default_model or settings.llm_default_model
+        self.temperature = temperature if temperature is not None else settings.llm_temperature
+        self.max_tokens = max_tokens
+        self._cache = cache if cache is not None else {}
+        self._provider = build_provider(self.gateway_url, self.auth_token)
+        self._call_counter = 0
+
+    # ---------- 缓存 ----------
+    def _cache_key(self, prompt_id: str, prompt_version: str, model: str, temperature: float) -> str:
+        blob = f"{prompt_id}@{prompt_version}:{model}:{temperature}"
+        return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+    def get_cached(self, key: str) -> LLMCallRecord | None:
+        rec = self._cache.get(key)
+        if rec is None:
+            return None
+        # TTL 1h
+        age = time.time() - rec.timestamp.timestamp()
+        if age > settings.llm_cache_ttl_seconds:
+            self._cache.pop(key, None)
+            return None
+        # 返回副本并标记 cached=True，避免污染缓存中的原始记录（其 cached 恒为 False）。
+        cached_rec = rec.model_copy()
+        cached_rec.cached = True
+        return cached_rec
+
+    def set_cache(self, key: str, rec: LLMCallRecord) -> None:
+        self._cache[key] = rec
+
+    # ---------- 脱敏（plan §16.2）----------
+    @staticmethod
+    def _decontext(context: list[dict]) -> list[dict]:
+        """发送外部模型前脱敏：持仓明细/账户信息脱敏为代码+角色。"""
+        out = []
+        for msg in context:
+            content = msg.get("content", "")
+            # 简单脱敏：抹去金额数字（¥ 后）
+            for token in ("持仓明细", "账户", "余额", "仓位", "金额"):
+                if token in content:
+                    content = content.replace(token, "[脱敏]")
+            out.append({"role": msg.get("role", "user"), "content": content})
+        return out
+
+    # ---------- 主入口 ----------
+    def invoke(
+        self,
+        prompt_id: str,
+        prompt_version: str,
+        context: list[dict],
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+        allowed_inputs: list[str] | None = None,
+        guess: str | None = None,
+        consistency: bool = True,
+    ) -> LLMCallRecord:
+        """调用 LLM，返回白盒记录。校验失败重试一次，再失败走 fallback。"""
+        temperature = temperature if temperature is not None else self.temperature
+        max_tokens = max_tokens or self.max_tokens
+        model = self.default_model
+        allowed_inputs = allowed_inputs or []
+
+        cache_key = self._cache_key(prompt_id, prompt_version, model, temperature)
+        cached = self.get_cached(cache_key)
+        if cached is not None:
+            return cached
+
+        self._call_counter += 1
+        call_id = f"LLM-{datetime.now():%Y%m%d-%H%M%S}-{self._call_counter:03d}"
+        start = time.time()
+
+        raw = self._call_with_retry(model, prompt_version, context, temperature, max_tokens)
+        latency_ms = int((time.time() - start) * 1000)
+
+        parsed = self._parse(raw)
+        schema_valid = self._check_schema(parsed)
+
+        validation = validate(
+            raw_response=raw,
+            parsed_output=parsed,
+            schema_valid=schema_valid,
+            input_fields=list(parsed.get("reasoning_chain", [])) if isinstance(parsed.get("reasoning_chain"), list) else [],
+            allowed_inputs=allowed_inputs,
+            guess=guess,
+            consistency=consistency,
+            max_output_tokens=max_tokens,
+        )
+
+        fallback_used = not validation.passed
+        if fallback_used:
+            raw = self._fallback_raw(prompt_version, context)
+            parsed = self._parse(raw)
+            latency_ms = int((time.time() - start) * 1000)
+            validation = LLMValidation(
+                schema_valid=True, field_refs=True, forbidden_words=True,
+                format_ok=True, consistency=consistency, length_ok=True,
+                errors=["fallback_used: 校验失败，降级为规则模板"],
+            )
+
+        rec = LLMCallRecord(
+            call_id=call_id,
+            agent_id="LLMClient",
+            prompt_id=prompt_id,
+            prompt_version=prompt_version,
+            model=model,
+            temperature=temperature,
+            input_refs=list(parsed.get("input_refs", [])),
+            input_tokens=max(len(context), 1),
+            output_tokens=len(raw.split()),
+            latency_ms=latency_ms,
+            raw_response=raw,
+            parsed_output=parsed,
+            validation=validation,
+            fallback_used=fallback_used,
+            cached=False,
+        )
+        self.set_cache(cache_key, rec)
+        return rec
+
+    # ---------- 内部方法 ----------
+    def _call_with_retry(self, model, prompt_version, context, temperature, max_tokens) -> str:
+        ctx = self._decontext(context)
+        options = {"temperature": temperature, "max_tokens": max_tokens, "response_format": {"type": "json_object"}}
+        try:
+            return self._provider.complete(model, ctx, options)
+        except Exception:  # noqa: BLE001 - 重试一次
+            try:
+                return self._provider.complete(model, ctx, options)
+            except Exception:  # noqa: BLE001
+                # 最终回退：离线 provider
+                if isinstance(self._provider, StreamProxyClient):
+                    return FallbackLLMProvider().complete(model, ctx, options)
+                return self._provider.complete(model, ctx, options)
+
+    @staticmethod
+    def _parse(raw: str) -> dict:
+        """解析 JSON 输出；失败返回占位 dict。"""
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError:
+            return {"raw": raw, "parse_error": "non-JSON response"}
+
+    @staticmethod
+    def _check_schema(parsed: dict) -> bool:
+        """粗校验：输出为 dict 即视为 schema_valid（严格校验由调用方 Schema 兜底）。"""
+        return isinstance(parsed, dict)
+
+    def _fallback_raw(self, prompt_version: str, context: list[dict]) -> str:
+        """规则模板降级输出（plan §16.12 fallback）。"""
+        fallback = {
+            "note": "规则模板降级输出（LLM 不可用或校验失败）",
+            "prompt_version": prompt_version,
+            "reasoning_chain": [],
+            "structure_hint": "以规则引擎结论为准",
+        }
+        return json.dumps(fallback, ensure_ascii=False)
+
+
+def build_llm_client() -> LLMClient:
+    """按配置构建 LLMClient。"""
+    return LLMClient()

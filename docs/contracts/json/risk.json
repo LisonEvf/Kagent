@@ -1,0 +1,132 @@
+{
+  "RiskCheckResult": {
+    "description": "单条风控规则判定。",
+    "properties": {
+      "rule_id": {
+        "description": "如 RISK_01 仓位上限 / RISK_02 标的状态",
+        "title": "Rule Id",
+        "type": "string"
+      },
+      "passed": {
+        "title": "Passed",
+        "type": "boolean"
+      },
+      "detail": {
+        "maxLength": 200,
+        "title": "Detail",
+        "type": "string"
+      }
+    },
+    "required": [
+      "rule_id",
+      "passed",
+      "detail"
+    ],
+    "title": "RiskCheckResult",
+    "type": "object"
+  },
+  "RiskVerdict": {
+    "$defs": {
+      "RiskCheckResult": {
+        "description": "单条风控规则判定。",
+        "properties": {
+          "rule_id": {
+            "description": "如 RISK_01 仓位上限 / RISK_02 标的状态",
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "boolean"
+          },
+          "detail": {
+            "maxLength": 200,
+            "title": "Detail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule_id",
+          "passed",
+          "detail"
+        ],
+        "title": "RiskCheckResult",
+        "type": "object"
+      }
+    },
+    "description": "风控裁决：blocked 时 TradingAgent 不得生成 TradeIntent。",
+    "properties": {
+      "passed": {
+        "title": "Passed",
+        "type": "boolean"
+      },
+      "blocks": {
+        "items": {
+          "$ref": "#/$defs/RiskCheckResult"
+        },
+        "title": "Blocks",
+        "type": "array"
+      },
+      "reasons": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Reasons",
+        "type": "array"
+      },
+      "timestamp": {
+        "format": "date-time",
+        "title": "Timestamp",
+        "type": "string"
+      }
+    },
+    "required": [
+      "passed"
+    ],
+    "title": "RiskVerdict",
+    "type": "object"
+  },
+  "TradeIntent": {
+    "description": "交易意图：唯一输出，不含任何下单执行。\n\n硬边界：本系统不接券商下单 API，只输出 TradeIntent 供人工确认后执行。",
+    "properties": {
+      "code": {
+        "title": "Code",
+        "type": "string"
+      },
+      "direction": {
+        "description": "buy | sell",
+        "title": "Direction",
+        "type": "string"
+      },
+      "reason": {
+        "maxLength": 300,
+        "title": "Reason",
+        "type": "string"
+      },
+      "signal_ref": {
+        "description": "关联的 SignalEvent.event_id",
+        "title": "Signal Ref",
+        "type": "string"
+      },
+      "risk_approved": {
+        "description": "必须 risk.passed=True 才能为 True",
+        "title": "Risk Approved",
+        "type": "boolean"
+      },
+      "timestamp": {
+        "format": "date-time",
+        "title": "Timestamp",
+        "type": "string"
+      }
+    },
+    "required": [
+      "code",
+      "direction",
+      "reason",
+      "signal_ref",
+      "risk_approved"
+    ],
+    "title": "TradeIntent",
+    "type": "object"
+  }
+}

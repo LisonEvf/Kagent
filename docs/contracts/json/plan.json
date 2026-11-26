@@ -1,0 +1,179 @@
+{
+  "Scenario": {
+    "description": "单档预案：如果{条件}就{动作}，含证伪条件。",
+    "properties": {
+      "condition": {
+        "description": "如果…（可观察条件）",
+        "maxLength": 300,
+        "title": "Condition",
+        "type": "string"
+      },
+      "action": {
+        "description": "就…（非指令性动作描述）",
+        "maxLength": 300,
+        "title": "Action",
+        "type": "string"
+      },
+      "falsify": {
+        "description": "该档的证伪条件（至少一条）",
+        "items": {
+          "type": "string"
+        },
+        "minItems": 1,
+        "title": "Falsify",
+        "type": "array"
+      }
+    },
+    "required": [
+      "condition",
+      "action",
+      "falsify"
+    ],
+    "title": "Scenario",
+    "type": "object"
+  },
+  "ScenarioPlan": {
+    "$defs": {
+      "Scenario": {
+        "description": "单档预案：如果{条件}就{动作}，含证伪条件。",
+        "properties": {
+          "condition": {
+            "description": "如果…（可观察条件）",
+            "maxLength": 300,
+            "title": "Condition",
+            "type": "string"
+          },
+          "action": {
+            "description": "就…（非指令性动作描述）",
+            "maxLength": 300,
+            "title": "Action",
+            "type": "string"
+          },
+          "falsify": {
+            "description": "该档的证伪条件（至少一条）",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Falsify",
+            "type": "array"
+          }
+        },
+        "required": [
+          "condition",
+          "action",
+          "falsify"
+        ],
+        "title": "Scenario",
+        "type": "object"
+      },
+      "ScenarioPlanThreeGears": {
+        "description": "三档预案：above/inline/below。",
+        "properties": {
+          "above": {
+            "$ref": "#/$defs/Scenario"
+          },
+          "inline": {
+            "$ref": "#/$defs/Scenario"
+          },
+          "below": {
+            "$ref": "#/$defs/Scenario"
+          }
+        },
+        "required": [
+          "above",
+          "inline",
+          "below"
+        ],
+        "title": "ScenarioPlanThreeGears",
+        "type": "object"
+      }
+    },
+    "description": "完整预案卡：三档预案 + 关联假设卡 + 阈值引用。",
+    "properties": {
+      "scenarios": {
+        "$ref": "#/$defs/ScenarioPlanThreeGears"
+      },
+      "structure_hypothesis_ref": {
+        "description": "关联的 StructureHypothesis.input_id",
+        "title": "Structure Hypothesis Ref",
+        "type": "string"
+      },
+      "threshold_refs": {
+        "description": "引用的 threshold_config 字段名，不得写死数字",
+        "items": {
+          "type": "string"
+        },
+        "title": "Threshold Refs",
+        "type": "array"
+      },
+      "timestamp": {
+        "format": "date-time",
+        "title": "Timestamp",
+        "type": "string"
+      }
+    },
+    "required": [
+      "scenarios",
+      "structure_hypothesis_ref"
+    ],
+    "title": "ScenarioPlan",
+    "type": "object"
+  },
+  "ScenarioPlanThreeGears": {
+    "$defs": {
+      "Scenario": {
+        "description": "单档预案：如果{条件}就{动作}，含证伪条件。",
+        "properties": {
+          "condition": {
+            "description": "如果…（可观察条件）",
+            "maxLength": 300,
+            "title": "Condition",
+            "type": "string"
+          },
+          "action": {
+            "description": "就…（非指令性动作描述）",
+            "maxLength": 300,
+            "title": "Action",
+            "type": "string"
+          },
+          "falsify": {
+            "description": "该档的证伪条件（至少一条）",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Falsify",
+            "type": "array"
+          }
+        },
+        "required": [
+          "condition",
+          "action",
+          "falsify"
+        ],
+        "title": "Scenario",
+        "type": "object"
+      }
+    },
+    "description": "三档预案：above/inline/below。",
+    "properties": {
+      "above": {
+        "$ref": "#/$defs/Scenario"
+      },
+      "inline": {
+        "$ref": "#/$defs/Scenario"
+      },
+      "below": {
+        "$ref": "#/$defs/Scenario"
+      }
+    },
+    "required": [
+      "above",
+      "inline",
+      "below"
+    ],
+    "title": "ScenarioPlanThreeGears",
+    "type": "object"
+  }
+}

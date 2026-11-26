@@ -1,0 +1,95 @@
+{
+  "SignalEvent": {
+    "description": "单个信号事件，带来源追溯。\n\n注意：``evidence`` 可引用资金流字段做交叉验证，但触发逻辑（由规则引擎判定）\n不得以资金流净流入作为充分条件。",
+    "properties": {
+      "event_id": {
+        "description": "如 EVT-20261125-0930-001，事件流水号",
+        "title": "Event Id",
+        "type": "string"
+      },
+      "agent_id": {
+        "title": "Agent Id",
+        "type": "string"
+      },
+      "kind": {
+        "description": "auction | open30 | intraday | risk | human | plan",
+        "title": "Kind",
+        "type": "string"
+      },
+      "conclusion": {
+        "description": "confirmed | falsified | pending | review | divergence",
+        "title": "Conclusion",
+        "type": "string"
+      },
+      "structure_type": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Structure Type"
+      },
+      "verdict": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Verdict"
+      },
+      "code": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Code"
+      },
+      "sector": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Sector"
+      },
+      "evidence": {
+        "description": "引用字段名（可含资金流交叉验证）",
+        "items": {
+          "type": "string"
+        },
+        "title": "Evidence",
+        "type": "array"
+      },
+      "timestamp": {
+        "format": "date-time",
+        "title": "Timestamp",
+        "type": "string"
+      }
+    },
+    "required": [
+      "event_id",
+      "agent_id",
+      "kind",
+      "conclusion"
+    ],
+    "title": "SignalEvent",
+    "type": "object"
+  }
+}

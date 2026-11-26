@@ -1,0 +1,52 @@
+[project]
+name = "kagent"
+version = "0.1.0"
+description = "交易复盘与盘中验证 Agent 系统（plan v1.0）— Phase 0 工程基建"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+    # 数据层：plan §2 技术选型，锁定锁版本仅学习用途
+    "opentdx==0.2.4",
+    # Agent 层：LangGraph 状态图 + Checkpoint
+    "langgraph>=0.2",
+    "langgraph-checkpoint-postgres",
+    # 调度：定时状态切换
+    "apscheduler>=3.10",
+    # 存储：PostgreSQL
+    "psycopg2-binary",
+    "asyncpg",
+    # 记忆：Redis Pub/Sub
+    "redis-py>=5.0",
+    # 后端：API + SSE
+    "fastapi",
+    "uvicorn[standard]",
+    # Schema 校验
+    "pydantic>=2.0",
+    "pydantic-settings>=2.0",
+    # LLM SDK（经 pi-ai HTTP 网关调用，见 llm/）
+    "httpx",
+    "python-dotenv",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+]
+
+[project.scripts]
+kagent-record = "kagent.cli:record_fixtures"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["kagent*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+filterwarnings = ["ignore::DeprecationWarning"]

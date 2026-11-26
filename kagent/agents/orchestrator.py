@@ -1,0 +1,267 @@
+"""Orchestrator 状态机骨架（plan §5.1）。
+
+状态流转：
+``IDLE → AFTER_HOURS → PLAN_READY → PREMARKET → AUCTION → OPEN_VERIFY
+      → INTRADAY → T_WINDOW → CLOSE → IDLE``
+异常进入 ``RISK_HALT``（仅允许减仓建议）。
+
+Phase 1 只搭骨架：每个节点是占位函数，后续各 Agent 阶段填充实现。
+状态机编译时设置 ``recursion_limit=50``（防死循环）。
+"""
+
+from __future__ import annotations
+
+from langgraph.graph import END, START, StateGraph
+
+from kagent.agents.state import AgentState
+
+# 阶段常量（plan §5.1）
+PHASES = {
+    "IDLE": "空闲",
+    "AFTER_HOURS": "盘后复盘",
+    "PLAN_READY": "预案待审",
+    "PREMARKET": "盘前",
+    "AUCTION": "竞价",
+    "OPEN_VERIFY": "开盘验证",
+    "INTRADAY": "盘中监控",
+    "T_WINDOW": "做 T 窗口",
+    "CLOSE": "收盘",
+    "RISK_HALT": "风控冻结",
+}
+
+RECURSION_LIMIT = 50
+
+
+def node_idle(state: AgentState) -> dict:
+    return {"phase": "IDLE"}
+
+
+def node_after_hours(state: AgentState) -> dict:
+    # TODO Phase 2: ReviewAgent + FlowAgent 四维复盘
+    return {"phase": "AFTER_HOURS"}
+
+
+def node_plan_ready(state: AgentState) -> dict:
+    # TODO Phase 2: PlanAgent 三档预案 + 人工确认
+    return {"phase": "PLAN_READY"}
+
+
+def node_premarket(state: AgentState) -> dict:
+    # TODO Phase 2: PreMarketAgent 逻辑变更判断
+    return {"phase": "PREMARKET"}
+
+
+def node_auction(state: AgentState) -> dict:
+    # TODO Phase 3: AuctionAgent 竞价验证
+    return {"phase": "AUCTION"}
+
+
+def node_open_verify(state: AgentState) -> dict:
+    # TODO Phase 3: Open30Agent 开盘三验证 + RiskAgent
+    return {"phase": "OPEN_VERIFY"}
+
+
+def node_intraday(state: AgentState) -> dict:
+    """Phase 6：IntradaySentinel 双维度风格变换 / 诱多诱空 / 加速退潮。
+
+    仅当 state 含盘中数据时运行；纯规则判定，产出 SignalEvent（kind=intraday），
+    经 EventDedup 去重后写入讨论流。
+    """
+    from kagent.agents.event_dedup import EventDedup
+    from kagent.agents.sentinel import IntradaySentinel
+    from kagent.contracts.signal import SignalEvent
+
+    out: dict = {"phase": "INTRADAY"}
+    anomalies = state.get("sector_anomalies")
+    divergences = state.get("divergences")
+    if not anomalies and not divergences:
+        return out  # 无盘中数据，跳过
+
+    sentinel = IntradaySentinel()
+    # TTradingAgent 以 {code: [points]} 入参；Sentinel 以扁平 list（每点带 code）入参，
+    # 此处归一化为扁平列表（plan §5.2 分时数据统一表示）。
+    intraday = state.get("intraday")
+    if intraday and isinstance(intraday, dict):
+        flat: list[dict] = []
+        for code, pts in intraday.items():
+            for p in pts:
+                flat.append({**p, "code": code})
+        intraday = flat
+    alerts = sentinel.run(
+        date=state.get("trade_date", ""),
+        sector_anomalies=anomalies or None,
+        size_bias_minutes=state.get("size_bias_minutes", 0),
+        divergences=divergences or None,
+        intraday=intraday,
+        breakout_ref=state.get("breakout_ref"),
+        holdings=state.get("holdings"),
+        market_trend=state.get("market_trend", "normal"),
+    )
+    if not alerts.alerts:
+        return out
+
+    # 双触发 STYLE_SHIFT → 进 RISK_HALT（人工复核）；否则 INTRADAY 常态
+    if alerts.style_shift:
+        out["risk_halt"] = True
+        event = SignalEvent(
+            event_id=f"EVT-{state.get('trade_date', 'day')}-intraday-shift",
+            agent_id="IntradaySentinel", kind="intraday",
+            conclusion="style_shift", structure_type=state.get("structure_type"),
+            evidence=[f"style_shift:{a.conclusion}" for a in alerts.alerts],
+        )
+    else:
+        top = alerts.alerts[0]
+        event = SignalEvent(
+            event_id=f"EVT-{state.get('trade_date', 'day')}-intraday-{top.conclusion}",
+            agent_id="IntradaySentinel", kind="intraday",
+            conclusion=top.conclusion, code=top.code, sector=top.sector,
+            evidence=top.evidence,
+        )
+    dedup = EventDedup()
+    if dedup.should_emit(event):
+        out["signal_events"] = [event]
+        out["discussion"] = [alerts.to_envelope()]
+    return out
+
+
+def node_t_window(state: AgentState) -> dict:
+    """Phase 6：TTradingAgent 仅持仓做 T 建议 → RiskAgent（R4）裁决。
+
+    做 T 100% 经风控（§9 DoD）。无持仓或无分时数据时跳过。
+    """
+    from kagent.agents.risk import RiskAgent
+    from kagent.agents.t_trading import TTradingAgent
+
+    out: dict = {"phase": "T_WINDOW"}
+    holdings = state.get("holdings")
+    intraday = state.get("intraday")
+    if not holdings or not intraday:
+        return out
+
+    agent = TTradingAgent()
+    suggestion, _reason = agent.run(
+        holdings=holdings, intraday=intraday,
+        market_trend=state.get("market_trend", "normal"),
+        is_leader_boarded=state.get("is_leader_boarded", True),
+        date=state.get("trade_date", ""),
+    )
+    if suggestion is None:
+        return out
+
+    intent = TTradingAgent.to_trade_intent(
+        suggestion, f"EVT-{state.get('trade_date', 'day')}-ttrade")
+    verdict = RiskAgent().check(
+        intent, is_t_trade=True, t_position=suggestion.position,
+        t_settled_today=suggestion.settled_today,
+        market_trend=state.get("market_trend", "normal"),
+    )
+    if not verdict.passed:
+        out["risk_halt"] = True
+        out["risk_verdict"] = verdict.model_dump()
+        out["discussion"] = [{
+            "agent_id": "RiskAgent", "kind": "risk",
+            "conclusion": "t_trade_blocked",
+            "reasons": verdict.reasons,
+        }]
+    else:
+        intent.risk_approved = True
+        out["trade_intent"] = intent.model_dump()
+    return out
+
+
+def node_close(state: AgentState) -> dict:
+    """Phase 6：JournalAgent 偏差记录 + 假设准确率 + 讨论摘要。"""
+    from kagent.agents.journal import JournalAgent
+
+    out: dict = {"phase": "CLOSE"}
+    # 日志每日必记（§9 DoD：偏差记录完整率 100%）；无事件时以空列表降级生成。
+    events = state.get("signal_events") or state.get("events") or []
+    agent = JournalAgent()
+    entry, records = agent.run(
+        events=[e.model_dump() if hasattr(e, "model_dump") else e for e in events],
+        plan_scenario=state.get("plan_scenario", "inline"),
+        actual_scenario=state.get("actual_scenario"),
+        execution_note=state.get("execution_note", ""),
+        verify_hit_num=state.get("verify_hit_num", 0),
+        verify_total=state.get("verify_total", 0),
+        date=state.get("trade_date", ""),
+    )
+    out["journal_entry"] = entry.model_dump()
+    out["deviation_records"] = [r.model_dump() for r in records]
+    out["discussion"] = [{
+        "agent_id": "JournalAgent", "kind": "plan",
+        "conclusion": "journal", "summary": entry.summary,
+        "deviation_narrative": entry.deviation_narrative,
+        "cited_event_ids": entry.cited_event_ids,
+    }]
+    return out
+
+
+def node_risk_halt(state: AgentState) -> dict:
+    # 仅允许减仓建议
+    return {"phase": "RISK_HALT", "risk_halt": True}
+
+
+def _open_verify_branch(state: AgentState) -> str:
+    """OPEN_VERIFY 后转：证伪且持仓触发 → RISK_HALT；否则 → INTRADAY。"""
+    if state.get("risk_halt"):
+        return "RISK_HALT"
+    return "INTRADAY"
+
+
+def build_graph() -> StateGraph:
+    """构建状态机图。"""
+    graph = StateGraph(AgentState)
+
+    # 注册节点
+    graph.add_node("IDLE", node_idle)
+    graph.add_node("AFTER_HOURS", node_after_hours)
+    graph.add_node("PLAN_READY", node_plan_ready)
+    graph.add_node("PREMARKET", node_premarket)
+    graph.add_node("AUCTION", node_auction)
+    graph.add_node("OPEN_VERIFY", node_open_verify)
+    graph.add_node("INTRADAY", node_intraday)
+    graph.add_node("T_WINDOW", node_t_window)
+    graph.add_node("CLOSE", node_close)
+    graph.add_node("RISK_HALT", node_risk_halt)
+
+    # 主流转
+    graph.add_edge("IDLE", "AFTER_HOURS")
+    graph.add_edge("AFTER_HOURS", "PLAN_READY")
+    graph.add_edge("PLAN_READY", "PREMARKET")
+    graph.add_edge("PREMARKET", "AUCTION")
+    graph.add_edge("AUCTION", "OPEN_VERIFY")
+
+    # OPEN_VERIFY → INTRADAY 或 RISK_HALT（分支）
+    graph.add_conditional_edges(
+        "OPEN_VERIFY",
+        _open_verify_branch,
+        {"INTRADAY": "INTRADAY", "RISK_HALT": "RISK_HALT"},
+    )
+    graph.add_edge("INTRADAY", "T_WINDOW")
+    graph.add_edge("T_WINDOW", "CLOSE")
+    graph.add_edge("RISK_HALT", "CLOSE")
+    graph.add_edge("CLOSE", END)  # 一个交易日闭环结束；下一日新启一次 invoke
+
+    graph.add_edge(START, "IDLE")
+    return graph
+
+
+def compile_orchestrator() -> "CompiledStateGraph":  # type: ignore[name-defined]
+    """编译状态机。
+
+    ``recursion_limit`` 在 invoke 时通过 config 传入（langgraph>=1.0 编译期
+    已不支持该参数），此处仅完成编译。
+    """
+    graph = build_graph()
+    return graph.compile()
+
+
+def invoke_orchestrator(initial: dict | None = None) -> dict:
+    """带 recursion_limit 运行状态机（防死循环）。"""
+    config = {"recursion_limit": RECURSION_LIMIT}
+    return orchestrator.invoke(initial or {"phase": "IDLE"}, config=config)
+
+
+# 单例：供其它模块直接引用
+orchestrator = compile_orchestrator()

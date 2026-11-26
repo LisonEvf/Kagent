@@ -1,0 +1,219 @@
+{
+  "VerificationResult": {
+    "$defs": {
+      "VerificationVerdict": {
+        "description": "单段验证裁决。\n\nconfirmed 数 ≥ 2 且无 falsified → confirmed；否则 falsified；否则 pending。\n（对应 plan §12.2 判定规则）",
+        "properties": {
+          "stage": {
+            "description": "auction | open30 | intraday",
+            "title": "Stage",
+            "type": "string"
+          },
+          "structure_type": {
+            "description": "本轮规则引擎判定的结构",
+            "title": "Structure Type",
+            "type": "string"
+          },
+          "confirmed": {
+            "default": 0,
+            "title": "Confirmed",
+            "type": "integer"
+          },
+          "falsified": {
+            "default": 0,
+            "title": "Falsified",
+            "type": "integer"
+          },
+          "pending": {
+            "default": 0,
+            "title": "Pending",
+            "type": "integer"
+          },
+          "result": {
+            "enum": [
+              "confirmed",
+              "falsified",
+              "pending"
+            ],
+            "title": "Result",
+            "type": "string"
+          },
+          "matched_points": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Matched Points",
+            "type": "array"
+          },
+          "failed_points": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Failed Points",
+            "type": "array"
+          },
+          "evidence_refs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence Refs",
+            "type": "array"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage",
+          "structure_type",
+          "result"
+        ],
+        "title": "VerificationVerdict",
+        "type": "object"
+      }
+    },
+    "description": "三段验证汇总：用于结论卡徽章与证伪回写。",
+    "properties": {
+      "structure_type": {
+        "title": "Structure Type",
+        "type": "string"
+      },
+      "auction": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/VerificationVerdict"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "open30": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/VerificationVerdict"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "intraday": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/VerificationVerdict"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "overall": {
+        "default": "pending",
+        "enum": [
+          "confirmed",
+          "falsified",
+          "pending"
+        ],
+        "title": "Overall",
+        "type": "string"
+      },
+      "falsified_writes_back": {
+        "description": "被证伪的假设卡，回写验证记录（仅验证 Agent 可写）",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "title": "Falsified Writes Back",
+        "type": "array"
+      },
+      "timestamp": {
+        "format": "date-time",
+        "title": "Timestamp",
+        "type": "string"
+      }
+    },
+    "required": [
+      "structure_type"
+    ],
+    "title": "VerificationResult",
+    "type": "object"
+  },
+  "VerificationVerdict": {
+    "description": "单段验证裁决。\n\nconfirmed 数 ≥ 2 且无 falsified → confirmed；否则 falsified；否则 pending。\n（对应 plan §12.2 判定规则）",
+    "properties": {
+      "stage": {
+        "description": "auction | open30 | intraday",
+        "title": "Stage",
+        "type": "string"
+      },
+      "structure_type": {
+        "description": "本轮规则引擎判定的结构",
+        "title": "Structure Type",
+        "type": "string"
+      },
+      "confirmed": {
+        "default": 0,
+        "title": "Confirmed",
+        "type": "integer"
+      },
+      "falsified": {
+        "default": 0,
+        "title": "Falsified",
+        "type": "integer"
+      },
+      "pending": {
+        "default": 0,
+        "title": "Pending",
+        "type": "integer"
+      },
+      "result": {
+        "enum": [
+          "confirmed",
+          "falsified",
+          "pending"
+        ],
+        "title": "Result",
+        "type": "string"
+      },
+      "matched_points": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Matched Points",
+        "type": "array"
+      },
+      "failed_points": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Failed Points",
+        "type": "array"
+      },
+      "evidence_refs": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Evidence Refs",
+        "type": "array"
+      },
+      "timestamp": {
+        "format": "date-time",
+        "title": "Timestamp",
+        "type": "string"
+      }
+    },
+    "required": [
+      "stage",
+      "structure_type",
+      "result"
+    ],
+    "title": "VerificationVerdict",
+    "type": "object"
+  }
+}

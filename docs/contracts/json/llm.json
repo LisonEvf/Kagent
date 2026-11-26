@@ -1,0 +1,191 @@
+{
+  "LLMCallRecord": {
+    "$defs": {
+      "LLMValidation": {
+        "description": "LLM 输出校验结果（plan §16.5 六道校验）。",
+        "properties": {
+          "schema_valid": {
+            "title": "Schema Valid",
+            "type": "boolean"
+          },
+          "field_refs": {
+            "title": "Field Refs",
+            "type": "boolean"
+          },
+          "forbidden_words": {
+            "title": "Forbidden Words",
+            "type": "boolean"
+          },
+          "format_ok": {
+            "title": "Format Ok",
+            "type": "boolean"
+          },
+          "consistency": {
+            "title": "Consistency",
+            "type": "boolean"
+          },
+          "length_ok": {
+            "title": "Length Ok",
+            "type": "boolean"
+          },
+          "errors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Errors",
+            "type": "array"
+          }
+        },
+        "required": [
+          "schema_valid",
+          "field_refs",
+          "forbidden_words",
+          "format_ok",
+          "consistency",
+          "length_ok"
+        ],
+        "title": "LLMValidation",
+        "type": "object"
+      }
+    },
+    "description": "单次 LLM 调用的完整白盒记录。",
+    "properties": {
+      "call_id": {
+        "description": "如 LLM-20261125-1602-001",
+        "title": "Call Id",
+        "type": "string"
+      },
+      "agent_id": {
+        "title": "Agent Id",
+        "type": "string"
+      },
+      "prompt_id": {
+        "description": "如 P_REVIEW_01",
+        "title": "Prompt Id",
+        "type": "string"
+      },
+      "prompt_version": {
+        "description": "如 v1.2",
+        "title": "Prompt Version",
+        "type": "string"
+      },
+      "model": {
+        "description": "如 deepseek-chat",
+        "title": "Model",
+        "type": "string"
+      },
+      "temperature": {
+        "title": "Temperature",
+        "type": "number"
+      },
+      "input_refs": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Input Refs",
+        "type": "array"
+      },
+      "input_tokens": {
+        "default": 0,
+        "title": "Input Tokens",
+        "type": "integer"
+      },
+      "output_tokens": {
+        "default": 0,
+        "title": "Output Tokens",
+        "type": "integer"
+      },
+      "latency_ms": {
+        "default": 0,
+        "title": "Latency Ms",
+        "type": "integer"
+      },
+      "raw_response": {
+        "title": "Raw Response",
+        "type": "string"
+      },
+      "parsed_output": {
+        "additionalProperties": true,
+        "title": "Parsed Output",
+        "type": "object"
+      },
+      "validation": {
+        "$ref": "#/$defs/LLMValidation"
+      },
+      "fallback_used": {
+        "default": false,
+        "title": "Fallback Used",
+        "type": "boolean"
+      },
+      "cached": {
+        "default": false,
+        "title": "Cached",
+        "type": "boolean"
+      },
+      "timestamp": {
+        "format": "date-time",
+        "title": "Timestamp",
+        "type": "string"
+      }
+    },
+    "required": [
+      "call_id",
+      "agent_id",
+      "prompt_id",
+      "prompt_version",
+      "model",
+      "temperature",
+      "raw_response",
+      "parsed_output",
+      "validation"
+    ],
+    "title": "LLMCallRecord",
+    "type": "object"
+  },
+  "LLMValidation": {
+    "description": "LLM 输出校验结果（plan §16.5 六道校验）。",
+    "properties": {
+      "schema_valid": {
+        "title": "Schema Valid",
+        "type": "boolean"
+      },
+      "field_refs": {
+        "title": "Field Refs",
+        "type": "boolean"
+      },
+      "forbidden_words": {
+        "title": "Forbidden Words",
+        "type": "boolean"
+      },
+      "format_ok": {
+        "title": "Format Ok",
+        "type": "boolean"
+      },
+      "consistency": {
+        "title": "Consistency",
+        "type": "boolean"
+      },
+      "length_ok": {
+        "title": "Length Ok",
+        "type": "boolean"
+      },
+      "errors": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Errors",
+        "type": "array"
+      }
+    },
+    "required": [
+      "schema_valid",
+      "field_refs",
+      "forbidden_words",
+      "format_ok",
+      "consistency",
+      "length_ok"
+    ],
+    "title": "LLMValidation",
+    "type": "object"
+  }
+}

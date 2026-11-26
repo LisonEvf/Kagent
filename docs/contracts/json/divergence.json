@@ -1,0 +1,58 @@
+{
+  "DivergenceFlag": {
+    "description": "阈值/规则偏差标记。",
+    "properties": {
+      "target": {
+        "description": "目标：阈值名或规则 id，如 limit_up_threshold",
+        "title": "Target",
+        "type": "string"
+      },
+      "observed": {
+        "description": "实际观测值",
+        "title": "Observed",
+        "type": "number"
+      },
+      "configured": {
+        "description": "当前配置值",
+        "title": "Configured",
+        "type": "number"
+      },
+      "gap_pct": {
+        "description": "偏差百分比",
+        "title": "Gap Pct",
+        "type": "number"
+      },
+      "direction": {
+        "description": "higher | lower",
+        "title": "Direction",
+        "type": "string"
+      },
+      "suggestion": {
+        "description": "建议，不含具体数字建议，仅描述趋势",
+        "maxLength": 300,
+        "title": "Suggestion",
+        "type": "string"
+      },
+      "confirmed": {
+        "default": false,
+        "title": "Confirmed",
+        "type": "boolean"
+      },
+      "timestamp": {
+        "format": "date-time",
+        "title": "Timestamp",
+        "type": "string"
+      }
+    },
+    "required": [
+      "target",
+      "observed",
+      "configured",
+      "gap_pct",
+      "direction",
+      "suggestion"
+    ],
+    "title": "DivergenceFlag",
+    "type": "object"
+  }
+}

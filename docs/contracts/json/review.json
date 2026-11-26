@@ -1,0 +1,159 @@
+{
+  "ReviewCard": {
+    "$defs": {
+      "StructureHypothesis": {
+        "description": "可证伪的市场结构判断。\n\nguess 格式硬性约束：``若{可观察条件}则{结构类型}延续，否则{备选结构}``。\nverify_points 是三段验证点（竞价/开盘30/盘中），falsify_conditions 是可证伪条件。",
+        "properties": {
+          "guess": {
+            "description": "若{可观察条件}则{结构}延续，否则{备选结构}",
+            "maxLength": 300,
+            "title": "Guess",
+            "type": "string"
+          },
+          "structure_type": {
+            "enum": [
+              "trend_continuation",
+              "reversal",
+              "range_bound",
+              "weak"
+            ],
+            "title": "Structure Type",
+            "type": "string"
+          },
+          "fallback_structure": {
+            "enum": [
+              "trend_continuation",
+              "reversal",
+              "range_bound",
+              "weak"
+            ],
+            "title": "Fallback Structure",
+            "type": "string"
+          },
+          "verify_points": {
+            "description": "三段验证点：竞价/开盘30/盘中",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 6,
+            "minItems": 3,
+            "title": "Verify Points",
+            "type": "array"
+          },
+          "falsify_conditions": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "title": "Falsify Conditions",
+            "type": "array"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "guess",
+          "structure_type",
+          "fallback_structure",
+          "verify_points",
+          "falsify_conditions"
+        ],
+        "title": "StructureHypothesis",
+        "type": "object"
+      }
+    },
+    "description": "复盘结论卡：结构判断 + 三档预案 + 持仓关联。\n\n由 ReviewAgent 生成，经规则引擎 R_STRUCT/R_SECTOR/R_TIMING 交叉校验后落库。",
+    "properties": {
+      "structure_hypothesis": {
+        "$ref": "#/$defs/StructureHypothesis"
+      },
+      "holdings": {
+        "description": "持仓 {code, role, logic}，用于预案关联",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "title": "Holdings",
+        "type": "array"
+      },
+      "timestamp": {
+        "format": "date-time",
+        "title": "Timestamp",
+        "type": "string"
+      }
+    },
+    "required": [
+      "structure_hypothesis"
+    ],
+    "title": "ReviewCard",
+    "type": "object"
+  },
+  "StructureHypothesis": {
+    "description": "可证伪的市场结构判断。\n\nguess 格式硬性约束：``若{可观察条件}则{结构类型}延续，否则{备选结构}``。\nverify_points 是三段验证点（竞价/开盘30/盘中），falsify_conditions 是可证伪条件。",
+    "properties": {
+      "guess": {
+        "description": "若{可观察条件}则{结构}延续，否则{备选结构}",
+        "maxLength": 300,
+        "title": "Guess",
+        "type": "string"
+      },
+      "structure_type": {
+        "enum": [
+          "trend_continuation",
+          "reversal",
+          "range_bound",
+          "weak"
+        ],
+        "title": "Structure Type",
+        "type": "string"
+      },
+      "fallback_structure": {
+        "enum": [
+          "trend_continuation",
+          "reversal",
+          "range_bound",
+          "weak"
+        ],
+        "title": "Fallback Structure",
+        "type": "string"
+      },
+      "verify_points": {
+        "description": "三段验证点：竞价/开盘30/盘中",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 6,
+        "minItems": 3,
+        "title": "Verify Points",
+        "type": "array"
+      },
+      "falsify_conditions": {
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 4,
+        "minItems": 1,
+        "title": "Falsify Conditions",
+        "type": "array"
+      },
+      "timestamp": {
+        "format": "date-time",
+        "title": "Timestamp",
+        "type": "string"
+      }
+    },
+    "required": [
+      "guess",
+      "structure_type",
+      "fallback_structure",
+      "verify_points",
+      "falsify_conditions"
+    ],
+    "title": "StructureHypothesis",
+    "type": "object"
+  }
+}

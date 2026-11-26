@@ -1,0 +1,407 @@
+{
+  "AuctionPoint": {
+    "properties": {
+      "time": {
+        "title": "Time",
+        "type": "string"
+      },
+      "price": {
+        "title": "Price",
+        "type": "number"
+      },
+      "matched": {
+        "title": "Matched",
+        "type": "number"
+      },
+      "unmatched": {
+        "title": "Unmatched",
+        "type": "number"
+      }
+    },
+    "required": [
+      "time",
+      "price",
+      "matched",
+      "unmatched"
+    ],
+    "title": "AuctionPoint",
+    "type": "object"
+  },
+  "BelongBoard": {
+    "properties": {
+      "board_symbol": {
+        "title": "Board Symbol",
+        "type": "string"
+      },
+      "board_name": {
+        "title": "Board Name",
+        "type": "string"
+      },
+      "change_pct": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Change Pct"
+      }
+    },
+    "required": [
+      "board_symbol",
+      "board_name"
+    ],
+    "title": "BelongBoard",
+    "type": "object"
+  },
+  "CapitalFlow": {
+    "properties": {
+      "main_net": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Main Net"
+      },
+      "super_large_net": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Super Large Net"
+      },
+      "large_net": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Large Net"
+      },
+      "medium_net": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Medium Net"
+      },
+      "small_net": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Small Net"
+      },
+      "main_net_ratio": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Main Net Ratio"
+      }
+    },
+    "title": "CapitalFlow",
+    "type": "object"
+  },
+  "IntradayPoint": {
+    "properties": {
+      "time": {
+        "title": "Time",
+        "type": "string"
+      },
+      "price": {
+        "title": "Price",
+        "type": "number"
+      },
+      "avg": {
+        "title": "Avg",
+        "type": "number"
+      },
+      "vol": {
+        "title": "Vol",
+        "type": "number"
+      }
+    },
+    "required": [
+      "time",
+      "price",
+      "avg",
+      "vol"
+    ],
+    "title": "IntradayPoint",
+    "type": "object"
+  },
+  "KlinePoint": {
+    "properties": {
+      "datetime": {
+        "title": "Datetime",
+        "type": "string"
+      },
+      "open": {
+        "title": "Open",
+        "type": "number"
+      },
+      "high": {
+        "title": "High",
+        "type": "number"
+      },
+      "low": {
+        "title": "Low",
+        "type": "number"
+      },
+      "close": {
+        "title": "Close",
+        "type": "number"
+      },
+      "vol": {
+        "title": "Vol",
+        "type": "number"
+      },
+      "amount": {
+        "title": "Amount",
+        "type": "number"
+      },
+      "turnover": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Turnover"
+      }
+    },
+    "required": [
+      "datetime",
+      "open",
+      "high",
+      "low",
+      "close",
+      "vol",
+      "amount"
+    ],
+    "title": "KlinePoint",
+    "type": "object"
+  },
+  "MarketSnapshot": {
+    "$defs": {
+      "SectorMember": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "change_pct": {
+            "title": "Change Pct",
+            "type": "number"
+          },
+          "amount": {
+            "title": "Amount",
+            "type": "number"
+          },
+          "main_net": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Main Net"
+          },
+          "is_limit_up": {
+            "default": false,
+            "title": "Is Limit Up",
+            "type": "boolean"
+          },
+          "is_limit_down": {
+            "default": false,
+            "title": "Is Limit Down",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "change_pct",
+          "amount"
+        ],
+        "title": "SectorMember",
+        "type": "object"
+      }
+    },
+    "description": "复盘时点的全市场快照（用于涨跌家数、大小盘差、炸板率等派生）。",
+    "properties": {
+      "as_of": {
+        "description": "快照时点 YYYY-MM-DD HH:MM:SS",
+        "title": "As Of",
+        "type": "string"
+      },
+      "limit_up": {
+        "default": 0,
+        "title": "Limit Up",
+        "type": "integer"
+      },
+      "limit_down": {
+        "default": 0,
+        "title": "Limit Down",
+        "type": "integer"
+      },
+      "fail_limit": {
+        "default": 0,
+        "title": "Fail Limit",
+        "type": "integer"
+      },
+      "limit_up_ratio": {
+        "default": 0.0,
+        "title": "Limit Up Ratio",
+        "type": "number"
+      },
+      "advance_decline": {
+        "default": 0.0,
+        "title": "Advance Decline",
+        "type": "number"
+      },
+      "advance_count": {
+        "default": 0,
+        "title": "Advance Count",
+        "type": "integer"
+      },
+      "decline_count": {
+        "default": 0,
+        "title": "Decline Count",
+        "type": "integer"
+      },
+      "large_cap_change": {
+        "default": 0.0,
+        "title": "Large Cap Change",
+        "type": "number"
+      },
+      "small_cap_change": {
+        "default": 0.0,
+        "title": "Small Cap Change",
+        "type": "number"
+      },
+      "large_small_diff": {
+        "default": 0.0,
+        "title": "Large Small Diff",
+        "type": "number"
+      },
+      "top_sectors": {
+        "items": {
+          "$ref": "#/$defs/SectorMember"
+        },
+        "title": "Top Sectors",
+        "type": "array"
+      },
+      "sector_inflow": {
+        "additionalProperties": {
+          "type": "number"
+        },
+        "title": "Sector Inflow",
+        "type": "object"
+      },
+      "timestamp": {
+        "format": "date-time",
+        "title": "Timestamp",
+        "type": "string"
+      }
+    },
+    "required": [
+      "as_of"
+    ],
+    "title": "MarketSnapshot",
+    "type": "object"
+  },
+  "SectorMember": {
+    "properties": {
+      "code": {
+        "title": "Code",
+        "type": "string"
+      },
+      "name": {
+        "title": "Name",
+        "type": "string"
+      },
+      "change_pct": {
+        "title": "Change Pct",
+        "type": "number"
+      },
+      "amount": {
+        "title": "Amount",
+        "type": "number"
+      },
+      "main_net": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Main Net"
+      },
+      "is_limit_up": {
+        "default": false,
+        "title": "Is Limit Up",
+        "type": "boolean"
+      },
+      "is_limit_down": {
+        "default": false,
+        "title": "Is Limit Down",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "code",
+      "name",
+      "change_pct",
+      "amount"
+    ],
+    "title": "SectorMember",
+    "type": "object"
+  }
+}

@@ -1,0 +1,141 @@
+{
+  "DeviationRecord": {
+    "description": "计划 vs 实际执行偏差（人工确认后写入，只追加）。",
+    "properties": {
+      "plan_scenario": {
+        "description": "预案档：above | inline | below",
+        "title": "Plan Scenario",
+        "type": "string"
+      },
+      "actual_scenario": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Actual Scenario"
+      },
+      "deviation": {
+        "description": "偏差叙述",
+        "maxLength": 500,
+        "title": "Deviation",
+        "type": "string"
+      },
+      "cause": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Cause"
+      },
+      "expected_verify": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Expected Verify"
+      },
+      "actual_verify": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Actual Verify"
+      },
+      "approved_by": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "确认人工号",
+        "title": "Approved By"
+      },
+      "timestamp": {
+        "format": "date-time",
+        "title": "Timestamp",
+        "type": "string"
+      }
+    },
+    "required": [
+      "plan_scenario",
+      "deviation"
+    ],
+    "title": "DeviationRecord",
+    "type": "object"
+  },
+  "JournalEntry": {
+    "description": "复盘讨论流摘要。",
+    "properties": {
+      "session_id": {
+        "title": "Session Id",
+        "type": "string"
+      },
+      "summary": {
+        "maxLength": 800,
+        "title": "Summary",
+        "type": "string"
+      },
+      "deviation_narrative": {
+        "maxLength": 500,
+        "title": "Deviation Narrative",
+        "type": "string"
+      },
+      "cited_event_ids": {
+        "description": "引用 event_id",
+        "items": {
+          "type": "string"
+        },
+        "title": "Cited Event Ids",
+        "type": "array"
+      },
+      "verify_hit_rate": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Verify Hit Rate"
+      },
+      "timestamp": {
+        "format": "date-time",
+        "title": "Timestamp",
+        "type": "string"
+      }
+    },
+    "required": [
+      "session_id",
+      "summary",
+      "deviation_narrative"
+    ],
+    "title": "JournalEntry",
+    "type": "object"
+  }
+}

@@ -1,0 +1,324 @@
+{
+  "InputRecord": {
+    "description": "可溯源输入：一个被 Agent 引用过的原始数据单元。",
+    "properties": {
+      "input_id": {
+        "description": "如 kline_20261125_1500",
+        "title": "Input Id",
+        "type": "string"
+      },
+      "kind": {
+        "enum": [
+          "kline",
+          "intraday",
+          "auction",
+          "flow",
+          "sector_stats",
+          "snapshot",
+          "announcement",
+          "signal",
+          "verdict"
+        ],
+        "title": "Kind",
+        "type": "string"
+      },
+      "ref": {
+        "description": "指向记忆层/快照的引用键",
+        "title": "Ref",
+        "type": "string"
+      },
+      "summary": {
+        "description": "摘要，供证据抽屉展示",
+        "maxLength": 500,
+        "title": "Summary",
+        "type": "string"
+      }
+    },
+    "required": [
+      "input_id",
+      "kind",
+      "ref",
+      "summary"
+    ],
+    "title": "InputRecord",
+    "type": "object"
+  },
+  "ReasoningChainStep": {
+    "description": "推理链单步：每步必须引用具体 input_field，禁止无来源表述。",
+    "properties": {
+      "step": {
+        "title": "Step",
+        "type": "integer"
+      },
+      "input_field": {
+        "description": "输入白名单中的具体字段名",
+        "title": "Input Field",
+        "type": "string"
+      },
+      "rule": {
+        "description": "命中规则如 R_STRUCT_02",
+        "title": "Rule",
+        "type": "string"
+      },
+      "conclusion": {
+        "maxLength": 300,
+        "title": "Conclusion",
+        "type": "string"
+      }
+    },
+    "required": [
+      "step",
+      "input_field",
+      "rule",
+      "conclusion"
+    ],
+    "title": "ReasoningChainStep",
+    "type": "object"
+  },
+  "RuleHit": {
+    "description": "规则命中记录。",
+    "properties": {
+      "rule_id": {
+        "description": "如 R_STRUCT_02",
+        "title": "Rule Id",
+        "type": "string"
+      },
+      "result": {
+        "title": "Result",
+        "type": "boolean"
+      },
+      "detail": {
+        "maxLength": 300,
+        "title": "Detail",
+        "type": "string"
+      },
+      "evidence": {
+        "description": "证据字段名列表",
+        "items": {
+          "type": "string"
+        },
+        "title": "Evidence",
+        "type": "array"
+      }
+    },
+    "required": [
+      "rule_id",
+      "result",
+      "detail"
+    ],
+    "title": "RuleHit",
+    "type": "object"
+  },
+  "UnifiedEnvelope": {
+    "$defs": {
+      "InputRecord": {
+        "description": "可溯源输入：一个被 Agent 引用过的原始数据单元。",
+        "properties": {
+          "input_id": {
+            "description": "如 kline_20261125_1500",
+            "title": "Input Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "kline",
+              "intraday",
+              "auction",
+              "flow",
+              "sector_stats",
+              "snapshot",
+              "announcement",
+              "signal",
+              "verdict"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "ref": {
+            "description": "指向记忆层/快照的引用键",
+            "title": "Ref",
+            "type": "string"
+          },
+          "summary": {
+            "description": "摘要，供证据抽屉展示",
+            "maxLength": 500,
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "input_id",
+          "kind",
+          "ref",
+          "summary"
+        ],
+        "title": "InputRecord",
+        "type": "object"
+      },
+      "ReasoningChainStep": {
+        "description": "推理链单步：每步必须引用具体 input_field，禁止无来源表述。",
+        "properties": {
+          "step": {
+            "title": "Step",
+            "type": "integer"
+          },
+          "input_field": {
+            "description": "输入白名单中的具体字段名",
+            "title": "Input Field",
+            "type": "string"
+          },
+          "rule": {
+            "description": "命中规则如 R_STRUCT_02",
+            "title": "Rule",
+            "type": "string"
+          },
+          "conclusion": {
+            "maxLength": 300,
+            "title": "Conclusion",
+            "type": "string"
+          }
+        },
+        "required": [
+          "step",
+          "input_field",
+          "rule",
+          "conclusion"
+        ],
+        "title": "ReasoningChainStep",
+        "type": "object"
+      },
+      "RuleHit": {
+        "description": "规则命中记录。",
+        "properties": {
+          "rule_id": {
+            "description": "如 R_STRUCT_02",
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "result": {
+            "title": "Result",
+            "type": "boolean"
+          },
+          "detail": {
+            "maxLength": 300,
+            "title": "Detail",
+            "type": "string"
+          },
+          "evidence": {
+            "description": "证据字段名列表",
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence",
+            "type": "array"
+          }
+        },
+        "required": [
+          "rule_id",
+          "result",
+          "detail"
+        ],
+        "title": "RuleHit",
+        "type": "object"
+      }
+    },
+    "description": "包裹所有 Agent 输出的信封，强制三要素。\n\n子 Agent 不得修改 ``verdict`` / ``structure_type``（由规则引擎写入），\n只能填充 ``parsed_output``。",
+    "properties": {
+      "agent_id": {
+        "enum": [
+          "Orchestrator",
+          "ReviewAgent",
+          "PlanAgent",
+          "PreMarketAgent",
+          "AuctionAgent",
+          "Open30Agent",
+          "IntradaySentinel",
+          "TTradingAgent",
+          "RiskAgent",
+          "JournalAgent"
+        ],
+        "title": "Agent Id",
+        "type": "string"
+      },
+      "input_refs": {
+        "description": "引用过的原始输入",
+        "items": {
+          "$ref": "#/$defs/InputRecord"
+        },
+        "title": "Input Refs",
+        "type": "array"
+      },
+      "reasoning_chain": {
+        "items": {
+          "$ref": "#/$defs/ReasoningChainStep"
+        },
+        "title": "Reasoning Chain",
+        "type": "array"
+      },
+      "rules_hit": {
+        "items": {
+          "$ref": "#/$defs/RuleHit"
+        },
+        "title": "Rules Hit",
+        "type": "array"
+      },
+      "verdict": {
+        "anyOf": [
+          {
+            "enum": [
+              "confirmed",
+              "falsified",
+              "pending"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Verdict"
+      },
+      "structure_type": {
+        "anyOf": [
+          {
+            "enum": [
+              "trend_continuation",
+              "reversal",
+              "range_bound",
+              "weak"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Structure Type"
+      },
+      "conflict": {
+        "default": false,
+        "description": "LLM 输出与规则引擎冲突时标 true",
+        "title": "Conflict",
+        "type": "boolean"
+      },
+      "parsed_output": {
+        "additionalProperties": true,
+        "title": "Parsed Output",
+        "type": "object"
+      },
+      "timestamp": {
+        "format": "date-time",
+        "title": "Timestamp",
+        "type": "string"
+      }
+    },
+    "required": [
+      "agent_id",
+      "input_refs"
+    ],
+    "title": "UnifiedEnvelope",
+    "type": "object"
+  }
+}

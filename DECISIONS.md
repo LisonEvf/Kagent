@@ -1,0 +1,239 @@
+# 决策记录（DECISIONS）
+
+Phase 0 工程基建期间的关键决策与踩坑记录。遵循 `docs/plan.md` 第 0 节执行协议：
+本文档未定义项按“最小可行实现”处理并在此留痕，不自行扩大范围。
+
+> 记录规范：每条含 **背景 / 决策 / 理由 / 影响 / 日期**。反向维护（新增决策追加到末尾，带日期）。
+
+---
+
+## D0-01 `opentdx` 锁版本 0.2.4
+
+- **背景**：plan §1.2.3 硬边界要求 `opentdx` 锁版本，控制轮询频率，仅学习用途。
+- **决策**：`pyproject.toml` 锁定 `opentdx==0.2.4`，不跟随上游。
+- **理由**：`stock_kline` 默认 `count=800` 响应过大；0.2.4 的字段结构（`*_net_amount` 后缀、`pre_close`/`close`、GBK `board_name`）是后续归一化的依据。锁版本避免上游破坏性更新。
+- **影响**：所有数据归一化逻辑（`data/adapter.py`）都围绕 0.2.4 的原始字段结构编写。
+- **日期**：2026-11-25
+
+## D0-02 数据层：live opentdx + fixture 自动降级
+
+- **背景**：opentdx 实时服务器对源 IP 做窗口限流，`stock_board_members` 常返回空/None，录制易失败。
+- **决策**：`DataAdapter` 默认走 live opentdx，`health_check()` 探活失败时自动降级到离线 fixture；`health.py` 只做一次 `server_info()` 探活（避免触发限流）。
+- **理由**：离线 fixture 保证 Phase 0 测试与后续开发不依赖实时服务器；live 优先保证生产数据新鲜。
+- **影响**：fixture 是降级路径的“第二数据源”，结构必须与 live 响应对齐（见 D0-05）。
+- **日期**：2026-11-25
+
+## D0-03 记忆层：四层 + 只追加约束落地为 DDL 约束
+
+- **背景**：plan §0 协议 4 要求情景记忆只追加、徽章只能由验证 Agent 写入。
+- **决策**：`memory/ddl.sql` 建 18 表；情景记忆表（`review_cards` 等）DDL 不加 UPDATE/DELETE，靠写入方保证；`human_decisions`、`pending_threshold_changes` 等人工确认表加 `NOT NULL human_id`。
+- **理由**：DDL 约束 + 写入方约定双重保证只追加；语义/程序记忆用 `(key, version)` 复合主键实现版本化。
+- **影响**：`InMemoryMemoryStore` 不实现任何修改/删除方法，天然保证只追加（代码层约束）。
+- **日期**：2026-11-25
+
+## D0-04 CLI：`kagent-record` 以子进程运行录制器
+
+- **背景**：`data/fixtures/_record.py` 通过 `import synth` 引入同目录合成生成器，路径依赖 `sys.path[0]` 含本目录。
+- **决策**：`kagent/cli.py` 的 `record_fixtures()` 以 `subprocess.call([python, _RECORD_SCRIPT, ...])` 方式运行录制器，`cwd` 隐式由脚本自身目录决定。
+- **理由**：避免 `import synth` 的路径污染主包；`_record.py` 保持独立可跑。
+- **影响**：`kagent-record` 返回子进程退出码（0 成功，非 0 失败，如服务器限流整体降级）。
+- **日期**：2026-11-25
+
+## D0-05 修复：capital_flow 字段归一化静默丢数据（bug）
+
+- **背景**：`DataAdapter._norm_capital_flow` 用 `CapitalFlow(**raw)` 直接构造，但 opentdx 原始响应用 `main_net_amount` 等后缀字段，契约用 `main_net`（无后缀）。pydantic 默认 ignore 未知字段，`main_net` 被静默丢弃为 `None`。
+- **决策**：显式映射 `main_net_amount → main_net`、`super_large_net_amount → super_large_net` 等 5 字段 + `main_net_ratio`。
+- **理由**：`main_net` 是规则引擎 R_TIMING 的关键输入，静默 None 会导致资金流交叉验证失效。
+- **影响**：`test_adapter.py::test_get_capital_flow` 断言 6 个字段均非 None。
+- **日期**：2026-11-25
+
+## D0-06 修复：记忆 store 自动 ID 碰撞丢数据（bug）
+
+- **背景**：`InMemoryMemoryStore` 用 `f"{prefix}-{datetime.now():%Y%m%d%H%M%S-%f}"` 生成情景记忆 ID。本机紧循环中 `datetime.now()` 微秒段分辨率粗，多次调用返回同一值，导致键碰撞、后写覆盖先写。
+- **决策**：新增 `InMemoryMemoryStore._uid(prefix)` 助手，ID 格式改为 `"{prefix}-{timestamp}-{uuid4().hex[:8]}"`；`record_journal` 用 `uuid4` 后缀。
+- **理由**：情景记忆只追加，ID 碰撞会静默丢失复盘卡/预案/验证记录，违反 plan §0 协议 4。
+- **影响**：`test_memory.py::test_append_structure_hypotheses` 断言 3 条假设卡全部落库（之前退化为 1）。
+- **日期**：2026-11-25
+
+## D0-07 修复：LLM 客户端缓存命中污染原始记录（bug）
+
+- **背景**：`LLMClient.get_cached()` 命中缓存时直接 `rec.cached = True` 修改缓存中的原始记录对象，导致首次返回的记录也被标记 `cached=True`。
+- **决策**：`get_cached()` 返回 `rec.model_copy()` 副本并标记 `cached=True`，缓存中的原始记录 `cached` 恒为 `False`。
+- **理由**：`cached` 是 LLM 白盒记录（plan §16.6）的成本预算字段，污染会导致成本统计错误。
+- **影响**：`test_llm.py::test_invoke_caches_second_call` 断言首次 `cached=False`、第二次 `cached=True`。
+- **日期**：2026-11-25
+
+## D0-08 fixture：SH600519 竞价明细补全（数据质量）
+
+- **背景**：SH600519 的 fixture `auction.items` 为空（录制时 live 限流降级未填充），而 SZ000001/SZ300750 各有 11 条。
+- **决策**：用 `synth.gen_auction("SH600519")` 回填 11 条竞价明细（确定性种子随机，可复现）。
+- **理由**：竞价验证是三段验证的第一段，空 fixture 会让 `test_adapter.py::test_get_auction` 与 Phase 1 竞价回放失效。
+- **影响**：三只个股 fixture 结构一致，均可离线回放。
+- **日期**：2026-11-25
+
+## D0-09 测试：pytest-asyncio + `asyncio_mode=auto`
+
+- **背景**：记忆层接口全部为 `async`，原生 pytest 无法直接跑。
+- **决策**：安装 `pytest-asyncio`，`pyproject.toml` 配置 `asyncio_mode = "auto"`，`tests/conftest.py` 提供 `fixture_dir` / `adapter` / `empty_cache` 公共 fixture。
+- **理由**：`auto` 模式无需每个测试加 `@pytest.mark.asyncio` 装饰；公共 fixture 减少重复。
+- **影响**：Phase 0 测试套件 40 例全绿，覆盖健康检查、契约校验、适配器、记忆层、LLM 五大块。
+- **日期**：2026-11-25
+
+## D0-10 LLM 校验：禁止词检测需 UTF-8 原文
+
+- **背景**：`validate()` 的 `check_forbidden_words` 在 `raw_response` 中查找中文禁止词；`json.dumps` 默认 `ensure_ascii=True` 会把中文转义为 `\uXXXX`，导致检测漏报。
+- **决策**：测试与 fallback 路径统一用 `ensure_ascii=False` 输出原文；生产网关返回 UTF-8 原文（非转义）。
+- **理由**：plan §16.1 硬边界要求 LLM 不得输出“买入/卖出/…”等交易指令，漏报会突破硬边界。
+- **影响**：`test_llm.py::test_validate_forbidden_triggers_fallback` 与 `test_invoke_fallback_on_forbidden` 断言禁止词触发 fallback。
+- **日期**：2026-11-25
+
+## D0-11 修复：契约 schema 生成器路径依赖（bug）
+
+- **背景**：`docs/generate_contract_schemas.py` 直接 `from kagent.contracts import ...`；以 `python docs/generate_contract_schemas.py` 运行时 `sys.path[0]` 为 `docs/` 而非仓库根，`ModuleNotFoundError`。
+- **决策**：脚本开头将仓库根目录 `sys.path.insert(0, _REPO_ROOT)`，使 `import kagent` 从任意目录均可解析。
+- **理由**：contract JSON Schema 是 Phase 0 交付物（`docs/contracts/`），生成器必须可直接运行。
+- **影响**：`python docs/generate_contract_schemas.py` 退出码 0，重写 `index.md` 与 `json/*.json`。
+- **日期**：2026-11-25
+
+## D0-12 记忆层连接巡检（goal：PostgreSQL/Redis 连接与巡检）
+
+- **背景**：goal 明确要求 "PostgreSQL/Redis 连接与巡检"；`postgres_store.py` / `redis_store.py` 已有连接逻辑但无健康检查方法，无法在启动时探活。
+- **决策**：`MemoryStore` 抽象接口加 `async def health() -> dict[str, Any]`；`InMemoryMemoryStore.health()` 返回 `{"store":"in_memory","ok":True}`；`PostgresMemoryStore.health()` 执行 `SELECT 1`；`RedisMemoryStore.health()` 执行 `PING`（失败抛异常由调用方标 degraded）。
+- **理由**：使 PG/Redis 连接巡检可被测试与启动时调用，满足 goal 该子项。
+- **影响**：`test_memory.py::test_memory_store_health`（41 例全绿）；`store.py`/`postgres_store.py`/`redis_store.py` 均实现 `health()`。
+- **日期**：2026-11-25
+
+---
+
+## Phase 6 决策记录（盘中监控 / 做 T / 收盘日志）
+
+## D6-01 风格变换仅双维度触发（§9 DoD）
+
+- **背景**：plan §9 DoD 要求「风格变换仅双维度触发」，单维度（仅结构或仅资金）不得触发 STYLE_SHIFT。
+- **决策**：`IntradaySentinel.run()` 中 `struct_dim`（单板块同时异动 ≥3）与 `flow_dim`（大小盘背离 ≥30 分钟 或 板块级资金背离确认）须**同时命中**才出 STYLE_SHIFT；否则降级为 STRUCTURE_ALERT / FLOW_ALERT 单⚠。
+- **理由**：单维度信号不可靠，双维度交叉验证才构成风格切换的充分证据。
+- **影响**：`test_phase6.py::test_single_struct_dim_no_style_shift` / `test_single_flow_dim_no_style_shift` 断言单维度不触发 STYLE_SHIFT。
+
+## D6-02 诱多/诱空按代码分组检测持仓（bug 修复）
+
+- **背景**：`node_intraday` 把 `{code: [points]}` 字典展平为 flat list 传给 `sentinel.run()`；原 `_detect_traps` 对 flat list 整体 `intraday[-5:]`，只看到最后一只标的的分时点，600588 的末根点被遗漏，诱多漏报。
+- **决策**：`_detect_traps` 先按 `code` 分组，对每个持仓标的取最近 5 个分时点 `pts[-5:]` 判定形态；`node_intraday` 归一化后把 flat list 传给 `sentinel.run(..., intraday=intraday)`。
+- **理由**：flat list 多标的混合，逐标的取末根才能正确判定突破/长上影/跌破。
+- **影响**：`test_phase6.py::test_bull_trap` / `test_bear_trap` / `test_trap_only_for_holdings` 覆盖。
+
+## D6-03 资金背离证据标签兼容两种契约（bug 修复）
+
+- **背景**：`sentinel.run()` 的 `divergences` 参数 type-hint 为 `DivergenceFlag`（含 `target`），但 STYLE_SHIFT/FLOW_ALERT 的 evidence 读 `d.code`/`d.type`（仅 `FlowDivergence` 有）；若传入带 `target="板块…"` 的 `DivergenceFlag` 会 `AttributeError`。
+- **决策**：新增 `IntradaySentinel._divergence_label()` 静态方法，`code` 存在用 `divergence[{code}]:{type}`，否则用 `divergence[{target}]:{observed}`；STYLE_SHIFT 与 FLOW_ALERT 证据统一调用。
+- **理由**：资金背离标注在 `FlowDivergence` 与 `DivergenceFlag` 之间语义等价，证据字符串须对两者都鲁棒（§15.7 每条 evidence 引用一个输入字段）。
+- **影响**：`test_phase6.py::test_evidence_references_input_fields` 断言 STYLE_SHIFT evidence 含 `sector_anomaly[...]`/`size_bias_minutes=`/`divergence[`。
+
+## D6-04 收盘日志每日必记（§9 DoD 偏差完整率 100%）
+
+- **背景**：`node_close` 原 `if not events: return out`，无 sentinel 告警的交易日（如 Day1 正常行情）跳过 JournalAgent，`deviation_complete_rate` 为 0.0，违反 §9 DoD「偏差记录完整率 100%」。
+- **决策**：`node_close` 移除早退，`events` 空时以空列表调 `JournalAgent.run()`，规则模板降级生成 `journal_entry` + `deviation_records`。
+- **理由**：偏差记录是每交易日复盘，不依赖当日是否有告警事件。
+- **影响**：`test_phase6.py::test_node_close_journal_and_deviation` 与影子运行 `deviation_complete_rate == 1.0`。
+
+## D6-05 做 T 经风控 R4 / R7 否决制（§9 DoD）
+
+- **背景**：plan §9 DoD「做 T 100% 经风控」；`TTradingAgent` 仅对持仓股建议、纯规则判定方向，`to_trade_intent()` 默认 `risk_approved=False`。
+- **决策**：`node_t_window` 必经 `RiskAgent().check(..., is_t_trade=True, ...)`，R4（仓位≤1/3 且当日了结）与 R7（加速不做反 T / 退潮不做正 T）通过后才置 `risk_approved=True`；否则 `risk_halt=True`。
+- **理由**：风控有否决权（§0 硬边界），做 T 建议不可直接落地。
+- **影响**：`test_phase6.py::test_risk_r4_*` / `test_risk_r7_*` 与 `test_node_t_window_risk_approved`。
+
+## D6-06 JournalAgent 不生成阈值建议（铁律 §16.4.6）
+
+- **背景**：铁律要求复盘只追加「待确认」偏差建议，不得生成阈值建议。
+- **决策**：`JournalAgent` 纯规则统计偏差记录与假设准确率，LLM 仅生成 `summary`/`deviation_narrative` 叙述文本；规则模板降级文本不含「阈值」表述。
+- **理由**：阈值变更需人工确认（`pending_threshold_changes` 表），LLM 不得越权。
+- **影响**：`test_phase6.py::test_journal_no_threshold_suggestion` 断言 summary 与 deviation_narrative 不含「阈值」。
+
+## Phase 6 DoD 验收对照
+
+| plan §9 DoD | 对应测试 / 影子运行 | 状态 |
+|---|---|---|
+| 风格变换仅双维度触发 | `test_phase6.py`（单/双维度）+ 影子运行 `style_shift_days=["2026-11-22"]` | ✅ |
+| 做 T 100% 经风控（R4/R7） | `test_risk_r4_*` / `test_risk_r7_*` + `test_node_t_window_risk_approved` | ✅ |
+| 5 日无未捕获异常 | 影子运行 `no_uncaught_exceptions: true` | ✅ |
+| 偏差记录完整率 100% | 影子运行 `deviation_complete_rate: 1.0` | ✅ |
+| 阈值变更待人工确认 | `test_journal_no_threshold_suggestion` | ✅ |
+
+测试套件：`python -m pytest tests/ -q` → **136 passed**（含 `tests/test_phase6.py` 36 例）。
+
+---
+
+## Phase 0 DoD 验收对照
+
+| plan §9 DoD | 对应测试 | 状态 |
+|---|---|---|
+| 健康检查成功且失败可降级 | `test_health.py`（live/degraded/fixture） | ✅ |
+| Schema 校验缺字段失败 | `test_contracts.py`（必填缺失抛错、多余字段 ignore） | ✅ |
+| 表创建且情景表只追加 | `test_memory.py`（只追加断言 + DDL 18 表，含 13 核心表） | ✅ |
+| fixture 可离线回放 | `test_adapter.py`（3 股 2 板块回放） | ✅ |
+
+记忆层连接巡检（goal 子项）：`MemoryStore.health()` 抽象方法 + `InMemoryMemoryStore` / `PostgresMemoryStore` / `RedisMemoryStore` 三实现 + `test_memory.py::test_memory_store_health`。
+
+测试套件：`python -m pytest tests/ -q` → **41 passed**。
+
+---
+
+## Phase 5 决策记录（UI 工作台 / React）
+
+## D5-01 前端技术栈：Vite 5 + React 18 + TS 5 + Zustand 4 + lightweight-charts 4
+
+- **背景**：plan §8 要求「UI 工作台」，三栏布局 + 状态条 + 时间轴 + 结论卡 + 证据抽屉四 TAB + 核验面板 K 线。
+- **决策**：`frontend/` 用 Vite 5（构建/开发服务器）、React 18（函数组件）、TypeScript 5.6（`strict` + `noUnusedLocals/Parameters`）、Zustand 4（单一根 store 广播）、lightweight-charts 4（核验面板图表）。
+- **理由**：Zustand 轻量、无 boilerplate，适合状态机 + 讨论流 + 抽屉/面板的单一状态广播；lightweight-charts 是纯 Canvas 金融图表，无额外 DOM 负担。
+- **影响**：`frontend/package.json` 依赖锁定；`npm run build`（`tsc -b && vite build`）与 `npm run typecheck` 全绿。
+
+## D5-02 状态机驱动 UI：PhaseState 全 S0–S9 + setPhase 内置折叠规则
+
+- **背景**：plan §8.2 折叠规则要求「进入盘中且无事件→折叠左栏；PASS/WARN 事件→展开右栏；BLOCK/RISK_HALT→开风控面板」。
+- **决策**：`useStore.ts` 承载 `phase: PhaseState`（S0–S9 并集）+ `setPhase()` 内联折叠规则（`leftCollapsed` / `rightFeedExpanded` / `riskDeskOpen` / `leftCorner`）。
+- **理由**：UI 布局完全由状态机推导，避免组件间手动同步折叠态；`App.tsx` 仅负责数据源与顶层横幅。
+- **影响**：`MainStage` 按 `PHASE_CARDS[phase]` 渲染；`StatusBar` 显示阶段标签；`Timeline` 点击节点切换 `setPhase`。
+
+## D5-03 数据源：演示 SSE 兜底 + 真实 `/sse` 直连
+
+- **背景**：后端 `/sse` 未上线时，UI 需可独立运行演示。
+- **决策**：`sseClient.ts` 用 `EventSource('/sse')` 直连（Vite 代理到 `127.0.0.1:8000`）；`App.tsx` 无后端时设 `window.__kagentDemo = true` 并跑 `demoSse.ts`（按时间轴播发 `discussion`/`phase`/`status` 消息）。
+- **理由**：演示流覆盖 S0–S9 全状态机，保证无后端也可验收 UI；真实后端上线后仅切换 `sseClient`，消息形态对齐 `SignalEvent.to_envelope()`。
+- **影响**：`demoData.ts` 提供 `DISCUSSION` / `PHASE_CARDS` / `EVIDENCE` / `EMPTY_PHASES` 演示数据；`global.d.ts` 声明 `__kagentDemo`。
+
+## D5-04 lightweight-charts v4 类型对齐（ColorType enum / timeScale / ISeriesApi）
+
+- **背景**：v4 类型与 v3 差异大，旧写法（`type: 'solid'`、`time` 选项、`CandlestickSeriesApi`）报类型错误。
+- **决策**：`ColorType` 用 enum（`ColorType.Solid`）；图表 `timeScale` 选项（非 `time`）；系列类型 `ISeriesApi<'Candlestick', Time>`；图表宽高从容器 `clientWidth/clientHeight` 取（`IChartApi` 无 `width/height` 属性）。
+- **理由**：对齐 `node_modules/lightweight-charts/dist/typings.d.ts` 实际导出，避免 TS6133/TS2353 等报错。
+- **影响**：`VerificationPanel.tsx` 类型检查通过；Canvas 标注层按容器尺寸画关键位水平虚线 + 验证点竖线。
+
+## D5-05 核验面板：Canvas 标注层不改图表库渲染
+
+- **背景**：plan §8.5 要求「关键位水平虚线 + 验证点竖线/区间框」，DoD「点击标的 500ms 内打开图表」。
+- **决策**：`VerificationPanel.tsx` 用 lightweight-charts 渲染 K 线，另起一个 `position:absolute` 的 `<canvas>` 叠加标注；`drawHLine`（关键位水平虚线）用 `seriesApi.priceToCoordinate(price)`，`drawVLine`（验证点竖线）用 `chart.timeScale().timeToCoordinate(time)`，结果 `number | null` 需判空；`fmtTime` 对 intraday/D5 分钟-小时级输出 Unix 秒时间戳（`Time`），DAILY/WEEKLY 用 `yyyy-mm-dd`。
+- **理由**：v4 无 `chart.priceToPixel`/`chart.timeToPixel`（调用抛 `... is not a function`）；HorzScale 只接受 Unix 秒或 `yyyy-mm-dd`，`"HH:MM"` 字符串会触发库内日期解析失败抛出 `Invalid date string=00:00`，两者都会使整棵 React 树渲染崩溃。`createChart` 同步完成，满足 500ms DoD。
+- **影响**：`EvidenceDrawer` 验证记录点击 `onJump` → `openVerify` 打开核验面板并跳转；smoke-test/verify-test 实测 0 页错误、图表 0ms 打开。
+
+## D5-06 证据抽屉四 TAB + 采信徽章 5 态
+
+- **背景**：plan §8.3 要求证据链四 TAB（自动输入 / LLM 推理 / 规则命中 / 验证记录）+ 原始 JSON；§8.6 采信徽章 5 态。
+- **决策**：`EvidenceDrawer.tsx` 四 TAB（`input`/`llm`/`rules`/`verification`），底部原始 JSON；`AcceptanceBadge.tsx` 5 态（`confirmed/accepted/pending/falsified/recompute`），状态变更时脉冲动画一次。
+- **理由**：四 TAB 分别对应 Agent 白盒证据链的不同来源；徽章状态变更脉冲避免持续性动画（§8.7）。
+- **影响**：`ConclusionCard` 点「证据」→ `openEvidence` 打开抽屉；点「核验」→ `openVerify` 打开核验面板。
+
+---
+
+## Phase 5 DoD 验收对照
+
+| plan §8/§9 DoD | 对应实现 | 状态 |
+|---|---|---|
+| 状态机 S0–S9 + 折叠规则 | `useStore.ts` `setPhase` + `styles.css` `.main.left-collapsed` / `.main.right-collapsed` | ✅ |
+| 证据链四 TAB + 原始 JSON | `EvidenceDrawer.tsx` | ✅ |
+| 采信徽章 5 态 | `AcceptanceBadge.tsx` | ✅ |
+| 核验面板 K 线 + Canvas 标注 | `VerificationPanel.tsx` | ✅ |
+| 演示 SSE 兜底（无后端可运行） | `demoSse.ts` + `App.tsx` `__kagentDemo` | ✅ |
+| 构建/类型检查全绿 | `npm run build` / `npm run typecheck` | ✅ |
+| dev server 正常运行 | `npm run dev`（http://localhost:5173，HTTP 200） | ✅ |
+
+测试套件：构建与类型检查（`tsc -b && vite build`）通过；Playwright smoke-test（`frontend/smoke-test.mjs`）实测全状态机渲染、0 页错误（仅 `/sse` 无后端 500 为预期）、图表 0ms 打开满足 500ms DoD。

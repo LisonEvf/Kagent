@@ -1,0 +1,97 @@
+{
+  "date": "2026-11-22",
+  "stocks": [
+    {
+      "code": "000868",
+      "name": "中控技术",
+      "boards": 3,
+      "is_st": false,
+      "amount": 1352196696.0
+    },
+    {
+      "code": "002025",
+      "name": "航天电器",
+      "boards": 3,
+      "is_st": false,
+      "amount": 6133987025.0
+    },
+    {
+      "code": "002371",
+      "name": "北方华创",
+      "boards": 3,
+      "is_st": false,
+      "amount": 4450582986.0
+    },
+    {
+      "code": "002230",
+      "name": "科大讯飞",
+      "boards": 3,
+      "is_st": false,
+      "amount": 2429382140.0
+    },
+    {
+      "code": "688981",
+      "name": "中芯国际",
+      "boards": 3,
+      "is_st": false,
+      "amount": 5811466241.0
+    },
+    {
+      "code": "300308",
+      "name": "中际旭创",
+      "boards": 3,
+      "is_st": false,
+      "amount": 2467200363.0
+    },
+    {
+      "code": "300124",
+      "name": "汇川技术",
+      "boards": 3,
+      "is_st": false,
+      "amount": 1530846374.0
+    },
+    {
+      "code": "300502",
+      "name": "新易盛",
+      "boards": 3,
+      "is_st": false,
+      "amount": 3383733811.0
+    },
+    {
+      "code": "002916",
+      "name": "深南电路",
+      "boards": 3,
+      "is_st": false,
+      "amount": 5622874749.0
+    },
+    {
+      "code": "300418",
+      "name": "昆仑万维",
+      "boards": 2,
+      "is_st": false,
+      "amount": 5492280017.0
+    },
+    {
+      "code": "600271",
+      "name": "航天信息",
+      "boards": 2,
+      "is_st": false,
+      "amount": 1715233383.0
+    },
+    {
+      "code": "002156",
+      "name": "通富微电",
+      "boards": 2,
+      "is_st": false,
+      "amount": 4201393875.0
+    },
+    {
+      "code": "002527",
+      "name": "日发装备",
+      "boards": 1,
+      "is_st": false,
+      "amount": 1637408775.0
+    }
+  ],
+  "__synthetic": true
+}
