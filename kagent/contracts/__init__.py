@@ -9,7 +9,7 @@
     market:      MarketSnapshot, KlinePoint, SectorMember ...
     review:      ReviewCard, StructureHypothesis
     plan:        ScenarioPlan, ScenarioPlanThreeGears, Scenario
-    verification: VerificationVerdict, VerificationResult
+    verification: VerificationVerdict, VerificationResult, VerifyPoint
     signal:      SignalEvent
     risk:        RiskVerdict, TradeIntent, RiskCheckResult
     journal:     JournalEntry, DeviationRecord
@@ -51,7 +51,7 @@ from .plan import Scenario, ScenarioPlan, ScenarioPlanThreeGears
 from .review import ReviewCard, StructureHypothesis
 from .risk import RiskCheckResult, RiskVerdict, TradeIntent
 from .signal import SignalEvent
-from .verification import VerificationResult, VerificationVerdict
+from .verification import VerificationResult, VerificationVerdict, VerifyPoint
 
 __all__ = [
     "InputRecord", "ReasoningChainStep", "RuleHit", "UnifiedEnvelope",
@@ -60,7 +60,7 @@ __all__ = [
     "CapitalFlow", "BelongBoard", "SectorMember",
     "ReviewCard", "StructureHypothesis",
     "ScenarioPlan", "ScenarioPlanThreeGears", "Scenario",
-    "VerificationVerdict", "VerificationResult",
+    "VerificationVerdict", "VerificationResult", "VerifyPoint",
     "SignalEvent",
     "RiskVerdict", "TradeIntent", "RiskCheckResult",
     "JournalEntry", "DeviationRecord",

@@ -12,13 +12,15 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from .base import STRUCTURE_TYPE, UnifiedEnvelope
+from .verification import VerifyPoint
 
 
 class StructureHypothesis(BaseModel):
     """可证伪的市场结构判断。
 
     guess 格式硬性约束：``若{可观察条件}则{结构类型}延续，否则{备选结构}``。
-    verify_points 是三段验证点（竞价/开盘30/盘中），falsify_conditions 是可证伪条件。
+    verify_points 是三段结构化验证点（竞价/开盘30/盘中），每点含 metric 白名单；
+    falsify_conditions 是可证伪条件。
     """
 
     guess: str = Field(..., max_length=300,
@@ -32,9 +34,10 @@ class StructureHypothesis(BaseModel):
     structure_type: STRUCTURE_TYPE | str
     # fallback_structure 放宽：plan §7.2 用中文备选结构标签。
     fallback_structure: STRUCTURE_TYPE | str
-    # verify_points 放宽：plan 为三段字典（auction/open30/intraday），旧版为线性列表。
-    verify_points: list[str] | dict = Field(default_factory=list,
-                                     description="三段验证点：竞价/开盘30/盘中")
+    # verify_points：三段结构化验证点（plan 附录 B / C5）；每点含 metric 白名单。
+    verify_points: dict[str, list[VerifyPoint]] = Field(
+        default_factory=dict, description="三段验证点：竞价/开盘30/盘中"
+    )
     falsify_conditions: list[str] = Field(..., min_length=2, max_length=4,
                                           description="可证伪条件（≥2条）")
     input_id: str = Field(default_factory=lambda: f"H-{datetime.now():%Y%m%d}",

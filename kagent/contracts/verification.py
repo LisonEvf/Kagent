@@ -8,10 +8,48 @@ IntradaySentinel（盘中）。每段产出 :class:`VerificationVerdict`，
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from .base import VERDICT_TYPE, UnifiedEnvelope
+
+# 白名单指标（plan 附录 B）：验证点按 ``metric`` 从对应阶段数据取值。
+# 竞价：leader_open_pct / auction_volume_ratio / sector_high_open_ratio / premium
+# 开盘30：sector_limit_up / leader_board_time_ok / fail_limit_rate / advance_non_main
+# 盘中：size_bias_minutes / sector_anomaly_count
+VERIFICATION_METRICS: frozenset[str] = frozenset({
+    "leader_open_pct", "auction_volume_ratio", "sector_high_open_ratio", "premium",
+    "sector_limit_up", "leader_board_time_ok", "fail_limit_rate", "advance_non_main",
+    "size_bias_minutes", "sector_anomaly_count",
+})
+
+
+class VerifyPoint(BaseModel):
+    """结构化验证点（plan 附录 B / C5）。
+
+    验证 Agent 遍历 ``hypothesis.verify_points.{stage}``，每点按 ``metric``
+    从对应阶段数据取值，用 ``comparator`` + ``threshold_ref`` 判定命中 / 未命中。
+    ``metric`` 必须在 :data:`VERIFICATION_METRICS` 白名单内。
+    """
+
+    stage: Literal["auction", "open30", "intraday"]
+    text: str = Field(..., description="展示文案（如“龙头高开≥2%且有量”）")
+    metric: str = Field(..., description="白名单指标名（见 VERIFICATION_METRICS）")
+    comparator: Literal["ge", "le", "eq", "bool"] = Field(default="ge")
+    threshold_ref: str | None = Field(
+        default=None, description="threshold_config 键名；None=纯 bool/文本"
+    )
+    optional: bool = Field(
+        default=False, description="可选点：缺失不记 pending（仅影响降级口径）"
+    )
+
+    @field_validator("metric")
+    @classmethod
+    def _metric_whitelist(cls, v: str) -> str:
+        if v not in VERIFICATION_METRICS:
+            raise ValueError(f"验证指标 {v!r} 不在白名单 VERIFICATION_METRICS")
+        return v
 
 
 class VerificationVerdict(BaseModel):
@@ -34,6 +72,9 @@ class VerificationVerdict(BaseModel):
     new_structure_hint: str = Field(default="", description="证伪后的备选结构（仅 Open30Agent 填）")
     suggested_action: str = Field(default="", description="动作建议（≤仓位数字，仅说明）")
     evidence_refs: list[str] = Field(default_factory=list)
+    event_id: str = Field(
+        default="", description="本段验证事件 id（ids.next_event_id 生成，供图表核验）"
+    )
     timestamp: datetime = Field(default_factory=datetime.now)
 
     def to_envelope(self, hint_text: str = "", agent: str = "Open30Agent") -> UnifiedEnvelope:

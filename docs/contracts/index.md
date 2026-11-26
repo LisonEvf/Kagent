@@ -299,6 +299,7 @@
 **内部定义：**
 
 - `StructureHypothesis`
+- `VerifyPoint`
 
 ### `StructureHypothesis`
 
@@ -312,11 +313,15 @@
 | `sector_flow` | object | 否 | 板块资金流向（outflow/inflow/switch） |
 | `structure_type` | ? | 是 | Structure Type |
 | `fallback_structure` | ? | 是 | Fallback Structure |
-| `verify_points` | ? | 否 | 三段验证点：竞价/开盘30/盘中 |
+| `verify_points` | object | 否 | 三段验证点：竞价/开盘30/盘中 |
 | `falsify_conditions` | array | 是 | 可证伪条件（≥2条） |
 | `input_id` | string | 否 | 假设卡唯一标识，供 ScenarioPlan 引用 |
 | `reasoning_chain` | array | 否 | LLM 推理链摘要（每步引用输入字段名），供证据抽屉展示 |
 | `timestamp` | string | 否 | Timestamp |
+
+**内部定义：**
+
+- `VerifyPoint`
 
 ### `Scenario`
 
@@ -387,7 +392,19 @@
 | `new_structure_hint` | string | 否 | 证伪后的备选结构（仅 Open30Agent 填） |
 | `suggested_action` | string | 否 | 动作建议（≤仓位数字，仅说明） |
 | `evidence_refs` | array | 否 | Evidence Refs |
+| `event_id` | string | 否 | 本段验证事件 id（ids.next_event_id 生成，供图表核验） |
 | `timestamp` | string | 否 | Timestamp |
+
+### `VerifyPoint`
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `stage` | string | 是 | Stage |
+| `text` | string | 是 | 展示文案（如“龙头高开≥2%且有量”） |
+| `metric` | string | 是 | 白名单指标名（见 VERIFICATION_METRICS） |
+| `comparator` | string | 否 | Comparator |
+| `threshold_ref` | ? | 否 | threshold_config 键名；None=纯 bool/文本 |
+| `optional` | boolean | 否 | 可选点：缺失不记 pending（仅影响降级口径） |
 
 ### `SignalEvent`
 

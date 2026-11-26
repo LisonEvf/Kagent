@@ -2,7 +2,7 @@
   "ReviewCard": {
     "$defs": {
       "StructureHypothesis": {
-        "description": "可证伪的市场结构判断。\n\nguess 格式硬性约束：``若{可观察条件}则{结构类型}延续，否则{备选结构}``。\nverify_points 是三段验证点（竞价/开盘30/盘中），falsify_conditions 是可证伪条件。",
+        "description": "可证伪的市场结构判断。\n\nguess 格式硬性约束：``若{可观察条件}则{结构类型}延续，否则{备选结构}``。\nverify_points 是三段结构化验证点（竞价/开盘30/盘中），每点含 metric 白名单；\nfalsify_conditions 是可证伪条件。",
         "properties": {
           "guess": {
             "description": "若{可观察条件}则{结构}延续，否则{备选结构}",
@@ -85,20 +85,15 @@
             "title": "Fallback Structure"
           },
           "verify_points": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/$defs/VerifyPoint"
               },
-              {
-                "additionalProperties": true,
-                "type": "object"
-              }
-            ],
+              "type": "array"
+            },
             "description": "三段验证点：竞价/开盘30/盘中",
-            "title": "Verify Points"
+            "title": "Verify Points",
+            "type": "object"
           },
           "falsify_conditions": {
             "description": "可证伪条件（≥2条）",
@@ -137,6 +132,67 @@
           "falsify_conditions"
         ],
         "title": "StructureHypothesis",
+        "type": "object"
+      },
+      "VerifyPoint": {
+        "description": "结构化验证点（plan 附录 B / C5）。\n\n验证 Agent 遍历 ``hypothesis.verify_points.{stage}``，每点按 ``metric``\n从对应阶段数据取值，用 ``comparator`` + ``threshold_ref`` 判定命中 / 未命中。\n``metric`` 必须在 :data:`VERIFICATION_METRICS` 白名单内。",
+        "properties": {
+          "stage": {
+            "enum": [
+              "auction",
+              "open30",
+              "intraday"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
+          "text": {
+            "description": "展示文案（如“龙头高开≥2%且有量”）",
+            "title": "Text",
+            "type": "string"
+          },
+          "metric": {
+            "description": "白名单指标名（见 VERIFICATION_METRICS）",
+            "title": "Metric",
+            "type": "string"
+          },
+          "comparator": {
+            "default": "ge",
+            "enum": [
+              "ge",
+              "le",
+              "eq",
+              "bool"
+            ],
+            "title": "Comparator",
+            "type": "string"
+          },
+          "threshold_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "threshold_config 键名；None=纯 bool/文本",
+            "title": "Threshold Ref"
+          },
+          "optional": {
+            "default": false,
+            "description": "可选点：缺失不记 pending（仅影响降级口径）",
+            "title": "Optional",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "stage",
+          "text",
+          "metric"
+        ],
+        "title": "VerifyPoint",
         "type": "object"
       }
     },
@@ -208,7 +264,70 @@
     "type": "object"
   },
   "StructureHypothesis": {
-    "description": "可证伪的市场结构判断。\n\nguess 格式硬性约束：``若{可观察条件}则{结构类型}延续，否则{备选结构}``。\nverify_points 是三段验证点（竞价/开盘30/盘中），falsify_conditions 是可证伪条件。",
+    "$defs": {
+      "VerifyPoint": {
+        "description": "结构化验证点（plan 附录 B / C5）。\n\n验证 Agent 遍历 ``hypothesis.verify_points.{stage}``，每点按 ``metric``\n从对应阶段数据取值，用 ``comparator`` + ``threshold_ref`` 判定命中 / 未命中。\n``metric`` 必须在 :data:`VERIFICATION_METRICS` 白名单内。",
+        "properties": {
+          "stage": {
+            "enum": [
+              "auction",
+              "open30",
+              "intraday"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
+          "text": {
+            "description": "展示文案（如“龙头高开≥2%且有量”）",
+            "title": "Text",
+            "type": "string"
+          },
+          "metric": {
+            "description": "白名单指标名（见 VERIFICATION_METRICS）",
+            "title": "Metric",
+            "type": "string"
+          },
+          "comparator": {
+            "default": "ge",
+            "enum": [
+              "ge",
+              "le",
+              "eq",
+              "bool"
+            ],
+            "title": "Comparator",
+            "type": "string"
+          },
+          "threshold_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "threshold_config 键名；None=纯 bool/文本",
+            "title": "Threshold Ref"
+          },
+          "optional": {
+            "default": false,
+            "description": "可选点：缺失不记 pending（仅影响降级口径）",
+            "title": "Optional",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "stage",
+          "text",
+          "metric"
+        ],
+        "title": "VerifyPoint",
+        "type": "object"
+      }
+    },
+    "description": "可证伪的市场结构判断。\n\nguess 格式硬性约束：``若{可观察条件}则{结构类型}延续，否则{备选结构}``。\nverify_points 是三段结构化验证点（竞价/开盘30/盘中），每点含 metric 白名单；\nfalsify_conditions 是可证伪条件。",
     "properties": {
       "guess": {
         "description": "若{可观察条件}则{结构}延续，否则{备选结构}",
@@ -291,20 +410,15 @@
         "title": "Fallback Structure"
       },
       "verify_points": {
-        "anyOf": [
-          {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
+        "additionalProperties": {
+          "items": {
+            "$ref": "#/$defs/VerifyPoint"
           },
-          {
-            "additionalProperties": true,
-            "type": "object"
-          }
-        ],
+          "type": "array"
+        },
         "description": "三段验证点：竞价/开盘30/盘中",
-        "title": "Verify Points"
+        "title": "Verify Points",
+        "type": "object"
       },
       "falsify_conditions": {
         "description": "可证伪条件（≥2条）",

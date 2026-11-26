@@ -7,9 +7,19 @@
   "sector_flow": {"outflow":["算力"],"inflow":["机器人"],"switch_confirmed":true,"note":"算力涨停7→2，机器人3→9"},
   "guess": "存量抱团机器人，非主线失血；若次日龙头溢价维持且板块涨停≥6，则抱团延续",
   "verify_points": {
-    "auction": ["龙头A竞价高开≥2%且有量","机器人板块高开家数≥50%"],
-    "open30": ["板块涨停≥6","龙头封板不晚于昨日","非主线上涨家数不继续恶化"],
-    "intraday": ["大小盘背离是否持续30分钟","是否有新板块≥3只异动"]
+    "auction": [
+      {"stage":"auction","text":"龙头A竞价高开≥2%且有量","metric":"leader_open_pct","comparator":"ge","threshold_ref":"auction.open_pct_min"},
+      {"stage":"auction","text":"机器人板块高开家数≥50%","metric":"sector_high_open_ratio","comparator":"ge","threshold_ref":"auction.sector_high_open_min"}
+    ],
+    "open30": [
+      {"stage":"open30","text":"板块涨停≥6","metric":"sector_limit_up","comparator":"ge","threshold_ref":"open30.sector_limit_up"},
+      {"stage":"open30","text":"龙头封板不晚于昨日","metric":"leader_board_time_ok","comparator":"bool"},
+      {"stage":"open30","text":"非主线上涨家数不继续恶化","metric":"advance_non_main","comparator":"le"}
+    ],
+    "intraday": [
+      {"stage":"intraday","text":"大小盘背离是否持续30分钟","metric":"size_bias_minutes","comparator":"ge","optional":true},
+      {"stage":"intraday","text":"是否有新板块≥3只异动","metric":"sector_anomaly_count","comparator":"ge"}
+    ]
   },
   "falsify_conditions": ["龙头A竞价低开或高开无量","开盘30分钟板块涨停<4家","炸板率>25%且跌停增多"],
   "fallback_structure": "若证伪，优先假设撤退或混沌，仓位≤40%"

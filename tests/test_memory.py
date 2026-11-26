@@ -21,13 +21,22 @@ def store():
     return InMemoryMemoryStore()
 
 
+def _verify_points() -> dict:
+    from kagent.contracts.verification import VerifyPoint
+    return {
+        "auction": [VerifyPoint(stage="auction", text="竞价高开", metric="leader_open_pct")],
+        "open30": [VerifyPoint(stage="open30", text="开盘涨停", metric="sector_limit_up")],
+        "intraday": [VerifyPoint(stage="intraday", text="盘中异动", metric="sector_anomaly_count")],
+    }
+
+
 def _card() -> ReviewCard:
     return ReviewCard(
         structure_hypothesis=StructureHypothesis(
             guess="若放量突破前高则趋势延续，否则震荡",
             structure_type="trend_continuation",
             fallback_structure="range_bound",
-            verify_points=["竞价", "开盘30", "盘中"],
+            verify_points=_verify_points(),
             falsify_conditions=["量能不足", "跌破昨收"],
         ),
     )
@@ -49,7 +58,7 @@ async def test_append_structure_hypotheses(store):
                 guess=f"若条件{i}则趋势延续，否则震荡",
                 structure_type="trend_continuation",
                 fallback_structure="range_bound",
-                verify_points=["竞价", "开盘30", "盘中"],
+                verify_points=_verify_points(),
                 falsify_conditions=[f"条件{i}不成立", "量能不足"],
             )
         )

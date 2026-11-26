@@ -17,6 +17,7 @@ from kagent.agents.flow import FlowAgent
 from kagent.config import settings
 from kagent.contracts.review import ReviewCard, StructureHypothesis
 from kagent.contracts.market import MarketSnapshot
+from kagent.contracts.verification import VerifyPoint
 from kagent.llm.client import LLMClient
 from kagent.rules.engine import RuleEngine
 
@@ -183,13 +184,43 @@ class ReviewAgent:
         return "range_bound"
 
     @staticmethod
-    def _default_verify_points(structure_type: str) -> list[str]:
-        """三段验证点：竞价 / 开盘30 / 盘中。"""
-        return [
-            f"竞价：{structure_type} 龙头高开≥2% 且竞价量≥昨同期1.2倍",
-            f"开盘30：{structure_type} 板块涨停≥6 且炸板率<25%",
-            f"盘中：{structure_type} 大小盘背离持续30分钟或新板块≥3只异动",
-        ]
+    def _default_verify_points(structure_type: str) -> dict[str, list[VerifyPoint]]:
+        """三段结构化验证点：竞价 / 开盘30 / 盘中（C5）。
+
+        每点含 ``metric``（白名单）+ ``comparator`` + ``threshold_ref``，
+        由验证 Agent 逐条对照；``threshold_ref`` 指向 ``threshold_config`` 键。
+        """
+        return {
+            "auction": [
+                VerifyPoint(stage="auction", text=f"{structure_type} 龙头高开≥2% 且有量",
+                            metric="leader_open_pct", comparator="ge",
+                            threshold_ref="auction.open_pct_min"),
+                VerifyPoint(stage="auction", text="竞价量≥昨同期 1.2 倍",
+                            metric="auction_volume_ratio", comparator="ge",
+                            threshold_ref="auction.volume_ratio_min"),
+                VerifyPoint(stage="auction", text=f"{structure_type} 板块高开家数≥50%",
+                            metric="sector_high_open_ratio", comparator="ge",
+                            threshold_ref="auction.sector_high_open_min"),
+            ],
+            "open30": [
+                VerifyPoint(stage="open30", text="板块涨停≥6",
+                            metric="sector_limit_up", comparator="ge",
+                            threshold_ref="open30.sector_limit_up"),
+                VerifyPoint(stage="open30", text="龙头封板不晚于昨日",
+                            metric="leader_board_time_ok", comparator="bool"),
+                VerifyPoint(stage="open30", text="炸板率<25%",
+                            metric="fail_limit_rate", comparator="le",
+                            threshold_ref="open30.fail_limit_rate"),
+            ],
+            "intraday": [
+                VerifyPoint(stage="intraday", text=f"{structure_type} 大小盘背离持续30分钟",
+                            metric="size_bias_minutes", comparator="ge",
+                            threshold_ref="intraday.size_bias_minutes", optional=True),
+                VerifyPoint(stage="intraday", text="新板块≥3只异动",
+                            metric="sector_anomaly_count", comparator="ge",
+                            threshold_ref="intraday.sector_anomaly_count", optional=True),
+            ],
+        }
 
     @staticmethod
     def _default_falsify_conditions(structure_type: str) -> list[str]:

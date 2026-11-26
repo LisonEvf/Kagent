@@ -83,6 +83,12 @@
             "title": "Evidence Refs",
             "type": "array"
           },
+          "event_id": {
+            "default": "",
+            "description": "本段验证事件 id（ids.next_event_id 生成，供图表核验）",
+            "title": "Event Id",
+            "type": "string"
+          },
           "timestamp": {
             "format": "date-time",
             "title": "Timestamp",
@@ -250,6 +256,12 @@
         "title": "Evidence Refs",
         "type": "array"
       },
+      "event_id": {
+        "default": "",
+        "description": "本段验证事件 id（ids.next_event_id 生成，供图表核验）",
+        "title": "Event Id",
+        "type": "string"
+      },
       "timestamp": {
         "format": "date-time",
         "title": "Timestamp",
@@ -262,6 +274,67 @@
       "result"
     ],
     "title": "VerificationVerdict",
+    "type": "object"
+  },
+  "VerifyPoint": {
+    "description": "结构化验证点（plan 附录 B / C5）。\n\n验证 Agent 遍历 ``hypothesis.verify_points.{stage}``，每点按 ``metric``\n从对应阶段数据取值，用 ``comparator`` + ``threshold_ref`` 判定命中 / 未命中。\n``metric`` 必须在 :data:`VERIFICATION_METRICS` 白名单内。",
+    "properties": {
+      "stage": {
+        "enum": [
+          "auction",
+          "open30",
+          "intraday"
+        ],
+        "title": "Stage",
+        "type": "string"
+      },
+      "text": {
+        "description": "展示文案（如“龙头高开≥2%且有量”）",
+        "title": "Text",
+        "type": "string"
+      },
+      "metric": {
+        "description": "白名单指标名（见 VERIFICATION_METRICS）",
+        "title": "Metric",
+        "type": "string"
+      },
+      "comparator": {
+        "default": "ge",
+        "enum": [
+          "ge",
+          "le",
+          "eq",
+          "bool"
+        ],
+        "title": "Comparator",
+        "type": "string"
+      },
+      "threshold_ref": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "threshold_config 键名；None=纯 bool/文本",
+        "title": "Threshold Ref"
+      },
+      "optional": {
+        "default": false,
+        "description": "可选点：缺失不记 pending（仅影响降级口径）",
+        "title": "Optional",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "stage",
+      "text",
+      "metric"
+    ],
+    "title": "VerifyPoint",
     "type": "object"
   }
 }

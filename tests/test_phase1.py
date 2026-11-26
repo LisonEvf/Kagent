@@ -186,11 +186,16 @@ async def test_memory_store_replay():
     from kagent.contracts import ReviewCard, StructureHypothesis, ScenarioPlan
 
     store = InMemoryMemoryStore()
+    from kagent.contracts.verification import VerifyPoint
     hyp = StructureHypothesis(
         guess="若竞价龙头高开无量则抱团证伪，否则普涨",
         structure_type="trend_continuation",
         fallback_structure="range_bound",
-        verify_points=["竞价龙头高开>=2%", "开盘板块涨停>=6", "盘中资金流入"],
+        verify_points={
+            "auction": [VerifyPoint(stage="auction", text="竞价高开", metric="leader_open_pct")],
+            "open30": [VerifyPoint(stage="open30", text="开盘涨停", metric="sector_limit_up")],
+            "intraday": [VerifyPoint(stage="intraday", text="盘中异动", metric="sector_anomaly_count")],
+        },
         falsify_conditions=["炸板率>25%", "龙头低开无量"],
     )
     rc = ReviewCard(id="RC-1", structure_hypothesis=hyp,
