@@ -29,6 +29,13 @@ class MarketInputs(TypedDict, total=False):
     market_snapshot: dict
     limit_up_pool: list
     yesterday_limit_premium: dict
+    # 三段验证输入（AUCTION/OPEN_VERIFY 节点从运行时取；缺失记 pending）
+    auction_leader_open_pct: float | None
+    auction_volume_ratio: float | None
+    sector_high_open_ratio: float | None
+    sector_limit_up: int
+    leader_board_time_ok: bool
+    fail_limit_rate: float
     sector_anomalies: list
     divergences: list
     size_bias_minutes: int
@@ -67,6 +74,7 @@ class RuntimeCtl(TypedDict, total=False):
     degraded_alerts: list
     auction_verdict: dict
     open30_verdict: dict
+    open30_hint: str
     risk_verdict: dict
     trade_intent: dict
     journal_entry: dict

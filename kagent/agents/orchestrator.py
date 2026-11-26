@@ -87,13 +87,60 @@ def node_premarket(state: AgentState) -> dict:
 
 
 def node_auction(state: AgentState) -> dict:
-    # TODO Phase 3: AuctionAgent 竞价验证
-    return {"phase": "AUCTION"}
+    """Phase 3：AuctionAgent 竞价验证（plan §7.5 / C13）。
+
+    对照竞价验证点打勾，输出 VerificationVerdict（stage=auction），
+    写 declared 键 auction_verdict + verification_records。数据缺失（None）
+    记 pending，不阻断状态机。RiskAgent（仓位上限锁定）延后实现。
+    """
+    from kagent.agents.auction import AuctionAgent
+    from kagent.contracts.review import StructureHypothesis
+
+    out: dict = {"phase": "AUCTION"}
+    hyp_raw = state.get("structure_hypothesis")
+    hyp = StructureHypothesis(**hyp_raw) if hyp_raw else None
+    structure_type = hyp.structure_type if hyp else state.get("structure_type", "")
+    hypothesis_id = hyp.input_id if hyp else f"H-{state.get('trade_date', 'day')}"
+
+    verdict = AuctionAgent().run(
+        leader_open_pct=state.get("auction_leader_open_pct"),
+        auction_volume_ratio=state.get("auction_volume_ratio"),
+        sector_high_open_ratio=state.get("sector_high_open_ratio"),
+        structure_type=structure_type,
+        hypothesis_id=hypothesis_id,
+    )
+    out["auction_verdict"] = verdict.model_dump()
+    out["verification_records"] = [verdict.model_dump()]
+    return out
 
 
 def node_open_verify(state: AgentState) -> dict:
-    # TODO Phase 3: Open30Agent 开盘三验证 + RiskAgent
-    return {"phase": "OPEN_VERIFY"}
+    """Phase 3：Open30Agent 开盘30分钟验证（plan §7.5 / C13）。
+
+    对照开盘验证点打勾，输出 VerificationVerdict（stage=open30），
+    写 declared 键 open30_verdict + verification_records + open30_hint。
+    数据缺失记 pending，不阻断状态机。RiskAgent（R8）延后实现。
+    """
+    from kagent.agents.open30 import Open30Agent
+    from kagent.contracts.review import StructureHypothesis
+
+    out: dict = {"phase": "OPEN_VERIFY"}
+    hyp_raw = state.get("structure_hypothesis")
+    hyp = StructureHypothesis(**hyp_raw) if hyp_raw else None
+    structure_type = hyp.structure_type if hyp else state.get("structure_type", "")
+    hypothesis_id = hyp.input_id if hyp else f"H-{state.get('trade_date', 'day')}"
+
+    verdict, hint = Open30Agent().run(
+        sector_limit_up=state.get("sector_limit_up", 0),
+        leader_board_time_ok=state.get("leader_board_time_ok", False),
+        fail_limit_rate=state.get("fail_limit_rate", 0.0),
+        structure_type=structure_type,
+        hypothesis_id=hypothesis_id,
+    )
+    out["open30_verdict"] = verdict.model_dump()
+    out["open30_hint"] = hint
+    out["verification_records"] = [verdict.model_dump()]
+    return out
 
 
 def node_intraday(state: AgentState) -> dict:
