@@ -1,0 +1,421 @@
+{
+  "Candlestick": {
+    "description": "单根 K 线（plan §7.5 bars[]）。",
+    "properties": {
+      "t": {
+        "description": "时间 HH:MM（或 YYYY-MM-DD HH:MM）",
+        "title": "T",
+        "type": "string"
+      },
+      "o": {
+        "description": "开盘价",
+        "minimum": 0.0,
+        "title": "O",
+        "type": "number"
+      },
+      "h": {
+        "description": "最高价",
+        "minimum": 0.0,
+        "title": "H",
+        "type": "number"
+      },
+      "l": {
+        "description": "最低价",
+        "minimum": 0.0,
+        "title": "L",
+        "type": "number"
+      },
+      "c": {
+        "description": "收盘价",
+        "minimum": 0.0,
+        "title": "C",
+        "type": "number"
+      },
+      "v": {
+        "default": 0,
+        "description": "成交量",
+        "minimum": 0,
+        "title": "V",
+        "type": "integer"
+      },
+      "amt": {
+        "default": 0.0,
+        "description": "成交额",
+        "minimum": 0.0,
+        "title": "Amt",
+        "type": "number"
+      }
+    },
+    "required": [
+      "t",
+      "o",
+      "h",
+      "l",
+      "c"
+    ],
+    "title": "Candlestick",
+    "type": "object"
+  },
+  "ChartData": {
+    "$defs": {
+      "Candlestick": {
+        "description": "单根 K 线（plan §7.5 bars[]）。",
+        "properties": {
+          "t": {
+            "description": "时间 HH:MM（或 YYYY-MM-DD HH:MM）",
+            "title": "T",
+            "type": "string"
+          },
+          "o": {
+            "description": "开盘价",
+            "minimum": 0.0,
+            "title": "O",
+            "type": "number"
+          },
+          "h": {
+            "description": "最高价",
+            "minimum": 0.0,
+            "title": "H",
+            "type": "number"
+          },
+          "l": {
+            "description": "最低价",
+            "minimum": 0.0,
+            "title": "L",
+            "type": "number"
+          },
+          "c": {
+            "description": "收盘价",
+            "minimum": 0.0,
+            "title": "C",
+            "type": "number"
+          },
+          "v": {
+            "default": 0,
+            "description": "成交量",
+            "minimum": 0,
+            "title": "V",
+            "type": "integer"
+          },
+          "amt": {
+            "default": 0.0,
+            "description": "成交额",
+            "minimum": 0.0,
+            "title": "Amt",
+            "type": "number"
+          }
+        },
+        "required": [
+          "t",
+          "o",
+          "h",
+          "l",
+          "c"
+        ],
+        "title": "Candlestick",
+        "type": "object"
+      },
+      "ChartTarget": {
+        "description": "图表目标标的。",
+        "properties": {
+          "code": {
+            "description": "股票代码",
+            "title": "Code",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "description": "股票名称",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "ChartTarget",
+        "type": "object"
+      },
+      "KeyLevel": {
+        "description": "关键价位（plan §7.5 key_levels[]）。",
+        "properties": {
+          "type": {
+            "description": "prev_high / open / prev_low / vwap 等",
+            "title": "Type",
+            "type": "string"
+          },
+          "value": {
+            "description": "价位",
+            "minimum": 0.0,
+            "title": "Value",
+            "type": "number"
+          },
+          "source": {
+            "default": "",
+            "description": "来源，如 ReviewCard / 今日开盘",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "value"
+        ],
+        "title": "KeyLevel",
+        "type": "object"
+      },
+      "SectorRole": {
+        "description": "标的在板块中的角色（plan §7.5 sector_role）。",
+        "properties": {
+          "sector": {
+            "description": "所属板块，如 机器人",
+            "title": "Sector",
+            "type": "string"
+          },
+          "role": {
+            "description": "龙头 / 先锋 / 中军 / 跟风",
+            "title": "Role",
+            "type": "string"
+          },
+          "boards": {
+            "default": 0,
+            "description": "连板高度",
+            "minimum": 0,
+            "title": "Boards",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sector",
+          "role"
+        ],
+        "title": "SectorRole",
+        "type": "object"
+      },
+      "VerificationMark": {
+        "description": "三段验证标记（plan §7.5 verification_marks[]）。",
+        "properties": {
+          "time": {
+            "description": "时间 HH:MM",
+            "title": "Time",
+            "type": "string"
+          },
+          "stage": {
+            "description": "auction | open30 | intraday",
+            "title": "Stage",
+            "type": "string"
+          },
+          "result": {
+            "description": "pending | confirmed | falsified",
+            "title": "Result",
+            "type": "string"
+          },
+          "event_id": {
+            "default": "",
+            "description": "关联 SignalEvent.event_id",
+            "title": "Event Id",
+            "type": "string"
+          },
+          "evidence": {
+            "default": "",
+            "description": "证伪证据，如 板块涨停9→4",
+            "maxLength": 300,
+            "title": "Evidence",
+            "type": "string"
+          },
+          "link": {
+            "default": "",
+            "description": "关联假设卡，如 H-01",
+            "title": "Link",
+            "type": "string"
+          }
+        },
+        "required": [
+          "time",
+          "stage",
+          "result"
+        ],
+        "title": "VerificationMark",
+        "type": "object"
+      }
+    },
+    "description": "单只标的盘中图数据（plan §7.5）。",
+    "properties": {
+      "target": {
+        "$ref": "#/$defs/ChartTarget",
+        "description": "图表目标标的"
+      },
+      "period": {
+        "description": "周期，如 intraday / daily / weekly",
+        "title": "Period",
+        "type": "string"
+      },
+      "bars": {
+        "description": "K 线序列（升序）",
+        "items": {
+          "$ref": "#/$defs/Candlestick"
+        },
+        "title": "Bars",
+        "type": "array"
+      },
+      "key_levels": {
+        "description": "关键价位",
+        "items": {
+          "$ref": "#/$defs/KeyLevel"
+        },
+        "title": "Key Levels",
+        "type": "array"
+      },
+      "verification_marks": {
+        "description": "三段验证标记（含证伪点）",
+        "items": {
+          "$ref": "#/$defs/VerificationMark"
+        },
+        "title": "Verification Marks",
+        "type": "array"
+      },
+      "sector_role": {
+        "$ref": "#/$defs/SectorRole",
+        "description": "标的在板块中的角色"
+      },
+      "related_conclusions": {
+        "description": "关联的假设卡 id（H-YYYYMMDD）",
+        "items": {
+          "type": "string"
+        },
+        "title": "Related Conclusions",
+        "type": "array"
+      }
+    },
+    "required": [
+      "target",
+      "period",
+      "sector_role"
+    ],
+    "title": "ChartData",
+    "type": "object"
+  },
+  "ChartTarget": {
+    "description": "图表目标标的。",
+    "properties": {
+      "code": {
+        "description": "股票代码",
+        "title": "Code",
+        "type": "string"
+      },
+      "name": {
+        "default": "",
+        "description": "股票名称",
+        "title": "Name",
+        "type": "string"
+      }
+    },
+    "required": [
+      "code"
+    ],
+    "title": "ChartTarget",
+    "type": "object"
+  },
+  "KeyLevel": {
+    "description": "关键价位（plan §7.5 key_levels[]）。",
+    "properties": {
+      "type": {
+        "description": "prev_high / open / prev_low / vwap 等",
+        "title": "Type",
+        "type": "string"
+      },
+      "value": {
+        "description": "价位",
+        "minimum": 0.0,
+        "title": "Value",
+        "type": "number"
+      },
+      "source": {
+        "default": "",
+        "description": "来源，如 ReviewCard / 今日开盘",
+        "title": "Source",
+        "type": "string"
+      }
+    },
+    "required": [
+      "type",
+      "value"
+    ],
+    "title": "KeyLevel",
+    "type": "object"
+  },
+  "SectorRole": {
+    "description": "标的在板块中的角色（plan §7.5 sector_role）。",
+    "properties": {
+      "sector": {
+        "description": "所属板块，如 机器人",
+        "title": "Sector",
+        "type": "string"
+      },
+      "role": {
+        "description": "龙头 / 先锋 / 中军 / 跟风",
+        "title": "Role",
+        "type": "string"
+      },
+      "boards": {
+        "default": 0,
+        "description": "连板高度",
+        "minimum": 0,
+        "title": "Boards",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "sector",
+      "role"
+    ],
+    "title": "SectorRole",
+    "type": "object"
+  },
+  "VerificationMark": {
+    "description": "三段验证标记（plan §7.5 verification_marks[]）。",
+    "properties": {
+      "time": {
+        "description": "时间 HH:MM",
+        "title": "Time",
+        "type": "string"
+      },
+      "stage": {
+        "description": "auction | open30 | intraday",
+        "title": "Stage",
+        "type": "string"
+      },
+      "result": {
+        "description": "pending | confirmed | falsified",
+        "title": "Result",
+        "type": "string"
+      },
+      "event_id": {
+        "default": "",
+        "description": "关联 SignalEvent.event_id",
+        "title": "Event Id",
+        "type": "string"
+      },
+      "evidence": {
+        "default": "",
+        "description": "证伪证据，如 板块涨停9→4",
+        "maxLength": 300,
+        "title": "Evidence",
+        "type": "string"
+      },
+      "link": {
+        "default": "",
+        "description": "关联假设卡，如 H-01",
+        "title": "Link",
+        "type": "string"
+      }
+    },
+    "required": [
+      "time",
+      "stage",
+      "result"
+    ],
+    "title": "VerificationMark",
+    "type": "object"
+  }
+}

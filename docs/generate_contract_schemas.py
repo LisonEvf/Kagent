@@ -19,7 +19,7 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-from kagent.contracts import base, market, review, plan, verification, signal, risk, journal, divergence, llm
+from kagent.contracts import base, market, review, plan, verification, signal, risk, journal, divergence, llm, chart, premarket
 
 MODULES = {
     "base": base,
@@ -32,6 +32,8 @@ MODULES = {
     "journal": journal,
     "divergence": divergence,
     "llm": llm,
+    "chart": chart,
+    "premarket": premarket,
 }
 
 

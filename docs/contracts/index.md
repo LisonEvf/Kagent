@@ -533,3 +533,79 @@
 | `consistency` | boolean | 是 | Consistency |
 | `length_ok` | boolean | 是 | Length Ok |
 | `errors` | array | 否 | Errors |
+
+### `Candlestick`
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `t` | string | 是 | 时间 HH:MM（或 YYYY-MM-DD HH:MM） |
+| `o` | number | 是 | 开盘价 |
+| `h` | number | 是 | 最高价 |
+| `l` | number | 是 | 最低价 |
+| `c` | number | 是 | 收盘价 |
+| `v` | integer | 否 | 成交量 |
+| `amt` | number | 否 | 成交额 |
+
+### `ChartData`
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `target` | #/$defs/ChartTarget | 是 | 图表目标标的 |
+| `period` | string | 是 | 周期，如 intraday / daily / weekly |
+| `bars` | array | 否 | K 线序列（升序） |
+| `key_levels` | array | 否 | 关键价位 |
+| `verification_marks` | array | 否 | 三段验证标记（含证伪点） |
+| `sector_role` | #/$defs/SectorRole | 是 | 标的在板块中的角色 |
+| `related_conclusions` | array | 否 | 关联的假设卡 id（H-YYYYMMDD） |
+
+**内部定义：**
+
+- `Candlestick`
+- `ChartTarget`
+- `KeyLevel`
+- `SectorRole`
+- `VerificationMark`
+
+### `ChartTarget`
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `code` | string | 是 | 股票代码 |
+| `name` | string | 否 | 股票名称 |
+
+### `KeyLevel`
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `type` | string | 是 | prev_high / open / prev_low / vwap 等 |
+| `value` | number | 是 | 价位 |
+| `source` | string | 否 | 来源，如 ReviewCard / 今日开盘 |
+
+### `SectorRole`
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `sector` | string | 是 | 所属板块，如 机器人 |
+| `role` | string | 是 | 龙头 / 先锋 / 中军 / 跟风 |
+| `boards` | integer | 否 | 连板高度 |
+
+### `VerificationMark`
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `time` | string | 是 | 时间 HH:MM |
+| `stage` | string | 是 | auction | open30 | intraday |
+| `result` | string | 是 | pending | confirmed | falsified |
+| `event_id` | string | 否 | 关联 SignalEvent.event_id |
+| `evidence` | string | 否 | 证伪证据，如 板块涨停9→4 |
+| `link` | string | 否 | 关联假设卡，如 H-01 |
+
+### `PreMarketBrief`
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `date` | string | 是 | 交易日 YYYY-MM-DD |
+| `logic_changed` | boolean | 是 | 主线逻辑是否发生变化 |
+| `affected_sectors` | array | 否 | 受影响的板块名列表 |
+| `note` | string | 否 | 简报说明 |
+| `requires_human_confirm` | boolean | 否 | 是否需要人工确认（政策/外盘扰动时标 true） |

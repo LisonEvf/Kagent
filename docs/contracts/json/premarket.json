@@ -1,0 +1,44 @@
+{
+  "PreMarketBrief": {
+    "description": "盘前简报（plan §7.8）。",
+    "properties": {
+      "date": {
+        "description": "交易日 YYYY-MM-DD",
+        "title": "Date",
+        "type": "string"
+      },
+      "logic_changed": {
+        "description": "主线逻辑是否发生变化",
+        "title": "Logic Changed",
+        "type": "boolean"
+      },
+      "affected_sectors": {
+        "description": "受影响的板块名列表",
+        "items": {
+          "type": "string"
+        },
+        "title": "Affected Sectors",
+        "type": "array"
+      },
+      "note": {
+        "default": "",
+        "description": "简报说明",
+        "maxLength": 500,
+        "title": "Note",
+        "type": "string"
+      },
+      "requires_human_confirm": {
+        "default": false,
+        "description": "是否需要人工确认（政策/外盘扰动时标 true）",
+        "title": "Requires Human Confirm",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "date",
+      "logic_changed"
+    ],
+    "title": "PreMarketBrief",
+    "type": "object"
+  }
+}
