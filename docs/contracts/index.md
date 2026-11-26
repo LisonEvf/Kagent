@@ -6,6 +6,40 @@
 ---
 
 
+### `BadgeUpdate`
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `target` | string | 是 | 被回写的假设卡/目标 id |
+| `from` | string | 是 | 原徽章 emoji |
+| `to` | string | 是 | 新徽章 emoji |
+
+### `ChartMark`
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `time` | string | 是 | 时间 HH:MM |
+| `type` | string | 是 | 标记类型，如 falsify |
+
+### `Conclusion`
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `judgement` | string | 是 | confirmed / falsified / pending |
+| `confidence` | number | 否 | Confidence |
+| `new_structure_hint` | string | 否 | 证伪后的备选结构（中文标签，如 撤退） |
+
+### `InputItem`
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `field` | string | 是 | 字段名，如 sector_limit_up |
+| `value` | ? | 否 | 字段值 |
+| `source` | string | 否 | 数据来源，如 opentdx |
+| `collected_at` | string | 否 | 采集时间 HH:MM:SS |
+| `quality` | string | 否 | 质量标记，如 ok |
+| `derived` | boolean | 否 | 是否派生字段 |
+
 ### `InputRecord`
 
 | 字段 | 类型 | 必填 | 说明 |
@@ -13,45 +47,70 @@
 | `input_id` | string | 是 | 如 kline_20261125_1500 |
 | `kind` | string | 是 | Kind |
 | `ref` | string | 是 | 指向记忆层/快照的引用键 |
-| `summary` | string | 是 | 摘要，供证据抽屉展示 |
+| `summary` | string | 否 | 摘要，供证据抽屉展示 |
 
 ### `ReasoningChainStep`
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `step` | integer | 是 | Step |
-| `input_field` | string | 是 | 输入白名单中的具体字段名 |
+| `input` | string | 否 | 输入源，如 sector_limit_up=4（plan §7.1） |
+| `input_field` | string | 否 | 旧字段：输入白名单中的具体字段名（兼容生产方） |
 | `rule` | string | 是 | 命中规则如 R_STRUCT_02 |
-| `conclusion` | string | 是 | Conclusion |
+| `conclusion` | string | 否 | Conclusion |
 
 ### `RuleHit`
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `rule_id` | string | 是 | 如 R_STRUCT_02 |
-| `result` | boolean | 是 | Result |
-| `detail` | string | 是 | Detail |
+| `result` | ? | 是 | 判定：bool（内部）或 'fail'/'pass'（plan §7.1） |
+| `detail` | string | 否 | Detail |
 | `evidence` | array | 否 | 证据字段名列表 |
+
+### `UILinks`
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `chart_marks` | array | 否 | Chart Marks |
+| `evidence_ref` | ? | 否 | Evidence Ref |
+
+**内部定义：**
+
+- `ChartMark`
 
 ### `UnifiedEnvelope`
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `agent_id` | string | 是 | Agent Id |
-| `input_refs` | array | 是 | 引用过的原始输入 |
+| `event_id` | string | 否 | 唯一事件 id（EVT-YYYYMMDD-HHMMSS-NNN） |
+| `timestamp` | string | 否 | Timestamp |
+| `rule_version` | string | 否 | 规则版本号 |
+| `input_refs` | array | 否 | 引用过的原始输入（plan §7.1 为字符串数组；内部仍可用 InputRecord） |
+| `inputs` | array | 否 | 本次引用的原始输入明细 |
 | `reasoning_chain` | array | 否 | Reasoning Chain |
+| `llm_raw` | object | 否 | LLM 原始输出（脱敏） |
 | `rules_hit` | array | 否 | Rules Hit |
+| `conclusion` | ? | 否 |  |
+| `verification_of` | string | 否 | 被验证的假设卡 id（H-YYYYMMDD） |
+| `badge_update` | ? | 否 |  |
+| `ui_links` | ? | 否 |  |
 | `verdict` | ? | 否 | Verdict |
 | `structure_type` | ? | 否 | Structure Type |
 | `conflict` | boolean | 否 | LLM 输出与规则引擎冲突时标 true |
 | `parsed_output` | object | 否 | Parsed Output |
-| `timestamp` | string | 否 | Timestamp |
 
 **内部定义：**
 
+- `BadgeUpdate`
+- `ChartMark`
+- `Conclusion`
+- `InputItem`
 - `InputRecord`
 - `ReasoningChainStep`
 - `RuleHit`
+- `UILinks`
 
 ### `AuctionPoint`
 
@@ -81,6 +140,16 @@
 | `small_net` | ? | 否 | Small Net |
 | `main_net_ratio` | ? | 否 | Main Net Ratio |
 
+### `FlowDivergence`
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `code` | string | 是 | Code |
+| `name` | string | 是 | Name |
+| `type` | string | 是 | Type |
+| `note` | string | 否 | Note |
+| `confirmed` | boolean | 否 | Confirmed |
+
 ### `IntradayPoint`
 
 | 字段 | 类型 | 必填 | 说明 |
@@ -103,6 +172,17 @@
 | `amount` | number | 是 | Amount |
 | `turnover` | ? | 否 | Turnover |
 
+### `LimitUpStock`
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `code` | string | 是 | Code |
+| `name` | string | 是 | Name |
+| `date` | string | 是 | Date |
+| `boards` | integer | 否 | Boards |
+| `is_st` | boolean | 否 | Is St |
+| `amount` | number | 否 | Amount |
+
 ### `MarketSnapshot`
 
 | 字段 | 类型 | 必填 | 说明 |
@@ -120,11 +200,36 @@
 | `large_small_diff` | number | 否 | Large Small Diff |
 | `top_sectors` | array | 否 | Top Sectors |
 | `sector_inflow` | object | 否 | Sector Inflow |
+| `sector_stats` | array | 否 | Sector Stats |
+| `limit_up_st` | integer | 否 | Limit Up St |
+| `limit_up_ex_st` | integer | 否 | Limit Up Ex St |
+| `golden_sample` | boolean | 否 | Golden Sample |
 | `timestamp` | string | 否 | Timestamp |
 
 **内部定义：**
 
+- `Provenance`
 - `SectorMember`
+- `SectorStats`
+
+### `SectorAnomaly`
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `board_symbol` | string | 是 | Board Symbol |
+| `board_name` | string | 是 | Board Name |
+| `anomaly_count` | integer | 否 | Anomaly Count |
+| `codes` | array | 否 | Codes |
+
+### `SectorLimitStats`
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `board_symbol` | string | 是 | Board Symbol |
+| `board_name` | string | 是 | Board Name |
+| `limit_up_count` | integer | 否 | Limit Up Count |
+| `member_count` | integer | 否 | Member Count |
+| `leaders` | array | 否 | Leaders |
 
 ### `SectorMember`
 
@@ -138,11 +243,56 @@
 | `is_limit_up` | boolean | 否 | Is Limit Up |
 | `is_limit_down` | boolean | 否 | Is Limit Down |
 
+### `SectorStats`
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `board_symbol` | string | 是 | Board Symbol |
+| `board_name` | string | 是 | Board Name |
+| `member_count` | integer | 否 | Member Count |
+| `limit_up_count` | integer | 否 | Limit Up Count |
+| `limit_up_st_count` | integer | 否 | Limit Up St Count |
+| `max_boards` | integer | 否 | Max Boards |
+| `change_pct` | number | 否 | Change Pct |
+| `inflow` | ? | 否 | Inflow |
+| `leader_code` | ? | 否 | Leader Code |
+| `vanguard_code` | ? | 否 | Vanguard Code |
+| `mid_cap_code` | ? | 否 | Mid Cap Code |
+| `provenance` | ? | 否 |  |
+
+**内部定义：**
+
+- `Provenance`
+
+### `SizeBiasTimer`
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `timestamp` | string | 是 | Timestamp |
+| `large_cap_change` | number | 是 | Large Cap Change |
+| `small_cap_change` | number | 是 | Small Cap Change |
+| `diff` | number | 是 | Diff |
+| `minutes_consecutive` | integer | 否 | Minutes Consecutive |
+| `direction` | string | 否 | Direction |
+
+### `YesterdayLimitPremium`
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `date` | string | 是 | Date |
+| `avg_premium` | number | 否 | Avg Premium |
+| `count` | integer | 否 | Count |
+
 ### `ReviewCard`
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `structure_hypothesis` | #/$defs/StructureHypothesis | 是 |  |
+| `date` | string | 否 | 复盘日期 YYYY-MM-DD |
+| `market` | object | 否 | 大盘快照（指数/量能/涨跌家数/炸板率） |
+| `main_sectors` | array | 否 | 主线板块（含 leader/vanguard/中军） |
+| `flow_divergence` | array | 否 | 资金背离标注（仅交叉验证） |
+| `self_review` | object | 否 | 自我复核（预案执行/冲动单/盈亏流程） |
+| `structure_hypothesis` | ? | 否 |  |
 | `holdings` | array | 否 | 持仓 {code, role, logic}，用于预案关联 |
 | `timestamp` | string | 否 | Timestamp |
 
@@ -155,10 +305,17 @@
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `guess` | string | 是 | 若{可观察条件}则{结构}延续，否则{备选结构} |
-| `structure_type` | string | 是 | Structure Type |
-| `fallback_structure` | string | 是 | Fallback Structure |
-| `verify_points` | array | 是 | 三段验证点：竞价/开盘30/盘中 |
-| `falsify_conditions` | array | 是 | Falsify Conditions |
+| `date` | string | 否 | 判断日期 YYYY-MM-DD |
+| `structure_confidence` | number | 否 | 结构置信度 |
+| `evidence` | object | 否 | 证据：涨停/炸板/涨跌家数/集中度 |
+| `size_bias` | object | 否 | 大小盘偏向 |
+| `sector_flow` | object | 否 | 板块资金流向（outflow/inflow/switch） |
+| `structure_type` | ? | 是 | Structure Type |
+| `fallback_structure` | ? | 是 | Fallback Structure |
+| `verify_points` | ? | 否 | 三段验证点：竞价/开盘30/盘中 |
+| `falsify_conditions` | array | 是 | 可证伪条件（≥2条） |
+| `input_id` | string | 否 | 假设卡唯一标识，供 ScenarioPlan 引用 |
+| `reasoning_chain` | array | 否 | LLM 推理链摘要（每步引用输入字段名），供证据抽屉展示 |
 | `timestamp` | string | 否 | Timestamp |
 
 ### `Scenario`
@@ -173,8 +330,11 @@
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `scenarios` | #/$defs/ScenarioPlanThreeGears | 是 |  |
-| `structure_hypothesis_ref` | string | 是 | 关联的 StructureHypothesis.input_id |
+| `scenarios` | ? | 是 | Scenarios |
+| `date` | string | 否 | 预案日期 YYYY-MM-DD |
+| `base_position_cap` | number | 否 | 基准仓位上限 |
+| `watchlist` | object | 否 | 观察池分层清单 L1/L2/L3 |
+| `structure_hypothesis_ref` | ? | 否 | Structure Hypothesis Ref |
 | `threshold_refs` | array | 否 | 引用的 threshold_config 字段名，不得写死数字 |
 | `timestamp` | string | 否 | Timestamp |
 
@@ -216,13 +376,16 @@
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `stage` | string | 是 | auction | open30 | intraday |
-| `structure_type` | string | 是 | 本轮规则引擎判定的结构 |
+| `hypothesis_id` | string | 是 | 被验证的假设卡 id（H-YYYYMMDD） |
+| `structure_type` | ? | 否 | Structure Type |
 | `confirmed` | integer | 否 | Confirmed |
 | `falsified` | integer | 否 | Falsified |
 | `pending` | integer | 否 | Pending |
 | `result` | string | 是 | Result |
 | `matched_points` | array | 否 | Matched Points |
 | `failed_points` | array | 否 | Failed Points |
+| `new_structure_hint` | string | 否 | 证伪后的备选结构（仅 Open30Agent 填） |
+| `suggested_action` | string | 否 | 动作建议（≤仓位数字，仅说明） |
 | `evidence_refs` | array | 否 | Evidence Refs |
 | `timestamp` | string | 否 | Timestamp |
 
@@ -231,14 +394,21 @@
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `event_id` | string | 是 | 如 EVT-20261125-0930-001，事件流水号 |
-| `agent_id` | string | 是 | Agent Id |
-| `kind` | string | 是 | auction | open30 | intraday | risk | human | plan |
-| `conclusion` | string | 是 | confirmed | falsified | pending | review | divergence |
+| `type` | string | 否 | 信号类型，如 BULL_TRAP |
+| `target` | string | 否 | 目标标的/板块名 |
+| `scenario_judgement` | string | 否 | 情景判定，如 诱多嫌疑 |
+| `confidence` | number | 否 | Confidence |
+| `suggested_action` | string | 否 | 动作建议 |
+| `falsify_condition` | string | 否 | 证伪条件 |
+| `need_human_confirm` | boolean | 否 | 是否需要人工确认 |
+| `agent_id` | ? | 否 | Agent Id |
+| `kind` | ? | 否 | auction | open30 | intraday | risk | human | plan |
+| `conclusion` | ? | 否 | Conclusion |
 | `structure_type` | ? | 否 | Structure Type |
 | `verdict` | ? | 否 | Verdict |
 | `code` | ? | 否 | Code |
 | `sector` | ? | 否 | Sector |
-| `evidence` | array | 否 | 引用字段名（可含资金流交叉验证） |
+| `evidence` | ? | 否 | 引用字段名（可含资金流交叉验证）；plan §7.4 为字典 |
 | `timestamp` | string | 否 | Timestamp |
 
 ### `RiskCheckResult`
@@ -266,20 +436,32 @@
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `code` | string | 是 | Code |
-| `direction` | string | 是 | buy | sell |
-| `reason` | string | 是 | Reason |
-| `signal_ref` | string | 是 | 关联的 SignalEvent.event_id |
-| `risk_approved` | boolean | 是 | 必须 risk.passed=True 才能为 True |
+| `event_id` | string | 否 | 关联事件 id，如 EVT-20261126-1420-001 |
+| `type` | string | 否 | 意图类型，如 T_SELL / T_BUY |
+| `target` | object | 否 | 目标标的 {code, name} |
+| `size_ratio` | number | 否 | 本次调整仓位比例 |
+| `must_close_today` | boolean | 否 | 是否当日必须了结 |
+| `falsify` | string | 否 | T 的证伪条件 |
+| `reason` | string | 否 | Reason |
+| `risk_precheck` | string | 否 | 风控预检结果，如 PASS |
+| `code` | ? | 否 | Code |
+| `direction` | ? | 否 | buy | sell |
+| `signal_ref` | ? | 否 | Signal Ref |
+| `risk_approved` | boolean | 否 | Risk Approved |
 | `timestamp` | string | 否 | Timestamp |
 
 ### `DeviationRecord`
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `plan_scenario` | string | 是 | 预案档：above | inline | below |
+| `date` | string | 否 | 复盘日期 YYYY-MM-DD |
+| `expected_scenario` | string | 否 | 预案档：above | inline | below |
+| `plan_vs_execution` | string | 否 | 计划 vs 实际执行对比 |
+| `hypothesis_accuracy` | object | 否 | 结构/证伪命中评估 |
+| `threshold_suggestion` | string | 否 | 阈值调整建议（待人工确认） |
+| `plan_scenario` | ? | 否 | Plan Scenario |
 | `actual_scenario` | ? | 否 | Actual Scenario |
-| `deviation` | string | 是 | 偏差叙述 |
+| `deviation` | string | 否 | 偏差叙述 |
 | `cause` | ? | 否 | Cause |
 | `expected_verify` | ? | 否 | Expected Verify |
 | `actual_verify` | ? | 否 | Actual Verify |
@@ -302,11 +484,16 @@
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `target` | string | 是 | 目标：阈值名或规则 id，如 limit_up_threshold |
-| `observed` | number | 是 | 实际观测值 |
-| `configured` | number | 是 | 当前配置值 |
-| `gap_pct` | number | 是 | 偏差百分比 |
-| `direction` | string | 是 | higher | lower |
-| `suggestion` | string | 是 | 建议，不含具体数字建议，仅描述趋势 |
+| `level` | string | 否 | 层级：sector / stock |
+| `type` | string | 否 | 背离类型，如 price_up_flow_out |
+| `evidence` | string | 否 | 观测证据叙述 |
+| `note` | string | 否 | 备注 |
+| `derived` | boolean | 否 | 是否派生标注 |
+| `observed` | ? | 否 | Observed |
+| `configured` | ? | 否 | Configured |
+| `gap_pct` | ? | 否 | Gap Pct |
+| `direction` | ? | 否 | Direction |
+| `suggestion` | ? | 否 | Suggestion |
 | `confirmed` | boolean | 否 | Confirmed |
 | `timestamp` | string | 否 | Timestamp |
 
@@ -326,7 +513,7 @@
 | `latency_ms` | integer | 否 | Latency Ms |
 | `raw_response` | string | 是 | Raw Response |
 | `parsed_output` | object | 是 | Parsed Output |
-| `validation` | #/$defs/LLMValidation | 是 |  |
+| `validation` | ? | 是 | Validation |
 | `fallback_used` | boolean | 否 | Fallback Used |
 | `cached` | boolean | 否 | Cached |
 | `timestamp` | string | 否 | Timestamp |

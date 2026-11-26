@@ -18,12 +18,21 @@ class SignalEvent(BaseModel):
     """
 
     event_id: str = Field(..., description="如 EVT-20261125-0930-001，事件流水号")
-    agent_id: str
-    kind: str = Field(..., description="auction | open30 | intraday | risk | human | plan")
-    conclusion: str = Field(..., description="confirmed | falsified | pending | review | divergence")
+    # §7.4 新字段（plan）
+    type: str = Field(default="", description="信号类型，如 BULL_TRAP")
+    target: str = Field(default="", description="目标标的/板块名")
+    scenario_judgement: str = Field(default="", description="情景判定，如 诱多嫌疑")
+    confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    suggested_action: str = Field(default="", description="动作建议")
+    falsify_condition: str = Field(default="", description="证伪条件")
+    need_human_confirm: bool = Field(default=False, description="是否需要人工确认")
+    # 旧字段（兼容生产方迁移）
+    agent_id: str | None = None
+    kind: str | None = Field(default=None, description="auction | open30 | intraday | risk | human | plan")
+    conclusion: str | None = None
     structure_type: str | None = None
     verdict: str | None = None
     code: str | None = None
     sector: str | None = None
-    evidence: list[str] = Field(default_factory=list, description="引用字段名（可含资金流交叉验证）")
+    evidence: list[str] | dict[str, str] = Field(default_factory=list, description="引用字段名（可含资金流交叉验证）；plan §7.4 为字典")
     timestamp: datetime = Field(default_factory=datetime.now)

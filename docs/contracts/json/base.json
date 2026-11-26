@@ -1,4 +1,129 @@
 {
+  "BadgeUpdate": {
+    "description": "徽章回写（plan §7.1 ``badge_update``）。",
+    "properties": {
+      "target": {
+        "description": "被回写的假设卡/目标 id",
+        "title": "Target",
+        "type": "string"
+      },
+      "from": {
+        "description": "原徽章 emoji",
+        "title": "From",
+        "type": "string"
+      },
+      "to": {
+        "description": "新徽章 emoji",
+        "title": "To",
+        "type": "string"
+      }
+    },
+    "required": [
+      "target",
+      "from",
+      "to"
+    ],
+    "title": "BadgeUpdate",
+    "type": "object"
+  },
+  "ChartMark": {
+    "description": "图表标记（plan §7.1 ``ui_links.chart_marks``）。",
+    "properties": {
+      "time": {
+        "description": "时间 HH:MM",
+        "title": "Time",
+        "type": "string"
+      },
+      "type": {
+        "description": "标记类型，如 falsify",
+        "title": "Type",
+        "type": "string"
+      }
+    },
+    "required": [
+      "time",
+      "type"
+    ],
+    "title": "ChartMark",
+    "type": "object"
+  },
+  "Conclusion": {
+    "description": "结论（plan §7.1 ``conclusion``）：判定 + 置信度 + 备选结构。",
+    "properties": {
+      "judgement": {
+        "description": "confirmed / falsified / pending",
+        "enum": [
+          "confirmed",
+          "falsified",
+          "pending"
+        ],
+        "title": "Judgement",
+        "type": "string"
+      },
+      "confidence": {
+        "default": 0.0,
+        "maximum": 1.0,
+        "minimum": 0.0,
+        "title": "Confidence",
+        "type": "number"
+      },
+      "new_structure_hint": {
+        "default": "",
+        "description": "证伪后的备选结构（中文标签，如 撤退）",
+        "title": "New Structure Hint",
+        "type": "string"
+      }
+    },
+    "required": [
+      "judgement"
+    ],
+    "title": "Conclusion",
+    "type": "object"
+  },
+  "InputItem": {
+    "description": "单次输入明细：plan §7.1 ``inputs[]`` 的元素。",
+    "properties": {
+      "field": {
+        "description": "字段名，如 sector_limit_up",
+        "title": "Field",
+        "type": "string"
+      },
+      "value": {
+        "default": null,
+        "description": "字段值",
+        "title": "Value"
+      },
+      "source": {
+        "default": "",
+        "description": "数据来源，如 opentdx",
+        "title": "Source",
+        "type": "string"
+      },
+      "collected_at": {
+        "default": "",
+        "description": "采集时间 HH:MM:SS",
+        "title": "Collected At",
+        "type": "string"
+      },
+      "quality": {
+        "default": "",
+        "description": "质量标记，如 ok",
+        "title": "Quality",
+        "type": "string"
+      },
+      "derived": {
+        "default": false,
+        "description": "是否派生字段",
+        "title": "Derived",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "field"
+    ],
+    "title": "InputItem",
+    "type": "object"
+  },
   "InputRecord": {
     "description": "可溯源输入：一个被 Agent 引用过的原始数据单元。",
     "properties": {
@@ -28,6 +153,7 @@
         "type": "string"
       },
       "summary": {
+        "default": "",
         "description": "摘要，供证据抽屉展示",
         "maxLength": 500,
         "title": "Summary",
@@ -37,21 +163,27 @@
     "required": [
       "input_id",
       "kind",
-      "ref",
-      "summary"
+      "ref"
     ],
     "title": "InputRecord",
     "type": "object"
   },
   "ReasoningChainStep": {
-    "description": "推理链单步：每步必须引用具体 input_field，禁止无来源表述。",
+    "description": "推理链单步：每步必须引用具体输入（input / input_field）。",
     "properties": {
       "step": {
         "title": "Step",
         "type": "integer"
       },
+      "input": {
+        "default": "",
+        "description": "输入源，如 sector_limit_up=4（plan §7.1）",
+        "title": "Input",
+        "type": "string"
+      },
       "input_field": {
-        "description": "输入白名单中的具体字段名",
+        "default": "",
+        "description": "旧字段：输入白名单中的具体字段名（兼容生产方）",
         "title": "Input Field",
         "type": "string"
       },
@@ -61,6 +193,7 @@
         "type": "string"
       },
       "conclusion": {
+        "default": "",
         "maxLength": 300,
         "title": "Conclusion",
         "type": "string"
@@ -68,9 +201,7 @@
     },
     "required": [
       "step",
-      "input_field",
-      "rule",
-      "conclusion"
+      "rule"
     ],
     "title": "ReasoningChainStep",
     "type": "object"
@@ -84,10 +215,19 @@
         "type": "string"
       },
       "result": {
-        "title": "Result",
-        "type": "boolean"
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "判定：bool（内部）或 'fail'/'pass'（plan §7.1）",
+        "title": "Result"
       },
       "detail": {
+        "default": "",
         "maxLength": 300,
         "title": "Detail",
         "type": "string"
@@ -103,14 +243,187 @@
     },
     "required": [
       "rule_id",
-      "result",
-      "detail"
+      "result"
     ],
     "title": "RuleHit",
     "type": "object"
   },
+  "UILinks": {
+    "$defs": {
+      "ChartMark": {
+        "description": "图表标记（plan §7.1 ``ui_links.chart_marks``）。",
+        "properties": {
+          "time": {
+            "description": "时间 HH:MM",
+            "title": "Time",
+            "type": "string"
+          },
+          "type": {
+            "description": "标记类型，如 falsify",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "time",
+          "type"
+        ],
+        "title": "ChartMark",
+        "type": "object"
+      }
+    },
+    "description": "UI 链接（plan §7.1 ``ui_links``）。",
+    "properties": {
+      "chart_marks": {
+        "items": {
+          "$ref": "#/$defs/ChartMark"
+        },
+        "title": "Chart Marks",
+        "type": "array"
+      },
+      "evidence_ref": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Evidence Ref"
+      }
+    },
+    "title": "UILinks",
+    "type": "object"
+  },
   "UnifiedEnvelope": {
     "$defs": {
+      "BadgeUpdate": {
+        "description": "徽章回写（plan §7.1 ``badge_update``）。",
+        "properties": {
+          "target": {
+            "description": "被回写的假设卡/目标 id",
+            "title": "Target",
+            "type": "string"
+          },
+          "from": {
+            "description": "原徽章 emoji",
+            "title": "From",
+            "type": "string"
+          },
+          "to": {
+            "description": "新徽章 emoji",
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "from",
+          "to"
+        ],
+        "title": "BadgeUpdate",
+        "type": "object"
+      },
+      "ChartMark": {
+        "description": "图表标记（plan §7.1 ``ui_links.chart_marks``）。",
+        "properties": {
+          "time": {
+            "description": "时间 HH:MM",
+            "title": "Time",
+            "type": "string"
+          },
+          "type": {
+            "description": "标记类型，如 falsify",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "time",
+          "type"
+        ],
+        "title": "ChartMark",
+        "type": "object"
+      },
+      "Conclusion": {
+        "description": "结论（plan §7.1 ``conclusion``）：判定 + 置信度 + 备选结构。",
+        "properties": {
+          "judgement": {
+            "description": "confirmed / falsified / pending",
+            "enum": [
+              "confirmed",
+              "falsified",
+              "pending"
+            ],
+            "title": "Judgement",
+            "type": "string"
+          },
+          "confidence": {
+            "default": 0.0,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "new_structure_hint": {
+            "default": "",
+            "description": "证伪后的备选结构（中文标签，如 撤退）",
+            "title": "New Structure Hint",
+            "type": "string"
+          }
+        },
+        "required": [
+          "judgement"
+        ],
+        "title": "Conclusion",
+        "type": "object"
+      },
+      "InputItem": {
+        "description": "单次输入明细：plan §7.1 ``inputs[]`` 的元素。",
+        "properties": {
+          "field": {
+            "description": "字段名，如 sector_limit_up",
+            "title": "Field",
+            "type": "string"
+          },
+          "value": {
+            "default": null,
+            "description": "字段值",
+            "title": "Value"
+          },
+          "source": {
+            "default": "",
+            "description": "数据来源，如 opentdx",
+            "title": "Source",
+            "type": "string"
+          },
+          "collected_at": {
+            "default": "",
+            "description": "采集时间 HH:MM:SS",
+            "title": "Collected At",
+            "type": "string"
+          },
+          "quality": {
+            "default": "",
+            "description": "质量标记，如 ok",
+            "title": "Quality",
+            "type": "string"
+          },
+          "derived": {
+            "default": false,
+            "description": "是否派生字段",
+            "title": "Derived",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "field"
+        ],
+        "title": "InputItem",
+        "type": "object"
+      },
       "InputRecord": {
         "description": "可溯源输入：一个被 Agent 引用过的原始数据单元。",
         "properties": {
@@ -140,6 +453,7 @@
             "type": "string"
           },
           "summary": {
+            "default": "",
             "description": "摘要，供证据抽屉展示",
             "maxLength": 500,
             "title": "Summary",
@@ -149,21 +463,27 @@
         "required": [
           "input_id",
           "kind",
-          "ref",
-          "summary"
+          "ref"
         ],
         "title": "InputRecord",
         "type": "object"
       },
       "ReasoningChainStep": {
-        "description": "推理链单步：每步必须引用具体 input_field，禁止无来源表述。",
+        "description": "推理链单步：每步必须引用具体输入（input / input_field）。",
         "properties": {
           "step": {
             "title": "Step",
             "type": "integer"
           },
+          "input": {
+            "default": "",
+            "description": "输入源，如 sector_limit_up=4（plan §7.1）",
+            "title": "Input",
+            "type": "string"
+          },
           "input_field": {
-            "description": "输入白名单中的具体字段名",
+            "default": "",
+            "description": "旧字段：输入白名单中的具体字段名（兼容生产方）",
             "title": "Input Field",
             "type": "string"
           },
@@ -173,6 +493,7 @@
             "type": "string"
           },
           "conclusion": {
+            "default": "",
             "maxLength": 300,
             "title": "Conclusion",
             "type": "string"
@@ -180,9 +501,7 @@
         },
         "required": [
           "step",
-          "input_field",
-          "rule",
-          "conclusion"
+          "rule"
         ],
         "title": "ReasoningChainStep",
         "type": "object"
@@ -196,10 +515,19 @@
             "type": "string"
           },
           "result": {
-            "title": "Result",
-            "type": "boolean"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "判定：bool（内部）或 'fail'/'pass'（plan §7.1）",
+            "title": "Result"
           },
           "detail": {
+            "default": "",
             "maxLength": 300,
             "title": "Detail",
             "type": "string"
@@ -215,14 +543,39 @@
         },
         "required": [
           "rule_id",
-          "result",
-          "detail"
+          "result"
         ],
         "title": "RuleHit",
         "type": "object"
+      },
+      "UILinks": {
+        "description": "UI 链接（plan §7.1 ``ui_links``）。",
+        "properties": {
+          "chart_marks": {
+            "items": {
+              "$ref": "#/$defs/ChartMark"
+            },
+            "title": "Chart Marks",
+            "type": "array"
+          },
+          "evidence_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Evidence Ref"
+          }
+        },
+        "title": "UILinks",
+        "type": "object"
       }
     },
-    "description": "包裹所有 Agent 输出的信封，强制三要素。\n\n子 Agent 不得修改 ``verdict`` / ``structure_type``（由规则引擎写入），\n只能填充 ``parsed_output``。",
+    "description": "包裹所有 Agent 输出的信封（plan §7.1）。\n\n子 Agent 不得修改 ``conclusion.judgement`` / ``conclusion.new_structure_hint``\n（由规则引擎写入），只能填充 ``parsed_output``。",
     "properties": {
       "agent_id": {
         "enum": [
@@ -240,12 +593,44 @@
         "title": "Agent Id",
         "type": "string"
       },
+      "event_id": {
+        "default": "",
+        "description": "唯一事件 id（EVT-YYYYMMDD-HHMMSS-NNN）",
+        "title": "Event Id",
+        "type": "string"
+      },
+      "timestamp": {
+        "format": "date-time",
+        "title": "Timestamp",
+        "type": "string"
+      },
+      "rule_version": {
+        "default": "v1.0",
+        "description": "规则版本号",
+        "title": "Rule Version",
+        "type": "string"
+      },
       "input_refs": {
-        "description": "引用过的原始输入",
+        "description": "引用过的原始输入（plan §7.1 为字符串数组；内部仍可用 InputRecord）",
         "items": {
-          "$ref": "#/$defs/InputRecord"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/InputRecord"
+            }
+          ]
         },
         "title": "Input Refs",
+        "type": "array"
+      },
+      "inputs": {
+        "description": "本次引用的原始输入明细",
+        "items": {
+          "$ref": "#/$defs/InputItem"
+        },
+        "title": "Inputs",
         "type": "array"
       },
       "reasoning_chain": {
@@ -255,12 +640,57 @@
         "title": "Reasoning Chain",
         "type": "array"
       },
+      "llm_raw": {
+        "additionalProperties": true,
+        "description": "LLM 原始输出（脱敏）",
+        "title": "Llm Raw",
+        "type": "object"
+      },
       "rules_hit": {
         "items": {
           "$ref": "#/$defs/RuleHit"
         },
         "title": "Rules Hit",
         "type": "array"
+      },
+      "conclusion": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Conclusion"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "verification_of": {
+        "default": "",
+        "description": "被验证的假设卡 id（H-YYYYMMDD）",
+        "title": "Verification Of",
+        "type": "string"
+      },
+      "badge_update": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/BadgeUpdate"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "ui_links": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/UILinks"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
       },
       "verdict": {
         "anyOf": [
@@ -284,7 +714,11 @@
           {
             "enum": [
               "trend_continuation",
+              "grouping",
+              "euphoria",
               "reversal",
+              "speculation",
+              "chaos",
               "range_bound",
               "weak"
             ],
@@ -307,16 +741,10 @@
         "additionalProperties": true,
         "title": "Parsed Output",
         "type": "object"
-      },
-      "timestamp": {
-        "format": "date-time",
-        "title": "Timestamp",
-        "type": "string"
       }
     },
     "required": [
-      "agent_id",
-      "input_refs"
+      "agent_id"
     ],
     "title": "UnifiedEnvelope",
     "type": "object"

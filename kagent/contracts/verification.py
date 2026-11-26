@@ -23,7 +23,8 @@ class VerificationVerdict(BaseModel):
 
     stage: str = Field(..., description="auction | open30 | intraday")
     hypothesis_id: str = Field(..., description="被验证的假设卡 id（H-YYYYMMDD）")
-    structure_type: str = Field(..., description="本轮规则引擎判定的结构")
+    # §7.3 放宽：plan §7.5 的裁决不携带结构类型（由结论卡统一判定）。
+    structure_type: str | None = None
     confirmed: int = 0
     falsified: int = 0
     pending: int = 0

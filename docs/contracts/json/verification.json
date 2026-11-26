@@ -9,10 +9,22 @@
             "title": "Stage",
             "type": "string"
           },
-          "structure_type": {
-            "description": "本轮规则引擎判定的结构",
-            "title": "Structure Type",
+          "hypothesis_id": {
+            "description": "被验证的假设卡 id（H-YYYYMMDD）",
+            "title": "Hypothesis Id",
             "type": "string"
+          },
+          "structure_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Structure Type"
           },
           "confirmed": {
             "default": 0,
@@ -52,6 +64,18 @@
             "title": "Failed Points",
             "type": "array"
           },
+          "new_structure_hint": {
+            "default": "",
+            "description": "证伪后的备选结构（仅 Open30Agent 填）",
+            "title": "New Structure Hint",
+            "type": "string"
+          },
+          "suggested_action": {
+            "default": "",
+            "description": "动作建议（≤仓位数字，仅说明）",
+            "title": "Suggested Action",
+            "type": "string"
+          },
           "evidence_refs": {
             "items": {
               "type": "string"
@@ -67,7 +91,7 @@
         },
         "required": [
           "stage",
-          "structure_type",
+          "hypothesis_id",
           "result"
         ],
         "title": "VerificationVerdict",
@@ -152,10 +176,22 @@
         "title": "Stage",
         "type": "string"
       },
-      "structure_type": {
-        "description": "本轮规则引擎判定的结构",
-        "title": "Structure Type",
+      "hypothesis_id": {
+        "description": "被验证的假设卡 id（H-YYYYMMDD）",
+        "title": "Hypothesis Id",
         "type": "string"
+      },
+      "structure_type": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Structure Type"
       },
       "confirmed": {
         "default": 0,
@@ -195,6 +231,18 @@
         "title": "Failed Points",
         "type": "array"
       },
+      "new_structure_hint": {
+        "default": "",
+        "description": "证伪后的备选结构（仅 Open30Agent 填）",
+        "title": "New Structure Hint",
+        "type": "string"
+      },
+      "suggested_action": {
+        "default": "",
+        "description": "动作建议（≤仓位数字，仅说明）",
+        "title": "Suggested Action",
+        "type": "string"
+      },
       "evidence_refs": {
         "items": {
           "type": "string"
@@ -210,7 +258,7 @@
     },
     "required": [
       "stage",
-      "structure_type",
+      "hypothesis_id",
       "result"
     ],
     "title": "VerificationVerdict",

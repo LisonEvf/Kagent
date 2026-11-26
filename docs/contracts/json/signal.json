@@ -7,19 +7,85 @@
         "title": "Event Id",
         "type": "string"
       },
-      "agent_id": {
-        "title": "Agent Id",
+      "type": {
+        "default": "",
+        "description": "信号类型，如 BULL_TRAP",
+        "title": "Type",
         "type": "string"
+      },
+      "target": {
+        "default": "",
+        "description": "目标标的/板块名",
+        "title": "Target",
+        "type": "string"
+      },
+      "scenario_judgement": {
+        "default": "",
+        "description": "情景判定，如 诱多嫌疑",
+        "title": "Scenario Judgement",
+        "type": "string"
+      },
+      "confidence": {
+        "default": 0.0,
+        "maximum": 1.0,
+        "minimum": 0.0,
+        "title": "Confidence",
+        "type": "number"
+      },
+      "suggested_action": {
+        "default": "",
+        "description": "动作建议",
+        "title": "Suggested Action",
+        "type": "string"
+      },
+      "falsify_condition": {
+        "default": "",
+        "description": "证伪条件",
+        "title": "Falsify Condition",
+        "type": "string"
+      },
+      "need_human_confirm": {
+        "default": false,
+        "description": "是否需要人工确认",
+        "title": "Need Human Confirm",
+        "type": "boolean"
+      },
+      "agent_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Agent Id"
       },
       "kind": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
         "description": "auction | open30 | intraday | risk | human | plan",
-        "title": "Kind",
-        "type": "string"
+        "title": "Kind"
       },
       "conclusion": {
-        "description": "confirmed | falsified | pending | review | divergence",
-        "title": "Conclusion",
-        "type": "string"
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Conclusion"
       },
       "structure_type": {
         "anyOf": [
@@ -70,12 +136,22 @@
         "title": "Sector"
       },
       "evidence": {
-        "description": "引用字段名（可含资金流交叉验证）",
-        "items": {
-          "type": "string"
-        },
-        "title": "Evidence",
-        "type": "array"
+        "anyOf": [
+          {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        ],
+        "description": "引用字段名（可含资金流交叉验证）；plan §7.4 为字典",
+        "title": "Evidence"
       },
       "timestamp": {
         "format": "date-time",
@@ -84,10 +160,7 @@
       }
     },
     "required": [
-      "event_id",
-      "agent_id",
-      "kind",
-      "conclusion"
+      "event_id"
     ],
     "title": "SignalEvent",
     "type": "object"

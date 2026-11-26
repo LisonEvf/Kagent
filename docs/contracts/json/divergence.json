@@ -7,31 +7,97 @@
         "title": "Target",
         "type": "string"
       },
+      "level": {
+        "default": "",
+        "description": "层级：sector / stock",
+        "title": "Level",
+        "type": "string"
+      },
+      "type": {
+        "default": "",
+        "description": "背离类型，如 price_up_flow_out",
+        "title": "Type",
+        "type": "string"
+      },
+      "evidence": {
+        "default": "",
+        "description": "观测证据叙述",
+        "title": "Evidence",
+        "type": "string"
+      },
+      "note": {
+        "default": "",
+        "description": "备注",
+        "maxLength": 300,
+        "title": "Note",
+        "type": "string"
+      },
+      "derived": {
+        "default": false,
+        "description": "是否派生标注",
+        "title": "Derived",
+        "type": "boolean"
+      },
       "observed": {
-        "description": "实际观测值",
-        "title": "Observed",
-        "type": "number"
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Observed"
       },
       "configured": {
-        "description": "当前配置值",
-        "title": "Configured",
-        "type": "number"
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Configured"
       },
       "gap_pct": {
-        "description": "偏差百分比",
-        "title": "Gap Pct",
-        "type": "number"
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Gap Pct"
       },
       "direction": {
-        "description": "higher | lower",
-        "title": "Direction",
-        "type": "string"
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Direction"
       },
       "suggestion": {
-        "description": "建议，不含具体数字建议，仅描述趋势",
-        "maxLength": 300,
-        "title": "Suggestion",
-        "type": "string"
+        "anyOf": [
+          {
+            "maxLength": 300,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Suggestion"
       },
       "confirmed": {
         "default": false,
@@ -45,12 +111,7 @@
       }
     },
     "required": [
-      "target",
-      "observed",
-      "configured",
-      "gap_pct",
-      "direction",
-      "suggestion"
+      "target"
     ],
     "title": "DivergenceFlag",
     "type": "object"

@@ -39,8 +39,14 @@ class ScenarioPlanThreeGears(BaseModel):
 class ScenarioPlan(BaseModel):
     """完整预案卡：三档预案 + 关联假设卡 + 阈值引用。"""
 
-    scenarios: ScenarioPlanThreeGears
-    structure_hypothesis_ref: str = Field(..., description="关联的 StructureHypothesis.input_id")
+    # §7.7 新字段（plan）：date / base_position_cap / watchlist；
+    # scenarios 放宽为联合类型（plan 每档不含 falsify，旧版要求每档至少一条）。
+    scenarios: ScenarioPlanThreeGears | dict
+    date: str = Field(default="", description="预案日期 YYYY-MM-DD")
+    base_position_cap: float = Field(default=0.0, ge=0.0, le=1.0, description="基准仓位上限")
+    watchlist: dict = Field(default_factory=dict, description="观察池分层清单 L1/L2/L3")
+    # 旧字段（兼容生产方迁移）
+    structure_hypothesis_ref: str | None = None
     threshold_refs: list[str] = Field(default_factory=list,
                                       description="引用的 threshold_config 字段名，不得写死数字")
     timestamp: datetime = Field(default_factory=datetime.now)

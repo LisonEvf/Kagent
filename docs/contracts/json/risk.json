@@ -89,27 +89,96 @@
   "TradeIntent": {
     "description": "交易意图：唯一输出，不含任何下单执行。\n\n硬边界：本系统不接券商下单 API，只输出 TradeIntent 供人工确认后执行。",
     "properties": {
-      "code": {
-        "title": "Code",
+      "event_id": {
+        "default": "",
+        "description": "关联事件 id，如 EVT-20261126-1420-001",
+        "title": "Event Id",
         "type": "string"
       },
-      "direction": {
-        "description": "buy | sell",
-        "title": "Direction",
+      "type": {
+        "default": "",
+        "description": "意图类型，如 T_SELL / T_BUY",
+        "title": "Type",
+        "type": "string"
+      },
+      "target": {
+        "additionalProperties": true,
+        "description": "目标标的 {code, name}",
+        "title": "Target",
+        "type": "object"
+      },
+      "size_ratio": {
+        "default": 0.0,
+        "description": "本次调整仓位比例",
+        "maximum": 1.0,
+        "minimum": 0.0,
+        "title": "Size Ratio",
+        "type": "number"
+      },
+      "must_close_today": {
+        "default": false,
+        "description": "是否当日必须了结",
+        "title": "Must Close Today",
+        "type": "boolean"
+      },
+      "falsify": {
+        "default": "",
+        "description": "T 的证伪条件",
+        "maxLength": 300,
+        "title": "Falsify",
         "type": "string"
       },
       "reason": {
+        "default": "",
         "maxLength": 300,
         "title": "Reason",
         "type": "string"
       },
-      "signal_ref": {
-        "description": "关联的 SignalEvent.event_id",
-        "title": "Signal Ref",
+      "risk_precheck": {
+        "default": "",
+        "description": "风控预检结果，如 PASS",
+        "title": "Risk Precheck",
         "type": "string"
       },
+      "code": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Code"
+      },
+      "direction": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "buy | sell",
+        "title": "Direction"
+      },
+      "signal_ref": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Signal Ref"
+      },
       "risk_approved": {
-        "description": "必须 risk.passed=True 才能为 True",
+        "default": false,
         "title": "Risk Approved",
         "type": "boolean"
       },
@@ -119,13 +188,6 @@
         "type": "string"
       }
     },
-    "required": [
-      "code",
-      "direction",
-      "reason",
-      "signal_ref",
-      "risk_approved"
-    ],
     "title": "TradeIntent",
     "type": "object"
   }

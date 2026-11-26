@@ -2,10 +2,49 @@
   "DeviationRecord": {
     "description": "计划 vs 实际执行偏差（人工确认后写入，只追加）。",
     "properties": {
-      "plan_scenario": {
-        "description": "预案档：above | inline | below",
-        "title": "Plan Scenario",
+      "date": {
+        "default": "",
+        "description": "复盘日期 YYYY-MM-DD",
+        "title": "Date",
         "type": "string"
+      },
+      "expected_scenario": {
+        "default": "",
+        "description": "预案档：above | inline | below",
+        "title": "Expected Scenario",
+        "type": "string"
+      },
+      "plan_vs_execution": {
+        "default": "",
+        "description": "计划 vs 实际执行对比",
+        "maxLength": 500,
+        "title": "Plan Vs Execution",
+        "type": "string"
+      },
+      "hypothesis_accuracy": {
+        "additionalProperties": true,
+        "description": "结构/证伪命中评估",
+        "title": "Hypothesis Accuracy",
+        "type": "object"
+      },
+      "threshold_suggestion": {
+        "default": "",
+        "description": "阈值调整建议（待人工确认）",
+        "maxLength": 300,
+        "title": "Threshold Suggestion",
+        "type": "string"
+      },
+      "plan_scenario": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Plan Scenario"
       },
       "actual_scenario": {
         "anyOf": [
@@ -20,6 +59,7 @@
         "title": "Actual Scenario"
       },
       "deviation": {
+        "default": "",
         "description": "偏差叙述",
         "maxLength": 500,
         "title": "Deviation",
@@ -80,10 +120,6 @@
         "type": "string"
       }
     },
-    "required": [
-      "plan_scenario",
-      "deviation"
-    ],
     "title": "DeviationRecord",
     "type": "object"
   },

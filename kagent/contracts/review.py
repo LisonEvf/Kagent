@@ -23,9 +23,17 @@ class StructureHypothesis(BaseModel):
 
     guess: str = Field(..., max_length=300,
                         description="若{可观察条件}则{结构}延续，否则{备选结构}")
-    structure_type: STRUCTURE_TYPE
-    fallback_structure: STRUCTURE_TYPE
-    verify_points: list[str] = Field(..., min_length=3, max_length=6,
+    # §7.2 新字段（plan）：date / structure_confidence / evidence / size_bias / sector_flow。
+    date: str = Field(default="", description="判断日期 YYYY-MM-DD")
+    structure_confidence: float = Field(default=0.0, ge=0.0, le=1.0, description="结构置信度")
+    evidence: dict = Field(default_factory=dict, description="证据：涨停/炸板/涨跌家数/集中度")
+    size_bias: dict = Field(default_factory=dict, description="大小盘偏向")
+    sector_flow: dict = Field(default_factory=dict, description="板块资金流向（outflow/inflow/switch）")
+    structure_type: STRUCTURE_TYPE | str
+    # fallback_structure 放宽：plan §7.2 用中文备选结构标签。
+    fallback_structure: STRUCTURE_TYPE | str
+    # verify_points 放宽：plan 为三段字典（auction/open30/intraday），旧版为线性列表。
+    verify_points: list[str] | dict = Field(default_factory=list,
                                      description="三段验证点：竞价/开盘30/盘中")
     falsify_conditions: list[str] = Field(..., min_length=2, max_length=4,
                                           description="可证伪条件（≥2条）")
@@ -42,7 +50,14 @@ class ReviewCard(BaseModel):
     由 ReviewAgent 生成，经规则引擎 R_STRUCT/R_SECTOR/R_TIMING 交叉校验后落库。
     """
 
-    structure_hypothesis: StructureHypothesis
+    # §7.6 新字段（plan）：date / market / main_sectors / flow_divergence / self_review。
+    date: str = Field(default="", description="复盘日期 YYYY-MM-DD")
+    market: dict = Field(default_factory=dict, description="大盘快照（指数/量能/涨跌家数/炸板率）")
+    main_sectors: list[dict] = Field(default_factory=list, description="主线板块（含 leader/vanguard/中军）")
+    flow_divergence: list[dict] = Field(default_factory=list, description="资金背离标注（仅交叉验证）")
+    self_review: dict = Field(default_factory=dict, description="自我复核（预案执行/冲动单/盈亏流程）")
+    # 旧字段（兼容生产方迁移）
+    structure_hypothesis: StructureHypothesis | None = None
     holdings: list[dict[str, Any]] = Field(default_factory=list,
         description="持仓 {code, role, logic}，用于预案关联")
     timestamp: datetime = Field(default_factory=datetime.now)
@@ -55,5 +70,5 @@ class ReviewCard(BaseModel):
             reasoning_chain=[],
             rules_hit=[],
             parsed_output=agent_output,
-            structure_type=self.structure_hypothesis.structure_type,
+            structure_type=self.structure_hypothesis.structure_type if self.structure_hypothesis else None,
         )

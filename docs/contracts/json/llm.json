@@ -110,7 +110,16 @@
         "type": "object"
       },
       "validation": {
-        "$ref": "#/$defs/LLMValidation"
+        "anyOf": [
+          {
+            "$ref": "#/$defs/LLMValidation"
+          },
+          {
+            "additionalProperties": true,
+            "type": "object"
+          }
+        ],
+        "title": "Validation"
       },
       "fallback_used": {
         "default": false,

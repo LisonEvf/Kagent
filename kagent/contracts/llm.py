@@ -45,7 +45,9 @@ class LLMCallRecord(BaseModel):
     latency_ms: int = 0
     raw_response: str
     parsed_output: dict
-    validation: LLMValidation
+    # §16.6 放宽：plan 的 validation 为字符串校验结果字典（schema/field_refs/...）；
+    # 旧字段仍为 LLMValidation（bool）。加法式放宽为联合类型，兼容生产方。
+    validation: LLMValidation | dict
     fallback_used: bool = False
     cached: bool = False
     timestamp: datetime = Field(default_factory=datetime.now)

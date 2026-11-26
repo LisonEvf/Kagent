@@ -135,6 +135,40 @@
     "title": "CapitalFlow",
     "type": "object"
   },
+  "FlowDivergence": {
+    "description": "资金背离标注（plan §3.2 / §7.10）：只交叉验证，不触发交易。",
+    "properties": {
+      "code": {
+        "title": "Code",
+        "type": "string"
+      },
+      "name": {
+        "title": "Name",
+        "type": "string"
+      },
+      "type": {
+        "title": "Type",
+        "type": "string"
+      },
+      "note": {
+        "default": "",
+        "title": "Note",
+        "type": "string"
+      },
+      "confirmed": {
+        "default": false,
+        "title": "Confirmed",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "code",
+      "name",
+      "type"
+    ],
+    "title": "FlowDivergence",
+    "type": "object"
+  },
   "IntradayPoint": {
     "properties": {
       "time": {
@@ -218,8 +252,102 @@
     "title": "KlinePoint",
     "type": "object"
   },
+  "LimitUpStock": {
+    "description": "涨停池单只（plan §3.3 / §13.10 limit_up_pool 表）。\n\n``boards`` 为连板高度（由历史推导）；``is_st`` 标记 ST（单独规则）。",
+    "properties": {
+      "code": {
+        "title": "Code",
+        "type": "string"
+      },
+      "name": {
+        "title": "Name",
+        "type": "string"
+      },
+      "date": {
+        "title": "Date",
+        "type": "string"
+      },
+      "boards": {
+        "default": 1,
+        "title": "Boards",
+        "type": "integer"
+      },
+      "is_st": {
+        "default": false,
+        "title": "Is St",
+        "type": "boolean"
+      },
+      "amount": {
+        "default": 0.0,
+        "title": "Amount",
+        "type": "number"
+      }
+    },
+    "required": [
+      "code",
+      "name",
+      "date"
+    ],
+    "title": "LimitUpStock",
+    "type": "object"
+  },
   "MarketSnapshot": {
     "$defs": {
+      "Provenance": {
+        "properties": {
+          "source": {
+            "default": "fixture",
+            "title": "Source",
+            "type": "string"
+          },
+          "quality": {
+            "default": "ok",
+            "title": "Quality",
+            "type": "string"
+          },
+          "collected_at": {
+            "format": "date-time",
+            "title": "Collected At",
+            "type": "string"
+          },
+          "data_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Data Time"
+          },
+          "derived": {
+            "default": false,
+            "title": "Derived",
+            "type": "boolean"
+          },
+          "method": {
+            "default": "",
+            "title": "Method",
+            "type": "string"
+          },
+          "formula": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Formula"
+          }
+        },
+        "title": "Provenance",
+        "type": "object"
+      },
       "SectorMember": {
         "properties": {
           "code": {
@@ -268,6 +396,109 @@
           "amount"
         ],
         "title": "SectorMember",
+        "type": "object"
+      },
+      "SectorStats": {
+        "description": "板块级统计（plan A3 全 A 快照）：逐板块的涨停数 / 连板 / 领涨股。\n\n``limit_up_count`` 不含 ST；``limit_up_st_count`` 单独统计 ST 涨停。\n``leader_code`` 领涨（涨幅最大）、``vanguard_code`` 首板先锋、\n``mid_cap_code`` 中盘代表（按成交额中位附近）。",
+        "properties": {
+          "board_symbol": {
+            "title": "Board Symbol",
+            "type": "string"
+          },
+          "board_name": {
+            "title": "Board Name",
+            "type": "string"
+          },
+          "member_count": {
+            "default": 0,
+            "title": "Member Count",
+            "type": "integer"
+          },
+          "limit_up_count": {
+            "default": 0,
+            "title": "Limit Up Count",
+            "type": "integer"
+          },
+          "limit_up_st_count": {
+            "default": 0,
+            "title": "Limit Up St Count",
+            "type": "integer"
+          },
+          "max_boards": {
+            "default": 0,
+            "title": "Max Boards",
+            "type": "integer"
+          },
+          "change_pct": {
+            "default": 0.0,
+            "title": "Change Pct",
+            "type": "number"
+          },
+          "inflow": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Inflow"
+          },
+          "leader_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Leader Code"
+          },
+          "vanguard_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Vanguard Code"
+          },
+          "mid_cap_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Mid Cap Code"
+          },
+          "provenance": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Provenance"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "board_symbol",
+          "board_name"
+        ],
+        "title": "SectorStats",
         "type": "object"
       }
     },
@@ -342,6 +573,28 @@
         "title": "Sector Inflow",
         "type": "object"
       },
+      "sector_stats": {
+        "items": {
+          "$ref": "#/$defs/SectorStats"
+        },
+        "title": "Sector Stats",
+        "type": "array"
+      },
+      "limit_up_st": {
+        "default": 0,
+        "title": "Limit Up St",
+        "type": "integer"
+      },
+      "limit_up_ex_st": {
+        "default": 0,
+        "title": "Limit Up Ex St",
+        "type": "integer"
+      },
+      "golden_sample": {
+        "default": false,
+        "title": "Golden Sample",
+        "type": "boolean"
+      },
       "timestamp": {
         "format": "date-time",
         "title": "Timestamp",
@@ -352,6 +605,73 @@
       "as_of"
     ],
     "title": "MarketSnapshot",
+    "type": "object"
+  },
+  "SectorAnomaly": {
+    "description": "板块异动计数（plan §3.2 get_sector_anomaly_count：≥3 同时异动）。",
+    "properties": {
+      "board_symbol": {
+        "title": "Board Symbol",
+        "type": "string"
+      },
+      "board_name": {
+        "title": "Board Name",
+        "type": "string"
+      },
+      "anomaly_count": {
+        "default": 0,
+        "title": "Anomaly Count",
+        "type": "integer"
+      },
+      "codes": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Codes",
+        "type": "array"
+      }
+    },
+    "required": [
+      "board_symbol",
+      "board_name"
+    ],
+    "title": "SectorAnomaly",
+    "type": "object"
+  },
+  "SectorLimitStats": {
+    "description": "板块涨停统计（plan §3.2 get_sector_limit_stats）。",
+    "properties": {
+      "board_symbol": {
+        "title": "Board Symbol",
+        "type": "string"
+      },
+      "board_name": {
+        "title": "Board Name",
+        "type": "string"
+      },
+      "limit_up_count": {
+        "default": 0,
+        "title": "Limit Up Count",
+        "type": "integer"
+      },
+      "member_count": {
+        "default": 0,
+        "title": "Member Count",
+        "type": "integer"
+      },
+      "leaders": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Leaders",
+        "type": "array"
+      }
+    },
+    "required": [
+      "board_symbol",
+      "board_name"
+    ],
+    "title": "SectorLimitStats",
     "type": "object"
   },
   "SectorMember": {
@@ -402,6 +722,229 @@
       "amount"
     ],
     "title": "SectorMember",
+    "type": "object"
+  },
+  "SectorStats": {
+    "$defs": {
+      "Provenance": {
+        "properties": {
+          "source": {
+            "default": "fixture",
+            "title": "Source",
+            "type": "string"
+          },
+          "quality": {
+            "default": "ok",
+            "title": "Quality",
+            "type": "string"
+          },
+          "collected_at": {
+            "format": "date-time",
+            "title": "Collected At",
+            "type": "string"
+          },
+          "data_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Data Time"
+          },
+          "derived": {
+            "default": false,
+            "title": "Derived",
+            "type": "boolean"
+          },
+          "method": {
+            "default": "",
+            "title": "Method",
+            "type": "string"
+          },
+          "formula": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Formula"
+          }
+        },
+        "title": "Provenance",
+        "type": "object"
+      }
+    },
+    "description": "板块级统计（plan A3 全 A 快照）：逐板块的涨停数 / 连板 / 领涨股。\n\n``limit_up_count`` 不含 ST；``limit_up_st_count`` 单独统计 ST 涨停。\n``leader_code`` 领涨（涨幅最大）、``vanguard_code`` 首板先锋、\n``mid_cap_code`` 中盘代表（按成交额中位附近）。",
+    "properties": {
+      "board_symbol": {
+        "title": "Board Symbol",
+        "type": "string"
+      },
+      "board_name": {
+        "title": "Board Name",
+        "type": "string"
+      },
+      "member_count": {
+        "default": 0,
+        "title": "Member Count",
+        "type": "integer"
+      },
+      "limit_up_count": {
+        "default": 0,
+        "title": "Limit Up Count",
+        "type": "integer"
+      },
+      "limit_up_st_count": {
+        "default": 0,
+        "title": "Limit Up St Count",
+        "type": "integer"
+      },
+      "max_boards": {
+        "default": 0,
+        "title": "Max Boards",
+        "type": "integer"
+      },
+      "change_pct": {
+        "default": 0.0,
+        "title": "Change Pct",
+        "type": "number"
+      },
+      "inflow": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Inflow"
+      },
+      "leader_code": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Leader Code"
+      },
+      "vanguard_code": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Vanguard Code"
+      },
+      "mid_cap_code": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Mid Cap Code"
+      },
+      "provenance": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Provenance"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      }
+    },
+    "required": [
+      "board_symbol",
+      "board_name"
+    ],
+    "title": "SectorStats",
+    "type": "object"
+  },
+  "SizeBiasTimer": {
+    "description": "大小盘背离计时（plan §3.2 get_size_bias_timer）。",
+    "properties": {
+      "timestamp": {
+        "title": "Timestamp",
+        "type": "string"
+      },
+      "large_cap_change": {
+        "title": "Large Cap Change",
+        "type": "number"
+      },
+      "small_cap_change": {
+        "title": "Small Cap Change",
+        "type": "number"
+      },
+      "diff": {
+        "title": "Diff",
+        "type": "number"
+      },
+      "minutes_consecutive": {
+        "default": 0,
+        "title": "Minutes Consecutive",
+        "type": "integer"
+      },
+      "direction": {
+        "default": "none",
+        "title": "Direction",
+        "type": "string"
+      }
+    },
+    "required": [
+      "timestamp",
+      "large_cap_change",
+      "small_cap_change",
+      "diff"
+    ],
+    "title": "SizeBiasTimer",
+    "type": "object"
+  },
+  "YesterdayLimitPremium": {
+    "description": "昨日涨停溢价（plan §3.2 get_yesterday_limit_premium）。",
+    "properties": {
+      "date": {
+        "title": "Date",
+        "type": "string"
+      },
+      "avg_premium": {
+        "default": 0.0,
+        "title": "Avg Premium",
+        "type": "number"
+      },
+      "count": {
+        "default": 0,
+        "title": "Count",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "date"
+    ],
+    "title": "YesterdayLimitPremium",
     "type": "object"
   }
 }

@@ -10,43 +10,118 @@
             "title": "Guess",
             "type": "string"
           },
-          "structure_type": {
-            "enum": [
-              "trend_continuation",
-              "reversal",
-              "range_bound",
-              "weak"
-            ],
-            "title": "Structure Type",
+          "date": {
+            "default": "",
+            "description": "判断日期 YYYY-MM-DD",
+            "title": "Date",
             "type": "string"
+          },
+          "structure_confidence": {
+            "default": 0.0,
+            "description": "结构置信度",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Structure Confidence",
+            "type": "number"
+          },
+          "evidence": {
+            "additionalProperties": true,
+            "description": "证据：涨停/炸板/涨跌家数/集中度",
+            "title": "Evidence",
+            "type": "object"
+          },
+          "size_bias": {
+            "additionalProperties": true,
+            "description": "大小盘偏向",
+            "title": "Size Bias",
+            "type": "object"
+          },
+          "sector_flow": {
+            "additionalProperties": true,
+            "description": "板块资金流向（outflow/inflow/switch）",
+            "title": "Sector Flow",
+            "type": "object"
+          },
+          "structure_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "trend_continuation",
+                  "grouping",
+                  "euphoria",
+                  "reversal",
+                  "speculation",
+                  "chaos",
+                  "range_bound",
+                  "weak"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Structure Type"
           },
           "fallback_structure": {
-            "enum": [
-              "trend_continuation",
-              "reversal",
-              "range_bound",
-              "weak"
+            "anyOf": [
+              {
+                "enum": [
+                  "trend_continuation",
+                  "grouping",
+                  "euphoria",
+                  "reversal",
+                  "speculation",
+                  "chaos",
+                  "range_bound",
+                  "weak"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
             ],
-            "title": "Fallback Structure",
-            "type": "string"
+            "title": "Fallback Structure"
           },
           "verify_points": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            ],
             "description": "三段验证点：竞价/开盘30/盘中",
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 6,
-            "minItems": 3,
-            "title": "Verify Points",
-            "type": "array"
+            "title": "Verify Points"
           },
           "falsify_conditions": {
+            "description": "可证伪条件（≥2条）",
             "items": {
               "type": "string"
             },
             "maxItems": 4,
-            "minItems": 1,
+            "minItems": 2,
             "title": "Falsify Conditions",
+            "type": "array"
+          },
+          "input_id": {
+            "description": "假设卡唯一标识，供 ScenarioPlan 引用",
+            "title": "Input Id",
+            "type": "string"
+          },
+          "reasoning_chain": {
+            "description": "LLM 推理链摘要（每步引用输入字段名），供证据抽屉展示",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Reasoning Chain",
             "type": "array"
           },
           "timestamp": {
@@ -59,7 +134,6 @@
           "guess",
           "structure_type",
           "fallback_structure",
-          "verify_points",
           "falsify_conditions"
         ],
         "title": "StructureHypothesis",
@@ -68,8 +142,52 @@
     },
     "description": "复盘结论卡：结构判断 + 三档预案 + 持仓关联。\n\n由 ReviewAgent 生成，经规则引擎 R_STRUCT/R_SECTOR/R_TIMING 交叉校验后落库。",
     "properties": {
+      "date": {
+        "default": "",
+        "description": "复盘日期 YYYY-MM-DD",
+        "title": "Date",
+        "type": "string"
+      },
+      "market": {
+        "additionalProperties": true,
+        "description": "大盘快照（指数/量能/涨跌家数/炸板率）",
+        "title": "Market",
+        "type": "object"
+      },
+      "main_sectors": {
+        "description": "主线板块（含 leader/vanguard/中军）",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "title": "Main Sectors",
+        "type": "array"
+      },
+      "flow_divergence": {
+        "description": "资金背离标注（仅交叉验证）",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "title": "Flow Divergence",
+        "type": "array"
+      },
+      "self_review": {
+        "additionalProperties": true,
+        "description": "自我复核（预案执行/冲动单/盈亏流程）",
+        "title": "Self Review",
+        "type": "object"
+      },
       "structure_hypothesis": {
-        "$ref": "#/$defs/StructureHypothesis"
+        "anyOf": [
+          {
+            "$ref": "#/$defs/StructureHypothesis"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
       },
       "holdings": {
         "description": "持仓 {code, role, logic}，用于预案关联",
@@ -86,9 +204,6 @@
         "type": "string"
       }
     },
-    "required": [
-      "structure_hypothesis"
-    ],
     "title": "ReviewCard",
     "type": "object"
   },
@@ -101,43 +216,118 @@
         "title": "Guess",
         "type": "string"
       },
-      "structure_type": {
-        "enum": [
-          "trend_continuation",
-          "reversal",
-          "range_bound",
-          "weak"
-        ],
-        "title": "Structure Type",
+      "date": {
+        "default": "",
+        "description": "判断日期 YYYY-MM-DD",
+        "title": "Date",
         "type": "string"
+      },
+      "structure_confidence": {
+        "default": 0.0,
+        "description": "结构置信度",
+        "maximum": 1.0,
+        "minimum": 0.0,
+        "title": "Structure Confidence",
+        "type": "number"
+      },
+      "evidence": {
+        "additionalProperties": true,
+        "description": "证据：涨停/炸板/涨跌家数/集中度",
+        "title": "Evidence",
+        "type": "object"
+      },
+      "size_bias": {
+        "additionalProperties": true,
+        "description": "大小盘偏向",
+        "title": "Size Bias",
+        "type": "object"
+      },
+      "sector_flow": {
+        "additionalProperties": true,
+        "description": "板块资金流向（outflow/inflow/switch）",
+        "title": "Sector Flow",
+        "type": "object"
+      },
+      "structure_type": {
+        "anyOf": [
+          {
+            "enum": [
+              "trend_continuation",
+              "grouping",
+              "euphoria",
+              "reversal",
+              "speculation",
+              "chaos",
+              "range_bound",
+              "weak"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "title": "Structure Type"
       },
       "fallback_structure": {
-        "enum": [
-          "trend_continuation",
-          "reversal",
-          "range_bound",
-          "weak"
+        "anyOf": [
+          {
+            "enum": [
+              "trend_continuation",
+              "grouping",
+              "euphoria",
+              "reversal",
+              "speculation",
+              "chaos",
+              "range_bound",
+              "weak"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
         ],
-        "title": "Fallback Structure",
-        "type": "string"
+        "title": "Fallback Structure"
       },
       "verify_points": {
+        "anyOf": [
+          {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          {
+            "additionalProperties": true,
+            "type": "object"
+          }
+        ],
         "description": "三段验证点：竞价/开盘30/盘中",
-        "items": {
-          "type": "string"
-        },
-        "maxItems": 6,
-        "minItems": 3,
-        "title": "Verify Points",
-        "type": "array"
+        "title": "Verify Points"
       },
       "falsify_conditions": {
+        "description": "可证伪条件（≥2条）",
         "items": {
           "type": "string"
         },
         "maxItems": 4,
-        "minItems": 1,
+        "minItems": 2,
         "title": "Falsify Conditions",
+        "type": "array"
+      },
+      "input_id": {
+        "description": "假设卡唯一标识，供 ScenarioPlan 引用",
+        "title": "Input Id",
+        "type": "string"
+      },
+      "reasoning_chain": {
+        "description": "LLM 推理链摘要（每步引用输入字段名），供证据抽屉展示",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "title": "Reasoning Chain",
         "type": "array"
       },
       "timestamp": {
@@ -150,7 +340,6 @@
       "guess",
       "structure_type",
       "fallback_structure",
-      "verify_points",
       "falsify_conditions"
     ],
     "title": "StructureHypothesis",

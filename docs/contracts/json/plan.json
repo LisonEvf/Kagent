@@ -92,12 +92,48 @@
     "description": "完整预案卡：三档预案 + 关联假设卡 + 阈值引用。",
     "properties": {
       "scenarios": {
-        "$ref": "#/$defs/ScenarioPlanThreeGears"
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ScenarioPlanThreeGears"
+          },
+          {
+            "additionalProperties": true,
+            "type": "object"
+          }
+        ],
+        "title": "Scenarios"
+      },
+      "date": {
+        "default": "",
+        "description": "预案日期 YYYY-MM-DD",
+        "title": "Date",
+        "type": "string"
+      },
+      "base_position_cap": {
+        "default": 0.0,
+        "description": "基准仓位上限",
+        "maximum": 1.0,
+        "minimum": 0.0,
+        "title": "Base Position Cap",
+        "type": "number"
+      },
+      "watchlist": {
+        "additionalProperties": true,
+        "description": "观察池分层清单 L1/L2/L3",
+        "title": "Watchlist",
+        "type": "object"
       },
       "structure_hypothesis_ref": {
-        "description": "关联的 StructureHypothesis.input_id",
-        "title": "Structure Hypothesis Ref",
-        "type": "string"
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Structure Hypothesis Ref"
       },
       "threshold_refs": {
         "description": "引用的 threshold_config 字段名，不得写死数字",
@@ -114,8 +150,7 @@
       }
     },
     "required": [
-      "scenarios",
-      "structure_hypothesis_ref"
+      "scenarios"
     ],
     "title": "ScenarioPlan",
     "type": "object"
