@@ -41,6 +41,7 @@ from kagent.data.enums import (
     DEFAULT_KLINE_COUNT,
     KLINE_ADJUST,
 )
+from kagent.data.normalize import bare, to_str
 from kagent.data.health import DataSourceHealth, health_check
 
 # 板块代码 -> GBK 名称映射（opentdx board_name 为 GBK）
@@ -116,8 +117,8 @@ class DataAdapter:
         if fx and fx.get("kline"):
             return [KlinePoint(**p) for p in fx["kline"]]
         c = self._ensure_client()
-        raw = c.stock_kline(m, code, PERIOD.DAILY, start=0, count=count, adjust=KLINE_ADJUST)
-        return [KlinePoint(**p) for p in raw]
+        raw = c.stock_kline(m, bare(code), PERIOD.DAILY, start=0, count=count, adjust=KLINE_ADJUST)
+        return [KlinePoint(**p) for p in self._coerce_bars(raw, "datetime")]
 
     def get_intraday(self, code: str) -> list[IntradayPoint]:
         m = MARKET.SH if code.startswith("SH") else MARKET.SZ
@@ -125,8 +126,8 @@ class DataAdapter:
         if fx and fx.get("intraday"):
             return [IntradayPoint(**p) for p in fx["intraday"]]
         c = self._ensure_client()
-        raw = c.stock_tick_chart(m, code)
-        return [IntradayPoint(**p) for p in raw]
+        raw = c.stock_tick_chart(m, bare(code))
+        return [IntradayPoint(**p) for p in self._coerce_bars(raw, "time")]
 
     def get_auction(self, code: str) -> list[AuctionPoint]:
         m = MARKET.SH if code.startswith("SH") else MARKET.SZ
@@ -134,8 +135,8 @@ class DataAdapter:
         if fx and fx.get("auction"):
             return [AuctionPoint(**p) for p in fx["auction"].get("items", [])]
         c = self._ensure_client()
-        raw = c.stock_auction(m, code)
-        return [AuctionPoint(**p) for p in raw.get("items", [])]
+        raw = c.stock_auction(m, bare(code))
+        return [AuctionPoint(**p) for p in self._coerce_bars(raw.get("items", []), "time")]
 
     def get_capital_flow(self, code: str) -> CapitalFlow:
         m = MARKET.SH if code.startswith("SH") else MARKET.SZ
@@ -143,7 +144,7 @@ class DataAdapter:
         if fx and fx.get("capital_flow"):
             return self._norm_capital_flow(fx["capital_flow"])
         c = self._ensure_client()
-        raw = c.stock_capital_flow(m, code)
+        raw = c.stock_capital_flow(m, bare(code))
         return self._norm_capital_flow(raw)
 
     @staticmethod
@@ -163,13 +164,29 @@ class DataAdapter:
             main_net_ratio=raw.get("main_net_ratio"),
         )
 
+    @staticmethod
+    def _coerce_bars(raw: list[dict], time_key: str) -> list[dict]:
+        """B6：live 返回 datetime/time 对象，契约 time/datetime 字段为 str。
+
+        归一化后副本（不动原始 dict），缺失键原样透传，避免契约构造时
+        ``ValidationError``。fixture 路径值已是 str，``to_str`` 原样返回。
+        """
+        out: list[dict] = []
+        for p in raw:
+            p = dict(p)
+            v = p.get(time_key)
+            if v is not None:
+                p[time_key] = to_str(v)
+            out.append(p)
+        return out
+
     def get_symbol_info(self, code: str) -> dict:
         m = MARKET.SH if code.startswith("SH") else MARKET.SZ
         fx = self._read_fixture_stock(code)
         if fx and fx.get("symbol_info"):
             return fx["symbol_info"]
         c = self._ensure_client()
-        return c.stock_symbol_info(m, code)
+        return c.stock_symbol_info(m, bare(code))
 
     def get_belong_board(self, code: str) -> list[BelongBoard]:
         m = MARKET.SH if code.startswith("SH") else MARKET.SZ
@@ -177,7 +194,7 @@ class DataAdapter:
         if fx and fx.get("belong_board"):
             return [BelongBoard(**p) for p in fx["belong_board"]]
         c = self._ensure_client()
-        raw = c.stock_belong_board(m, code)
+        raw = c.stock_belong_board(m, bare(code))
         return [BelongBoard(**p) for p in raw]
 
     # ---------- 板块数据归一化 ----------

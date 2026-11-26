@@ -2,6 +2,7 @@
 
 覆盖：kline/intraday/auction/capital_flow/symbol_info/belong_board/板块成分/快照，
 以及 opentdx 原始字段 → 契约字段的归一化。
+B6/A1：live 通路必须传裸代码（opentdx 0.2.4 不认市场前缀，否则静默返回空）。
 """
 
 from __future__ import annotations
@@ -95,3 +96,96 @@ def test_build_snapshot(adapter):
     assert 0.0 <= snap.limit_up_ratio <= 1.0
     assert len(snap.top_sectors) == 5
     assert isinstance(snap.sector_inflow, dict)
+
+
+# ---------------- B6/A1：live 裸代码归一化 ----------------
+
+
+def test_bare_strips_prefix():
+    """B6/A1：opentdx 0.2.4 只认裸代码，前缀必须剥掉（否则静默返回空）。"""
+    from kagent.data.normalize import bare
+
+    assert bare("SH600519") == "600519"
+    assert bare("SZ000001") == "000001"
+    assert bare("BJ832024") == "832024"
+    assert bare("sh600519") == "600519"  # 大小写不敏感
+    assert bare("600519") == "600519"  # 裸代码原样
+    assert bare("") == ""
+
+
+def test_to_str_handles_datetime():
+    """B6：契约 time/datetime 字段为 str；live 返回 datetime 对象时需归一化。"""
+    import datetime as _dt
+
+    from kagent.data.normalize import to_str
+
+    dt = _dt.datetime(2026, 11, 25, 15, 30, 5)
+    assert to_str(dt) == "2026-11-25 15:30:05"
+    assert to_str(_dt.time(15, 30, 5)) == "15:30:05"
+    assert to_str(_dt.date(2026, 11, 25)) == "2026-11-25"
+    assert to_str("2026-11-25") == "2026-11-25"  # str 原样
+    assert to_str(None) == "None"  # 兜底不抛
+
+
+def test_coerce_bars_normalizes_datetime_objects():
+    """B6：live 的 datetime 对象经 _coerce_bars 归一化为 str（契约 time/datetime 为 str）。"""
+    import datetime as _dt
+
+    from kagent.data.adapter import DataAdapter
+
+    raw_dt = _dt.datetime(2026, 11, 25, 15, 0, 0)
+    raw = [{"datetime": raw_dt, "open": 10.0}]
+    out = DataAdapter._coerce_bars(raw, "datetime")
+    assert out[0]["datetime"] == "2026-11-25 15:00:00"
+    assert isinstance(out[0]["datetime"], str)
+    # 不改动原始 dict
+    assert raw[0]["datetime"] is raw_dt
+    # 缺失键不添加（契约用自身默认值）
+    assert "time" not in DataAdapter._coerce_bars([{"open": 1.0}], "time")[0]
+
+
+def test_adapter_passes_bare_code_to_client():
+    """B6/A1：live 通路各方法必须把裸代码传给 opentdx（注入 fake client 记录）。"""
+    from kagent.data.normalize import bare
+
+    class _Recorder:
+        def __init__(self) -> None:
+            self.codes: dict[str, str] = {}
+
+        def stock_kline(self, market, code, *a, **k):
+            self.codes["kline"] = code
+            return []
+
+        def stock_tick_chart(self, market, code, *a, **k):
+            self.codes["intraday"] = code
+            return []
+
+        def stock_auction(self, market, code, *a, **k):
+            self.codes["auction"] = code
+            return {"items": []}
+
+        def stock_capital_flow(self, market, code, *a, **k):
+            self.codes["flow"] = code
+            return {}
+
+        def stock_symbol_info(self, market, code, *a, **k):
+            self.codes["info"] = code
+            return {}
+
+        def stock_belong_board(self, market, code, *a, **k):
+            self.codes["board"] = code
+            return []
+
+    rec = _Recorder()
+    ad = DataAdapter(fixture_dir=None, client=rec)
+    ad.get_kline("SH600519")
+    ad.get_intraday("SH600519")
+    ad.get_auction("SH600519")
+    ad.get_capital_flow("SH600519")
+    ad.get_symbol_info("SH600519")
+    ad.get_belong_board("SH600519")
+
+    assert rec.codes, "未记录到任何 live 调用"
+    for method, code in rec.codes.items():
+        assert not code.startswith(("SH", "SZ", "BJ")), f"{method} 收到带前缀代码 {code}"
+        assert code == bare("SH600519"), f"{method} 期望裸代码 {bare('SH600519')}，收到 {code}"
