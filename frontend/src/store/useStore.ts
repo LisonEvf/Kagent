@@ -21,6 +21,8 @@ export interface UiState {
   positionPct: number
   capacityPct: number
   clock: string
+  // 演示模式：无后端时跑 demoSse（plan §E11，标志由 window 全局量移入 store）
+  demoMode: boolean
 
   // 讨论流
   messages: DiscussionMessage[]
@@ -66,6 +68,7 @@ export interface UiState {
   setClock: (c: string) => void
   setRiskTone: (r: RiskTone) => void
   setMarketTone: (t: 'ATTACK' | 'DEFEND' | 'OBSERVE') => void
+  setDemoMode: (d: boolean) => void
 }
 
 export const useStore = create<UiState>((set, get) => ({
@@ -75,6 +78,7 @@ export const useStore = create<UiState>((set, get) => ({
   positionPct: 42,
   capacityPct: 60,
   clock: '11:05',
+  demoMode: false,
 
   messages: DISCUSSION,
   filterAgent: 'all',
@@ -122,4 +126,5 @@ export const useStore = create<UiState>((set, get) => ({
   setClock: (c) => set({ clock: c }),
   setRiskTone: (r) => set({ riskTone: r }),
   setMarketTone: (t) => set({ marketTone: t }),
+  setDemoMode: (d) => set({ demoMode: d }),
 }))

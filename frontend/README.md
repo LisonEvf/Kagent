@@ -39,7 +39,7 @@ npm run preview      # 预览生产构建
 frontend/src/
 ├── main.tsx                    # 入口（StrictMode + createRoot）
 ├── App.tsx                     # 根组件：状态机 + SSE 数据源 + 顶层横幅
-├── global.d.ts                 # 全局声明（__kagentDemo 演示模式标记）
+├── global.d.ts                 # 全局声明（演示模式已移入 store 的 demoMode 字段）
 ├── theme.ts                    # 主题：语义化配色 + 角色色 + 状态灯
 ├── styles.css                  # 工作站布局：状态条 48px + 三栏 + 时间轴 64px
 ├── types.ts                    # 共享类型（DiscussionMessage / PhaseState / ConclusionCard …）
@@ -78,8 +78,8 @@ frontend/src/
 
 ### 数据源：演示 SSE → 真实后端
 
-- 无后端：`App.tsx` 设置 `window.__kagentDemo = true`，`demoSse.ts` 按时间轴播发 `discussion` / `phase` / `status` 消息。
-- 真实后端：`sseClient.ts` 直连 `/sse`（Vite 代理到 `127.0.0.1:8000`），消息形态对齐后端 `SignalEvent.to_envelope()`。
+- 无后端：`App.tsx` 400ms 内未连上真实流则降级，`useStore` 置 `demoMode=true`，`demoSse.ts` 按时间轴播发 `discussion` / `phase` / `status` 消息。
+- 真实后端：`sseClient.ts` 直连 `/sse`（Vite 代理到 `127.0.0.1:8000`），订阅后端自定义 `event:` 类型（`phase` / `status` / `discussion` / `verification`），消息形态对齐后端 `SignalEvent.to_envelope()`。
 
 ### 核验面板：Canvas 标注层
 

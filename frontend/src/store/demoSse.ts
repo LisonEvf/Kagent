@@ -4,6 +4,7 @@
  * 真实后端上线后，SseConnection 直连 /sse，本文件不再使用。
  */
 import { DISCUSSION } from './demoData'
+import type { SseMessage } from './sseClient'
 import type { DiscussionMessage, PhaseState } from '../types'
 
 interface Tick {
@@ -38,7 +39,7 @@ const TICKS: Tick[] = [
 ]
 
 export function playDemoSse(
-  onMessage: (msg: { type: 'discussion' | 'phase' | 'status'; payload: unknown }) => void,
+  onMessage: (msg: SseMessage) => void,
   onDone: () => void,
 ): () => void {
   const timers: number[] = []

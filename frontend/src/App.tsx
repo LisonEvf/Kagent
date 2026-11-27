@@ -12,7 +12,9 @@ import { EvidenceDrawer } from './components/EvidenceDrawer'
 import { VerificationPanel } from './components/VerificationPanel'
 import { useStore } from './store/useStore'
 import { playDemoSse } from './store/demoSse'
-import type { PhaseState } from './types'
+import { SseConnection } from './store/sseClient'
+import type { SseMessage } from './store/sseClient'
+import type { DiscussionMessage, PhaseState } from './types'
 
 const PHASE_LABEL: Record<PhaseState, string> = {
   IDLE: '夜间空闲',
@@ -31,16 +33,13 @@ const PHASE_LABEL: Record<PhaseState, string> = {
 export default function App() {
   const { evidence, phase, setPhase, addMessage, setMarketTone, setRiskTone } = useStore()
   const [bannerDismissed, setBannerDismissed] = useState<Set<PhaseState>>(new Set())
-  const [demoDone, setDemoDone] = useState(false)
-
-  // 演示模式标记（无后端时启用）
-  window.__kagentDemo = true
+  const [, setDemoDone] = useState(false)
 
   useEffect(() => {
-    // 真实后端：SseConnection('/sse').connect(onMessage)
-    const onMessage = (msg: { type: string; payload: unknown }) => {
+    // 真实后端事件处理（对齐后端 event: 类型：phase / status / discussion）
+    const onMessage = (msg: SseMessage) => {
       if (msg.type === 'discussion') {
-        addMessage(msg.payload as never)
+        addMessage(msg.payload as DiscussionMessage)
       } else if (msg.type === 'phase') {
         setPhase((msg.payload as { phase: PhaseState }).phase)
       } else if (msg.type === 'status') {
@@ -51,22 +50,38 @@ export default function App() {
     }
 
     let stop: (() => void) | undefined
-    // 优先真实 SSE；不可用时跑演示流
-    const es = new EventSource('/sse')
-    const timer = window.setTimeout(() => {
-      es.close()
-      stop = playDemoSse(onMessage, () => setDemoDone(true))
-    }, 400)
+    let conn: SseConnection | null = null
+    let realConnected = false
+    let demoStarted = false
+    let timer: ReturnType<typeof setTimeout> | undefined
 
-    es.onerror = () => {
-      window.clearTimeout(timer)
-      es.close()
+    const startDemo = () => {
+      if (demoStarted) return
+      demoStarted = true
+      useStore.setState({ demoMode: true })
       stop = playDemoSse(onMessage, () => setDemoDone(true))
     }
 
+    // 优先真实 SSE；400ms 内未连上才降级演示流（plan §E11）
+    const onOpen = () => {
+      realConnected = true
+      if (timer) window.clearTimeout(timer)
+      if (demoStarted) stop?.() // 慢后端：demo 启动后真实流才连上 → 切回真实
+    }
+
+    conn = new SseConnection('/sse')
+    conn.connect(onMessage, onOpen)
+
+    timer = window.setTimeout(() => {
+      if (!realConnected) {
+        conn!.close()
+        startDemo()
+      }
+    }, 400)
+
     return () => {
-      window.clearTimeout(timer)
-      es.close()
+      if (timer) window.clearTimeout(timer)
+      conn?.close()
       stop?.()
     }
   }, [setPhase, addMessage, setMarketTone, setRiskTone])
@@ -118,12 +133,6 @@ export default function App() {
       )}
 
       <VerificationPanel />
-
-      {demoDone && (
-        <div style={{ position: 'fixed', bottom: 76, left: 16, fontSize: 11, color: '#9aa0a6', background: 'rgba(255,255,255,0.9)', padding: '4px 8px', borderRadius: 6, border: '1px solid #e0e0e0' }}>
-          演示流结束 · 真实后端上线后由 /sse 驱动
-        </div>
-      )}
     </div>
   )
 }
