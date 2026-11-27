@@ -38,7 +38,8 @@ body {
 /* ── 工作站网格 §8.1 ── */
 .workstation {
   display: grid;
-  grid-template-rows: var(--status-h) 1fr var(--timeline-h);
+  /* 第 1 行为可折叠顶部横幅（auto，无 banner 时塌缩为 0），其后为状态条/主区/时间轴 */
+  grid-template-rows: auto var(--status-h) 1fr var(--timeline-h);
   grid-template-columns: 1fr;
   height: 100vh;
   overflow: hidden;
@@ -54,7 +55,7 @@ body {
   background: var(--panel);
   color: #e8eaed;
   border-bottom: 1px solid #2a2f37;
-  grid-row: 1;
+  grid-row: 2;
 }
 .statusbar .brand { font-weight: 600; font-size: 14px; letter-spacing: 0.5px; }
 .statusbar .phase {
@@ -80,6 +81,7 @@ body {
 .main {
   display: grid;
   grid-template-columns: var(--left-w) 1fr var(--right-w);
+  grid-row: 3;
   min-height: 0;
   overflow: hidden;
   transition: grid-template-columns 0.18s ease;
@@ -292,7 +294,7 @@ body {
 .timeline {
   display: flex; align-items: center; gap: 4px;
   height: var(--timeline-h); background: var(--surface);
-  border-top: 1px solid var(--line); padding: 0 20px; grid-row: 3;
+  border-top: 1px solid var(--line); padding: 0 20px; grid-row: 4;
 }
 .tl-node { display: flex; flex-direction: column; align-items: center; gap: 2px; position: relative; padding: 0 8px; cursor: pointer; }
 .tl-node .tl-time { font-size: 11px; color: var(--ink-ss); }
