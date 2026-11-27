@@ -39,4 +39,22 @@ class DeviationRecord(BaseModel):
     expected_verify: str | None = None
     actual_verify: str | None = None
     approved_by: str | None = Field(default=None, description="确认人工号")
+    degraded: bool = Field(default=False, description="数据缺失/降级（N-16：实际档未知时标 True）")
+    timestamp: datetime = Field(default_factory=datetime.now)
+
+
+class ThresholdProposal(BaseModel):
+    """阈值调整提案（O-06：由规则统计生成，LLM 只写 reason；人工采纳前不生效）。
+
+    ``direction``：``raise``=提高阈值 / ``lower``=降低阈值。``approved_by=None`` 表示
+    仅待确认（进 pending 表），未采纳前不写入语义记忆、不改变生效阈值。
+    """
+
+    date: str = Field(..., description="复盘日期 YYYY-MM-DD")
+    metric: str = Field(..., description="阈值指标，如 fail_rate")
+    current_value: float = Field(..., description="当前统计值")
+    threshold: float = Field(..., description="当前生效阈值")
+    direction: str = Field(..., description="raise | lower")
+    reason: str = Field(..., max_length=300, description="规则统计生成的原因")
+    approved_by: str | None = Field(default=None, description="采纳人工号（None=待确认）")
     timestamp: datetime = Field(default_factory=datetime.now)
