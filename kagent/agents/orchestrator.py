@@ -264,6 +264,7 @@ def node_t_window(state: AgentState) -> dict:
         holdings=holdings, intraday=intraday,
         market_trend=state.get("market_trend", "normal"),
         is_leader_boarded=state.get("is_leader_boarded", True),
+        key_levels=state.get("key_levels") or None,
         date=state.get("trade_date", ""),
     )
     if suggestion is None:
