@@ -266,10 +266,21 @@ def node_t_window(state: AgentState) -> dict:
 
     intent = TTradingAgent.to_trade_intent(
         suggestion, f"EVT-{state.get('trade_date', 'day')}-ttrade")
+    # C7：RiskAgent 从上下文取参（plan/market/data_quality，杜绝 fail-open）
+    from kagent.contracts.market import MarketState
+    from kagent.contracts.plan import ScenarioPlan
+    plan_raw = state.get("scenario_plan")
+    plan = ScenarioPlan(**plan_raw) if plan_raw else ScenarioPlan(scenarios={}, watchlist={})
+    market = MarketState(
+        current_position=state.get("current_position", 0.0),
+        scenario=state.get("plan_scenario", "inline"),
+        trend=state.get("market_trend", "normal"),
+    )
     verdict = RiskAgent().check(
-        intent, is_t_trade=True, t_position=suggestion.position,
-        t_settled_today=suggestion.settled_today,
-        market_trend=state.get("market_trend", "normal"),
+        intent, plan=plan, market=market,
+        data_quality=state.get("data_quality", "ok"),
+        is_t_trade=True,
+        open30_result=state.get("open30_result", "pending"),
     )
     if not verdict.passed:
         out["risk_halt"] = True

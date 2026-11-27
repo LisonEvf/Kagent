@@ -19,7 +19,12 @@ from typing import Any
 
 from kagent.contracts.risk import TradeIntent
 from kagent.contracts.t_trading import TTradeSuggestion
-from kagent.agents.risk import TREND_ACCELERATE, TREND_RETREAT
+from kagent.agents.risk import (
+    TYPE_T_BUY,
+    TYPE_T_SELL,
+    TREND_ACCELERATE,
+    TREND_RETREAT,
+)
 
 # 做 T 仓位上限（plan §6.2）
 T_POSITION_MAX = 1 / 3
@@ -165,11 +170,20 @@ class TTradingAgent:
 
     @staticmethod
     def to_trade_intent(suggestion: TTradeSuggestion, event_id: str) -> TradeIntent:
-        """把做 T 建议转为 TradeIntent（第一步动作方向）；risk_approved 默认为 False，
-        须 RiskAgent（R4）通过后才置 True。"""
+        """把做 T 建议转为 TradeIntent；risk_approved 默认为 False，须 RiskAgent（R4）
+        通过后才置 True。
+
+        C7：填全 §7.9 字段（``type``/``size_ratio``/``must_close_today``/``falsify``），
+        供 RiskAgent R4/R5/R7 从上下文取参（杜绝 fail-open）。
+        """
+        t_type = TYPE_T_BUY if suggestion.direction == "buy" else TYPE_T_SELL
         return TradeIntent(
             code=suggestion.code,
             direction=suggestion.direction,
+            type=t_type,
+            size_ratio=suggestion.position,
+            must_close_today=suggestion.settled_today,
+            falsify=suggestion.falsify,
             reason=f"做{suggestion.t_type}：{suggestion.reason}；证伪：{suggestion.falsify}",
             signal_ref=event_id,
             risk_approved=False,

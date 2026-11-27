@@ -28,6 +28,8 @@ _DEFAULTS: dict[str, float | int] = {
     # 开盘30 非主线上涨家数阈值（N-11 新增确认点：非主线不恶化）
     "open30.advance_non_main.grouping": 0.0,        # 抱团：非主线不转负即可
     "open30.advance_non_main.trend_continuation": 100.0,  # 普涨：非主线需 substantial 参与
+    # 风控阈值（C7：R4 做 T 仓位上限）
+    "risk.t_position_max": 1 / 3,                   # 做 T 仓位≤1/3（plan §6.2 铁律）
 }
 
 # 同步缓存：由 async store 在读取前 populate；测试可直接写入
