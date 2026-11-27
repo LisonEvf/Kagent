@@ -165,12 +165,31 @@ class SizeBiasTimer(BaseModel):
 
 
 class SectorAnomaly(BaseModel):
-    """板块异动计数（plan §3.2 get_sector_anomaly_count：≥3 同时异动）。"""
+    """板块异动计数（plan §3.2 get_sector_anomaly_count：≥3 同时异动）。
+
+    ``window_min`` 为异动统计窗口（plan §6.2：5min 内 ≥3 只异动 → 结构维度）。
+    """
 
     board_symbol: str
     board_name: str
     anomaly_count: int = 0
     codes: list[str] = Field(default_factory=list)
+    window_min: float = Field(5.0, gt=0.0, description="异动统计窗口（分钟），默认 5")
+
+
+class KeyLevels(BaseModel):
+    """单标的关键位（plan §5.3 get_key_levels / §6.2 诱多诱空按标的检测）。
+
+    ``breakout_ref`` 取 ``prev_high``（突破参考位）；``tests_count`` 供关键位
+    第三次测试（O-29 / TTradingAgent 场景 3）。
+    """
+
+    code: str
+    prev_high: float | None = None   # 昨高（突破参考位）
+    open: float | None = None        # 今开
+    intraday_ma: float | None = None  # 分时均线
+    tests_count: int = 0             # 关键位已测试次数
+    last_test_price: float | None = None
 
 
 class YesterdayLimitPremium(BaseModel):
