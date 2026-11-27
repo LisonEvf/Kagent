@@ -67,6 +67,32 @@
             "title": "Hypothesis Id",
             "type": "string"
           },
+          "written_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "写者 Agent（AuctionAgent/Open30Agent/IntradaySentinel 白名单）",
+            "title": "Written By"
+          },
+          "superseded_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "取代本卡的新的假设卡 id；非空且徽章为 confirmed 时迁移 recompute",
+            "title": "Superseded By"
+          },
           "structure_type": {
             "anyOf": [
               {
@@ -324,6 +350,32 @@
         "description": "被验证的假设卡 id（H-YYYYMMDD）",
         "title": "Hypothesis Id",
         "type": "string"
+      },
+      "written_by": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "写者 Agent（AuctionAgent/Open30Agent/IntradaySentinel 白名单）",
+        "title": "Written By"
+      },
+      "superseded_by": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "取代本卡的新的假设卡 id；非空且徽章为 confirmed 时迁移 recompute",
+        "title": "Superseded By"
       },
       "structure_type": {
         "anyOf": [

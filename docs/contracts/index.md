@@ -406,6 +406,8 @@
 |---|---|---|---|
 | `stage` | string | 是 | auction | open30 | intraday |
 | `hypothesis_id` | string | 是 | 被验证的假设卡 id（H-YYYYMMDD） |
+| `written_by` | ? | 否 | 写者 Agent（AuctionAgent/Open30Agent/IntradaySentinel 白名单） |
+| `superseded_by` | ? | 否 | 取代本卡的新的假设卡 id；非空且徽章为 confirmed 时迁移 recompute |
 | `structure_type` | ? | 否 | Structure Type |
 | `confirmed` | integer | 否 | Confirmed |
 | `falsified` | integer | 否 | Falsified |

@@ -61,6 +61,16 @@ class VerificationVerdict(BaseModel):
 
     stage: str = Field(..., description="auction | open30 | intraday")
     hypothesis_id: str = Field(..., description="被验证的假设卡 id（H-YYYYMMDD）")
+    # C11/O-05：写者白名单（B4/002 硬边界——徽章只能由验证 Agent 写入）+
+    # superseded_by（旧卡被新结构证伪时置空→迁移 recompute，旧卡保留不删除）。
+    written_by: str | None = Field(
+        default=None,
+        description="写者 Agent（AuctionAgent/Open30Agent/IntradaySentinel 白名单）",
+    )
+    superseded_by: str | None = Field(
+        default=None,
+        description="取代本卡的新的假设卡 id；非空且徽章为 confirmed 时迁移 recompute",
+    )
     # §7.3 放宽：plan §7.5 的裁决不携带结构类型（由结论卡统一判定）。
     structure_type: str | None = None
     confirmed: int = 0
