@@ -114,6 +114,12 @@
         "description": "确认人工号",
         "title": "Approved By"
       },
+      "degraded": {
+        "default": false,
+        "description": "数据缺失/降级（N-16：实际档未知时标 True）",
+        "title": "Degraded",
+        "type": "boolean"
+      },
       "timestamp": {
         "format": "date-time",
         "title": "Timestamp",
@@ -172,6 +178,70 @@
       "deviation_narrative"
     ],
     "title": "JournalEntry",
+    "type": "object"
+  },
+  "ThresholdProposal": {
+    "description": "阈值调整提案（O-06：由规则统计生成，LLM 只写 reason；人工采纳前不生效）。\n\n``direction``：``raise``=提高阈值 / ``lower``=降低阈值。``approved_by=None`` 表示\n仅待确认（进 pending 表），未采纳前不写入语义记忆、不改变生效阈值。",
+    "properties": {
+      "date": {
+        "description": "复盘日期 YYYY-MM-DD",
+        "title": "Date",
+        "type": "string"
+      },
+      "metric": {
+        "description": "阈值指标，如 fail_rate",
+        "title": "Metric",
+        "type": "string"
+      },
+      "current_value": {
+        "description": "当前统计值",
+        "title": "Current Value",
+        "type": "number"
+      },
+      "threshold": {
+        "description": "当前生效阈值",
+        "title": "Threshold",
+        "type": "number"
+      },
+      "direction": {
+        "description": "raise | lower",
+        "title": "Direction",
+        "type": "string"
+      },
+      "reason": {
+        "description": "规则统计生成的原因",
+        "maxLength": 300,
+        "title": "Reason",
+        "type": "string"
+      },
+      "approved_by": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "采纳人工号（None=待确认）",
+        "title": "Approved By"
+      },
+      "timestamp": {
+        "format": "date-time",
+        "title": "Timestamp",
+        "type": "string"
+      }
+    },
+    "required": [
+      "date",
+      "metric",
+      "current_value",
+      "threshold",
+      "direction",
+      "reason"
+    ],
+    "title": "ThresholdProposal",
     "type": "object"
   }
 }

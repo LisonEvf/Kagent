@@ -513,6 +513,7 @@
 | `expected_verify` | ? | 否 | Expected Verify |
 | `actual_verify` | ? | 否 | Actual Verify |
 | `approved_by` | ? | 否 | 确认人工号 |
+| `degraded` | boolean | 否 | 数据缺失/降级（N-16：实际档未知时标 True） |
 | `timestamp` | string | 否 | Timestamp |
 
 ### `JournalEntry`
@@ -524,6 +525,19 @@
 | `deviation_narrative` | string | 是 | Deviation Narrative |
 | `cited_event_ids` | array | 否 | 引用 event_id |
 | `verify_hit_rate` | ? | 否 | Verify Hit Rate |
+| `timestamp` | string | 否 | Timestamp |
+
+### `ThresholdProposal`
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `date` | string | 是 | 复盘日期 YYYY-MM-DD |
+| `metric` | string | 是 | 阈值指标，如 fail_rate |
+| `current_value` | number | 是 | 当前统计值 |
+| `threshold` | number | 是 | 当前生效阈值 |
+| `direction` | string | 是 | raise | lower |
+| `reason` | string | 是 | 规则统计生成的原因 |
+| `approved_by` | ? | 否 | 采纳人工号（None=待确认） |
 | `timestamp` | string | 否 | Timestamp |
 
 ### `DivergenceFlag`
