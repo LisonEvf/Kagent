@@ -16,7 +16,7 @@ from kagent.contracts.intraday import (
     ACCELERATE, BEAR_TRAP, BULL_TRAP, FLOW_ALERT, RETREAT, STYLE_SHIFT, STRUCTURE_ALERT,
 )
 from kagent.contracts.journal import DeviationRecord, JournalEntry
-from kagent.contracts.market import FlowDivergence, MarketState, SectorAnomaly
+from kagent.contracts.market import FlowDivergence, KeyLevels, MarketState, SectorAnomaly
 from kagent.contracts.plan import ScenarioPlan
 from kagent.contracts.risk import TradeIntent
 from kagent.contracts.t_trading import TTradeSuggestion
@@ -159,6 +159,139 @@ def test_sentinel_no_llm():
     """纯规则：IntradaySentinel 不调用 LLM（§16.3）。"""
     agent = IntradaySentinel()
     assert not hasattr(agent, "llm") or agent.llm is None
+
+
+# ─────────────── C8 Sentinel v2（审计 B5 / N-15 / O-26 / O-27 / N-14）──────────────
+
+def _anomaly(symbol: str, name: str, count: int) -> SectorAnomaly:
+    return SectorAnomaly(board_symbol=symbol, board_name=name, anomaly_count=count)
+
+
+def test_b5_divergence_does_not_trigger():
+    """B5：只给资金背离（+ 结构维度）→ style_shift=False（资金流不进触发）。"""
+    alerts = IntradaySentinel().run(
+        sector_anomalies=[_anomaly("881319", "半导体", 4)],
+        size_bias_minutes=0,
+        divergences=[FlowDivergence(code="板块半导体", name="半导体",
+                                    type="price_up_flow_out", confirmed=True)],
+    )
+    assert alerts.style_shift is False
+    # 结构维度单⚠ 仍生成（结构维度不受资金背离影响）
+    kinds = [a.kind for a in alerts.alerts]
+    assert STRUCTURE_ALERT in kinds
+    assert STYLE_SHIFT not in kinds
+
+
+def test_b5_size_bias_triggers_with_struct():
+    """B5：size_bias≥30（纯行情）+ 结构维度 → style_shift=True。"""
+    alerts = IntradaySentinel().run(
+        sector_anomalies=[_anomaly("881319", "半导体", 4)],
+        size_bias_minutes=35,
+        divergences=[FlowDivergence(code="板块半导体", name="半导体",
+                                    type="price_up_flow_out", confirmed=True)],
+    )
+    assert alerts.style_shift is True
+
+
+def test_style_shift_confidence_computed_not_hardcoded():
+    """N-15：STYLE_SHIFT 置信度按维度强度计算（强信号 ≥ 弱信号，非硬编码 1.0）。"""
+    weak = IntradaySentinel().run(
+        sector_anomalies=[_anomaly("881319", "半导体", 4)], size_bias_minutes=30,
+    )
+    strong = IntradaySentinel().run(
+        sector_anomalies=[_anomaly("881319", "半导体", 4)], size_bias_minutes=60,
+    )
+    cw = next(a for a in weak.alerts if a.kind == STYLE_SHIFT).confidence
+    cs = next(a for a in strong.alerts if a.kind == STYLE_SHIFT).confidence
+    assert 0.0 < cw <= 1.0 and 0.0 < cs <= 1.0
+    assert cs >= cw  # 强度越高，置信度越高
+
+
+def test_detect_trend_accelerate():
+    """O-26：实盘字段检测加速（封板早于昨日 + 30min 涨停≥5 + 量能≥昨日30%）。"""
+    inputs = {
+        "board_lock_time_earlier_than_yesterday": True,
+        "limit_up_30m_delta": 3,
+        "limit_up_now": 6,
+        "amount_today_30m": 3000.0,
+        "amount_yesterday_total": 8000.0,   # 3000/8000 = 37.5% ≥ 30%
+    }
+    alerts = IntradaySentinel().run(market_trend_inputs=inputs)
+    assert ACCELERATE in {a.kind for a in alerts.alerts}
+    assert alerts.market_trend == "accelerate"
+
+
+def test_detect_trend_retreat():
+    """O-26：实盘字段检测退潮（涨停环比降 + 炸板率升 + 高位股跌停）。"""
+    inputs = {
+        "limit_up_now": 40,
+        "limit_up_yesterday": 60,           # 涨停环比降
+        "fail_rate": 0.30,                  # 炸板率升 > 0.25
+        "high_position_limit_down": 3,      # 高位股批量跌停
+    }
+    alerts = IntradaySentinel().run(market_trend_inputs=inputs)
+    assert RETREAT in {a.kind for a in alerts.alerts}
+    assert alerts.market_trend == "retreat"
+
+
+def test_trap_for_watchlist_stock():
+    """O-27：观察池标的（非持仓）也能触发诱多（范围 = 观察池 ∪ 持仓）。"""
+    pts = _series(40.0, last_dev=0.035, vol_ratio=0.6)
+    last = pts[-1]
+    last["high"] = round(last["price"] * 1.03, 2)   # 长上影
+    last["low"] = last["price"]
+    flat = [{**p, "code": "600777"} for p in pts]    # 观察池内、非持仓
+    alerts = IntradaySentinel().run(
+        intraday=flat, breakout_ref=40.2,
+        watchlist=["600777"], holdings=[{"code": "600588", "name": "用友网络"}],
+    )
+    assert BULL_TRAP in {a.kind for a in alerts.alerts}
+
+
+def test_trap_per_stock_key_level():
+    """N-14：按标的关键位（prev_high）判定，而非所有标的共用一个标量。"""
+    pts_a = _series(40.0, last_dev=0.035, vol_ratio=0.6)
+    la = pts_a[-1]; la["high"] = round(la["price"] * 1.03, 2); la["low"] = la["price"]
+    pts_b = _series(200.0, last_dev=0.035, vol_ratio=0.6)
+    lb = pts_b[-1]; lb["high"] = round(lb["price"] * 1.03, 2); lb["low"] = lb["price"]
+    flat = [{**p, "code": "600588"} for p in pts_a] + [{**p, "code": "002371"} for p in pts_b]
+    alerts = IntradaySentinel().run(
+        intraday=flat,
+        key_levels={
+            "600588": KeyLevels(code="600588", prev_high=40.2),
+            "002371": KeyLevels(code="002371", prev_high=206.5),
+        },
+        holdings=[{"code": "600588", "name": "用友网络"},
+                  {"code": "002371", "name": "北方华创"}],
+    )
+    kinds = [a.kind for a in alerts.alerts]
+    assert kinds.count(BULL_TRAP) == 2  # 两标的各按自身关键位触发诱多
+
+
+def test_trap_second_condition_fake_breakout():
+    """O-27：诱多第二条件（突破关键位但板块涨停不增 + 炸板率升）→ 假突破诱多。"""
+    # 价格量能形态不满足第一条件（无量能萎缩），靠板块数据触发第二条件
+    pts = _series(40.0, last_dev=0.02, vol_ratio=1.0)  # 量能不萎缩
+    for p in pts:
+        p["high"] = p["price"]
+        p["low"] = p["price"]
+    flat = [{**p, "code": "600588"} for p in pts]
+    alerts = IntradaySentinel().run(
+        intraday=flat, breakout_ref=39.5,
+        holdings=[{"code": "600588", "name": "用友网络"}],
+        limit_stats={"limit_up_delta": 0, "fail_rate": 0.30},  # 板块不确认
+    )
+    assert BULL_TRAP in {a.kind for a in alerts.alerts}
+    fake = next(a for a in alerts.alerts if a.kind == BULL_TRAP)
+    assert any("sector_limit_up_delta" in e for e in fake.evidence)
+
+
+def test_accelerate_from_inputs_overrides_param():
+    """O-26：有 market_trend_inputs 时以检测结果为准（覆盖外部传入 normal）。"""
+    inputs = {"limit_up_now": 30, "limit_up_yesterday": 55,
+              "fail_rate": 0.28, "high_position_limit_down": 2}
+    alerts = IntradaySentinel().run(market_trend="normal", market_trend_inputs=inputs)
+    assert alerts.market_trend == "retreat"
 
 
 # ─────────────── TTradingAgent（纯规则，经风控）──────────────
