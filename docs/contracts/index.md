@@ -162,6 +162,17 @@
 | `avg` | number | 是 | Avg |
 | `vol` | number | 是 | Vol |
 
+### `KeyLevels`
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `code` | string | 是 | Code |
+| `prev_high` | ? | 否 | Prev High |
+| `open` | ? | 否 | Open |
+| `intraday_ma` | ? | 否 | Intraday Ma |
+| `tests_count` | integer | 否 | Tests Count |
+| `last_test_price` | ? | 否 | Last Test Price |
+
 ### `KlinePoint`
 
 | 字段 | 类型 | 必填 | 说明 |
@@ -231,6 +242,7 @@
 | `board_name` | string | 是 | Board Name |
 | `anomaly_count` | integer | 否 | Anomaly Count |
 | `codes` | array | 否 | Codes |
+| `window_min` | number | 否 | 异动统计窗口（分钟），默认 5 |
 
 ### `SectorLimitStats`
 

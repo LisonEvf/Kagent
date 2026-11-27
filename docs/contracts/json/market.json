@@ -197,6 +197,73 @@
     "title": "IntradayPoint",
     "type": "object"
   },
+  "KeyLevels": {
+    "description": "单标的关键位（plan §5.3 get_key_levels / §6.2 诱多诱空按标的检测）。\n\n``breakout_ref`` 取 ``prev_high``（突破参考位）；``tests_count`` 供关键位\n第三次测试（O-29 / TTradingAgent 场景 3）。",
+    "properties": {
+      "code": {
+        "title": "Code",
+        "type": "string"
+      },
+      "prev_high": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Prev High"
+      },
+      "open": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Open"
+      },
+      "intraday_ma": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Intraday Ma"
+      },
+      "tests_count": {
+        "default": 0,
+        "title": "Tests Count",
+        "type": "integer"
+      },
+      "last_test_price": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Last Test Price"
+      }
+    },
+    "required": [
+      "code"
+    ],
+    "title": "KeyLevels",
+    "type": "object"
+  },
   "KlinePoint": {
     "properties": {
       "datetime": {
@@ -635,7 +702,7 @@
     "type": "object"
   },
   "SectorAnomaly": {
-    "description": "板块异动计数（plan §3.2 get_sector_anomaly_count：≥3 同时异动）。",
+    "description": "板块异动计数（plan §3.2 get_sector_anomaly_count：≥3 同时异动）。\n\n``window_min`` 为异动统计窗口（plan §6.2：5min 内 ≥3 只异动 → 结构维度）。",
     "properties": {
       "board_symbol": {
         "title": "Board Symbol",
@@ -656,6 +723,13 @@
         },
         "title": "Codes",
         "type": "array"
+      },
+      "window_min": {
+        "default": 5.0,
+        "description": "异动统计窗口（分钟），默认 5",
+        "exclusiveMinimum": 0.0,
+        "title": "Window Min",
+        "type": "number"
       }
     },
     "required": [
