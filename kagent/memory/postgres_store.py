@@ -90,19 +90,30 @@ class PostgresMemoryStore(MemoryStore):
         return plan.id
 
     async def insert_verification(self, result) -> str:
+        # B4/002 双保险：written_by 白名单校验（徽章只能由验证 Agent 写入）
+        from kagent.agents.badge import BadgeProjection
+        verdicts = (result.auction, result.open30, result.intraday)
+        for v in verdicts:
+            if v is not None:
+                BadgeProjection.check_writer(v.written_by)
         conn = self._connect()
         with conn.cursor() as cur:
-            cur.execute(
-                """INSERT INTO verification_verdicts
-                   (id, session_id, as_of, structure_type, verdict, confirmed, falsified,
-                    pending, matched_points, failed_points, evidence_refs)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-                (result.id, result.session_id, result.as_of, result.structure_type,
-                 result.verdict, result.confirmed, result.falsified, result.pending,
-                 result.matched_points, result.failed_points, result.evidence_refs),
-            )
+            for v in verdicts:
+                if v is None:
+                    continue
+                cur.execute(
+                    """INSERT INTO verification_verdicts
+                       (id, session_id, as_of, hypothesis_id, stage, structure_type,
+                        verdict, written_by, confirmed, falsified, pending,
+                        matched_points, failed_points, evidence_refs, event_id)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                    (f"VV-{v.stage}-{v.hypothesis_id}", result.session_id, result.as_of,
+                     v.hypothesis_id, v.stage, v.structure_type, v.result,
+                     v.written_by, v.confirmed, v.falsified, v.pending,
+                     v.matched_points, v.failed_points, v.evidence_refs, v.event_id),
+                )
         conn.commit()
-        return result.id
+        return f"VV-{result.overall}"
 
     async def insert_risk_verdict(self, verdict) -> str:
         conn = self._connect()

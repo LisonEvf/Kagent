@@ -167,6 +167,11 @@ class InMemoryMemoryStore(MemoryStore):
         return pid
 
     async def insert_verification(self, result: VerificationResult) -> str:
+        # B4/002 双保险：written_by 白名单校验（徽章只能由验证 Agent 写入）
+        from kagent.agents.badge import BadgeProjection
+        for v in (result.auction, result.open30, result.intraday):
+            if v is not None:
+                BadgeProjection.check_writer(v.written_by)
         vid = result.model_dump().get("id") or self._uid("VV")
         self._episodic[f"VV:{vid}"] = result.model_dump()
         return vid

@@ -51,18 +51,24 @@ CREATE TABLE IF NOT EXISTS scenario_plans (
 );
 
 -- 三段验证裁决（plan §7.5）
+-- C11/O-05：补 hypothesis_id/stage/event_id 写元数据；written_by 白名单 CHECK
+-- （B4/002 硬边界：徽章只能由验证 Agent 写入）。
 CREATE TABLE IF NOT EXISTS verification_verdicts (
     id              TEXT PRIMARY KEY,
     session_id      TEXT NOT NULL,
     as_of           DATE NOT NULL,
+    hypothesis_id   TEXT NOT NULL,
+    stage           TEXT NOT NULL CHECK (stage IN ('auction', 'open30', 'intraday')),
     structure_type  TEXT NOT NULL,
     verdict         TEXT NOT NULL,        -- confirmed / falsified / pending（验证 Agent 写入）
+    written_by      TEXT NOT NULL CHECK (written_by IN ('AuctionAgent', 'Open30Agent', 'IntradaySentinel')),
     confirmed       INTEGER NOT NULL DEFAULT 0,
     falsified       INTEGER NOT NULL DEFAULT 0,
     pending         INTEGER NOT NULL DEFAULT 0,
     matched_points  TEXT[] DEFAULT '{}'::text[],
     failed_points   TEXT[] DEFAULT '{}'::text[],
     evidence_refs   TEXT[] DEFAULT '{}'::text[],
+    event_id        TEXT DEFAULT '',
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
