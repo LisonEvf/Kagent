@@ -69,6 +69,19 @@ class MemoryStore(ABC):
     @abstractmethod
     async def list_structure_hypotheses(self, as_of: str) -> list[StructureHypothesis]: ...
 
+    # ---------- 回放查询（D1 API 只读，plan §5.1）----------
+    @abstractmethod
+    async def list_scenario_plans(self, as_of: str) -> list[dict]:
+        """按日期只读回放预案（不修改已有记录）。"""
+
+    @abstractmethod
+    async def list_verdicts(self, hypothesis_id: str) -> list[dict]:
+        """按假设卡 id 只读回放三段验证汇总（任一阶段匹配即返回）。"""
+
+    @abstractmethod
+    async def list_review_cards(self, as_of: str) -> list[dict]:
+        """按日期只读回放复盘卡。"""
+
     # ---------- 工作记忆：Redis TTL ----------
     @abstractmethod
     async def work_set(self, key: str, value: Any, ttl_seconds: int | None = None) -> None: ...
@@ -201,6 +214,23 @@ class InMemoryMemoryStore(MemoryStore):
             if raw.get("as_of", "") <= as_of:
                 out.append(StructureHypothesis(**raw))
         return out
+
+    # ---------- 回放查询（D1 API 只读）----------
+    async def list_scenario_plans(self, as_of: str) -> list[dict]:
+        return [raw for k, raw in self._episodic.items()
+                if k.startswith("SP:") and raw.get("date") == as_of]
+
+    async def list_verdicts(self, hypothesis_id: str) -> list[dict]:
+        out: list[dict] = []
+        for raw in self._episodic.values():
+            stages = (raw.get("auction"), raw.get("open30"), raw.get("intraday"))
+            if any(v and v.get("hypothesis_id") == hypothesis_id for v in stages):
+                out.append(raw)
+        return out
+
+    async def list_review_cards(self, as_of: str) -> list[dict]:
+        return [raw for k, raw in self._episodic.items()
+                if k.startswith("RC:") and raw.get("date") == as_of]
 
     # ---------- 工作记忆 ----------
     async def work_set(self, key: str, value: Any, ttl_seconds: int | None = None) -> None:

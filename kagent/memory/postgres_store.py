@@ -171,6 +171,16 @@ class PostgresMemoryStore(MemoryStore):
             )
             return [dict(r) for r in cur.fetchall()]
 
+    # 回放查询：D1 API 实现见 kagent.api（InMemory 见 store.py）；此处占位。
+    async def list_scenario_plans(self, as_of: str):
+        raise NotImplementedError("回放查询请使用 InMemory 实现或 D1 API 层")
+
+    async def list_verdicts(self, hypothesis_id: str):
+        raise NotImplementedError("回放查询请使用 InMemory 实现或 D1 API 层")
+
+    async def list_review_cards(self, as_of: str):
+        raise NotImplementedError("回放查询请使用 InMemory 实现或 D1 API 层")
+
     # 工作记忆：Redis 实现见 redis_store.py；此处抛 NotImplementedError
     async def work_set(self, key, value, ttl_seconds=None):
         raise NotImplementedError("工作记忆请使用 Redis 实现（kagent.memory.RedisMemoryStore）")
