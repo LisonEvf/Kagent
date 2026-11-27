@@ -1,7 +1,9 @@
-"""D3 运行驱动（plan §5.4）：跑一个交易日闭环 → 记忆落库 → 发布事件到总线。
+"""D3/D4 运行驱动（plan §5.4）：跑一个交易日闭环 → 记忆落库 → 发布事件到总线。
 
 连接主链「三段验证 → 徽章回写 → 记忆落库 → SSE」：
-- 跑 :func:`invoke_orchestrator` 得到当日闭环输出；
+- :func:`run_day` 跑 :func:`invoke_orchestrator` 得到当日闭环输出；
+- :func:`run_day_checkpointed`（plan D4）带人工中断：在 PLAN_READY / AUCTION
+  挂起等人工决策，resume 后从 checkpoint 继续（不重跑已执行节点），闭环后落库；
 - 把结构化输出写记忆层（store）：review_card / structure_hypothesis /
   scenario_plan / verification / signal_event / journal / deviation；
 - 把讨论流（discussion）发布到 :class:`EventBus`（供 SSE 消费）；
@@ -13,8 +15,17 @@ audit 标记为 broken）；EventBus 用进程内实现（kagent.api.event_bus�
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
+from langgraph.types import Command
+
 from kagent.agents.badge import STAGE_ORDER
-from kagent.agents.orchestrator import invoke_orchestrator
+from kagent.agents.orchestrator import (
+    RECURSION_LIMIT,
+    _validate_initial,
+    compile_orchestrator,
+    invoke_orchestrator,
+)
 from kagent.api.event_bus import EventBus
 from kagent.contracts.journal import DeviationRecord, JournalEntry
 from kagent.contracts.plan import ScenarioPlan
@@ -37,6 +48,64 @@ async def run_day(store: MemoryStore, event_bus: EventBus,
         await event_bus.publish(d)
 
     # 3. 更新工作记忆（供 /status 与状态条）
+    await store.work_set("current_phase", out.get("phase"))
+    await store.work_set("trade_date", out.get("trade_date", ""))
+    await store.work_set("risk_tone", "WARN" if out.get("risk_halt") else "OK")
+    if out.get("current_position") is not None:
+        await store.work_set("current_position", out["current_position"])
+
+    return out
+
+
+def _interrupts(result: dict) -> bool:
+    """plan D4：invoke 输出里挂起（interrupt）标记。
+
+    langgraph 在节点内调用 ``interrupt()`` 后，``invoke()`` 返回的部分状态会带
+    ``__interrupt__`` 键（list）；据此判断是否停在人工点待 resume。
+    """
+    return bool(result.get("__interrupt__"))
+
+
+async def run_day_checkpointed(
+    store: MemoryStore,
+    event_bus: EventBus,
+    initial: dict | None,
+    *,
+    checkpointer: object,
+    thread_id: str,
+    decision_provider: Callable[[dict], object],
+) -> dict:
+    """plan D4：带人工中断的交易日闭环（plan §5.4）。
+
+    - ``checkpointer``：持久化 checkpoint（生产 PostgresSaver；测试 MemorySaver）。
+      进程重启后仍可从同一 checkpointer resume（checkpoint 不落进程内存）；
+    - ``thread_id``：按交易日隔离 checkpoint；
+    - ``decision_provider(interrupt_value) -> resume_value``：每次 ``interrupt()``
+      挂起时被调用，返回 resume value（如 PLAN_READY 处返回 ``{"confirmed": bool}``）。
+
+    流程：编译带 checkpointer 的状态机 → invoke 到第一个人工点挂起 →
+    调 ``decision_provider`` 得 resume value → ``Command(resume=...)`` 从 checkpoint
+    继续（不重跑已执行节点）→ 重复直到闭环结束 → 记忆落库 + 发布事件（复用
+    :func:`_write_outputs`）。返回最终闭环输出。
+    """
+    graph = compile_orchestrator(checkpointer=checkpointer)
+    config = {
+        "recursion_limit": RECURSION_LIMIT,
+        "configurable": {"thread_id": thread_id, "human_in_the_loop": True},
+    }
+
+    result = graph.invoke(_validate_initial(initial or {"phase": "IDLE"}), config=config)
+    while _interrupts(result):
+        interrupt_value = result["__interrupt__"][0].value
+        resume_value = decision_provider(interrupt_value)
+        result = graph.invoke(Command(resume=resume_value), config=config)
+
+    out = result
+    await _write_outputs(store, out)
+
+    for d in out.get("discussion", []):
+        await event_bus.publish(d)
+
     await store.work_set("current_phase", out.get("phase"))
     await store.work_set("trade_date", out.get("trade_date", ""))
     await store.work_set("risk_tone", "WARN" if out.get("risk_halt") else "OK")

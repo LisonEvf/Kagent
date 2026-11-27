@@ -8,10 +8,11 @@ scenario_plan / verification / journal / deviation；EventBus 应收到 discussi
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 
 from kagent.api.event_bus import EventBus
 from kagent.memory.store import InMemoryMemoryStore
-from kagent.runtime.driver import run_day
+from kagent.runtime.driver import run_day, run_day_checkpointed
 
 
 def _base(trade_date: str = "2026-11-25") -> dict:
@@ -91,7 +92,7 @@ def test_run_day_publishes_discussion_to_bus():
         out = await run_day(store, bus, state)
         return bus, out
 
-    bus, out = asyncio.run(_run())
+    bus, _out = asyncio.run(_run())
     events = bus.get_events()
     # 至少收到 CLOSE 阶段的 badge 讨论
     kinds = {d.get("kind") for d in events}
@@ -145,6 +146,97 @@ def test_bus_dedup_same_event_id():
     assert len(bus.get_events()) == 1
 
 
+# ---------- D4 人工中断 + resume（plan §5.4）----------
+
+
+def _hil_decision_provider_factory() -> tuple[Callable, list]:
+    """返回 (decision_provider, 调用日志)：PLAN_READY/AUCTION 都确认。"""
+    calls: list[dict] = []
+
+    def decision_provider(interrupt_value: dict) -> dict:
+        calls.append(interrupt_value)
+        return {"confirmed": True}
+
+    return decision_provider, calls
+
+
+def test_run_day_checkpointed_completes_and_writes():
+    """run_day_checkpointed：resume 两次后闭环，store 落库 + bus 发布。"""
+    from langgraph.checkpoint.memory import MemorySaver
+
+    decision_provider, calls = _hil_decision_provider_factory()
+
+    async def _run():
+        store = InMemoryMemoryStore()
+        bus = EventBus()
+        out = await run_day_checkpointed(
+            store, bus, _base("2026-11-25"),
+            checkpointer=MemorySaver(), thread_id="2026-11-25",
+            decision_provider=decision_provider,
+        )
+        return store, bus, out
+
+    store, bus, out = asyncio.run(_run())
+    assert out["phase"] == "CLOSE"
+    # 两个人工点都触发了 decision_provider
+    assert {c["phase"] for c in calls} == {"PLAN_READY", "AUCTION"}
+    # 记忆落库（复用 run_day 的落库逻辑）
+    assert any(k.startswith("RC:") for k in store._episodic)
+    assert any(k.startswith("JL:") for k in store._episodic)
+    # 讨论流发布到总线
+    assert any(d.get("kind") == "badge" for d in bus.get_events())
+
+
+def test_run_day_checkpointed_restart_resume():
+    """run_day_checkpointed：新图实例 + 同一 checkpointer 可 resume 到闭环。
+
+    由 graph 层验证持久性：图 1 在 PLAN_READY 挂起，"进程重启"（丢弃图、保留
+    checkpointer）后用图 2 + 同一 thread_id resume 到 CLOSE。
+    """
+    from langgraph.checkpoint.memory import MemorySaver
+    from langgraph.types import Command
+
+    from kagent.agents import compile_orchestrator
+
+    saver = MemorySaver()
+    cfg = {"recursion_limit": 50, "configurable": {"thread_id": "2026-11-27", "human_in_the_loop": True}}
+
+    graph1 = compile_orchestrator(checkpointer=saver)
+    graph1.invoke(_base("2026-11-27"), config=cfg)
+    assert graph1.get_state(cfg).interrupts
+    del graph1
+
+    graph2 = compile_orchestrator(checkpointer=saver)
+    graph2.invoke(Command(resume={"confirmed": True}), config=cfg)  # PLAN_READY -> AUCTION
+    result = graph2.invoke(Command(resume={"confirmed": True}), config=cfg)  # CLOSE
+    assert result["phase"] == "CLOSE"
+
+
+def test_run_day_checkpointed_reject_blocks():
+    """run_day_checkpointed：PLAN_READY 拒绝 → 阻塞，不进入闭环。"""
+    from langgraph.checkpoint.memory import MemorySaver
+
+    async def _run():
+        store = InMemoryMemoryStore()
+        bus = EventBus()
+
+        def reject(interrupt_value: dict) -> dict:
+            return {"confirmed": False}
+
+        out = await run_day_checkpointed(
+            store, bus, _base("2026-11-28"),
+            checkpointer=MemorySaver(), thread_id="2026-11-28",
+            decision_provider=reject,
+        )
+        return out
+
+    out = asyncio.run(_run())
+    # A-07：未确认预案 → 阻塞于 PLAN_READY_BLOCKED，不闭环
+    assert out["phase"] in ("PLAN_READY", "PLAN_READY_BLOCKED")
+
+
 if __name__ == "__main__":
     import sys
+
+    import pytest
     sys.exit(pytest.main([__file__, "-v"]))

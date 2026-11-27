@@ -12,8 +12,10 @@ Phase 1 只搭骨架：每个节点是占位函数，后续各 Agent 阶段填�
 from __future__ import annotations
 
 from langgraph.graph import END, START, StateGraph
+from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import interrupt
 
-from kagent.agents.state import UNKNOWN_KEYS_GUARD, AgentState, _validate_initial
+from kagent.agents.state import AgentState, _validate_initial
 
 # 阶段常量（plan §5.1）
 PHASES = {
@@ -30,6 +32,18 @@ PHASES = {
 }
 
 RECURSION_LIMIT = 50
+
+
+def _human_in_the_loop_enabled() -> bool:
+    """plan D4：是否启用人工中断（由 invoke config 的 ``configurable.human_in_the_loop`` 控制）。
+
+    默认关闭：``run_day`` 全自动闭环不挂起。开启后，``PLAN_READY`` / ``AUCTION``
+    节点会 ``interrupt()`` 挂起状态机，等待人工通过 ``Command(resume=...)`` 恢复。
+    通过 config 而非全局开关控制，避免全自动路径与人工路径互相干扰。
+    """
+    from langgraph.config import get_config
+
+    return bool(get_config().get("configurable", {}).get("human_in_the_loop"))
 
 
 def node_idle(state: AgentState) -> dict:
@@ -78,6 +92,13 @@ def node_plan_ready(state: AgentState) -> dict:
     hyp = StructureHypothesis(**hyp_raw)
     plan = PlanAgent().run(hypothesis=hyp, holdings=state.get("holdings"))
     out["scenario_plan"] = plan.model_dump()
+    # plan D4：预案待人工确认，挂起状态机（configurable.human_in_the_loop）。
+    # resume value = {"confirmed": bool}；确认后写 human_confirm 供 _plan_ready_branch 放行。
+    if _human_in_the_loop_enabled():
+        decision = interrupt(
+            {"phase": "PLAN_READY", "scenario_plan": out["scenario_plan"]}
+        )
+        out["human_confirm"] = bool(isinstance(decision, dict) and decision.get("confirmed"))
     return out
 
 
@@ -114,8 +135,6 @@ def node_auction(state: AgentState) -> dict:
     out: dict = {"phase": "AUCTION"}
     hyp_raw = state.get("structure_hypothesis")
     hyp = StructureHypothesis(**hyp_raw) if hyp_raw else None
-    structure_type = hyp.structure_type if hyp else state.get("structure_type", "")
-    hypothesis_id = hyp.input_id if hyp else f"H-{state.get('trade_date', 'day')}"
 
     verdict = AuctionAgent().run(
         hypothesis=hyp,
@@ -135,6 +154,10 @@ def node_auction(state: AgentState) -> dict:
             "kind": "degraded_alert",
             "detail": f"数据质量 {state.get('data_quality')}：竞价验证降级 pending",
         }]
+    # plan D4：竞价结果人工复核挂起（configurable.human_in_the_loop）。
+    # resume value 任意；此处仅记录，恢复后继续到 OPEN_VERIFY。
+    if _human_in_the_loop_enabled():
+        interrupt({"phase": "AUCTION", "auction_verdict": out["auction_verdict"]})
     return out
 
 
@@ -435,14 +458,21 @@ def build_graph() -> StateGraph:
     return graph
 
 
-def compile_orchestrator() -> "CompiledStateGraph":  # type: ignore[name-defined]
+def compile_orchestrator(
+    checkpointer: object | None = None,
+) -> CompiledStateGraph:
     """编译状态机。
 
     ``recursion_limit`` 在 invoke 时通过 config 传入（langgraph>=1.0 编译期
     已不支持该参数），此处仅完成编译。
+
+    ``checkpointer``：plan D4 人工中断的 checkpoint 持久化（生产用
+    PostgresSaver；测试用 MemorySaver）。缺省不配 → 全自动闭环不挂起。
+    人工路径额外在 invoke config 里传 ``configurable.human_in_the_loop=True``
+    与 ``thread_id``（按交易日隔离 checkpoint）。
     """
     graph = build_graph()
-    return graph.compile()
+    return graph.compile(checkpointer=checkpointer)
 
 
 def invoke_orchestrator(initial: dict | None = None) -> dict:
