@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 from kagent.agents.auction import AuctionAgent
-from kagent.agents.badge import BadgeMachine
+from kagent.agents.badge import BadgeMachine, BadgeProjection
 from kagent.agents.event_dedup import EventDedup
 from kagent.agents.flow import FlowAgent
 from kagent.agents.journal import JournalAgent
@@ -34,7 +34,7 @@ __all__ = [
     "compile_orchestrator", "invoke_orchestrator", "orchestrator", "AgentState",
     "ReviewAgent", "FlowAgent", "PlanAgent", "human_review_gate",
     "AuctionAgent", "Open30Agent", "RiskAgent",
-    "EventDedup", "BadgeMachine",
+    "EventDedup", "BadgeMachine", "BadgeProjection",
     "IntradaySentinel", "TTradingAgent", "JournalAgent",
     "PreMarketAgent",
 ]

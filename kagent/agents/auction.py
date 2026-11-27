@@ -124,6 +124,7 @@ class AuctionAgent:
             failed_points=failed,
             evidence_refs=refs,
             event_id=event_id,
+            written_by="AuctionAgent",
         )
 
     @staticmethod

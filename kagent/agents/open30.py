@@ -161,6 +161,7 @@ class Open30Agent:
             evidence_refs=refs,
             event_id=event_id,
             chart_marks=chart_marks,
+            written_by="Open30Agent",
         )
 
     def _generate_hint(
