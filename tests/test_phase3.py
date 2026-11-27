@@ -10,7 +10,9 @@
 
 from __future__ import annotations
 
-from kagent.agents import AuctionAgent, BadgeMachine, EventDedup, Open30Agent, RiskAgent
+from kagent.agents import (
+    AuctionAgent, BadgeMachine, BadgeProjection, EventDedup, Open30Agent, RiskAgent,
+)
 from kagent.contracts.base import STATUS_BADGE
 from kagent.contracts.market import MarketState
 from kagent.contracts.plan import ScenarioPlan
@@ -572,6 +574,80 @@ def test_badge_icon():
     assert BadgeMachine.icon("pending") == "⏳"
     assert BadgeMachine.icon("recompute") == "🔁"
     assert BadgeMachine.icon("warning") == "⚠️"
+
+
+# ---------------- BadgeProjection（C11 / O-05）----------------
+
+def _verdict(stage, result, hid="H-1", written_by="Open30Agent", superseded_by=None):
+    return VerificationVerdict(
+        stage=stage, hypothesis_id=hid, structure_type="grouping",
+        confirmed=1, falsified=0, pending=0, result=result,
+        written_by=written_by, superseded_by=superseded_by,
+    )
+
+
+def test_badge_projection_stage_ordering():
+    """C11：按 stage 顺序（auction<open30<intraday）取最新记录投影徽章。"""
+    recs = [
+        _verdict("auction", "confirmed"),
+        _verdict("open30", "falsified"),
+        _verdict("intraday", "confirmed"),
+    ]
+    # intraday 最新且 confirmed → confirmed
+    assert BadgeProjection.of("H-1", recs) == "confirmed"
+    # 若 intraday 缺失，open30 最新且 falsified → falsified
+    assert BadgeProjection.of("H-1", recs[:2]) == "falsified"
+
+
+def test_badge_projection_superseded_recompute():
+    """C11：旧卡被新结构证伪（superseded_by 非空）且 confirmed → recompute，旧卡保留。"""
+    sup = _verdict("intraday", "confirmed", superseded_by="H-2")
+    assert BadgeProjection.of("H-1", [sup]) == "recompute"
+    # 未伪造成像：无 superseded_by 仍 confirmed
+    assert BadgeProjection.of("H-1", [_verdict("intraday", "confirmed")]) == "confirmed"
+
+
+def test_badge_projection_unknown_hypothesis():
+    """C11：未知假设卡 → pending（不抛错）。"""
+    assert BadgeProjection.of("H-999", []) == "pending"
+
+
+def test_badge_projection_object_form():
+    """C11：of 兼容 VerificationVerdict 对象形态。"""
+    assert BadgeProjection.of("H-1", [_verdict("open30", "confirmed")]) == "confirmed"
+
+
+def test_write_verdict_permission_error():
+    """C11/B4：ReviewAgent 写裁决 → PermissionError（徽章只能验证 Agent 写）。"""
+    from kagent.contracts.verification import VerificationVerdict as _V
+    bad = _V(stage="open30", hypothesis_id="H-1", structure_type="grouping",
+             confirmed=1, falsified=0, pending=0, result="confirmed",
+             written_by="ReviewAgent")
+    try:
+        BadgeProjection.write_verdict(None, bad)
+    except PermissionError:
+        pass
+    else:  # pragma: no cover
+        raise AssertionError("ReviewAgent 写裁决应抛 PermissionError")
+
+
+def test_write_verdict_generates_badge_update():
+    """C11：合法写者生成 badge_update（from=⏳, to=✅）+ overall_badge。"""
+    ok = _verdict("open30", "confirmed")
+    record, update = BadgeProjection.write_verdict(None, ok)
+    assert record["overall_badge"] == "confirmed"
+    assert update.target == "H-1"
+    # ``from`` 是 alias（契约序列化为 plan §7.1 的 ``from``）
+    assert update.model_dump(by_alias=True)["from"] == "⏳"
+    assert update.model_dump(by_alias=True)["to"] == "✅"
+
+
+def test_write_verdict_written_by_whitelist():
+    """C11：白名单内写者（AuctionAgent/Open30Agent/IntradaySentinel）不抛错。"""
+    for agent in ("AuctionAgent", "Open30Agent", "IntradaySentinel"):
+        v = _verdict("open30", "pending", written_by=agent)
+        record, update = BadgeProjection.write_verdict(None, v)
+        assert record["overall_badge"] == "pending"
 
 
 # ---------------- Scenario A / B / C 回放 ----------------
