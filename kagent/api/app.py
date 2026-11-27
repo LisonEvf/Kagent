@@ -1,0 +1,160 @@
+"""D1 API（plan §5.1）：FastAPI 运行时入口。
+
+``create_app(store, event_bus)`` 装配：
+- ``/health`` —— 存储 + 数据源健康；
+- ``/status`` —— 当前 phase / 仓位 / 风控 / 日期（供状态条）；
+- ``/sse`` —— 事件流（D2）；
+- 回放：``/api/review/{date}``、``/api/plan/{date}``、``/api/verdicts/{hypothesis_id}``；
+- 人工写：``POST /api/plan/{id}/decision``、``POST /api/threshold/{id}/approve|reject``、
+  ``POST /api/annotations``；
+- ``GET /api/chart/{code}?period=`` —— 单只标的盘中图（B3.9 依赖，返回骨架）。
+
+**红线**（plan §1.2-5）：不提供"提交交易/下单"接口；写接口只允许上述 4 类人工动作。
+"""
+
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+
+from kagent.api.event_bus import EventBus
+from kagent.api.sse import sse_stream
+from kagent.contracts.human_decision import HumanDecision
+from kagent.memory.store import MemoryStore
+
+
+class ThresholdDecision(BaseModel):
+    """阈值审批（plan §7.7）：approve / reject + 理由留痕。"""
+
+    action: str = Field(..., description="approve | reject",
+                        choices=["approve", "reject"])
+    reason: str = Field(default="", max_length=500)
+
+
+class Annotation(BaseModel):
+    """图表打点 / 存疑（plan §7.5）：留痕。"""
+
+    code: str
+    time: str
+    note: str = ""
+    stage: str = ""
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """lifespan：启动 store/gateway/scheduler，关闭时回收。"""
+    # 启动：store / gateway / scheduler（D3 调度器延后实现）
+    yield
+    # 关闭：stop scheduler / close store
+
+
+def create_app(store: MemoryStore, event_bus: EventBus) -> FastAPI:
+    """装配 FastAPI 应用。
+
+    参数 ``store`` / ``event_bus`` 由运行时注入（lifespan 启动时创建）。
+    """
+
+    @asynccontextmanager
+    async def _deps(app: FastAPI):
+        yield {"store": store, "bus": event_bus}
+
+    app = FastAPI(title="kagent runtime", description="复盘与盘中验证 Agent",
+                  lifespan=lifespan)
+
+    # ---------- 健康 / 状态 ----------
+
+    @app.get("/health")
+    async def health() -> dict:
+        store_health = await store.health()
+        # 数据源健康由运行时写入工作记忆（避免每次探活触发网络）
+        data_source = await store.work_get("data_source_health") or {
+            "source": "unknown", "quality": "ok",
+        }
+        return {"store": store_health, "data_source": data_source}
+
+    @app.get("/status")
+    async def status() -> dict:
+        """当前 phase / 仓位 / 风控 / 日期（供状态条）。"""
+        return {
+            "phase": await store.work_get("current_phase"),
+            "current_position": await store.work_get("current_position"),
+            "risk_tone": await store.work_get("risk_tone"),
+            "trade_date": await store.work_get("trade_date"),
+        }
+
+    # ---------- D2 事件流 ----------
+
+    @app.get("/sse")
+    async def sse(request: Request) -> StreamingResponse:
+        last_id = request.query_params.get("Last-Event-ID")
+        return StreamingResponse(
+            sse_stream(event_bus, last_event_id=last_id),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",  # 关闭代理缓冲
+            },
+        )
+
+    # ---------- 回放（只读）----------
+
+    @app.get("/api/review/{date}")
+    async def get_review(date: str) -> list[dict]:
+        return await store.list_review_cards(date)
+
+    @app.get("/api/plan/{date}")
+    async def get_plan(date: str) -> list[dict]:
+        return await store.list_scenario_plans(date)
+
+    @app.get("/api/verdicts/{hypothesis_id}")
+    async def get_verdicts(hypothesis_id: str) -> list[dict]:
+        return await store.list_verdicts(hypothesis_id)
+
+    @app.get("/api/chart/{code}")
+    async def get_chart(
+        code: str,
+        period: str = Query("intraday", description="intraday | daily | weekly"),
+    ) -> dict:
+        """单只标的盘中图骨架（B3.9 依赖；下游填充 bars/key_levels/verification_marks）。"""
+        return {
+            "target": {"code": code, "name": ""},
+            "period": period,
+            "bars": [],
+            "key_levels": [],
+            "verification_marks": [],
+            "sector_role": None,
+            "related_conclusions": [],
+        }
+
+    # ---------- 人工写（唯一允许的键盘输入，plan §1.2-5）----------
+
+    @app.post("/api/plan/{id}/decision")
+    async def plan_decision(id: str, decision: HumanDecision) -> dict:
+        """人工确认 / 驳回 / 修改预案（HumanDecision）。"""
+        if decision.target != id:
+            raise HTTPException(status_code=400,
+                                detail=f"target {decision.target!r} 与路径 id {id!r} 不符")
+        await store.work_set(f"human_decision:{id}", decision.model_dump())
+        return {"ok": True, "published": decision.published,
+                "action": decision.action, "target": id}
+
+    @app.post("/api/threshold/{id}/approve")
+    async def threshold_approve(id: str, body: ThresholdDecision) -> dict:
+        await store.work_set(f"threshold_decision:{id}", body.model_dump())
+        return {"ok": True, "action": "approve", "id": id}
+
+    @app.post("/api/threshold/{id}/reject")
+    async def threshold_reject(id: str, body: ThresholdDecision) -> dict:
+        await store.work_set(f"threshold_decision:{id}", body.model_dump())
+        return {"ok": True, "action": "reject", "id": id}
+
+    @app.post("/api/annotations")
+    async def create_annotation(body: Annotation) -> dict:
+        await store.work_set("annotations", body.model_dump())
+        return {"ok": True, "code": body.code}
+
+    return app
