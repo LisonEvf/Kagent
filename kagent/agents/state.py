@@ -74,6 +74,8 @@ class RuntimeCtl(TypedDict, total=False):
     execution_note: str
     verify_hit_num: int
     verify_total: int
+    structure_actual: str | None   # C10：收盘快照重跑 RuleEngine 判定的实际结构
+    fail_rate_history: list        # C10：炸板率最近 N 日序列（O-06 阈值提案）
     degraded_alerts: list
     auction_verdict: dict
     open30_verdict: dict

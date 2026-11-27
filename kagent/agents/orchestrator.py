@@ -318,6 +318,8 @@ def node_close(state: AgentState) -> dict:
         verify_hit_num=state.get("verify_hit_num", 0),
         verify_total=state.get("verify_total", 0),
         date=state.get("trade_date", ""),
+        structure_actual=state.get("structure_actual"),
+        fail_rate_history=state.get("fail_rate_history"),
     )
     out["journal_entry"] = entry.model_dump()
     out["deviation_records"] = [r.model_dump() for r in records]
