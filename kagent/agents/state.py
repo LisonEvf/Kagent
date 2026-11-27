@@ -84,6 +84,8 @@ class RuntimeCtl(TypedDict, total=False):
     trade_intent: dict
     journal_entry: dict
     deviation_records: list
+    # C13：三段验证收口 —— 从 verification_records 投影的最终结论卡徽章（O-05 / B4）
+    overall_badge: str
 
 
 class AgentState(MarketInputs, PlanContext, RuntimeCtl, total=False):

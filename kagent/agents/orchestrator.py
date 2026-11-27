@@ -169,6 +169,9 @@ def node_open_verify(state: AgentState) -> dict:
     out["open30_verdict"] = verdict.model_dump()
     out["open30_hint"] = verdict.hint_text
     out["verification_records"] = [verdict.model_dump()]
+    # C13/R8：开盘30分钟证伪且持仓 → 风险冻结（RISK_HALT，仅减仓建议）
+    if verdict.result == "falsified" and state.get("holdings"):
+        out["risk_halt"] = True
     if state.get("data_quality") != "ok":
         out["degraded_alerts"] = [{
             "kind": "degraded_alert",
@@ -329,6 +332,19 @@ def node_close(state: AgentState) -> dict:
         "deviation_narrative": entry.deviation_narrative,
         "cited_event_ids": entry.cited_event_ids,
     }]
+    # C13：徽章收口 —— 从三段验证记录投影最终结论卡徽章（O-05 / B4 / plan §7.5）。
+    # 徽章 100% 来自 verification_records；旧卡被新结构证伪 → recompute（🔁）。
+    from kagent.agents.badge import BadgeMachine, BadgeProjection
+    hyp_raw = state.get("structure_hypothesis")
+    hyp_id = (hyp_raw or {}).get("input_id") or f"H-{state.get('trade_date', 'day')}"
+    verification_records = state.get("verification_records") or []
+    overall_badge = BadgeProjection.of(hyp_id, verification_records)
+    out["overall_badge"] = overall_badge
+    out["discussion"].append({
+        "agent_id": "BadgeProjection", "kind": "badge",
+        "conclusion": "badge_closed", "hypothesis_id": hyp_id,
+        "overall_badge": overall_badge, "icon": BadgeMachine.icon(overall_badge),
+    })
     return out
 
 
@@ -342,6 +358,32 @@ def _open_verify_branch(state: AgentState) -> str:
     if state.get("risk_halt"):
         return "RISK_HALT"
     return "INTRADAY"
+
+
+def _intraday_branch(state: AgentState) -> str:
+    """A-06：INTRADAY 后转——重大风险（sentinel 双维度 STYLE_SHIFT 置 risk_halt）→ RISK_HALT；否则 → T_WINDOW。"""
+    if state.get("risk_halt"):
+        return "RISK_HALT"
+    return "T_WINDOW"
+
+
+def _plan_ready_branch(state: AgentState) -> str:
+    """A-07 + A-05：PLAN_READY 后转。
+
+    - A-07：未人工确认（human_confirm=False）→ 阻塞于 PLAN_READY（停留待审，不进入 PREMARKET）。
+    - A-05：成本超限（cost_used > budget_tokens）→ 强制 CLOSE。
+    """
+    if not state.get("human_confirm"):
+        return "PLAN_READY_BLOCKED"  # 停留待审（见 node_plan_ready_blocked）
+    budget = state.get("budget_tokens") or float("inf")
+    if state.get("cost_used", 0.0) > budget:
+        return "CLOSE"
+    return "PREMARKET"
+
+
+def node_plan_ready_blocked(state: AgentState) -> dict:
+    """A-07：预案待人工确认，阻塞于 PLAN_READY（不进入盘前）。"""
+    return {"phase": "PLAN_READY", "risk_halt": False}
 
 
 def build_graph() -> StateGraph:
@@ -359,11 +401,17 @@ def build_graph() -> StateGraph:
     graph.add_node("T_WINDOW", node_t_window)
     graph.add_node("CLOSE", node_close)
     graph.add_node("RISK_HALT", node_risk_halt)
+    graph.add_node("PLAN_READY_BLOCKED", node_plan_ready_blocked)  # A-07：待审阻塞点
 
     # 主流转
     graph.add_edge("IDLE", "AFTER_HOURS")
     graph.add_edge("AFTER_HOURS", "PLAN_READY")
-    graph.add_edge("PLAN_READY", "PREMARKET")
+    # A-07：PLAN_READY → PREMARKET 需人工确认；A-05：成本超限强制 CLOSE
+    graph.add_conditional_edges(
+        "PLAN_READY",
+        _plan_ready_branch,
+        {"PREMARKET": "PREMARKET", "CLOSE": "CLOSE", "PLAN_READY_BLOCKED": "PLAN_READY_BLOCKED"},
+    )
     graph.add_edge("PREMARKET", "AUCTION")
     graph.add_edge("AUCTION", "OPEN_VERIFY")
 
@@ -373,7 +421,12 @@ def build_graph() -> StateGraph:
         _open_verify_branch,
         {"INTRADAY": "INTRADAY", "RISK_HALT": "RISK_HALT"},
     )
-    graph.add_edge("INTRADAY", "T_WINDOW")
+    # A-06：INTRADAY → RISK_HALT（重大风险）或 T_WINDOW
+    graph.add_conditional_edges(
+        "INTRADAY",
+        _intraday_branch,
+        {"T_WINDOW": "T_WINDOW", "RISK_HALT": "RISK_HALT"},
+    )
     graph.add_edge("T_WINDOW", "CLOSE")
     graph.add_edge("RISK_HALT", "CLOSE")
     graph.add_edge("CLOSE", END)  # 一个交易日闭环结束；下一日新启一次 invoke
