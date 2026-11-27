@@ -203,6 +203,9 @@ def node_intraday(state: AgentState) -> dict:
             for p in pts:
                 flat.append({**p, "code": code})
         intraday = flat
+    # 观察池 L2 代码（诱多诱空探测范围 = 观察池 ∪ 持仓，C8 / O-27）
+    watchlist_raw = state.get("watchlist") or {}
+    watchlist_codes = list(watchlist_raw.get("L2_sector_core", [])) if isinstance(watchlist_raw, dict) else []
     alerts = sentinel.run(
         date=state.get("trade_date", ""),
         sector_anomalies=anomalies or None,
@@ -210,6 +213,8 @@ def node_intraday(state: AgentState) -> dict:
         divergences=divergences or None,
         intraday=intraday,
         breakout_ref=state.get("breakout_ref"),
+        key_levels=state.get("key_levels") or None,
+        watchlist=watchlist_codes or None,
         holdings=state.get("holdings"),
         market_trend=state.get("market_trend", "normal"),
     )
