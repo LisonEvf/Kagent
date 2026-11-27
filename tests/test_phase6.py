@@ -369,6 +369,85 @@ def test_t_agent_no_llm():
     assert not hasattr(agent, "llm") or agent.llm is None
 
 
+# ─────────────── C9 TTradingAgent v2（O-28/N-12/N-13）──────────────
+
+def test_scene2_leader_boarded_lag():
+    """场景 2：龙头封板后中军缩量回踩（dev 在 −3%~0）→ 正 T。"""
+    intraday = {"600588": _series(40.0, last_dev=-0.02)}  # 回踩 2%（场景 1 未达 3%）
+    suggestion, _ = TTradingAgent().run(
+        holdings=HOLDINGS, intraday=intraday, is_leader_boarded=True)
+    assert suggestion is not None
+    assert suggestion.direction == "buy"
+    assert suggestion.t_type == "positive"
+    assert suggestion.position <= 1 / 3
+
+
+def test_scene3_key_level_third_test():
+    """场景 3：关键位第三次测试（支撑回踩）+ 缩量 → 正 T（O-29）。"""
+    intraday = {"600588": _series(40.0, last_dev=-0.06)}  # 偏离 6%（超场景 1/2 范围）
+    key_levels = {"600588": KeyLevels(code="600588", open=40.0, tests_count=3)}
+    suggestion, _ = TTradingAgent().run(
+        holdings=HOLDINGS, intraday=intraday, key_levels=key_levels)
+    assert suggestion is not None
+    assert suggestion.direction == "buy"
+    assert suggestion.t_type == "positive"
+
+
+def test_scene3_key_level_pressure_reverse():
+    """场景 3：关键位第三次测试（前高压力）+ 缩量 → 反 T。"""
+    from kagent.agents.t_trading import TTradingAgent as _A
+    from kagent.contracts.market import KeyLevels as _KL
+    kl = _KL(code="600588", prev_high=38.0, tests_count=3)
+    points = _series(40.0, last_dev=-0.06)  # 价 37.6 >= 前高 38？否 → 改前高为 37
+    kl2 = _KL(code="600588", prev_high=37.0, tests_count=3)
+    suggestion, _, _ = _A()._detect_key_level_test(
+        {"code": "600588", "name": "用友", "avg_price": 40.0, "position_pct": 0.3},
+        points, kl2, "normal")
+    assert suggestion is not None
+    assert suggestion.direction == "sell"
+    assert suggestion.t_type == "reverse"
+
+
+def test_confidence_selects_best_candidate():
+    """N-12：选置信度最高者（偏离中值近 + 量能萎缩），非 position 最大者。"""
+    holdings2 = [
+        {"code": "600588", "name": "A", "avg_price": 40.0, "position_pct": 0.33},  # 偏离 3.5%（近边缘）
+        {"code": "002371", "name": "B", "avg_price": 200.0, "position_pct": 0.30},  # 偏离 4%（中值）
+    ]
+    intraday = {
+        "600588": _series(40.0, last_dev=-0.035),
+        "002371": _series(200.0, last_dev=-0.04),
+    }
+    suggestion, _ = TTradingAgent().run(holdings=holdings2, intraday=intraday)
+    assert suggestion is not None
+    # 600588 近边缘（置信度低）但 position 大；002371 近中值（置信度高）
+    assert TTradingAgent._confidence(-0.04, 0.6) > TTradingAgent._confidence(-0.035, 0.6)
+    assert suggestion.code == "002371"
+
+
+def test_position_pct_missing_no_suggestion():
+    """N-13：position_pct 缺失 → 不生成建议（不默认 1/3）。"""
+    intraday = {"999999": _series(10.0, last_dev=-0.04)}
+    holdings_missing = [{"code": "999999", "name": "无仓位", "avg_price": 10.0}]
+    suggestion, _ = TTradingAgent().run(holdings=holdings_missing, intraday=intraday)
+    assert suggestion is None
+
+
+def test_to_trade_intent_fields_complete():
+    """C9：to_trade_intent 填全 §7.9 字段（target/event_id/type/size_ratio/must_close/falsify）。"""
+    intraday = {"600588": _series(40.0, last_dev=-0.04)}
+    suggestion, _ = TTradingAgent().run(holdings=HOLDINGS, intraday=intraday)
+    intent = TTradingAgent.to_trade_intent(suggestion, "EVT-TEST")
+    assert intent.type == "T_BUY"
+    assert intent.target == {"code": "600588", "name": "用友网络"}
+    assert intent.size_ratio == suggestion.position
+    assert intent.must_close_today is True
+    assert intent.falsify
+    assert intent.event_id == "EVT-TEST"
+    assert intent.signal_ref == "EVT-TEST"
+    assert intent.risk_approved is False
+
+
 # ─────────────── RiskAgent（R4 / R7，否决制）──────────────
 
 def _t_intent(
