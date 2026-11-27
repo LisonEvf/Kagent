@@ -41,6 +41,7 @@ dev = [
 
 [project.scripts]
 kagent-record = "kagent.cli:record_fixtures"
+kagent-jobs = "kagent.jobs:main"
 
 [build-system]
 requires = ["setuptools>=68"]
