@@ -15,7 +15,7 @@ from kagent.agents.orchestrator import node_close, node_intraday, node_t_window
 from kagent.contracts.intraday import (
     ACCELERATE, BEAR_TRAP, BULL_TRAP, FLOW_ALERT, RETREAT, STYLE_SHIFT, STRUCTURE_ALERT,
 )
-from kagent.contracts.journal import DeviationRecord, JournalEntry
+from kagent.contracts.journal import DeviationRecord, JournalEntry, ThresholdProposal
 from kagent.contracts.market import FlowDivergence, KeyLevels, MarketState, SectorAnomaly
 from kagent.contracts.plan import ScenarioPlan
 from kagent.contracts.risk import TradeIntent
@@ -561,6 +561,107 @@ def test_journal_cited_events():
     ]
     entry, _ = JournalAgent().run(events=events, plan_scenario="inline", actual_scenario="inline")
     assert "EVT-001" in entry.cited_event_ids
+
+
+# ─────────────── C10 JournalAgent v2（N-16/N-17/O-06）──────────────
+
+def test_journal_actual_unknown_is_undefined():
+    """N-16：实际档未知（actual_scenario=None）→ deviation="未定（数据缺失）"+ degraded。"""
+    entry, records = JournalAgent().run(
+        plan_scenario="inline", actual_scenario=None, date="2026-11-26")
+    assert records[0].deviation == "未定（数据缺失）"
+    assert records[0].actual_scenario is None
+    assert records[0].degraded is True
+    assert entry.deviation_narrative  # 叙述非空
+
+
+def test_journal_no_events_narrative_has_no_signal():
+    """N-16：无事件日 → narrative 明确"当日无信号事件"（不得写"无"）。"""
+    entry, _ = JournalAgent().run(plan_scenario="inline", actual_scenario="inline", date="2026-11-26")
+    assert "当日无信号事件" in entry.deviation_narrative
+    assert "引用事件 当日无信号事件" in entry.deviation_narrative
+
+
+def test_journal_narrative_contains_event_id():
+    """N-17：有事件 → narrative 含 ≥1 个 event_id。"""
+    events = [{"event_id": "EVT-900", "agent": "IntradaySentinel",
+               "type": "intraday", "conclusion": "style_shift"}]
+    entry, _ = JournalAgent().run(
+        events=events, plan_scenario="inline", actual_scenario="above",
+        execution_note="盘中风格切换", date="2026-11-26")
+    assert "EVT-900" in entry.deviation_narrative
+
+
+def test_journal_summary_and_narrative_separated():
+    """N-17：summary 与 deviation_narrative 分别取（不得返回同一段文本）。"""
+    entry, _ = JournalAgent().run(
+        plan_scenario="above", actual_scenario="below", date="2026-11-26")
+    # 规则降级路径：summary 讲预案命中，deviation_narrative 讲偏差，二者不同
+    assert entry.summary != entry.deviation_narrative
+
+
+def test_journal_hypothesis_accuracy_stats():
+    """N-16：hypothesis_accuracy 由规则统计（structure_correct + verify_point_hit_rate）。"""
+    entry, records = JournalAgent().run(
+        plan_scenario="inline", actual_scenario="inline",
+        verify_hit_num=2, verify_total=4,
+        structure_actual="trend_continuation", structure_guess="trend_continuation",
+        date="2026-11-26",
+    )
+    hyp = records[0].hypothesis_accuracy
+    assert hyp["verify_point_hit_rate"] == round(2 / 4, 4)
+    assert hyp["structure_correct"] is True
+
+
+def test_journal_hypothesis_structure_mismatch():
+    """结构判定不符 → structure_correct=False。"""
+    _, records = JournalAgent().run(
+        plan_scenario="inline", actual_scenario="inline",
+        structure_actual="chaos", structure_guess="trend_continuation",
+        date="2026-11-26",
+    )
+    assert records[0].hypothesis_accuracy["structure_correct"] is False
+
+
+def test_journal_threshold_proposal_from_stats():
+    """O-06：炸板率连续 N 日偏离 → 阈值提案由规则统计生成（非 LLM）。"""
+    _, records = JournalAgent().run(
+        plan_scenario="inline", actual_scenario="inline",
+        fail_rate_history=[0.30, 0.32, 0.35], fail_rate_threshold=0.25, date="2026-11-26",
+    )
+    proposal_text = records[0].threshold_suggestion
+    assert proposal_text and "炸板率" in proposal_text
+    assert "阈值" in proposal_text
+
+
+def test_journal_threshold_proposal_pending_not_effective():
+    """O-06：阈值提案进 pending（approved_by=None）但人工采纳前不生效。"""
+    entry, records = JournalAgent().run(
+        plan_scenario="inline", actual_scenario="inline",
+        fail_rate_history=[0.30, 0.32, 0.35], fail_rate_threshold=0.25, date="2026-11-26",
+    )
+    # 提案未采纳：summary 不宣称阈值已调整，记录仅带建议文本
+    assert "阈值" not in entry.summary
+    assert records[0].threshold_suggestion  # 待确认建议已落记录
+    # 规则不写生效阈值（无 upsert）：阈值提案需人工采纳后才生效
+
+
+def test_journal_threshold_not_generated_when_insufficient():
+    """O-06：不足 N 日（<3）→ 不生成阈值提案。"""
+    _, records = JournalAgent().run(
+        plan_scenario="inline", actual_scenario="inline",
+        fail_rate_history=[0.30, 0.32], fail_rate_threshold=0.25, date="2026-11-26",
+    )
+    assert records[0].threshold_suggestion == ""
+
+
+def test_journal_threshold_proposal_is_contract():
+    """O-06：提案为 ThresholdProposal 契约（approved_by=None）。"""
+    from kagent.agents.journal import JournalAgent as _J
+    proposal = _J._generate_threshold_proposal([0.30, 0.32, 0.35], 0.25, "2026-11-26")
+    assert isinstance(proposal, ThresholdProposal)
+    assert proposal.approved_by is None
+    assert proposal.direction == "raise"
 
 
 # ─────────────── Orchestrator 节点集成 ───────────────
