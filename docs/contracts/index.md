@@ -215,6 +215,14 @@
 - `SectorMember`
 - `SectorStats`
 
+### `MarketState`
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `current_position` | number | 否 | 当前已用仓位 |
+| `scenario` | string | 否 | 预案档 above / inline / below |
+| `trend` | string | 否 | 市场趋势 accelerate / normal / retreat |
+
 ### `SectorAnomaly`
 
 | 字段 | 类型 | 必填 | 说明 |

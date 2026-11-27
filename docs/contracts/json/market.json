@@ -607,6 +607,33 @@
     "title": "MarketSnapshot",
     "type": "object"
   },
+  "MarketState": {
+    "description": "运行时市场状态（RiskAgent 从上下文取参，plan §6.3 R3/R6/R7）。\n\n由 Orchestrator 从 ``state`` 组装（current_position / plan_scenario /\nmarket_trend），杜绝 fail-open（C7 / 审计 A-03/M-13）。",
+    "properties": {
+      "current_position": {
+        "default": 0.0,
+        "description": "当前已用仓位",
+        "maximum": 1.0,
+        "minimum": 0.0,
+        "title": "Current Position",
+        "type": "number"
+      },
+      "scenario": {
+        "default": "inline",
+        "description": "预案档 above / inline / below",
+        "title": "Scenario",
+        "type": "string"
+      },
+      "trend": {
+        "default": "normal",
+        "description": "市场趋势 accelerate / normal / retreat",
+        "title": "Trend",
+        "type": "string"
+      }
+    },
+    "title": "MarketState",
+    "type": "object"
+  },
   "SectorAnomaly": {
     "description": "板块异动计数（plan §3.2 get_sector_anomaly_count：≥3 同时异动）。",
     "properties": {
