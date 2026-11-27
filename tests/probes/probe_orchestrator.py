@@ -15,6 +15,8 @@ def main() -> None:
         {
             "phase": "IDLE",
             "trade_date": "2026-11-25",
+            # A-07：需人工确认预案才进入盘前（否则阻塞于 PLAN_READY）
+            "human_confirm": True,
             "holdings": [{"code": "600588", "avg_price": 40, "position_pct": 0.3}],
             "intraday": {"600588": [{"price": 40, "avg": 40, "vol": 1000}] * 5},
             # 必须传对象（Sentinel.run 按 .anomaly_count 判），不能传 dict

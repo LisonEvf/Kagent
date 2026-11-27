@@ -33,7 +33,8 @@ def _base_state() -> dict:
         "discussion": [],
         "risk_halt": False,
         "cost_used": 0.0,
-        "human_confirm": False,
+        # A-07：完整交易日闭环默认已人工确认预案（happy path）
+        "human_confirm": True,
     }
 
 
@@ -92,7 +93,8 @@ def test_declared_keys_survive_full_cycle():
 def test_journal_entry_flows_through():
     """B1：node_close 写 journal_entry/deviation_records，修复前被 LangGraph 丢弃。"""
     result = invoke_orchestrator(
-        {"phase": "IDLE", "market_snapshot": {}, "trade_date": "2026-11-25"}
+        {"phase": "IDLE", "market_snapshot": {}, "trade_date": "2026-11-25",
+         "human_confirm": True}  # A-07：需人工确认预案才进入盘前
     )
     assert result["phase"] == "CLOSE"
     assert "journal_entry" in result
