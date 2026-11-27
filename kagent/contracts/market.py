@@ -62,6 +62,18 @@ class SectorMember(BaseModel):
     is_limit_down: bool = False
 
 
+class MarketState(BaseModel):
+    """运行时市场状态（RiskAgent 从上下文取参，plan §6.3 R3/R6/R7）。
+
+    由 Orchestrator 从 ``state`` 组装（current_position / plan_scenario /
+    market_trend），杜绝 fail-open（C7 / 审计 A-03/M-13）。
+    """
+
+    current_position: float = Field(0.0, ge=0.0, le=1.0, description="当前已用仓位")
+    scenario: str = Field("inline", description="预案档 above / inline / below")
+    trend: str = Field("normal", description="市场趋势 accelerate / normal / retreat")
+
+
 class MarketSnapshot(BaseModel):
     """复盘时点的全市场快照（用于涨跌家数、大小盘差、炸板率等派生）。"""
 

@@ -41,6 +41,7 @@ from .market import (
     LimitUpStock,
     KlinePoint,
     MarketSnapshot,
+    MarketState,
     SectorAnomaly,
     SectorLimitStats,
     SectorMember,
@@ -56,7 +57,7 @@ from .verification import VerificationResult, VerificationVerdict, VerifyPoint
 __all__ = [
     "InputRecord", "ReasoningChainStep", "RuleHit", "UnifiedEnvelope",
     "STATUS_BADGE", "STRUCTURE_TYPE", "VERDICT_TYPE",
-    "MarketSnapshot", "KlinePoint", "IntradayPoint", "AuctionPoint",
+    "MarketSnapshot", "MarketState", "KlinePoint", "IntradayPoint", "AuctionPoint",
     "CapitalFlow", "BelongBoard", "SectorMember",
     "ReviewCard", "StructureHypothesis",
     "ScenarioPlan", "ScenarioPlanThreeGears", "Scenario",
