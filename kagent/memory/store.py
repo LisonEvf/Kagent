@@ -14,11 +14,10 @@
 
 from __future__ import annotations
 
-import json
 import uuid
 from abc import ABC, abstractmethod
 from datetime import datetime, timedelta
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from kagent.contracts import (
     DeviationRecord,
@@ -30,9 +29,11 @@ from kagent.contracts import (
     ScenarioPlan,
     SignalEvent,
     StructureHypothesis,
-    TradeIntent,
     VerificationResult,
 )
+
+if TYPE_CHECKING:
+    from kagent.runtime.single_writer import SingleWriter
 
 T = TypeVar("T")
 
@@ -60,7 +61,7 @@ class MemoryStore(ABC):
     async def insert_deviation(self, dev: DeviationRecord) -> str: ...
 
     @abstractmethod
-    async def append_event(self, event: SignalEvent) -> str: ...
+    async def append_event(self, event: SignalEvent, trade_date: str = "") -> str: ...
 
     # 查询（只读，不修改已有记录）
     @abstractmethod
@@ -146,13 +147,18 @@ class InMemoryMemoryStore(MemoryStore):
     查询只读。徽章写入受调用方（验证 Agent）约束。
     """
 
-    def __init__(self) -> None:
+    def __init__(self, event_single_writer: SingleWriter | None = None) -> None:
+        # 懒加载 single_writer（避免 kagent.runtime → api → memory.store 循环导入）
+        from kagent.runtime.single_writer import SingleWriter
+
         self._episodic: dict[str, dict[str, Any]] = {}
         self._working: dict[str, Any] = {}
         self._work_ttl: dict[str, datetime] = {}
         self._semantic: dict[str, list[dict]] = {}   # key -> [版本记录...]（追加，取最新有效）
         self._procedural_prompts: dict[str, dict] = {}
         self._procedural_rules: dict[str, dict] = {}
+        # D5 单写者：串行化 append_event，跨进程走 Redis（client），进程内走 asyncio 锁
+        self._event_writer = event_single_writer or SingleWriter()
 
     @staticmethod
     def _uid(prefix: str) -> str:
@@ -199,10 +205,18 @@ class InMemoryMemoryStore(MemoryStore):
         self._episodic[f"DV:{did}"] = dev.model_dump()
         return did
 
-    async def append_event(self, event: SignalEvent) -> str:
-        eid = event.event_id
-        self._episodic[f"EVT:{eid}"] = event.model_dump()
-        return eid
+    async def append_event(self, event: SignalEvent, trade_date: str = "") -> str:
+        # D5 单写者：拿不到锁（Redis 被占用）→ 跳过，返回已有 event_id
+        if not await self._event_writer.acquire(trade_date):
+            return event.event_id
+        try:
+            eid = event.event_id
+            # 幂等：同 event_id 只存一条（并发 10 写 → DB 只有 1 条）
+            if f"EVT:{eid}" not in self._episodic:
+                self._episodic[f"EVT:{eid}"] = event.model_dump()
+            return eid
+        finally:
+            self._event_writer.release()
 
     async def get_review_card(self, card_id: str) -> ReviewCard | None:
         raw = self._episodic.get(f"RC:{card_id}")

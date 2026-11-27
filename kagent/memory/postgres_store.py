@@ -27,7 +27,7 @@ class PostgresMemoryStore(MemoryStore):
     未安装 psycopg2 时，__init__ 抛 ImportError，引导用户安装或切 InMemory。
     """
 
-    def __init__(self, database_url: str) -> None:
+    def __init__(self, database_url: str, redis_client: object | None = None) -> None:
         if not _HAS_PYPSycopg2:
             raise ImportError(
                 "psycopg2 未安装，无法使用 PostgresMemoryStore。"
@@ -35,6 +35,9 @@ class PostgresMemoryStore(MemoryStore):
             )
         self._url = database_url
         self._conn = None
+        # D5 单写者：跨进程串行化 append_event（Redis SET NX PX 5000）
+        from kagent.runtime.single_writer import SingleWriter
+        self._event_writer = SingleWriter(client=redis_client)
 
     def _connect(self):
         if self._conn is None or self._conn.closed:
@@ -142,18 +145,24 @@ class PostgresMemoryStore(MemoryStore):
         conn.commit()
         return dev.id
 
-    async def append_event(self, event) -> str:
-        conn = self._connect()
-        with conn.cursor() as cur:
-            cur.execute(
-                """INSERT INTO signal_events
-                   (id, agent_id, kind, conclusion, structure_type, verdict, code, sector, evidence)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-                (event.event_id, event.agent_id, event.kind, event.conclusion,
-                 event.structure_type, event.verdict, event.code, event.sector, event.evidence),
-            )
-        conn.commit()
-        return event.event_id
+    async def append_event(self, event, trade_date: str = "") -> str:
+        # D5 单写者：拿不到 Redis 锁（同日期被占用）→ 跳过（跨进程并发去重）
+        if not await self._event_writer.acquire(trade_date):
+            return event.event_id
+        try:
+            conn = self._connect()
+            with conn.cursor() as cur:
+                cur.execute(
+                    """INSERT INTO signal_events
+                       (id, agent_id, kind, conclusion, structure_type, verdict, code, sector, evidence)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                    (event.event_id, event.agent_id, event.kind, event.conclusion,
+                     event.structure_type, event.verdict, event.code, event.sector, event.evidence),
+                )
+            conn.commit()
+            return event.event_id
+        finally:
+            self._event_writer.release()
 
     async def get_review_card(self, card_id: str):
         conn = self._connect()

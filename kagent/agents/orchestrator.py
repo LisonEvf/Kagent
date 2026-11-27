@@ -209,7 +209,7 @@ def node_intraday(state: AgentState) -> dict:
     仅当 state 含盘中数据时运行；纯规则判定，产出 SignalEvent（kind=intraday），
     经 EventDedup 去重后写入讨论流。
     """
-    from kagent.agents.event_dedup import EventDedup
+    from kagent.agents.event_dedup import get_dedup
     from kagent.agents.sentinel import IntradaySentinel
     from kagent.contracts.signal import SignalEvent
 
@@ -264,7 +264,8 @@ def node_intraday(state: AgentState) -> dict:
             conclusion=top.conclusion, code=top.code, sector=top.sector,
             evidence=top.evidence,
         )
-    dedup = EventDedup()
+    # D5：共享长生命周期去重实例（跨调用/跨进程），修 N-02（旧实现每次重建→失效）
+    dedup = get_dedup()
     if dedup.should_emit(event):
         out["signal_events"] = [event]
         out["discussion"] = [alerts.to_envelope()]

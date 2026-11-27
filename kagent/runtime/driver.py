@@ -133,7 +133,7 @@ async def _write_outputs(store: MemoryStore, out: dict) -> None:
 
     for e in out.get("signal_events", []):
         event = e if isinstance(e, SignalEvent) else SignalEvent(**e)
-        await store.append_event(event)
+        await store.append_event(event, out.get("trade_date", ""))
 
     j_raw = out.get("journal_entry")
     if j_raw:

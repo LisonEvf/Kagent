@@ -35,3 +35,13 @@ def adapter(fixture_dir):
 @pytest.fixture
 def empty_cache():
     return {}
+
+
+@pytest.fixture(autouse=True)
+def _reset_shared_dedup():
+    """D5：每次测试前后重置共享去重单例（跨调用去重状态不跨测试泄漏）。"""
+    from kagent.agents.event_dedup import reset_dedup
+
+    reset_dedup()
+    yield
+    reset_dedup()
