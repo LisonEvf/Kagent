@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from kagent.agents import AuctionAgent, BadgeMachine, EventDedup, Open30Agent, RiskAgent
 from kagent.contracts.base import STATUS_BADGE
+from kagent.contracts.market import MarketState
+from kagent.contracts.plan import ScenarioPlan
 from kagent.contracts.review import StructureHypothesis
 from kagent.contracts.risk import RiskVerdict, TradeIntent
 from kagent.contracts.signal import SignalEvent
@@ -291,27 +293,73 @@ def test_open30_no_llm_call():
 
 # ---------------- RiskAgent (R1–R9) ----------------
 
-def _ok_intent(code: str = "600519", direction: str = "buy") -> TradeIntent:
+def _ok_intent(
+    code: str = "600519",
+    direction: str = "buy",
+    falsify: str = "跌破关键位止损",
+    size_ratio: float = 0.2,
+    must_close_today: bool = False,
+    type: str = "",
+) -> TradeIntent:
     return TradeIntent(
         code=code,
         direction=direction,
+        falsify=falsify,
+        size_ratio=size_ratio,
+        must_close_today=must_close_today,
+        type=type,
         reason=f"验证点命中，{code} 主线龙头",
         signal_ref="EVT-20261125-001",
         risk_approved=False,
     )
 
 
+def _risk_plan(
+    l1: list[str] | None = None,
+    l2: list[str] | None = None,
+    base_position_cap: float = 0.6,
+) -> ScenarioPlan:
+    """构造 ScenarioPlan（R1/R2 取观察池，R3 取 base_position_cap）。"""
+    return ScenarioPlan(
+        date="2026-11-25",
+        base_position_cap=base_position_cap,
+        scenarios={},
+        watchlist={
+            "L1_market": l1 or ["600519", "000001"],
+            "L2_sector_core": l2 or ["600519"],
+        },
+    )
+
+
+def _risk_market(
+    current_position: float = 0.0,
+    scenario: str = "inline",
+    trend: str = "normal",
+) -> MarketState:
+    """构造 MarketState（R3 current_position / R6 scenario / R7 trend）。"""
+    return MarketState(
+        current_position=current_position,
+        scenario=scenario,
+        trend=trend,
+    )
+
+
+def _check_risk(intent, **kwargs):
+    """R1–R10 统一入口（C7 上下文取参）：默认放行配置。"""
+    plan = kwargs.pop("plan", _risk_plan())
+    market = kwargs.pop("market", _risk_market())
+    return RiskAgent().check(
+        intent, plan=plan, market=market, data_quality="ok", **kwargs
+    )
+
+
 def test_risk_pass_all_ok():
     """风控通过：观察池内、L2 内、仓位未超、有证伪条件。"""
     intent = _ok_intent()
-    verdict = RiskAgent().check(
+    verdict = _check_risk(
         intent,
-        allowed_pool=["600519", "000001"],
-        l2_pool=["600519"],
-        position_limit=1.0,
-        current_position=0.2,
-        intent_position=0.2,
-        has_falsify_condition=True,
+        plan=_risk_plan(),
+        market=_risk_market(current_position=0.2, trend="normal"),
     )
     assert isinstance(verdict, RiskVerdict)
     assert verdict.passed is True
@@ -320,11 +368,10 @@ def test_risk_pass_all_ok():
 
 def test_risk_r1_out_of_pool():
     """R1：预案外标的开仓 → 拦截。"""
-    verdict = RiskAgent().check(
+    # 999999 不在 L1_market ∪ L2_sector_core
+    verdict = _check_risk(
         _ok_intent(code="999999"),
-        allowed_pool=["600519", "000001"],
-        l2_pool=["600519"],
-        has_falsify_condition=True,
+        plan=_risk_plan(l1=["600519", "000001"], l2=["600519"]),
     )
     assert verdict.passed is False
     assert any(r.rule_id == "R1" for r in verdict.blocks)
@@ -332,11 +379,10 @@ def test_risk_r1_out_of_pool():
 
 def test_risk_r2_chase_tail():
     """R2：追后排（非 L2 观察池）→ 拦截。"""
-    verdict = RiskAgent().check(
+    # 000002 在 L1 但不在 L2_sector_core
+    verdict = _check_risk(
         _ok_intent(code="000002"),
-        allowed_pool=["600519", "000001", "000002"],
-        l2_pool=["600519"],   # 000002 不在 L2
-        has_falsify_condition=True,
+        plan=_risk_plan(l1=["600519", "000001", "000002"], l2=["600519"]),
     )
     assert verdict.passed is False
     assert any(r.rule_id == "R2" for r in verdict.blocks)
@@ -344,14 +390,11 @@ def test_risk_r2_chase_tail():
 
 def test_risk_r3_over_position():
     """R3：仓位超上限 → 拦截。"""
-    verdict = RiskAgent().check(
-        _ok_intent(),
-        allowed_pool=["600519"],
-        l2_pool=["600519"],
-        position_limit=0.4,
-        current_position=0.35,
-        intent_position=0.2,   # 0.35 + 0.2 = 0.55 > 0.4
-        has_falsify_condition=True,
+    # base_position_cap=0.4，current_position=0.35 + intent.size_ratio=0.2 = 0.55 > 0.4
+    verdict = _check_risk(
+        _ok_intent(size_ratio=0.2),
+        plan=_risk_plan(base_position_cap=0.4),
+        market=_risk_market(current_position=0.35),
     )
     assert verdict.passed is False
     assert any(r.rule_id == "R3" for r in verdict.blocks)
@@ -359,22 +402,18 @@ def test_risk_r3_over_position():
 
 def test_risk_r4_t_position():
     """R4：做 T 仓位>1/3 或未设当日了结 → 拦截。"""
-    # 做 T 仓位 40% > 1/3
-    verdict = RiskAgent().check(
-        _ok_intent(direction="sell"),
+    # 做 T 仓位 40% > 1/3（读 intent.size_ratio）
+    verdict = _check_risk(
+        _ok_intent(direction="sell", size_ratio=0.4),
         is_t_trade=True,
-        t_position=0.4,
-        t_settled_today=True,
     )
     assert verdict.passed is False
     assert any(r.rule_id == "R4" for r in verdict.blocks)
 
-    # 未设当日了结
-    verdict2 = RiskAgent().check(
-        _ok_intent(direction="sell"),
+    # 未设当日了结（读 intent.must_close_today）
+    verdict2 = _check_risk(
+        _ok_intent(direction="sell", size_ratio=0.2, must_close_today=False),
         is_t_trade=True,
-        t_position=0.2,
-        t_settled_today=False,
     )
     assert verdict2.passed is False
     assert any(r.rule_id == "R4" for r in verdict2.blocks)
@@ -382,24 +421,18 @@ def test_risk_r4_t_position():
 
 def test_risk_r5_no_falsify_condition():
     """R5：无证伪条件的交易意图 → 拦截。"""
-    verdict = RiskAgent().check(
-        _ok_intent(),
-        allowed_pool=["600519"],
-        l2_pool=["600519"],
-        has_falsify_condition=False,
-    )
+    # falsify 为空 → R5 拦截
+    verdict = _check_risk(_ok_intent(falsify=""))
     assert verdict.passed is False
     assert any(r.rule_id == "R5" for r in verdict.blocks)
 
 
 def test_risk_r6_below_scenario():
     """R6：低于预期情景下开新仓 → 拦截。"""
-    verdict = RiskAgent().check(
+    # market.scenario="below" → R6 拦截
+    verdict = _check_risk(
         _ok_intent(),
-        allowed_pool=["600519"],
-        l2_pool=["600519"],
-        has_falsify_condition=True,
-        scenario="below",
+        market=_risk_market(scenario="below"),
     )
     assert verdict.passed is False
     assert any(r.rule_id == "R6" for r in verdict.blocks)
@@ -407,24 +440,20 @@ def test_risk_r6_below_scenario():
 
 def test_risk_r7_against_trend():
     """R7：加速行情反 T / 退潮行情正 T → 拦截。"""
-    # 加速行情反 T（卖出做 T）
-    verdict = RiskAgent().check(
-        _ok_intent(direction="sell"),
+    # 加速行情反 T（卖出做 T，intent.type=T_SELL）
+    verdict = _check_risk(
+        _ok_intent(direction="sell", size_ratio=0.2, must_close_today=True, type="T_SELL"),
         is_t_trade=True,
-        t_position=0.2,
-        t_settled_today=True,
-        market_trend="accelerate",
+        market=_risk_market(trend="accelerate"),
     )
     assert verdict.passed is False
     assert any(r.rule_id == "R7" for r in verdict.blocks)
 
-    # 退潮行情正 T（买入做 T）
-    verdict2 = RiskAgent().check(
-        _ok_intent(direction="buy"),
+    # 退潮行情正 T（买入做 T，intent.type=T_BUY）
+    verdict2 = _check_risk(
+        _ok_intent(direction="buy", size_ratio=0.2, must_close_today=True, type="T_BUY"),
         is_t_trade=True,
-        t_position=0.2,
-        t_settled_today=True,
-        market_trend="retreat",
+        market=_risk_market(trend="retreat"),
     )
     assert verdict2.passed is False
     assert any(r.rule_id == "R7" for r in verdict2.blocks)
@@ -432,11 +461,9 @@ def test_risk_r7_against_trend():
 
 def test_risk_r8_open30_falsified():
     """R8：假设卡被开盘验证 falsified 后禁止新开仓 → 拦截。"""
-    verdict = RiskAgent().check(
+    # open30_result="falsified" → R8 拦截
+    verdict = _check_risk(
         _ok_intent(),
-        allowed_pool=["600519"],
-        l2_pool=["600519"],
-        has_falsify_condition=True,
         open30_result="falsified",
     )
     assert verdict.passed is False
@@ -446,12 +473,9 @@ def test_risk_r8_open30_falsified():
 def test_risk_r9_new_structure_threshold():
     """R9：新结构未达「≥3 只异动+人工确认」禁止入池开仓 → 拦截。"""
     # 异动不足 3 只
-    verdict = RiskAgent().check(
+    verdict = _check_risk(
         _ok_intent(),
-        allowed_pool=["600519"],
-        l2_pool=["600519"],
-        has_falsify_condition=True,
-        is_new_structure=True,
+        new_structure=True,
         new_structure_anomaly_count=2,
         human_confirmed_new=True,
     )
@@ -459,12 +483,9 @@ def test_risk_r9_new_structure_threshold():
     assert any(r.rule_id == "R9" for r in verdict.blocks)
 
     # 未人工确认
-    verdict2 = RiskAgent().check(
+    verdict2 = _check_risk(
         _ok_intent(),
-        allowed_pool=["600519"],
-        l2_pool=["600519"],
-        has_falsify_condition=True,
-        is_new_structure=True,
+        new_structure=True,
         new_structure_anomaly_count=4,
         human_confirmed_new=False,
     )
@@ -474,12 +495,9 @@ def test_risk_r9_new_structure_threshold():
 
 def test_risk_pass_new_structure_ok():
     """R9 通过：新结构≥3 只异动且人工确认。"""
-    verdict = RiskAgent().check(
+    verdict = _check_risk(
         _ok_intent(),
-        allowed_pool=["600519"],
-        l2_pool=["600519"],
-        has_falsify_condition=True,
-        is_new_structure=True,
+        new_structure=True,
         new_structure_anomaly_count=4,
         human_confirmed_new=True,
     )
@@ -604,10 +622,9 @@ def test_scenario_b_falsify_then_r8():
     assert open30.result == "falsified"
 
     # 新结构撤退 → R8 拦截新开仓
-    verdict = RiskAgent().check(
+    verdict = _check_risk(
         _ok_intent(),
-        allowed_pool=["600519"], l2_pool=["600519"],
-        has_falsify_condition=True, open30_result="falsified",
+        open30_result="falsified",
     )
     assert verdict.passed is False
     assert any(r.rule_id == "R8" for r in verdict.blocks)

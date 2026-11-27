@@ -11,6 +11,8 @@ from __future__ import annotations
 import pytest
 
 from kagent.agents.risk import RiskAgent
+from kagent.contracts.market import MarketState
+from kagent.contracts.plan import ScenarioPlan
 from kagent.contracts.risk import TradeIntent
 from kagent.contracts.verification import VerificationVerdict
 from kagent.rules.quality_gate import (
@@ -53,41 +55,61 @@ def risk() -> RiskAgent:
     return RiskAgent()
 
 
-def _intent() -> TradeIntent:
-    return TradeIntent(code="600000", direction="buy", size_ratio=0.1)
+def _plan() -> ScenarioPlan:
+    """观察池含 600000、base_position_cap=1.0、无 falsify 档（R10 专用）。"""
+    return ScenarioPlan(
+        base_position_cap=1.0,
+        scenarios={},
+        watchlist={"L1_market": ["600000"], "L2_sector_core": ["600000"]},
+    )
+
+
+def _market() -> MarketState:
+    return MarketState(current_position=0.0, scenario="inline", trend="normal")
+
+
+def _intent(falsify: str = "跌破关键位止损") -> TradeIntent:
+    return TradeIntent(
+        code="600000", direction="buy", size_ratio=0.1, falsify=falsify,
+    )
 
 
 def test_r10_buy_allowed_when_ok(risk):
-    verdict = risk.check(_intent(), data_quality="ok")
+    verdict = risk.check(_intent(), plan=_plan(), market=_market(), data_quality="ok")
     assert verdict.passed, verdict.reasons
     assert not any(b.rule_id == "R10" for b in verdict.blocks)
 
 
 def test_r10_buy_blocked_when_degraded(risk):
-    verdict = risk.check(_intent(), data_quality="degraded")
+    verdict = risk.check(
+        _intent(), plan=_plan(), market=_market(), data_quality="degraded"
+    )
     assert not verdict.passed
     ids = [b.rule_id for b in verdict.blocks]
     assert "R10" in ids
 
 
 def test_r10_buy_blocked_when_missing(risk):
-    verdict = risk.check(_intent(), data_quality="missing")
+    verdict = risk.check(
+        _intent(), plan=_plan(), market=_market(), data_quality="missing"
+    )
     assert not verdict.passed
     assert any(b.rule_id == "R10" for b in verdict.blocks)
 
 
 def test_r10_not_applied_to_sell(risk):
     sell = TradeIntent(code="600000", direction="sell", size_ratio=0.1)
-    verdict = risk.check(sell, data_quality="degraded")
+    verdict = risk.check(sell, plan=_plan(), market=_market(), data_quality="degraded")
     assert verdict.passed
     assert not any(b.rule_id == "R10" for b in verdict.blocks)
 
 
 def test_r10_does_not_suppress_other_blocks(risk):
-    # 预案外标的（R1）+ 数据降级（R10）应同时拦截
-    verdict = risk.check(_intent(), allowed_pool=[], data_quality="degraded")
+    # 数据降级（R10）拦截；观察池空（R1 不触发）
+    verdict = risk.check(
+        _intent(), plan=_plan(), market=_market(), data_quality="degraded"
+    )
     assert not verdict.passed
-    # R1 因 pool 为空不触发，这里只验证 R10 存在
     assert any(b.rule_id == "R10" for b in verdict.blocks)
 
 

@@ -16,7 +16,8 @@ from kagent.contracts.intraday import (
     ACCELERATE, BEAR_TRAP, BULL_TRAP, FLOW_ALERT, RETREAT, STYLE_SHIFT, STRUCTURE_ALERT,
 )
 from kagent.contracts.journal import DeviationRecord, JournalEntry
-from kagent.contracts.market import FlowDivergence, SectorAnomaly
+from kagent.contracts.market import FlowDivergence, MarketState, SectorAnomaly
+from kagent.contracts.plan import ScenarioPlan
 from kagent.contracts.risk import TradeIntent
 from kagent.contracts.t_trading import TTradeSuggestion
 
@@ -237,46 +238,78 @@ def test_t_agent_no_llm():
 
 # ─────────────── RiskAgent（R4 / R7，否决制）──────────────
 
-def _t_intent(direction: str = "sell") -> TradeIntent:
-    return TradeIntent(code="600588", direction=direction, reason="做 T 测试",
-                       signal_ref="EVT-TEST", risk_approved=False)
+def _t_intent(
+    direction: str = "sell",
+    size_ratio: float = 0.2,
+    must_close_today: bool = True,
+    type: str = "T_SELL",
+) -> TradeIntent:
+    return TradeIntent(
+        code="600588", direction=direction, reason="做 T 测试",
+        signal_ref="EVT-TEST", risk_approved=False,
+        size_ratio=size_ratio, must_close_today=must_close_today, type=type,
+        falsify="跌破关键位止损",
+    )
+
+
+def _risk_plan() -> ScenarioPlan:
+    return ScenarioPlan(scenarios={})
+
+
+def _risk_market(trend: str = "normal") -> MarketState:
+    return MarketState(current_position=0.0, scenario="inline", trend=trend)
 
 
 def test_risk_r4_over_position():
     """R4：做 T 仓位>1/3 → 拦截。"""
-    verdict = RiskAgent().check(_t_intent("sell"), is_t_trade=True,
-                                t_position=0.4, t_settled_today=True)
+    verdict = RiskAgent().check(
+        _t_intent(size_ratio=0.4), is_t_trade=True,
+        data_quality="ok",
+        plan=_risk_plan(), market=_risk_market(),
+    )
     assert verdict.passed is False
     assert any(r.rule_id == "R4" for r in verdict.blocks)
 
 
 def test_risk_r4_not_settled():
     """R4：未设当日了结 → 拦截。"""
-    verdict = RiskAgent().check(_t_intent("sell"), is_t_trade=True,
-                                t_position=0.2, t_settled_today=False)
+    verdict = RiskAgent().check(
+        _t_intent(must_close_today=False), is_t_trade=True,
+        data_quality="ok",
+        plan=_risk_plan(), market=_risk_market(),
+    )
     assert verdict.passed is False
     assert any(r.rule_id == "R4" for r in verdict.blocks)
 
 
 def test_risk_r4_pass():
     """R4 通过：仓位≤1/3 且当日了结。"""
-    verdict = RiskAgent().check(_t_intent("sell"), is_t_trade=True,
-                                t_position=0.3, t_settled_today=True)
+    verdict = RiskAgent().check(
+        _t_intent(size_ratio=0.3, must_close_today=True), is_t_trade=True,
+        data_quality="ok",
+        plan=_risk_plan(), market=_risk_market(),
+    )
     assert verdict.passed is True
 
 
 def test_risk_r7_accelerate_reverse():
     """R7：加速行情反 T → 拦截。"""
-    verdict = RiskAgent().check(_t_intent("sell"), is_t_trade=True, t_position=0.2,
-                                t_settled_today=True, market_trend="accelerate")
+    verdict = RiskAgent().check(
+        _t_intent("sell", type="T_SELL"), is_t_trade=True,
+        data_quality="ok",
+        plan=_risk_plan(), market=_risk_market(trend="accelerate"),
+    )
     assert verdict.passed is False
     assert any(r.rule_id == "R7" for r in verdict.blocks)
 
 
 def test_risk_r7_retreat_positive():
     """R7：退潮行情正 T → 拦截。"""
-    verdict = RiskAgent().check(_t_intent("buy"), is_t_trade=True, t_position=0.2,
-                                t_settled_today=True, market_trend="retreat")
+    verdict = RiskAgent().check(
+        _t_intent("buy", type="T_BUY"), is_t_trade=True,
+        data_quality="ok",
+        plan=_risk_plan(), market=_risk_market(trend="retreat"),
+    )
     assert verdict.passed is False
     assert any(r.rule_id == "R7" for r in verdict.blocks)
 
@@ -424,3 +457,11 @@ def test_shadow_all_t_trades_through_risk():
 if __name__ == "__main__":
     import sys
     sys.exit(pytest.main([__file__, "-v"]))
+
+
+
+
+
+
+
+
