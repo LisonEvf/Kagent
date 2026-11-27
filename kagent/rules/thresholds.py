@@ -21,6 +21,13 @@ _DEFAULTS: dict[str, float | int] = {
     "auction.open_pct_min": 2.0,        # 龙头高开≥2%
     "auction.volume_ratio_min": 1.2,    # 竞价量≥昨同期 1.2 倍
     "auction.sector_high_open_min": 0.5,  # 板块高开家数≥50%
+    # 开盘30 板块涨停阈值（N-11：按结构类型）
+    "open30.sector_limit_up.grouping": 6,          # 抱团：涨停集中≥6 家
+    "open30.sector_limit_up.trend_continuation": 4,  # 普涨：放量普涨，集中度要求放宽
+    "open30.sector_limit_up.speculation": None,     # 妖股：不适用（不以此点确认）
+    # 开盘30 非主线上涨家数阈值（N-11 新增确认点：非主线不恶化）
+    "open30.advance_non_main.grouping": 0.0,        # 抱团：非主线不转负即可
+    "open30.advance_non_main.trend_continuation": 100.0,  # 普涨：非主线需 substantial 参与
 }
 
 # 同步缓存：由 async store 在读取前 populate；测试可直接写入

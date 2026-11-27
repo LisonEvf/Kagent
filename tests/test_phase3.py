@@ -137,24 +137,28 @@ def test_auction_threshold_config_override():
 
 def test_open30_confirmed():
     """开盘 confirmed：板块涨停≥6 且龙头封板不晚于昨日。"""
-    v, hint = Open30Agent().run(
+    v = Open30Agent().run(
         sector_limit_up=9,
         leader_board_time_ok=True,
         fail_limit_rate=0.15,
+        advance_non_main=150.0,
         structure_type="grouping",
         hypothesis_id="H-20261125-01",
     )
     assert v.result == "confirmed"
-    assert v.confirmed == 2
-    assert hint == ""  # confirmed 时无新结构提示
+    assert v.confirmed == 3
+    assert v.hint_text == ""  # confirmed 时无新结构提示
+    assert v.new_structure_hint is None
+    assert v.chart_marks and v.chart_marks[0].stage == "open30"
 
 
 def test_open30_falsified_sector_drop():
     """开盘 falsified：板块涨停 9→3（跌破 6 家）。"""
-    v, hint = Open30Agent().run(
+    v = Open30Agent().run(
         sector_limit_up=3,
         leader_board_time_ok=True,
         fail_limit_rate=0.20,
+        advance_non_main=150.0,
         structure_type="grouping",
         hypothesis_id="H-20261125-01",
         fallback_structure="reversal",
@@ -162,17 +166,19 @@ def test_open30_falsified_sector_drop():
     assert v.result == "falsified"
     assert v.falsified == 1
     assert any("板块涨停" in p for p in v.failed_points)
-    # 证伪后有新结构提示（离线 fallback → 规则模板）
-    assert isinstance(hint, str) and len(hint) > 0
-    assert "reversal" in hint or "撤退" in hint or "证伪" in hint
+    # M-12：证伪后 new_structure_hint 为结构枚举 + hint_text 非空
+    assert v.new_structure_hint == "reversal"
+    assert isinstance(v.hint_text, str) and len(v.hint_text) > 0
+    assert "reversal" in v.hint_text or "撤退" in v.hint_text or "证伪" in v.hint_text
 
 
 def test_open30_falsified_fail_rate():
     """开盘 falsified：炸板率>25%。"""
-    v, _ = Open30Agent().run(
+    v = Open30Agent().run(
         sector_limit_up=7,
         leader_board_time_ok=True,
         fail_limit_rate=0.30,   # 炸板率 30%
+        advance_non_main=150.0,
         structure_type="grouping",
         hypothesis_id="H-20261125-01",
     )
@@ -182,15 +188,105 @@ def test_open30_falsified_fail_rate():
 
 def test_open30_suggested_action_on_falsify():
     """开盘证伪后 suggested_action 含仓位≤40% 说明。"""
-    v, _ = Open30Agent().run(
+    v = Open30Agent().run(
         sector_limit_up=3,
         leader_board_time_ok=False,
         fail_limit_rate=0.30,
+        advance_non_main=150.0,
         structure_type="grouping",
         hypothesis_id="H-20261125-01",
     )
     assert v.result == "falsified"
     assert v.suggested_action and "40%" in v.suggested_action
+
+
+# ---------------- C6：Open30Agent v2（N-11 / M-12）----------------
+
+def test_open30_threshold_by_structure():
+    """N-11：板块涨停阈值按结构类型（grouping=6 vs trend_continuation=4）。
+
+    同数据（5 家涨停）：grouping 跌破 6 → 证伪；trend_continuation 达 4 → 确认。
+    """
+    v_group = Open30Agent().run(
+        sector_limit_up=5, leader_board_time_ok=True, fail_limit_rate=0.1,
+        advance_non_main=100.0, structure_type="grouping", hypothesis_id="H-20261125-01",
+    )
+    assert any("板块涨停" in p and "6" in p for p in v_group.failed_points)
+
+    v_tc = Open30Agent().run(
+        sector_limit_up=5, leader_board_time_ok=True, fail_limit_rate=0.1,
+        advance_non_main=100.0, structure_type="trend_continuation", hypothesis_id="H-20261125-01",
+    )
+    assert any("板块涨停" in p and "4" in p for p in v_tc.matched_points)
+
+
+def test_open30_speculation_skips_sector():
+    """N-11：妖股（speculation）不适用板块涨停确认点。"""
+    v = Open30Agent().run(
+        sector_limit_up=1,  # 仅 1 家涨停，若检查会证伪
+        leader_board_time_ok=True,
+        fail_limit_rate=0.1,
+        advance_non_main=100.0,
+        structure_type="speculation",
+        hypothesis_id="H-20261125-01",
+    )
+    # 板块涨停点被跳过；leader + advance 命中 → confirmed
+    assert v.result == "confirmed"
+    assert "sector_limit_up" not in v.evidence_refs
+
+
+def test_open30_advance_non_main_fails():
+    """N-11：非主线恶化（advance_non_main<阈值）→ 证伪。"""
+    v = Open30Agent().run(
+        sector_limit_up=9,
+        leader_board_time_ok=True,
+        fail_limit_rate=0.1,
+        advance_non_main=-50.0,  # 非主线恶化
+        structure_type="grouping",
+        hypothesis_id="H-20261125-01",
+    )
+    assert v.result == "falsified"
+    assert any("非主线" in p for p in v.failed_points)
+
+
+def test_open30_advance_non_main_missing_pending():
+    """N-11：非主线数据缺失 → pending（非证伪）。"""
+    v = Open30Agent().run(
+        sector_limit_up=9,
+        leader_board_time_ok=True,
+        fail_limit_rate=0.1,
+        advance_non_main=None,  # 缺失
+        structure_type="grouping",
+        hypothesis_id="H-20261125-01",
+    )
+    assert v.pending == 1
+    assert "advance_non_main" in v.evidence_refs
+
+
+def test_open30_chart_marks():
+    """C6：chart_marks 带 time/stage/result/event_id（供 E 阶段核验面板）。"""
+    v = Open30Agent().run(
+        sector_limit_up=9, leader_board_time_ok=True, fail_limit_rate=0.1,
+        advance_non_main=100.0, structure_type="grouping",
+        hypothesis_id="H-20261125-01", event_time="09:45",
+    )
+    assert len(v.chart_marks) == 1
+    mark = v.chart_marks[0]
+    assert mark.time == "09:45"
+    assert mark.stage == "open30"
+    assert mark.result == "confirmed"
+    assert mark.event_id.startswith("EVT-20261125-open30-")
+
+
+def test_open30_no_llm_call():
+    """Open30Agent 判定纯规则：判定不调用 LLM（仅 hint 生成走 LLM）。"""
+    # confirmed 时 hint 生成短路，绝不调用 LLM
+    v = Open30Agent(llm=None).run(
+        sector_limit_up=9, leader_board_time_ok=True, fail_limit_rate=0.1,
+        advance_non_main=100.0, structure_type="grouping", hypothesis_id="H-20261125-01",
+    )
+    assert v.result == "confirmed"
+    assert v.hint_text == ""
 
 
 # ---------------- RiskAgent (R1–R9) ----------------
@@ -472,9 +568,9 @@ def test_scenario_a_consolidation():
         sector_high_open_ratio=0.6,
     )
     # 开盘：confirmed
-    open30, _ = Open30Agent().run(
+    open30 = Open30Agent().run(
         sector_limit_up=7, leader_board_time_ok=True, fail_limit_rate=0.15,
-        structure_type="grouping", hypothesis_id="H-20261125-01",
+        advance_non_main=100.0, structure_type="grouping", hypothesis_id="H-20261125-01",
     )
     # 徽章：开盘✅
     assert BadgeMachine.from_verdict(open30) == "confirmed"
@@ -500,9 +596,9 @@ def test_scenario_b_falsify_then_r8():
     assert auction.result == "falsified"
 
     # 开盘：板块涨停 9→3，炸板率 25% → falsified
-    open30, hint = Open30Agent().run(
+    open30 = Open30Agent().run(
         sector_limit_up=3, leader_board_time_ok=True, fail_limit_rate=0.25,
-        structure_type="grouping", hypothesis_id="H-20261125-01",
+        advance_non_main=100.0, structure_type="grouping", hypothesis_id="H-20261125-01",
         fallback_structure="reversal",
     )
     assert open30.result == "falsified"
@@ -529,9 +625,9 @@ def test_scenario_c_style_shift():
     assert auction.result == "confirmed"
 
     # 开盘：confirmed
-    open30, _ = Open30Agent().run(
+    open30 = Open30Agent().run(
         sector_limit_up=8, leader_board_time_ok=True, fail_limit_rate=0.18,
-        structure_type="grouping", hypothesis_id="H-20261125-01",
+        advance_non_main=100.0, structure_type="grouping", hypothesis_id="H-20261125-01",
     )
     assert open30.result == "confirmed"
 

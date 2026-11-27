@@ -36,6 +36,8 @@ class MarketInputs(TypedDict, total=False):
     sector_limit_up: int
     leader_board_time_ok: bool
     fail_limit_rate: float
+    advance_non_main: float | None
+    open30_event_time: str
     sector_anomalies: list
     divergences: list
     size_bias_minutes: int

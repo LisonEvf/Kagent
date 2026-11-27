@@ -155,17 +155,19 @@ def node_open_verify(state: AgentState) -> dict:
     structure_type = hyp.structure_type if hyp else state.get("structure_type", "")
     hypothesis_id = hyp.input_id if hyp else f"H-{state.get('trade_date', 'day')}"
 
-    verdict, hint = Open30Agent().run(
+    verdict = Open30Agent().run(
         sector_limit_up=state.get("sector_limit_up", 0),
         leader_board_time_ok=state.get("leader_board_time_ok", False),
         fail_limit_rate=state.get("fail_limit_rate", 0.0),
+        advance_non_main=state.get("advance_non_main"),
         structure_type=structure_type,
         hypothesis_id=hypothesis_id,
+        event_time=state.get("open30_event_time", ""),
     )
     # A6 数据质量闸门：不可信数据强制降级 pending + 记录 degraded_alert
     verdict = force_pending_on_degraded(verdict, state.get("data_quality", "ok"))
     out["open30_verdict"] = verdict.model_dump()
-    out["open30_hint"] = hint
+    out["open30_hint"] = verdict.hint_text
     out["verification_records"] = [verdict.model_dump()]
     if state.get("data_quality") != "ok":
         out["degraded_alerts"] = [{
