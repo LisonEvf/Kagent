@@ -29,6 +29,7 @@ class TTradeSuggestion(BaseModel):
     falsify: str = Field(..., max_length=200, description="必设证伪条件")
     position: float = Field(..., description="做 T 仓位占比 ≤1/3")
     settled_today: bool = True  # 当日了结
+    confidence: float = Field(default=0.0, ge=0.0, le=1.0, description="建议置信度：偏离中值接近度 × 量能衰减度（plan §5.2，N-12）")
     timestamp: datetime = Field(default_factory=datetime.now)
 
 
