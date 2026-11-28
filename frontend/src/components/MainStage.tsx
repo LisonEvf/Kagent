@@ -6,6 +6,7 @@ import { ReviewStage } from './ReviewStage'
 import { PlanReviewStage } from './PlanReviewStage'
 import { AuctionStage } from './AuctionStage'
 import { OpenVerifyStage } from './OpenVerifyStage'
+import { RiskHaltStage } from './RiskHaltStage'
 import { PHASE_CARDS, EMPTY_PHASES, EVIDENCE } from '../store/demoData'
 import type { EvidenceTab } from '../types'
 
@@ -37,12 +38,13 @@ export function MainStage() {
 
   return (
     <section className="mainstage" aria-label="主舞台">
-      {EMPTY_PHASES.has(phase) || cards.length === 0 ? (
+      {(phase === 'BLOCK' || phase === 'RISK_HALT') ? (
+        <RiskHaltStage />
+      ) : EMPTY_PHASES.has(phase) || cards.length === 0 ? (
         <div className="stage-empty">
           {phase === 'IDLE' ? '夜间空闲 · 次日 8:30 盘前 · 预案已就绪' :
             phase === 'PREMARKET' ? '盘前 · 外盘/公告/政策归类中' :
-              phase === 'BLOCK' || phase === 'RISK_HALT' ? '风控拦截中 · 等待人工决策' :
-                '等待事件…'}
+              '等待事件…'}
         </div>
       ) : (
         <>

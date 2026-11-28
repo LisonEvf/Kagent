@@ -292,5 +292,5 @@ export const PHASE_CARDS: Record<string, ConclusionCard[]> = {
   ],
 }
 
-// 无结论卡的状态（主舞台为空或占位）
-export const EMPTY_PHASES: Set<PhaseState> = new Set(['IDLE', 'PREMARKET', 'BLOCK', 'RISK_HALT'])
+// 无结论卡的状态（主舞台为空或占位）；BLOCK/RISK_HALT 由 RiskHaltStage 渲染
+export const EMPTY_PHASES: Set<PhaseState> = new Set(['IDLE', 'PREMARKET'])

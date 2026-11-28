@@ -489,3 +489,25 @@ body {
 .role-risk { background: var(--block); }
 .role-human { background: var(--pass); }
 .role-capital { background: var(--flow); }
+
+/* ── E8a RiskHaltStage（audit F-05 人工复核留痕）── */
+.riskhalt-stage {
+  padding: 24px; max-width: 640px; margin: 0 auto;
+}
+.riskhalt-header {
+  font-size: 16px; font-weight: 700; color: var(--block); margin-bottom: 12px;
+}
+.riskhalt-rules { margin-bottom: 16px; }
+.riskhalt-rules .block-rule {
+  padding: 6px 10px; margin-bottom: 4px; border-left: 3px solid var(--block);
+  background: #fce4ec; border-radius: 0 4px 4px 0; font-size: 13px;
+}
+.riskhalt-rules .rule-id { font-weight: 700; color: var(--block); margin-right: 6px; }
+.riskhalt-form textarea:focus { outline: 2px solid var(--flow); border-color: transparent; }
+.riskhalt-actions .btn-confirm { background: var(--pass); color: #fff; border-color: var(--pass); }
+.riskhalt-actions .btn-reject { background: var(--block); color: #fff; border-color: var(--block); }
+.riskhalt-actions .btn-amend { background: var(--warn); color: #fff; border-color: var(--warn); }
+.riskhalt-actions .btn:hover { opacity: 0.9; }
+.riskhalt-success {
+  text-align: center; padding: 32px; font-size: 16px; color: var(--pass); font-weight: 600;
+}
