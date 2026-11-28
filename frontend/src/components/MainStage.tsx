@@ -1,8 +1,12 @@
-/** 主舞台 ④ MainStage §8.1 随状态切换：渲染当前态主卡片。
+/** 主舞台 ④ MainStage §8.1 随状态切换：按 phase 渲染对应 Stage（plan §E7）。
  * 空态（IDLE/PREMARKET/BLOCK/RISK_HALT）显示占位提示。 */
 import { useStore } from '../store/useStore'
 import { ConclusionCard } from './ConclusionCard'
-import { PHASE_CARDS, EVIDENCE } from '../store/demoData'
+import { ReviewStage } from './ReviewStage'
+import { PlanReviewStage } from './PlanReviewStage'
+import { AuctionStage } from './AuctionStage'
+import { OpenVerifyStage } from './OpenVerifyStage'
+import { PHASE_CARDS, EMPTY_PHASES, EVIDENCE } from '../store/demoData'
 
 export function MainStage() {
   const { phase, openEvidence, openVerify } = useStore()
@@ -32,7 +36,7 @@ export function MainStage() {
 
   return (
     <section className="mainstage" aria-label="主舞台">
-      {cards.length === 0 ? (
+      {EMPTY_PHASES.has(phase) || cards.length === 0 ? (
         <div className="stage-empty">
           {phase === 'IDLE' ? '夜间空闲 · 次日 8:30 盘前 · 预案已就绪' :
             phase === 'PREMARKET' ? '盘前 · 外盘/公告/政策归类中' :
@@ -40,11 +44,19 @@ export function MainStage() {
                 '等待事件…'}
         </div>
       ) : (
-        <div className="cards">
-          {cards.map((c) => (
-            <ConclusionCard key={c.id} card={c} onEvidence={handleEvidence} onVerify={handleVerify} onAccept={() => undefined} />
-          ))}
-        </div>
+        <>
+          {phase === 'AFTER_HOURS_REVIEW' && <ReviewStage cards={cards} />}
+          {phase === 'PLAN_READY' && <PlanReviewStage cards={cards} />}
+          {phase === 'AUCTION' && <AuctionStage cards={cards} />}
+          {phase === 'OPEN_VERIFY' && <OpenVerifyStage cards={cards} />}
+          {(phase === 'INTRADAY_MONITOR' || phase === 'T_WINDOW' || phase === 'CLOSE_JOURNAL') && (
+            <div className="cards">
+              {cards.map((c) => (
+                <ConclusionCard key={c.id} card={c} onEvidence={handleEvidence} onVerify={handleVerify} onAccept={() => undefined} />
+              ))}
+            </div>
+          )}
+        </>
       )}
     </section>
   )
