@@ -6,10 +6,12 @@ import type { BadgeState } from '../types'
 export function AcceptanceBadge({
   state,
   eventId,
+  verifiedAt,
   onClick,
 }: {
   state: BadgeState | null
   eventId?: string
+  verifiedAt?: string
   onClick?: () => void
 }) {
   const [pulse, setPulse] = useState(false)
@@ -21,14 +23,22 @@ export function AcceptanceBadge({
   }, [state])
 
   if (!state) return null
+  // 鲁棒性：未注册的 state 兜底 pending，避免 BADGE_GLYPH[state] 读取 undefined。
+  const glyph = BADGE_GLYPH[state] ?? BADGE_GLYPH.pending
+  const label = BADGE_LABEL[state] ?? BADGE_LABEL.pending
+  const titleParts = [
+    eventId ? `event_id: ${eventId}` : undefined,
+    verifiedAt ? `核验时间: ${verifiedAt}` : undefined,
+  ].filter(Boolean)
   return (
     <span
       className={`card-badge ${badgeCls(state)} ${pulse ? 'badge-pulse' : ''}`}
-      title={eventId ? `event_id: ${eventId}` : undefined}
+      title={titleParts.join(' · ') || undefined}
       onClick={onClick}
       style={{ cursor: onClick ? 'pointer' : 'default' }}
     >
-      {BADGE_GLYPH[state]} {BADGE_LABEL[state]}
+      {glyph} {label}
+      {verifiedAt ? <span className="verified-at">· {verifiedAt}</span> : null}
     </span>
   )
 }
@@ -36,8 +46,9 @@ export function AcceptanceBadge({
 function badgeCls(state: BadgeState): string {
   switch (state) {
     case 'confirmed':
-    case 'accepted':
       return 'ok'
+    case 'warning':
+      return 'warn'
     case 'pending':
       return 'warn'
     case 'falsified':

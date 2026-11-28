@@ -8,6 +8,7 @@ import type {
   ConclusionCard,
   DiscussionMessage,
   EvidenceBundle,
+  EvidenceTab,
   IntradayEvent,
   PhaseState,
   RiskTone,
@@ -47,8 +48,9 @@ export interface UiState {
   unhandledCount: number
   currentEvent: IntradayEvent | null
 
-  // 证据抽屉
+  // 证据抽屉（evidenceTab 控制默认展开 TAB；E3：点 ⚠️ 徽章开验证记录 TAB）
   evidence: EvidenceBundle | null
+  evidenceTab: EvidenceTab
 
   // 核验面板
   verifyOpen: boolean
@@ -73,7 +75,7 @@ export interface UiState {
   addEvent: (e: IntradayEvent) => void
   handleEvent: (id: string, decision: 'accept' | 'ignore') => void
   closeEventDrawer: () => void
-  openEvidence: (e: EvidenceBundle | null) => void
+  openEvidence: (e: EvidenceBundle | null, tab?: EvidenceTab) => void
   openVerify: (code: string, name: string) => void
   closeVerify: () => void
   setVerifyPeriod: (p: ChartPeriod) => void
@@ -104,6 +106,7 @@ export const useStore = create<UiState>((set, get) => ({
   rightCorner: 0,
 
   evidence: null,
+  evidenceTab: 'input',
   events: [],
   unhandledCount: 0,
   currentEvent: null,
@@ -168,7 +171,7 @@ export const useStore = create<UiState>((set, get) => ({
   toggleFeed: () => set({ rightFeedExpanded: !get().rightFeedExpanded }),
   setRiskDesk: (open) => set({ riskDeskOpen: open }),
   setLeftCorner: (n) => set({ leftCorner: n }),
-  openEvidence: (e) => set({ evidence: e }),
+  openEvidence: (e, tab = 'input') => set({ evidence: e, evidenceTab: tab }),
   openVerify: (code, name) => set({ verifyOpen: true, verifyCode: code, verifyName: name, verifyPeriod: 'intraday' }),
   closeVerify: () => set({ verifyOpen: false }),
   setVerifyPeriod: (p) => set({ verifyPeriod: p }),

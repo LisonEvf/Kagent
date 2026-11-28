@@ -4,14 +4,14 @@
  */
 
 // 采信徽章 5 态（§7.1 / §8.6）
-export type BadgeState = 'confirmed' | 'recompute' | 'pending' | 'falsified' | 'accepted'
+export type BadgeState = 'confirmed' | 'recompute' | 'pending' | 'falsified' | 'warning'
 
 export const BADGE_GLYPH: Record<BadgeState, string> = {
   confirmed: '✅',
   recompute: '🔁',
   pending: '⏳',
   falsified: '❌',
-  accepted: '✔️',
+  warning: '⚠️',
 }
 
 export const BADGE_LABEL: Record<BadgeState, string> = {
@@ -19,7 +19,7 @@ export const BADGE_LABEL: Record<BadgeState, string> = {
   recompute: '需重算',
   pending: '待验证',
   falsified: '已证伪',
-  accepted: '已采信',
+  warning: '待处理',
 }
 
 // 状态机阶段（§8.2 S0-S9）
@@ -105,6 +105,8 @@ export interface ConclusionCard {
   falsifyConditions?: string[]
   // 关联 event_id（供 Stage 内查 EvidenceBundle 做四 TAB）
   eventId?: string
+  // 徽章对应的核验时间（badge 展示 verifiedAt，来自后端 VerificationVerdict.timestamp）
+  verifiedAt?: string
   // 四按钮
   showEvidence?: boolean
   showJournal?: boolean

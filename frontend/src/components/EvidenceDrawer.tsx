@@ -1,6 +1,7 @@
 /** 证据链抽屉 §8.3：右侧 480px，四 TAB（自动输入/LLM推理/规则命中/验证记录）。
  * 底部原始 JSON。验证记录带 chartRef 可点击跳转核验面板。 */
 import { useEffect, useRef, useState } from 'react'
+import { useStore } from '../store/useStore'
 import type { EvidenceTab } from '../types'
 import type { EvidenceBundle } from '../types'
 
@@ -20,7 +21,12 @@ export function EvidenceDrawer({
   onClose: () => void
   onJump: (code: string, time: string) => void
 }) {
-  const [tab, setTab] = useState<EvidenceTab>('input')
+  // E3：默认 TAB 由 store.evidenceTab 决定（点 ⚠️ 徽章开验证记录 TAB）。
+  const evidenceTab = useStore((s) => s.evidenceTab)
+  const [tab, setTab] = useState<EvidenceTab>(evidenceTab)
+  useEffect(() => {
+    setTab(evidenceTab)
+  }, [evidenceTab])
   const closeRef = useRef<HTMLButtonElement>(null)
 
   // 焦点管理 + Esc 关闭（§6 焦点边界；native dialog 语义）

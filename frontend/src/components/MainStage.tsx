@@ -7,12 +7,13 @@ import { PlanReviewStage } from './PlanReviewStage'
 import { AuctionStage } from './AuctionStage'
 import { OpenVerifyStage } from './OpenVerifyStage'
 import { PHASE_CARDS, EMPTY_PHASES, EVIDENCE } from '../store/demoData'
+import type { EvidenceTab } from '../types'
 
 export function MainStage() {
   const { phase, openEvidence, openVerify } = useStore()
   const cards = PHASE_CARDS[phase] || []
 
-  const handleEvidence = (c: (typeof PHASE_CARDS)[string][number]) => {
+  const handleEvidence = (c: (typeof PHASE_CARDS)[string][number], tab?: EvidenceTab) => {
     const map: Record<string, string> = {
       'card-review-001': 'EVT-REVIEW-001',
       'card-plan-above': 'EVT-PLAN-000',
@@ -25,7 +26,7 @@ export function MainStage() {
       'card-journal-001': 'EVT-REVIEW-001',
     }
     const evId = map[c.id]
-    if (evId) openEvidence(EVIDENCE[evId] ?? null)
+    if (evId) openEvidence(EVIDENCE[evId] ?? null, tab)
   }
 
   const handleVerify = (c: (typeof PHASE_CARDS)[string][number]) => {

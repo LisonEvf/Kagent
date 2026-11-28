@@ -1,7 +1,7 @@
 /** 结论卡 §8.6：判定+置信度+徽章+证据摘要+来源+四按钮（证据/日志/核验/采纳）。
  * 铁律：不靠结论取信 —— 缺证据显示「证据不完整」。 */
 import { AcceptanceBadge } from './AcceptanceBadge'
-import type { ConclusionCard as CardType } from '../types'
+import type { ConclusionCard as CardType, EvidenceTab } from '../types'
 
 export function ConclusionCard({
   card,
@@ -10,17 +10,27 @@ export function ConclusionCard({
   onAccept,
 }: {
   card: CardType
-  onEvidence: (e: CardType) => void
+  onEvidence: (e: CardType, tab?: EvidenceTab) => void
   onVerify: (e: CardType) => void
   onAccept: (e: CardType) => void
 }) {
   const isStrike = card.badge === 'falsified' || card.badge === 'recompute'
+  // E3：点徽章开证据抽屉；⚠️ 直接开「验证记录」TAB，其余开默认 TAB。
+  const onBadgeClick = () => {
+    if (!card.eventId) return
+    onEvidence(card, card.badge === 'warning' ? 'verification' : 'input')
+  }
   return (
     <div className={`card ${card.cardType === 'risk' ? 'risk' : card.cardType === 'verification' ? 'verification' : ''} ${isStrike ? 'strike' : ''}`}>
       <div className="card-head">
         <span className="card-title">{card.title}</span>
         <span style={{ flex: 1 }} />
-        <AcceptanceBadge state={card.badge} />
+        <AcceptanceBadge
+          state={card.badge}
+          eventId={card.eventId}
+          verifiedAt={card.verifiedAt}
+          onClick={onBadgeClick}
+        />
       </div>
 
       <div className="card-conclusion">{card.conclusion}</div>

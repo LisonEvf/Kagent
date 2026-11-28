@@ -47,7 +47,7 @@ const EMOJI_BADGE: Record<string, BadgeState> = {
   '🔁': 'recompute',
   '⏳': 'pending',
   '❌': 'falsified',
-  '✔️': 'accepted',
+  '⚠️': 'warning',
 }
 
 // ───────── 后端契约形状（对应 kagent/contracts/*）─────────
