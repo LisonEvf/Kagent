@@ -14,7 +14,8 @@ import { useStore } from './store/useStore'
 import { playDemoSse } from './store/demoSse'
 import { SseConnection } from './store/sseClient'
 import type { SseMessage } from './store/sseClient'
-import type { DiscussionMessage, PhaseState } from './types'
+import type { PhaseState } from './types'
+import { mapPhase, envelopeToBundle, discussionToMessage } from './contract'
 
 const PHASE_LABEL: Record<PhaseState, string> = {
   IDLE: '夜间空闲',
@@ -38,14 +39,22 @@ export default function App() {
   useEffect(() => {
     // 真实后端事件处理（对齐后端 event: 类型：phase / status / discussion）
     const onMessage = (msg: SseMessage) => {
-      if (msg.type === 'discussion') {
-        addMessage(msg.payload as DiscussionMessage)
-      } else if (msg.type === 'phase') {
-        setPhase((msg.payload as { phase: PhaseState }).phase)
+      if (msg.type === 'phase') {
+        // §E11 / E10：后端 phase 名（AFTER_HOURS/INTRADAY/CLOSE）→ 前端 PhaseState
+        setPhase(mapPhase((msg.payload as { phase: string }).phase))
       } else if (msg.type === 'status') {
         const s = msg.payload as { marketTone?: string; riskTone?: string }
         if (s.marketTone) setMarketTone(s.marketTone as 'ATTACK' | 'DEFEND' | 'OBSERVE')
         if (s.riskTone) setRiskTone(s.riskTone as 'OK' | 'WARN' | 'BLOCK')
+      } else if (msg.type === 'discussion') {
+        // §E10：后端 UnifiedEnvelope（带 agent_id/event_id、无 text）→ 证据抽屉；
+        // 否则为简单讨论消息 → 讨论流（demoSse 消息带 text 走此支）。
+        const p = msg.payload as Record<string, unknown>
+        if (typeof p.agent_id === 'string' && typeof p.event_id === 'string' && !('text' in p)) {
+          useStore.getState().openEvidence(envelopeToBundle(p as never))
+        } else {
+          addMessage(discussionToMessage(p))
+        }
       }
     }
 

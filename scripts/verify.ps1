@@ -17,6 +17,8 @@ if (Test-Path frontend/node_modules) {
   Push-Location frontend
   npm run typecheck
   npm run build
+  # E10 契约映射层验收：用后端 golden fixture 断言映射后无 undefined
+  node --experimental-strip-types scripts/contract_map_check.ts
   Pop-Location
 }
 
