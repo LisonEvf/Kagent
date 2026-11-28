@@ -390,6 +390,14 @@ body {
 .ev-verify .chart-ref { color: var(--block); }
 .drawer-foot { border-top: 1px solid var(--line); padding: 8px 16px; font-size: 11px; }
 .drawer-foot .raw-json { background: #0f1216; color: #9ae6b4; padding: 8px; border-radius: 6px; font-family: monospace; font-size: 11px; white-space: pre-wrap; word-break: break-all; max-height: 160px; overflow: auto; }
+/* E4 四小补 */
+.ev-input .delay-val { background: var(--warn-bg); }
+.ev-llm-step .refs .ref-link { color: var(--flow); cursor: pointer; margin: 0 2px; text-decoration: underline dotted; }
+.ev-verify .ev-event-id { color: var(--ink-s); font-size: 10px; font-weight: 600; }
+.drawer-foot .drawer-actions { display: flex; gap: 8px; margin-bottom: 6px; }
+.drawer-foot .btn { cursor: pointer; border: 1px solid var(--line); background: var(--surface-alt); color: var(--ink); font-size: 11px; padding: 3px 10px; border-radius: 4px; }
+.drawer-foot .btn:hover { border-color: var(--block); }
+.drawer-foot .btn-flagged { border-color: var(--warn); color: var(--warn); background: var(--warn-bg); }
 
 /* ── E5 盘中事件抽屉 §8.2 ── */
 .event-drawer-overlay {
