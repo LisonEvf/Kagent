@@ -103,6 +103,8 @@ export interface ConclusionCard {
   source: string
   missingEvidence: boolean
   falsifyConditions?: string[]
+  // 关联 event_id（供 Stage 内查 EvidenceBundle 做四 TAB）
+  eventId?: string
   // 四按钮
   showEvidence?: boolean
   showJournal?: boolean
