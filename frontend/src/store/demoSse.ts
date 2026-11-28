@@ -47,7 +47,7 @@ const TICKS: Tick[] = [
   { delay: 11000, message: DISCUSSION[10] },
   { delay: 11600, phase: 'T_WINDOW', status: { marketTone: 'ATTACK', riskTone: 'OK' } },
   { delay: 12200, message: { id: 'm13', eventId: 'EVT-T-001', agent: 'TTradingAgent', role: 'ttrade', phase: '做T', time: '14:00', text: '@RiskAgent 用友网络反 T 建议已提交，仓位 1/3，当日了结，证伪条件已设。', atRefs: ['RiskAgent'], inputRef: 'EVT-T-001', ruleVersion: 'R4:2.1', rawInput: '{"direction":"reverse","position":0.33}', unverifiable: false } },
-  { delay: 13000, phase: 'BLOCK', status: { marketTone: 'BLOCK', riskTone: 'BLOCK' } },
+  { delay: 13000, phase: 'BLOCK', status: { marketTone: 'DEFEND', riskTone: 'BLOCK' } },
   { delay: 13400, phase: 'CLOSE_JOURNAL', status: { marketTone: 'OBSERVE', riskTone: 'OK' } },
   { delay: 13800, message: { id: 'm14', eventId: 'EVT-JOURNAL-001', agent: 'JournalAgent', role: 'journal', phase: '收盘日志', time: '15:00', text: '收盘偏差：预期 inline，实际 below。炸板率升 25%，板块涨停 9→4。假设准确率 2/3。', atRefs: [], rawInput: '{"plan":"inline","actual":"below","hit_rate":0.67}', unverifiable: false } },
 ]

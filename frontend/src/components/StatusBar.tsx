@@ -18,7 +18,8 @@ const PHASE_LABEL: Record<string, string> = {
 
 export function StatusBar() {
   const { phase, marketTone, riskTone: risk, positionPct, capacityPct, clock, toggleLeft } = useStore()
-  const tone = statusTone[marketTone]
+  // 鲁棒性：后端可能下发未注册的 marketTone；回退到 OBSERVE，避免整页崩溃。
+  const tone = statusTone[marketTone] ?? statusTone.OBSERVE
   return (
     <header className="statusbar">
       <span className="brand">Kagent</span>
