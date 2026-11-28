@@ -1,5 +1,7 @@
 // Smoke test: load the built app headlessly, capture console errors + network failures, screenshot.
 import { chromium } from 'playwright'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 const url = process.env.URL || 'http://localhost:4173/'
 
@@ -28,7 +30,7 @@ const cards = await page.locator('.card').count()
 const timelineNodes = await page.locator('.tl-node').count()
 const msgs = await page.locator('.disc-msg, [class*="disc"]').count()
 
-await page.screenshot({ path: 'smoke-screenshot.png', fullPage: true })
+await page.screenshot({ path: join(tmpdir(), 'kagent-smoke.png'), fullPage: true })
 await browser.close()
 
 console.log(JSON.stringify({

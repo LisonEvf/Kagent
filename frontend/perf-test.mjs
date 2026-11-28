@@ -42,3 +42,4 @@ console.log(JSON.stringify({
   phase5_chartOpenUnder500ms: chartOpenMs >= 0 && chartOpenMs < 500,
   consoleWarnings,
 }, null, 2))
+await browser.close()
