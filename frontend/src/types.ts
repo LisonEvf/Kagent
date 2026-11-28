@@ -129,6 +129,26 @@ export interface DiscussionMessage {
   unverifiable?: boolean // 不可核验
 }
 
+// 盘中结构化事件（§8.2 E5：折叠/角标/事件抽屉）
+export interface IntradayEvent {
+  id: string
+  eventId: string
+  agent: string
+  // 信号类型（对齐后端 SignalEvent.kind）
+  kind: 'intraday' | 'auction' | 'open30' | 'risk' | 'human' | 'plan' | 'custom'
+  // 语义标签（如 STYLE_SHIFT / BULL_TRAP）
+  label: string
+  text: string
+  confidence: number
+  phase: string
+  time: string
+  handled: boolean   // 是否已处理（采纳/忽略）
+  lastAction?: 'accept' | 'ignore'  // 最近一次人工处置（采纳/忽略）
+  target?: string    // 关联标的/板块
+  code?: string      // 关联代码
+  needConfirm?: boolean
+}
+
 // 标的芯片（§8.6）
 export interface StockChip {
   code: string

@@ -9,13 +9,22 @@ import { MainStage } from './components/MainStage'
 import { SignalFeed } from './components/SignalFeed'
 import { Timeline } from './components/Timeline'
 import { EvidenceDrawer } from './components/EvidenceDrawer'
+import { EventDrawer } from './components/EventDrawer'
 import { VerificationPanel } from './components/VerificationPanel'
 import { useStore } from './store/useStore'
 import { playDemoSse } from './store/demoSse'
 import { SseConnection } from './store/sseClient'
 import type { SseMessage } from './store/sseClient'
 import type { PhaseState } from './types'
+import type { IntradayEvent } from './types'
 import { mapPhase, envelopeToBundle, discussionToMessage } from './contract'
+
+// 置信度兜底：后端缺字段/越界时归一到 [0,1]
+function clampConfidence(v: unknown): number {
+  const n = typeof v === 'number' ? v : Number(v)
+  if (!Number.isFinite(n)) return 0
+  return Math.min(1, Math.max(0, n))
+}
 
 const PHASE_LABEL: Record<PhaseState, string> = {
   IDLE: '夜间空闲',
@@ -32,7 +41,8 @@ const PHASE_LABEL: Record<PhaseState, string> = {
 }
 
 export default function App() {
-  const { evidence, phase, setPhase, addMessage, setMarketTone, setRiskTone } = useStore()
+  const { evidence, phase, setPhase, addMessage, setMarketTone, setRiskTone, leftCollapsed, rightFeedExpanded, currentEvent } =
+    useStore()
   const [bannerDismissed, setBannerDismissed] = useState<Set<PhaseState>>(new Set())
   const [, setDemoDone] = useState(false)
 
@@ -55,6 +65,24 @@ export default function App() {
         } else {
           addMessage(discussionToMessage(p))
         }
+      } else if (msg.type === 'event') {
+        // §E5：后端 SignalEvent（无 agent_id）→ 盘中结构化事件，触发折叠展开 + 抽屉。
+        const p = msg.payload as Record<string, unknown>
+        useStore.getState().addEvent({
+          id: String(p.id ?? p.event_id ?? `evt-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`),
+          eventId: String(p.event_id ?? p.id ?? ''),
+          agent: String(p.agent ?? p.agent_id ?? 'IntradaySentinel'),
+          kind: (String(p.kind ?? 'intraday') as IntradayEvent['kind']) || 'intraday',
+          label: String(p.type ?? p.scenario_judgement ?? p.conclusion ?? '盘中事件'),
+          text: String(p.conclusion ?? p.scenario_judgement ?? p.type ?? '盘中信号'),
+          confidence: clampConfidence(p.confidence),
+          phase: 'INTRADAY_MONITOR',
+          time: String(p.timestamp ?? ''),
+          handled: false,
+          target: String(p.target ?? p.sector ?? ''),
+          code: String(p.code ?? ''),
+          needConfirm: p.need_human_confirm === true,
+        })
       }
     }
 
@@ -125,7 +153,7 @@ export default function App() {
 
       <StatusBar />
 
-      <div className={`main ${useStore.getState().leftCollapsed ? 'left-collapsed' : ''}`}>
+      <div className={`main ${leftCollapsed ? 'left-collapsed' : ''} ${!rightFeedExpanded ? 'right-collapsed' : ''}`}>
         <WatchPool />
         <MainStage />
         <SignalFeed />
@@ -140,6 +168,8 @@ export default function App() {
           onJump={(code) => useStore.getState().openVerify(code, code)}
         />
       )}
+
+      {currentEvent && <EventDrawer event={currentEvent} />}
 
       <VerificationPanel />
     </div>

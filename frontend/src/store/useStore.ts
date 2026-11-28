@@ -8,10 +8,14 @@ import type {
   ConclusionCard,
   DiscussionMessage,
   EvidenceBundle,
+  IntradayEvent,
   PhaseState,
   RiskTone,
   ChartPeriod,
 } from '../types'
+
+// E5：抽屉自动收起定时器（模块级，按 event id 索引；组件卸载时统一清理）
+const eventTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
 export interface UiState {
   // 状态机
@@ -38,6 +42,11 @@ export interface UiState {
   leftCorner: number
   rightCorner: number
 
+  // 盘中结构化事件（E5：折叠/角标/事件抽屉）
+  events: IntradayEvent[]
+  unhandledCount: number
+  currentEvent: IntradayEvent | null
+
   // 证据抽屉
   evidence: EvidenceBundle | null
 
@@ -61,6 +70,9 @@ export interface UiState {
   toggleFeed: () => void
   setRiskDesk: (open: boolean) => void
   setLeftCorner: (n: number) => void
+  addEvent: (e: IntradayEvent) => void
+  handleEvent: (id: string, decision: 'accept' | 'ignore') => void
+  closeEventDrawer: () => void
   openEvidence: (e: EvidenceBundle | null) => void
   openVerify: (code: string, name: string) => void
   closeVerify: () => void
@@ -92,6 +104,9 @@ export const useStore = create<UiState>((set, get) => ({
   rightCorner: 0,
 
   evidence: null,
+  events: [],
+  unhandledCount: 0,
+  currentEvent: null,
   verifyOpen: false,
   verifyCode: '',
   verifyName: '',
@@ -100,16 +115,50 @@ export const useStore = create<UiState>((set, get) => ({
   cards: [],
 
   setPhase: (p) => {
-    // 折叠规则（§8.2）：进入盘中且无事件→折叠左栏；有 PASS/WARN 事件→展开右栏
-    const hasEvent = get().messages.length > 0
+    // 折叠规则（§8.2 / E5）：进入盘中且无未处理事件→折叠左栏与右栏（48px 窄条 + 角标）；
+    // 有未处理事件→展开。角标数 = 未处理事件数。
+    const hasEvent = get().events.some((e) => !e.handled)
     set({
       phase: p,
       leftCollapsed: p === 'INTRADAY_MONITOR' && !hasEvent,
       rightFeedExpanded: p === 'INTRADAY_MONITOR' && hasEvent,
       riskDeskOpen: p === 'BLOCK' || p === 'RISK_HALT',
-      leftCorner: p === 'INTRADAY_MONITOR' && !hasEvent ? 3 : 0,
+      leftCorner: p === 'INTRADAY_MONITOR' && !hasEvent ? get().unhandledCount || 3 : 0,
     })
   },
+  addEvent: (e) => {
+    // E5：新事件入列。盘中进入时右栏由窄条展开；抽屉弹出并 3.2s 后自动收起。
+    const { phase, rightFeedExpanded, leftCollapsed } = get()
+    const isIntraday = phase === 'INTRADAY_MONITOR'
+    set({
+      events: [...get().events, e],
+      unhandledCount: get().unhandledCount + (e.handled ? 0 : 1),
+      currentEvent: e,
+      rightFeedExpanded: isIntraday ? true : rightFeedExpanded,
+      leftCollapsed: isIntraday ? false : leftCollapsed,
+    })
+    const existing = eventTimers.get(e.id)
+    if (existing) window.clearTimeout(existing)
+    const timer = window.setTimeout(() => {
+      eventTimers.delete(e.id)
+      const st = useStore.getState()
+      if (st.currentEvent?.id === e.id) st.closeEventDrawer()
+    }, 3200)
+    eventTimers.set(e.id, timer)
+  },
+  handleEvent: (id, decision) => {
+    // E5：采纳/忽略——标记已处理、角标 -1、立即关闭抽屉、清理自动收起定时器。
+    const ev = get().events.find((e) => e.id === id)
+    if (!ev) return
+    const timer = eventTimers.get(id)
+    if (timer) { window.clearTimeout(timer); eventTimers.delete(id) }
+    set({
+      events: get().events.map((e) => (e.id === id ? { ...e, handled: true, lastAction: decision } : e)),
+      unhandledCount: Math.max(0, get().unhandledCount - 1),
+      currentEvent: null,
+    })
+  },
+  closeEventDrawer: () => set({ currentEvent: null }),
   addMessage: (m) => set({ messages: [...get().messages, m] }),
   setFilterAgent: (a) => set({ filterAgent: a }),
   setFilterResult: (r) => set({ filterResult: r }),

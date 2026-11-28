@@ -12,6 +12,7 @@ interface Tick {
   message?: DiscussionMessage
   phase?: PhaseState
   status?: { marketTone?: string; riskTone?: string }
+  event?: Record<string, unknown>
 }
 
 // 播发时序（毫秒延迟，从连接起算）；覆盖全部 11 个 PhaseState + status 基调
@@ -33,7 +34,14 @@ const TICKS: Tick[] = [
   { delay: 7800, message: DISCUSSION[11] },
   { delay: 8600, phase: 'INTRADAY_MONITOR', status: { marketTone: 'DEFEND', riskTone: 'WARN' } },
   { delay: 9000, phase: 'RISK_HALT', status: { marketTone: 'DEFEND', riskTone: 'BLOCK' } },
-  { delay: 9400, phase: 'INTRADAY_MONITOR' },
+  { delay: 9400, phase: 'INTRADAY_MONITOR' },  // 无事件 → 左栏 48px + 角标 + 右栏窄条
+  { delay: 9550, event: {
+    event_id: 'EVT-INTRA-004', agent: 'IntradaySentinel', kind: 'intraday',
+    type: 'STYLE_SHIFT', scenario_judgement: '风格切换告警',
+    conclusion: '⚠ STYLE_SHIFT · 结构维度⚠（机器人 4 只异动）+ 资金维度⚠（背离 35min）',
+    confidence: 1.0, target: '机器人板块', code: 'SH600519', need_human_confirm: true,
+    timestamp: '11:05:15',
+  } },  // 事件到达 → 右栏展开 + 事件抽屉弹出（3.2s 后自动收起）
   { delay: 9800, message: DISCUSSION[8] },
   { delay: 10400, message: DISCUSSION[9] },
   { delay: 11000, message: DISCUSSION[10] },
@@ -59,6 +67,9 @@ export function playDemoSse(
       }
       if (tick.status) {
         onMessage({ type: 'status', payload: tick.status })
+      }
+      if (tick.event) {
+        onMessage({ type: 'event', payload: tick.event })
       }
     }, tick.delay)
     timers.push(t)

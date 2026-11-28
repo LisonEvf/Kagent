@@ -247,6 +247,44 @@ body {
 }
 .right-body { flex: 1; overflow-y: auto; min-height: 0; }
 
+/* E5：右栏收起窄条（盘中无事件时 40px，仅铃铛 + 角标） */
+.rightcol-collapsed {
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+}
+.main.right-collapsed .rightcol-collapsed { width: 40px; }
+.rightcol-expand {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 100%;
+  background: var(--surface-alt);
+  border-left: 1px solid var(--line);
+  cursor: pointer;
+  font-size: 18px;
+  color: var(--ink-s);
+}
+.rightcol-expand:hover { color: var(--ink); background: #fff; }
+.rightcol-icon { filter: grayscale(0.4); }
+.rightcol-badge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 4px;
+  background: var(--block);
+  color: #fff;
+  border-radius: 7px;
+  font-size: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 /* 讨论流 §8.4 */
 .disc-filter { display: flex; gap: 6px; padding: 8px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .disc-filter select, .disc-filter button {
@@ -352,6 +390,42 @@ body {
 .ev-verify .chart-ref { color: var(--block); }
 .drawer-foot { border-top: 1px solid var(--line); padding: 8px 16px; font-size: 11px; }
 .drawer-foot .raw-json { background: #0f1216; color: #9ae6b4; padding: 8px; border-radius: 6px; font-family: monospace; font-size: 11px; white-space: pre-wrap; word-break: break-all; max-height: 160px; overflow: auto; }
+
+/* ── E5 盘中事件抽屉 §8.2 ── */
+.event-drawer-overlay {
+  position: fixed; inset: 0; background: rgba(0,0,0,0.18); z-index: 110;
+}
+.event-drawer {
+  position: fixed; bottom: 20px; right: 24px; width: 360px; max-width: calc(100vw - 48px);
+  background: #fff; box-shadow: -4px -4px 28px rgba(0,0,0,0.18); z-index: 111;
+  border-radius: 10px; overflow: hidden;
+  display: flex; flex-direction: column;
+  animation: eventSlideIn 0.18s ease;
+}
+@keyframes eventSlideIn { from { transform: translateY(24px); opacity: 0.4; } to { transform: translateY(0); opacity: 1; } }
+.event-drawer-head {
+  display: flex; align-items: center; gap: 8px; padding: 10px 12px;
+  border-bottom: 1px solid var(--line); font-size: 12px;
+}
+.event-kind { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 10px; white-space: nowrap; }
+.event-agent { font-weight: 600; color: var(--ink); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.event-conf { color: var(--ink-ss); font-size: 11px; }
+.event-close { cursor: pointer; font-size: 18px; color: var(--ink-s); border: none; background: none; line-height: 1; }
+.event-body { padding: 12px; }
+.event-text { font-size: 13px; line-height: 1.55; color: var(--ink); }
+.event-target { margin-top: 6px; font-size: 12px; color: var(--ink-s); }
+.event-need-confirm { margin-top: 6px; font-size: 12px; color: var(--warn); font-weight: 600; }
+.event-actions { display: flex; gap: 8px; padding: 0 12px 12px; }
+.event-btn {
+  flex: 1; border: 1px solid var(--line); background: #fff; padding: 7px 10px;
+  border-radius: 6px; cursor: pointer; font-size: 12px; font-weight: 600;
+}
+.event-btn.accept { background: var(--block); color: #fff; border-color: var(--block); }
+.event-btn.ignore { color: var(--ink-s); }
+.event-btn:hover { filter: brightness(0.96); }
+.event-btn.accept:hover { background: #b71c1c; }
+.event-progress { height: 3px; background: var(--line); overflow: hidden; }
+.event-progress-fill { height: 100%; background: var(--block); transition: width 0.08s linear; }
 
 /* ── 核验面板 §8.5 ── */
 .verify-panel {
