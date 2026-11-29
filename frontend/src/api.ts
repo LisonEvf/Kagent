@@ -1,6 +1,6 @@
 /** 后端 API 客户端（/api/v2，经 Vite proxy 到 FastAPI）。 */
 
-import type { Bootstrap, DecisionAction, Judgement, StockDetail } from './types'
+import type { ActionPayload, Bootstrap, DecisionAction, Judgement, StockDetail } from './types'
 
 const TIMEOUT_MS = 20000
 
@@ -130,5 +130,20 @@ export const api = {
   },
   llmRegenerate(): Promise<{ ok: boolean; scheduled: boolean }> {
     return request('/api/v2/llm/regenerate', { method: 'POST' })
+  },
+
+  // ── 行动台 / 持仓 ──
+  action(): Promise<ActionPayload> {
+    return request('/api/v2/action')
+  },
+  addHolding(payload: { code: string; name?: string; cost: number; shares: number }): Promise<{ ok: boolean; items: unknown[] }> {
+    return request('/api/v2/holdings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+  },
+  removeHolding(code: string): Promise<{ ok: boolean }> {
+    return request(`/api/v2/holdings/${encodeURIComponent(code)}`, { method: 'DELETE' })
   },
 }

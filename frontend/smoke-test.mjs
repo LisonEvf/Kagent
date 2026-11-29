@@ -23,6 +23,9 @@ const suspended = await page.locator('.jstatus.SUSPENDED').count()
 const timelineNodes = await page.locator('.tl-node').count()
 const messages = await page.locator('.msg').count()
 const alerts = await page.locator('.stage-head .sb-btn.primary').innerText().catch(() => '')
+const actionWindows = await page.locator('.awin').count()
+const actionPlans = await page.locator('.plan').count()
+const actionGaps = await page.locator('.action-gaps span').count()
 const modalAuto = await page.locator('.modal').count()
 
 // 自动弹出的关注弹窗先收起，后面单独验证它
@@ -79,11 +82,15 @@ const report = {
   chipSvg,
   settingsPresets: presets,
   settingsButtons: hasTestBtn + hasSaveBtn,
+  actionWindows,
+  actionPlans,
+  actionGaps,
   errors,
   ok:
     cards === 4 && suspended === 4 && timelineNodes === 8 && messages >= 8 &&
     evidenceRows >= 3 && tabs === 4 && tabsCount === 3 && hasCanvas > 0 &&
     chipSvg > 0 && presets >= 8 && hasTestBtn === 1 && hasSaveBtn === 1 &&
+    actionWindows === 5 && actionPlans >= 1 && actionGaps >= 1 &&
     errors.length === 0,
 }
 console.log(JSON.stringify(report, null, 2))

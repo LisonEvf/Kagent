@@ -48,6 +48,7 @@ npm run dev        # http://localhost:5173（/api 已代理到 127.0.0.1:8000）
 |---|---|
 | `StatusBar.tsx` | 阶段、规则结构、基调、仓位、风控、数据质量与取数时间、挂起计数 |
 | `WatchPool.tsx` | L1/L2/L3 观察池；标的点击 → 核验面板 |
+| `ActionDesk.tsx` | 行动台：时段清单（看什么/做什么/不做什么/缺什么）+ 标的计划（买点/止损/目标/仓位/盈亏比）+ 持仓卖出侧与录入 |
 | `JudgementCard.tsx` | 判断卡：挂起状态条 + 结论 + 指标 + WHEN/WHY/HOW + 证伪 + 置信度曲线 + 证据/验证/采纳/存疑 |
 | `MarketPulse.tsx` | 指数（20 日迷你走势）、涨跌宽度、涨停、量能倍数、大小盘价差、概念热度 |
 | `VerificationPlanCard.tsx` | 下一交易日三段验证点（竞价 / 开盘 30 分钟 / 盘中），全部 pending |
@@ -59,7 +60,7 @@ npm run dev        # http://localhost:5173（/api 已代理到 127.0.0.1:8000）
 | `MiniChart.tsx` / `Sparkline.tsx` | 纯 SVG 迷你图（弹窗与卡片用，避免图表库初始化开销） |
 | `LlmSettings.tsx` | 模型接入弹窗：服务商预设 / base_url+key / 模型 / 测试连接 / 保存即热切换（`Ctrl+,`） |
 | `store/useStore.ts` | 数据加载、25s 判断轮询、浮层状态、标的行情缓存、人工留痕 |
-| `api.ts` | `/api/v2` 客户端（bootstrap / judgements / stock / decision / llm-config / llm-test） |
+| `api.ts` | `/api/v2` 客户端（bootstrap / judgements / stock / decision / action / holdings / llm-*） |
 
 ## 数据流
 

@@ -82,8 +82,17 @@ export function WatchPool({
           ) : (
             watchlist.L3.map((it) => (
               <div key={it.code} className="wp-item" onClick={() => onOpenStock(it.code, it.name)}>
-                <div className="nm">{it.name}</div>
+                <div className="nm">
+                  {it.name}
+                  <span className="role">持仓</span>
+                </div>
                 <div className={`val num ${toneOf(it.chg)}`}>{pct(it.chg)}</div>
+                <div className="sub">
+                  <span className="cd">{it.code}</span>
+                  <span>{it.value}</span>
+                  {typeof it.shares === 'number' && <span>{it.shares} 股</span>}
+                  <span style={{ marginLeft: 'auto' }}>{it.sector}</span>
+                </div>
               </div>
             ))
           )}

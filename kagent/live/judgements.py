@@ -570,7 +570,8 @@ def apply_narrative_fields(cards: list[dict], fields: dict, meta: dict) -> None:
 
 # ----------------------------------------------------------------- 观察池 / 告警 / 验证清单
 
-def build_watchlist(snap: dict, cards: list[dict]) -> dict:
+def build_watchlist(snap: dict, cards: list[dict], holdings: list[dict] | None = None,
+                    price_fn=None) -> dict:
     b = snap["breadth"]
     idx = {x["code"]: x for x in snap["indexes"]}
     l1 = [
@@ -599,9 +600,29 @@ def build_watchlist(snap: dict, cards: list[dict]) -> dict:
             "judgement_ids": [c["id"] for c in cards[:2]],
         })
     l3: list[dict] = []
+    for h in holdings or []:
+        close = float(h.get("cost") or 0)
+        if price_fn is not None:
+            try:
+                close = float(price_fn(h["code"])["quote"]["close"])
+            except Exception:  # noqa: BLE001 - 取价失败用成本兜底
+                pass
+        cost = float(h.get("cost") or 0)
+        pnl = round((close / cost - 1) * 100, 2) if cost else 0.0
+        l3.append({
+            "code": h["code"],
+            "name": h.get("name") or h["code"],
+            "chg": pnl,
+            "value": f"{close:.2f}",
+            "role": "持仓",
+            "sector": f"成本 {cost:.2f}",
+            "cost": round(cost, 2),
+            "shares": int(h.get("shares") or 0),
+        })
     return {
         "L1": l1, "L2": l2, "L3": l3,
-        "note": "L3 持仓为空：无持仓风险暴露，做 T 窗口不激活",
+        "note": ("L3 持仓 %d 笔：止损位与动作见「今日行动台」" % len(l3)) if l3
+                else "L3 持仓为空：无持仓风险暴露，做 T 窗口不激活",
     }
 
 

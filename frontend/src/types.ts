@@ -234,6 +234,8 @@ export interface WatchItem {
   turnover?: number
   alert?: boolean
   judgement_ids?: string[]
+  cost?: number
+  shares?: number
 }
 
 export interface Watchlist {
@@ -407,4 +409,82 @@ export interface StockDetail {
   }
   sector: { concepts: string[]; industry: string[]; sector_limit_ups: number }
   data_quality: { source: string; quality: string; collected_at: string }
+}
+
+
+// ───────── 交易计划（/api/v2/action）─────────
+export interface WindowLook {
+  k: string
+  v: string
+  target: string
+  state: 'pending' | 'baseline' | 'live'
+}
+
+export interface ActionWindow {
+  id: string
+  label: string
+  time: string
+  state: 'done' | 'now' | 'next' | 'later'
+  goal: string
+  look: WindowLook[]
+  do: string[]
+  avoid: string[]
+  gaps: string[]
+}
+
+export interface TradePlan {
+  code: string
+  name: string
+  chg: number
+  close: number
+  stance: string
+  stance_reason: string
+  entry: { trigger: string; zone: [number, number]; basis: string }
+  add: { trigger: string; zone: [number, number]; basis: string }
+  stop: { price: number; pct: number; basis: string }
+  target: { t1: number; t2: number; basis: string }
+  rr: number
+  size: { pct: number; risk_pct: number; basis: string }
+  falsify: string[]
+  window: string
+  evidence: string[]
+  gaps: string[]
+  judgement_id: string | null
+}
+
+export interface HoldingPlan {
+  code: string
+  name: string
+  cost: number
+  shares: number
+  close: number
+  pnl_pct: number
+  pnl_amount: number
+  value: number
+  stop: number
+  ma20: number
+  action: string
+  reason: string
+  falsify: string[]
+  window: string
+}
+
+export interface ActionPayload {
+  as_of: string
+  generated_at: string
+  phase: string
+  phase_note: string
+  next_trading_day: string
+  summary: {
+    stance: string
+    executable: number
+    max_new_positions: number
+    max_total: number
+    headline: string
+  }
+  windows: ActionWindow[]
+  plans: TradePlan[]
+  holdings: HoldingPlan[]
+  limits: { total_cap: number; single_cap: number; risk_per_trade: number; stop_atr: number; note: string }
+  gaps: string[]
 }

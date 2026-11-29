@@ -1,0 +1,253 @@
+/**
+ * 行动台：把「看什么」变成「做什么」。
+ * 左→右：时段清单（看什么/做什么/不做什么/缺什么）→ 标的计划（买点/止损/目标/仓位/盈亏比）→ 持仓卖出侧。
+ * 只做多、只输出建议；仓位按「单笔风险 1%」估算，不接账户、不下单。
+ */
+
+import { useEffect, useMemo, useState } from 'react'
+import type { ActionPayload, DecisionAction, TradePlan } from '../types'
+import { pct, toneOf } from '../format'
+import { useStore } from '../store/useStore'
+
+const STATE_LABEL: Record<string, string> = {
+  done: '已完成',
+  now: '正在进行',
+  next: '下一节点',
+  later: '待执行',
+}
+
+export function ActionDesk({
+  action,
+  onOpenStock,
+  onDecide,
+  decisions,
+}: {
+  action: ActionPayload | null
+  onOpenStock: (code: string, name: string, tab?: 'intraday' | 'daily' | 'chip') => void
+  onDecide: (target: string, action: DecisionAction) => void
+  decisions: Record<string, DecisionAction>
+}) {
+  const addHolding = useStore((s) => s.addHolding)
+  const removeHolding = useStore((s) => s.removeHolding)
+  const [winId, setWinId] = useState('auction')
+  const [adding, setAdding] = useState(false)
+  const [form, setForm] = useState({ code: '', cost: '', shares: '' })
+
+  useEffect(() => {
+    if (!action) return
+    const active = action.windows.find((w) => w.state === 'now') ?? action.windows[0]
+    if (active) setWinId(active.id)
+  }, [action])
+
+  const win = useMemo(
+    () => action?.windows.find((w) => w.id === winId) ?? action?.windows[0],
+    [action, winId],
+  )
+
+  if (!action || !win) return null
+
+  const submitHolding = async () => {
+    const cost = Number(form.cost)
+    const shares = Number(form.shares)
+    if (!/^\d{6}$/.test(form.code) || !(cost > 0) || !(shares > 0)) return
+    await addHolding({ code: form.code, cost, shares: Math.round(shares) })
+    setForm({ code: '', cost: '', shares: '' })
+    setAdding(false)
+  }
+
+  return (
+    <section className="panel actiondesk">
+      <div className="panel-head">
+        <h4>今日行动台</h4>
+        <span className="hint">
+          下一交易日 {action.next_trading_day} · {action.summary.stance} · 最多新开 {action.summary.max_new_positions} 只
+        </span>
+      </div>
+
+      <div className="action-body">
+        <p className="action-headline">{action.summary.headline}</p>
+
+        <div className="action-windows">
+          {action.windows.map((w) => (
+            <button key={w.id}
+              className={`awin ${w.state} ${winId === w.id ? 'on' : ''}`}
+              onClick={() => setWinId(w.id)}>
+              <span className="lab">{w.label}</span>
+              <span className="tm">{w.time}</span>
+              <span className="st">{STATE_LABEL[w.state] ?? w.state}</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="action-win-body">
+          <div className="aw-goal">{win.goal}</div>
+          <div className="aw-look">
+            {win.look.map((l) => (
+              <div className={`look ${l.state}`} key={l.k}>
+                <span className="k">{l.k}</span>
+                <span className="v">{l.v}</span>
+                <span className="t">{l.target}</span>
+                <span className="badge">
+                  {l.state === 'pending' ? '缺实时' : l.state === 'baseline' ? '今日' : '实时'}
+                </span>
+              </div>
+            ))}
+          </div>
+          <div className="aw-cols">
+            <div>
+              <div className="aw-col-t do">做什么</div>
+              <ul>{win.do.map((d) => <li key={d}>{d}</li>)}</ul>
+            </div>
+            <div>
+              <div className="aw-col-t avoid">不做什么</div>
+              <ul>{win.avoid.map((d) => <li key={d}>{d}</li>)}</ul>
+            </div>
+          </div>
+          {win.gaps.length > 0 && (
+            <div className="aw-gap">缺数据：{win.gaps.join('；')}</div>
+          )}
+        </div>
+
+        <div className="action-sec-title">
+          标的计划 <span>{action.plans.length} 只 · 只做多</span>
+          <span className="lim">
+            总仓 ≤{Math.round(action.limits.total_cap * 100)}% · 单票 ≤
+            {Math.round(action.limits.single_cap * 100)}% · 单笔风险 {Math.round(action.limits.risk_per_trade * 100)}%
+          </span>
+        </div>
+
+        <div className="plans">
+          {action.plans.map((p) => (
+            <PlanCard key={p.code} p={p} onOpenStock={onOpenStock}
+              decided={decisions[`${p.code}:plan`]}
+              onDecide={() => onDecide(`${p.code}:plan`, 'accept')} />
+          ))}
+          {action.plans.length === 0 && <div className="wp-empty">今日无可计划标的</div>}
+        </div>
+
+        <div className="action-sec-title">
+          持仓与卖出 <span>{action.holdings.length} 笔</span>
+          <button className="jlink" onClick={() => setAdding((v) => !v)}>
+            {adding ? '取消' : '+ 录入持仓'}
+          </button>
+        </div>
+
+        {adding && (
+          <div className="hold-form">
+            <input className="inp" placeholder="代码 6 位" value={form.code}
+              onChange={(e) => setForm({ ...form, code: e.target.value.trim() })} />
+            <input className="inp" placeholder="成本价" type="number" value={form.cost}
+              onChange={(e) => setForm({ ...form, cost: e.target.value })} />
+            <input className="inp" placeholder="股数" type="number" value={form.shares}
+              onChange={(e) => setForm({ ...form, shares: e.target.value })} />
+            <button className="sb-btn primary" onClick={() => void submitHolding()}>保存</button>
+            <span className="faint" style={{ fontSize: 10 }}>
+              仅本地（data/settings/holdings.json），不同步券商
+            </span>
+          </div>
+        )}
+
+        {action.holdings.length === 0 ? (
+          <div className="wp-empty">
+            空仓：没有卖出侧决策。录入持仓后，这里会给出浮盈、止损距离与动作（持有/减半/止损/做T）。
+          </div>
+        ) : (
+          <div className="holdings">
+            {action.holdings.map((h) => (
+              <div className="hold" key={h.code}>
+                <div className="hold-head">
+                  <b>{h.name}</b>
+                  <span className="cd">{h.code}</span>
+                  <span className={`pnl ${toneOf(h.pnl_pct)}`}>{pct(h.pnl_pct)}</span>
+                  <span className="faint mono">
+                    {h.shares} 股 · 成本 {h.cost.toFixed(2)} · 市值 {h.value.toLocaleString('zh-CN')} 元
+                  </span>
+                </div>
+                <div className="hold-rows">
+                  <div><span>现价</span><b className="mono">{h.close.toFixed(2)}</b></div>
+                  <div><span>浮动盈亏</span><b className={`mono ${toneOf(h.pnl_pct)}`}>
+                    {h.pnl_amount >= 0 ? '+' : ''}{h.pnl_amount.toLocaleString('zh-CN')} 元
+                  </b></div>
+                  <div><span>止损</span><b className="mono">{h.stop.toFixed(2)}</b></div>
+                  <div><span>MA20</span><b className="mono">{h.ma20.toFixed(2)}</b></div>
+                </div>
+                <div className="hold-act">
+                  <span className={`act ${h.action.includes('止损') ? 'stop' : h.action.includes('减') ? 'cut' : 'hold'}`}>
+                    {h.action}
+                  </span>
+                  <span className="why">{h.reason}</span>
+                </div>
+                <div className="hold-btns">
+                  <button className="jbtn" onClick={() => onOpenStock(h.code, h.name, 'intraday')}>看分时</button>
+                  <button className="jbtn" onClick={() => void removeHolding(h.code)}>删除</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="action-gaps">
+          {action.gaps.map((g) => <span key={g}>{g}</span>)}
+        </div>
+      </div>
+    </section>
+  )
+}
+
+function PlanCard({
+  p,
+  onOpenStock,
+  onDecide,
+  decided,
+}: {
+  p: TradePlan
+  onOpenStock: (code: string, name: string, tab?: 'intraday' | 'daily' | 'chip') => void
+  onDecide: () => void
+  decided?: DecisionAction
+}) {
+  const [showEvidence, setShowEvidence] = useState(false)
+  return (
+    <article className={`plan stance-${p.stance.includes('只做') ? 'OBSERVE' : p.stance.includes('观察') ? 'DEFEND' : 'ATTACK'}`}>
+      <div className="plan-head">
+        <b>{p.name}</b>
+        <span className="cd">{p.code}</span>
+        <span className={`mono ${toneOf(p.chg)}`}>{pct(p.chg)}</span>
+        <span className="plan-stance">{p.stance}</span>
+      </div>
+      <div className="plan-rows">
+        <div><span>买点</span>
+          <b className="mono">{p.entry.zone[0].toFixed(2)} – {p.entry.zone[1].toFixed(2)}</b></div>
+        <div><span>第二买点</span>
+          <b className="mono">{p.add.zone[0].toFixed(2)} – {p.add.zone[1].toFixed(2)}</b></div>
+        <div><span>止损</span>
+          <b className="mono down">{p.stop.price.toFixed(2)}（{p.stop.pct.toFixed(1)}%）</b></div>
+        <div><span>目标</span>
+          <b className="mono up">{p.target.t1.toFixed(2)} / {p.target.t2.toFixed(2)}</b></div>
+        <div><span>仓位</span><b className="mono">{Math.round(p.size.pct * 100)}%</b></div>
+        <div><span>盈亏比</span><b className="mono">{p.rr.toFixed(1)}</b></div>
+      </div>
+      <div className="plan-why">{p.stance_reason}</div>
+      <div className="plan-falsify">
+        {p.falsify.map((f) => <span key={f}>{f}</span>)}
+      </div>
+      {showEvidence && (
+        <div className="plan-ev">
+          {p.evidence.map((e) => <div key={e}>· {e}</div>)}
+          <div className="faint">买点依据：{p.entry.basis}</div>
+          <div className="faint">止损依据：{p.stop.basis}</div>
+          <div className="faint">仓位依据：{p.size.basis}</div>
+          {p.gaps.map((g) => <div key={g} className="warnline">缺：{g}</div>)}
+        </div>
+      )}
+      <div className="plan-btns">
+        <button className="jbtn" onClick={() => setShowEvidence((v) => !v)}>
+          {showEvidence ? '收起依据' : '看依据'}
+        </button>
+        <button className="jbtn" onClick={() => onOpenStock(p.code, p.name, 'daily')}>看 K 线</button>
+        <button className={`jbtn accept ${decided ? 'done' : ''}`} onClick={onDecide}>
+          {decided ? '已加入执行' : '按此执行'}
+        </button>
+      </div>
+    </article>
+  )
+}

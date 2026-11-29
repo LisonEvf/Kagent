@@ -17,6 +17,7 @@ import { AttentionModal } from './components/AttentionModal'
 import { VerificationPanel } from './components/VerificationPanel'
 import { VerificationPlanCard } from './components/VerificationPlanCard'
 import { LlmSettings } from './components/LlmSettings'
+import { ActionDesk } from './components/ActionDesk'
 import { useStore } from './store/useStore'
 
 export default function App() {
@@ -44,10 +45,15 @@ export default function App() {
   const decide = useStore((s) => s.decide)
   const clearToast = useStore((s) => s.clearToast)
   const openSettings = useStore((s) => s.openSettings)
+  const action = useStore((s) => s.action)
+  const loadAction = useStore((s) => s.loadAction)
 
   const hasData = Boolean(data)
 
   useEffect(() => { void loadBootstrap() }, [loadBootstrap])
+
+  // 行动台：交易计划（依赖快照，bootstrap 之后拉一次）
+  useEffect(() => { void loadAction() }, [loadAction])
 
   // Ctrl+, / Cmd+, 打开模型接入（与 DSH 一致的快捷键习惯）
   useEffect(() => {
@@ -158,6 +164,13 @@ export default function App() {
           </div>
 
           <DiscussionSummary data={data} />
+
+          <ActionDesk
+            action={action}
+            decisions={decisions}
+            onOpenStock={(code, name, tab) => void openVerify(code, name, tab)}
+            onDecide={(target, act) => void decide(target, act)}
+          />
 
           <JudgementDeck
             judgements={data.judgements}

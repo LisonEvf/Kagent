@@ -1,0 +1,352 @@
+"""交易计划层（action）：把「看什么」变成「买什么 / 什么价 / 买多少 / 什么时候卖」。
+
+输入：真实快照 + 挂起判断卡 + 个股详情（K 线/筹码）+ 用户持仓。
+输出（全部可追溯到字段或公式）：
+
+- ``windows``：**下一交易日**五个时段的「看什么 / 做什么 / 不做什么」
+  （竞价 9:15–9:25 / 开盘 9:30–10:00 / 盘中 10:00–14:00 / 尾盘 14:00–14:57 / 收盘）；
+- ``plans``：标的级计划（触发条件、买点区间、止损、目标、盈亏比、仓位、证伪条件）；
+- ``holdings``：持仓的卖出侧（浮盈、止损距离、动作建议）；
+- ``gaps``：这张计划**还缺什么数据**（竞价量、炸板率实时值、账户资金等），不藏着。
+
+硬边界：只做多、只输出建议；仓位按「单笔风险 1%」估算，不接账户、不下单。
+"""
+
+from __future__ import annotations
+
+import statistics
+from datetime import datetime
+
+from kagent.live.service import next_trading_day, session_phase
+
+# 仓位与风险预算（可调；与 plan §6.2 / R3 一致）
+TOTAL_CAP = 0.60        # 情绪高潮态总仓位上限
+SINGLE_CAP = 0.20       # 单票上限
+RISK_PER_TRADE = 0.01   # 单笔风险（账户净值 %）
+STOP_ATR = 1.5          # 止损 = 1.5 ATR
+
+
+def _ma(vals: list[float], n: int) -> float:
+    if not vals:
+        return 0.0
+    seg = vals[-n:]
+    return sum(seg) / len(seg)
+
+
+def _atr(bars: list[dict], n: int = 14) -> float:
+    if len(bars) < 2:
+        return 0.0
+    trs = []
+    for i in range(1, len(bars)):
+        h, l, pc = bars[i]["h"], bars[i]["l"], bars[i - 1]["c"]
+        trs.append(max(h - l, abs(h - pc), abs(l - pc)))
+    return statistics.mean(trs[-n:]) if trs else 0.0
+
+
+def _limits() -> dict:
+    return {
+        "total_cap": TOTAL_CAP,
+        "single_cap": SINGLE_CAP,
+        "risk_per_trade": RISK_PER_TRADE,
+        "stop_atr": STOP_ATR,
+        "note": "仓位 = min(单票上限, 单笔风险 / 止损幅度)；不含杠杆、不做空",
+    }
+
+
+# ------------------------------------------------------------------ 时段
+
+def _window_states(phase: str) -> list[str]:
+    """五个时段相对「现在」的状态：done / now / next / later。"""
+    order = ["AUCTION", "OPEN_VERIFY", "INTRADAY_MONITOR", "T_WINDOW", "CLOSE_JOURNAL"]
+    if phase in order:
+        i = order.index(phase)
+        return ["done" if k < i else "now" if k == i else "next" if k == i + 1 else "later"
+                for k in range(5)]
+    # 收盘后/周末：全部算「下一交易日待执行」，第一个是 next
+    return ["next"] + ["later"] * 4
+
+
+def build_windows(snap: dict, cards: list[dict]) -> list[dict]:
+    b = snap["breadth"]
+    liq = snap["liquidity"]
+    idx = {x["code"]: x for x in snap.get("indexes", [])}
+    kc = idx.get("000688", {})
+    cyb = idx.get("399006", {})
+    spread = snap["size_bias"]["spread"]
+    hot = snap.get("hot_concepts") or [{"name": "主线", "limit_ups": 0}]
+    lead = (snap.get("leaders") or [{"name": "龙头", "chg": 0.0}])[0]
+    main = hot[0]
+    verify_lu = max(6, int(main["limit_ups"] * 0.4))
+    limit_floor = int(b["limit_up"] * 0.6)
+    phase, _ = session_phase()
+    states = _window_states(phase)
+
+    return [
+        {
+            "id": "auction", "label": "竞价", "time": "09:15–09:25", "state": states[0],
+            "goal": "决定今天开不开仓、开多大",
+            "look": [
+                {"k": f"{main['name']}高开家数", "v": "待采集", "target": "≥50%", "state": "pending"},
+                {"k": f"{lead['name']} 高开", "v": "待采集", "target": "0%~3%，量比≥1.2", "state": "pending"},
+                {"k": "昨日涨停溢价", "v": "待采集", "target": ">0 才有接力", "state": "pending"},
+            ],
+            "do": [
+                f"高开家数 ≥50% 且 {lead['name']} 高开 0~3% 有量 → 按计划开首笔（≤单票上限的一半）",
+                f"高开 40%~50% → 只做观察池核心，不加新标的",
+                f"高开 <40% 或龙头低开 → 今天不开新仓，持仓按止损位管理",
+            ],
+            "avoid": ["不追高开 >5% 的票（隔夜溢价已被吃掉）", "不在竞价阶段满仓（9:30 后还有一次分歧检验）"],
+            "gaps": ["需要 9:15 竞价 tick（高开家数/竞价量比），当前接口未接入"],
+        },
+        {
+            "id": "open30", "label": "开盘 30 分钟", "time": "09:30–10:00", "state": states[1],
+            "goal": "验证抱团是否延续，决定加仓还是撤退",
+            "look": [
+                {"k": f"{main['name']}板块涨停", "v": f"今日收盘 {main['limit_ups']} 家", "target": f"≥{verify_lu} 家", "state": "baseline"},
+                {"k": "炸板率", "v": "待采集（盘中）", "target": "≤20%，>25% 证伪", "state": "pending"},
+                {"k": "龙头封板时间", "v": "待采集", "target": "不晚于昨日", "state": "pending"},
+            ],
+            "do": [
+                f"板块涨停 ≥{verify_lu} 家且炸板率 ≤20% → 抱团延续，可加第二笔",
+                "炸板率 >25% 或板块涨停腰斩 → 停止加仓，持仓减半",
+                f"涨停家数跌破 {limit_floor} → 过热判断采信，仓位上限降到 40%",
+            ],
+            "avoid": ["不在 9:45 前追高（首波冲高最常见的诱多点）"],
+            "gaps": ["需要盘中触板样本才能算真实炸板率（当前派生口径）"],
+        },
+        {
+            "id": "intraday", "label": "盘中", "time": "10:00–14:00", "state": states[2],
+            "goal": "盯风格切换与诱多诱空，决定要不要减",
+            "look": [
+                {"k": "中证1000 − 上证50", "v": f"今日 {spread:+.2f}pct", "target": "≥1pct 持续 30 分钟=风格未变", "state": "baseline"},
+                {"k": "两市成交同比", "v": f"今日 {liq['ratio']:.2f}x", "target": "10:30 ≥0.9x", "state": "baseline"},
+                {"k": "异动板块数", "v": "待采集", "target": "≥3 只同时异动才算切换", "state": "pending"},
+            ],
+            "do": [
+                "结构维度 + 资金维度同时恶化 → 才承认风格切换（单一维度记待定）",
+                "跌破关键位但缩量、龙头弱而中军稳 → 诱空，不砍在坑里",
+                "突破关键位但 5 分钟量能萎缩 → 诱多，不加仓",
+            ],
+            "avoid": ["不因为单条消息面加减仓（公告只进 LLM 归类，不进规则引擎）"],
+            "gaps": ["需要 30 分钟级异动计数（Sentinel 实时流），当前为收盘快照"],
+        },
+        {
+            "id": "tail", "label": "尾盘", "time": "14:00–14:57", "state": states[3],
+            "goal": "做 T 了结、决定留不留过夜",
+            "look": [
+                {"k": "持仓浮盈 / 止损距离", "v": "见下方持仓卡", "target": "跌破止损无条件走", "state": "live"},
+                {"k": "涨停家数变化", "v": f"今日 {b['limit_up']} 家", "target": "尾盘不炸=拥挤", "state": "baseline"},
+                {"k": "明日预期", "v": "看竞价再定", "target": "不留满仓过夜", "state": "pending"},
+            ],
+            "do": [
+                "做 T 必须当日了结、仓位 ≤1/3、且设好证伪（放量突破则 T 飞不追）",
+                "加速行情不做反 T；退潮行情不做正 T",
+                "浮盈 >15% 的持仓，止损上移到成本价",
+            ],
+            "avoid": ["不在尾盘 5 分钟冲动开新仓（无法承受隔夜跳空）"],
+            "gaps": ["做 T 需要分时均线偏离实时值（当前只有日线/收盘分时）"],
+        },
+        {
+            "id": "close", "label": "收盘", "time": "15:00 后", "state": states[4],
+            "goal": "复盘今天做对没有，明天改什么",
+            "look": [
+                {"k": "结构判定", "v": snap["structure"]["type"], "target": "与盘中判断是否一致", "state": "live"},
+                {"k": "涨停 / 跌停", "v": f"{b['limit_up']} / {b['limit_down']}", "target": "环比变化", "state": "baseline"},
+                {"k": "判断命中", "v": "待验证（明日 09:15）", "target": "4 条挂起判断逐条打勾", "state": "pending"},
+            ],
+            "do": [
+                "把今天的执行和计划对照：有没有预案外交易、有没有该止损没止损",
+                "更新观察池：掉出主线的删掉，新进 ≥3 只异动的加入",
+                "把证伪的判断标 ❌，命中的标 ✅（徽章只由验证 Agent 写）",
+            ],
+            "avoid": ["不用结果好坏评价决策质量（好亏/坏赢都要单独记）"],
+            "gaps": ["需要成交回单才能算真实执行偏差（当前无券商接口）"],
+        },
+    ]
+
+
+# ------------------------------------------------------------------ 标的计划
+
+def _stance(leader: dict, cards: list[dict]) -> tuple[str, str]:
+    chg = leader.get("chg", 0.0)
+    overheat = next((c for c in cards if c["agent"] == "RiskAgent"), None)
+    if chg >= 19.0:
+        return "只做竞价确认", "今日已涨停，次日开盘价决定一切，不追高开"
+    if overheat and overheat["confidence"] >= 0.75:
+        return "轻仓试错", "情绪高潮态，单票仓位打七折"
+    if leader.get("main_net_yi", 0) < 0 and chg > 0:
+        return "观察", "价涨但主力净流出，资金背离"
+    return "可计划", "量价与资金同向"
+
+
+def build_plan(leader: dict, stock: dict, cards: list[dict]) -> dict:
+    q = stock["quote"]
+    bars = stock.get("kline") or []
+    chip = stock.get("chip") or {}
+    closes = [b["c"] for b in bars]
+    highs = [b["h"] for b in bars]
+    lows = [b["l"] for b in bars]
+    close = q["close"] or (closes[-1] if closes else 0.0)
+    atr = _atr(bars) or close * 0.03
+    ma5, ma20 = _ma(closes, 5), _ma(closes, 20)
+    prev_high5 = max(highs[-6:-1]) if len(highs) >= 6 else close
+    prev_low5 = min(lows[-6:-1]) if len(lows) >= 6 else close * 0.95
+
+    # 买点：次日竞价 0~+3%（不追高）；第二买点=突破今高后回踩
+    high_today = q.get("high") or (highs[-1] if highs else close)
+    entry_lo = round(close * 0.995, 2)
+    entry_hi = round(close * 1.03, 2)
+    entry = round((entry_lo + entry_hi) / 2, 2)
+
+    # 止损：1.5×ATR，但风险封顶 8%；若 5 日低点在 10% 以内则用更紧的结构位
+    atr_stop = max(entry - STOP_ATR * atr, entry * 0.92)
+    struct_stop = prev_low5 * 0.995
+    stop = round(max(atr_stop, struct_stop) if struct_stop > entry * 0.90 else atr_stop, 2)
+    if stop >= entry:
+        stop = round(entry * 0.95, 2)
+    stop_pct = min(max((entry - stop) / entry, 0.005), 0.08)
+    r = entry - stop
+
+    target1 = round(entry + 2 * r, 2)
+    target2 = round(entry + 3 * r, 2)
+    rr = round((target1 - entry) / r, 2) if r > 0 else 0.0
+    size = round(min(SINGLE_CAP, RISK_PER_TRADE / stop_pct), 3)
+
+    stance, why = _stance(leader, cards)
+    j1 = cards[0] if cards else None
+    return {
+        "code": leader["code"],
+        "name": leader["name"],
+        "chg": leader["chg"],
+        "close": close,
+        "stance": stance,
+        "stance_reason": why,
+        "entry": {
+            "trigger": f"次日竞价高开 0~+3%，且量比 ≥1.2；高开 >5% 放弃",
+            "zone": [entry_lo, entry_hi],
+            "basis": f"今收 {close:.2f} ±3%；不追隔夜溢价",
+        },
+        "add": {
+            "trigger": f"开盘 30 分钟突破今高 {high_today:.2f} 后回踩不破，且量能不过分放大",
+            "zone": [round(high_today * 1.005, 2), round(high_today * 1.02, 2)],
+            "basis": "突破-回踩是持续形态的第二买点；回踩跌破今高即作废",
+        },
+        "stop": {"price": stop, "pct": round(-stop_pct * 100, 2),
+                 "basis": f"max(买点 −1.5×ATR({atr:.2f}), 买点×0.92)，结构位 {struct_stop:.2f}"},
+        "target": {"t1": target1, "t2": target2, "basis": "T1=2R 或 5 日高点；T2=3R 或 90% 筹码上沿"},
+        "rr": rr,
+        "size": {"pct": size, "risk_pct": RISK_PER_TRADE,
+                 "basis": f"风险 1% ÷ 止损 {stop_pct * 100:.1f}% = {size * 100:.0f}%，封顶 {SINGLE_CAP * 100:.0f}%"},
+        "falsify": [
+            f"竞价高开 >5% → 不追（溢价被吃）",
+            f"跌破 {stop:.2f}（{(-stop_pct) * 100:.1f}%）→ 止损离场",
+            f"{leader.get('sector') or '板块'}涨停数腰斩 → 放弃计划",
+        ],
+        "window": "auction → open30",
+        "evidence": [
+            f"今日 {leader['chg']:+.2f}%，成交 {leader['amount_yi']:.2f} 亿，换手 {leader['turnover']:.2f}%",
+            f"主力净流入 {leader['main_net_yi']:+.2f} 亿",
+            f"ATR14 {atr:.2f}，MA5 {ma5:.2f}，MA20 {ma20:.2f}",
+            f"筹码峰 {chip.get('peak', 0):.2f}，获利盘 {chip.get('profit_ratio', 0) * 100:.0f}%",
+        ],
+        "gaps": [
+            "缺次日竞价量比 / 高开家数（9:15 实时数据）",
+            "仓位按「单笔风险 1%」估算，未接账户资金",
+        ],
+        "judgement_id": j1["id"] if j1 else None,
+    }
+
+
+# ------------------------------------------------------------------ 持仓
+
+def _holding_action(h: dict, q: dict, prev_low5: float, ma20: float) -> tuple[str, str]:
+    cost = h["cost"]
+    close = q["close"]
+    pnl = (close / cost - 1) * 100 if cost else 0.0
+    stop = max(cost * 0.94, prev_low5 * 0.995)
+    if close <= stop:
+        return "止损离场", f"跌破止损位 {stop:.2f}（成本 -6% 与 5 日低点取高者）"
+    if close < ma20:
+        return "减半观察", f"跌破 MA20 {ma20:.2f}，趋势转弱但未到止损"
+    if pnl >= 15:
+        return "持有 + 止损上移", f"浮盈 {pnl:+.1f}%，止损上移到成本 {cost:.2f}"
+    return "持有", f"浮盈 {pnl:+.1f}%，止损 {stop:.2f}（距现价 {(stop / close - 1) * 100:+.1f}%）"
+
+
+def build_holding(h: dict, stock: dict) -> dict:
+    q = stock["quote"]
+    bars = stock.get("kline") or []
+    lows = [b["l"] for b in bars]
+    closes = [b["c"] for b in bars]
+    prev_low5 = min(lows[-6:-1]) if len(lows) >= 6 else q["close"] * 0.95
+    ma20 = _ma(closes, 20)
+    action, reason = _holding_action(h, q, prev_low5, ma20)
+    cost, shares = h["cost"], h["shares"]
+    pnl_pct = (q["close"] / cost - 1) * 100 if cost else 0.0
+    return {
+        "code": h["code"],
+        "name": h.get("name") or stock.get("name") or h["code"],
+        "cost": cost,
+        "shares": shares,
+        "close": q["close"],
+        "pnl_pct": round(pnl_pct, 2),
+        "pnl_amount": round((q["close"] - cost) * shares, 2),
+        "value": round(q["close"] * shares, 2),
+        "stop": round(max(cost * 0.94, prev_low5 * 0.995), 2),
+        "ma20": round(ma20, 2),
+        "action": action,
+        "reason": reason,
+        "falsify": ["跌破止损位即执行，不找理由", "板块涨停数腰斩 → 先减半"],
+        "window": "tail",
+    }
+
+
+# ------------------------------------------------------------------ 汇总
+
+def build_action(snap: dict, cards: list[dict], stock_fn, holdings: list[dict]) -> dict:
+    phase, note = session_phase()
+    windows = build_windows(snap, cards)
+    plans = []
+    for leader in (snap.get("leaders") or [])[:3]:
+        try:
+            stock = stock_fn(leader["code"])
+        except Exception:  # noqa: BLE001 - 单票取数失败不影响整体
+            continue
+        plans.append(build_plan(leader, stock, cards))
+
+    hs = []
+    for h in holdings:
+        try:
+            hs.append(build_holding(h, stock_fn(h["code"])))
+        except Exception:  # noqa: BLE001
+            continue
+
+    executable = [p for p in plans if p["stance"] in ("可计划", "轻仓试错", "只做竞价确认")]
+    b = snap["breadth"]
+    return {
+        "as_of": snap.get("as_of"),
+        "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "phase": phase,
+        "phase_note": note,
+        "next_trading_day": next_trading_day(),
+        "summary": {
+            "stance": "只做确认，不追高" if snap["structure"]["type"] == "情绪高潮" else "按计划执行",
+            "executable": len(executable),
+            "max_new_positions": min(2, len(executable)),
+            "max_total": TOTAL_CAP,
+            "headline": (
+                f"明日先看竞价：{windows[0]['look'][0]['k']} ≥50% 才开首笔；"
+                f"今日涨停 {b['limit_up']} 家、量能 {snap['liquidity']['ratio']:.2f}x，"
+                f"结构为{snap['structure']['type']}，不适合满仓过夜。"
+            ),
+        },
+        "windows": windows,
+        "plans": plans,
+        "holdings": hs,
+        "limits": _limits(),
+        "gaps": [
+            "竞价/盘中实时数据（9:15 竞价、炸板率、异动计数）尚未接入，相关读数为 pending",
+            "没有账户资金与成交回单：仓位按风险百分比估算，执行偏差无法自动核对",
+            "只支持做多与做 T 建议，不接券商下单",
+        ],
+    }

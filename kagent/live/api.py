@@ -16,6 +16,8 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from kagent.llm import settings_store
+from kagent.live import holdings_store
+from kagent.live.action import build_action
 from kagent.live.discussion import build_discussion
 from kagent.live.judgements import (
     apply_narrative_fields,
@@ -134,7 +136,8 @@ def _bootstrap(snap: dict, cards: list[dict] | None = None) -> dict:
             "daily": snap["daily"],
         },
         "judgements": cards,
-        "watchlist": build_watchlist(snap, cards),
+        "watchlist": build_watchlist(snap, cards, holdings_store.list_holdings(),
+                                       get_service().stock),
         "alerts": build_alerts(snap, cards),
         "discussion": build_discussion(snap, cards),
         "verification": build_verification(snap, cards),
@@ -374,3 +377,50 @@ def decision(body: DecisionBody) -> dict:
 def decisions() -> dict:
     with _decisions_lock:
         return {"n": len(_decisions), "items": list(_decisions[-50:])}
+
+
+class HoldingBody(BaseModel):
+    code: str = Field(..., description="6 位代码")
+    name: str = ""
+    cost: float = Field(..., gt=0)
+    shares: int = Field(..., gt=0)
+    note: str = ""
+
+
+@router.get("/holdings")
+def holdings_get() -> dict:
+    return {"items": holdings_store.list_holdings(), "path": str(holdings_store.PATH)}
+
+
+@router.post("/holdings")
+def holdings_add(body: HoldingBody) -> dict:
+    try:
+        items = holdings_store.upsert_holding(body.code, body.name, body.cost, body.shares, body.note)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    _cache.pop("action", None)
+    _cache.pop("bootstrap", None)
+    return {"ok": True, "items": items}
+
+
+@router.delete("/holdings/{code}")
+def holdings_del(code: str) -> dict:
+    items = holdings_store.remove_holding(code)
+    _cache.pop("action", None)
+    _cache.pop("bootstrap", None)
+    return {"ok": True, "items": items}
+
+
+@router.get("/action")
+def action() -> dict:
+    """今日行动台：时段清单 + 标的级计划 + 持仓卖出侧。"""
+    now = time.time()
+    hit = _cache.get("action")
+    if hit and now - hit[0] < 30:
+        return hit[1]
+    data = bootstrap()
+    snap = get_service().market_snapshot()
+    payload = build_action(snap, data["judgements"], get_service().stock,
+                           holdings_store.list_holdings())
+    _cache["action"] = (now, payload)
+    return payload

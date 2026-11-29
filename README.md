@@ -69,7 +69,9 @@ v1 的九态演示 UI 已被 v2 取代：删掉 `demoData` / `demoSse` / `contra
 | 团队讨论 | `kagent/live/discussion.py`：8 条带 `event_id` / `@责任链` / 证据 chip 的消息，含 PlanAgent ↔ RiskAgent 分歧线程 |
 | 筹码分布 | `kagent/live/chips.py`：换手衰减 + 三角核，派生口径白盒（`derived=true` + `method`） |
 | API | `kagent/live/api.py`：`/api/v2/bootstrap`、`/judgements`（25s 轮询）、`/stock/{code}`、`/decision`（人工留痕）、`/decisions` |
-| UI | 判断挂起台（2×2）· 市场脉冲 · 验证清单 · 团队讨论 · 证据抽屉四 TAB · **关注弹窗** · 核验面板（分时 / 日 K / 筹码分布） |
+| UI | **行动台**（时段清单 / 标的计划：买点·止损·目标·仓位·盈亏比 / 持仓卖出侧）· 判断挂起台（2×2）· 市场脉冲 · 验证清单 · 团队讨论 · 证据抽屉四 TAB · **关注弹窗** · 核验面板（分时 / 日 K / 筹码分布） |
+| 交易计划 | `kagent/live/action.py`：5 个时段「看什么/做什么/不做什么/缺什么」+ 标的计划（次日竞价 0~+3% 买点、1.5×ATR 止损、2R/3R 目标、风险 1% 定仓）+ 持仓止损/减仓 |
+| 持仓 | `kagent/live/holdings_store.py` + `/api/v2/holdings`：本地手工录入，只算卖出侧，不同步券商 |
 | 测试 | `tests/test_live_v2.py` 18 例（判断卡/证据白盒/置信度历史/讨论/验证清单/筹码/结构判定/API 红线） |
 
 实测（2026-11-27 收盘，opentdx 0.2.4）：涨停 534 家、上涨占比 96.5%、中位 +6.91%、两市成交 20,173 亿（1.36x 五日均）、科创50 +15.07%、创业板 +11.61%；判断 J1「主线抱团 芯片/数据中心/5G概念」置信度 0.87（11-26 为 0.30，因缩量）。

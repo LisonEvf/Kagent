@@ -5,6 +5,7 @@
 import { create } from 'zustand'
 import { api } from '../api'
 import type { LlmConfig, LlmConfigPayload, LlmPreset, LlmTestResponse } from '../api'
+import type { ActionPayload } from '../types'
 import type {
   Alert,
   Bootstrap,
@@ -46,6 +47,13 @@ interface UiState {
   alert: Alert | null
   alertAutoShown: boolean
   decisions: Record<string, DecisionAction>
+
+  // 行动台（交易计划 / 持仓）
+  action: ActionPayload | null
+  actionLoading: boolean
+  loadAction: () => Promise<void>
+  addHolding: (p: { code: string; cost: number; shares: number; name?: string }) => Promise<void>
+  removeHolding: (code: string) => Promise<void>
 
   // LLM 模型接入（设置弹窗）
   settingsOpen: boolean
@@ -103,6 +111,9 @@ export const useStore = create<UiState>((set, get) => ({
   alert: null,
   alertAutoShown: false,
   decisions: {},
+
+  action: null,
+  actionLoading: false,
 
   settingsOpen: false,
   llmConfig: null,
@@ -240,6 +251,33 @@ export const useStore = create<UiState>((set, get) => ({
       get().notify(`${label} · 已留痕（不产生交易指令）`)
     } catch (err) {
       get().notify(`${label}（本地记录；后端留痕失败：${err instanceof Error ? err.message : err}）`)
+    }
+  },
+
+  async loadAction() {
+    set({ actionLoading: true })
+    try {
+      const action = await api.action()
+      set({ action, actionLoading: false })
+    } catch {
+      set({ actionLoading: false })
+    }
+  },
+  async addHolding(p) {
+    try {
+      await api.addHolding(p)
+      await get().loadAction()
+      get().notify(`已录入持仓 ${p.code}（仅本地，不同步券商）`)
+    } catch (err) {
+      get().notify(`录入失败：${err instanceof Error ? err.message : err}`)
+    }
+  },
+  async removeHolding(code) {
+    try {
+      await api.removeHolding(code)
+      await get().loadAction()
+    } catch (err) {
+      get().notify(`删除失败：${err instanceof Error ? err.message : err}`)
     }
   },
 
