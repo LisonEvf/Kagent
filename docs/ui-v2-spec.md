@@ -200,6 +200,28 @@ plan §8 的骨架（三栏 + 状态条 + 时间轴 + 证据抽屉 + 核验面�
 
 ---
 
+### ⑥ 实时告警（SSE）：让阈值自己响
+
+![实时告警](ui-shots/21-live-alert.png)
+
+- **链路**：`kagent/live/monitor.py` 纯函数 `evaluate()` → `AlertHub`（去重 + 环形缓冲）→ `GET /api/v2/stream`（SSE，2s 轮询 / 15s 心跳）→ 前端 EventSource → `danger` 自动弹窗、`warn` 顶部提示 + 🔔 计数。
+- **规则**（全部来自已公示阈值，不新增判断）：
+
+| kind | 级别 | 触发 | 来源 |
+|---|---|---|---|
+| `HOLDING_STOP` | danger | 持仓现价 ≤ 止损（成本×0.94 与 5 日低点取高） | 行动台持仓卡 |
+| `HOLDING_MA20` | warn | 持仓现价 < MA20 且未破止损 | 持仓卡 |
+| `T_OVERHEAT` | warn | 分时偏离 ≥5% 且后 5 分钟量能 <1 | 竞价/分时 |
+| `T_OVERSOLD` | warn | 分时偏离 ≤−5% 且量能 <1 | 分时 |
+| `BREADTH_COLLAPSE` | danger | 上涨占比 <30% | 规则 R_STRUCT_04 |
+| `INDEX_DROP` | warn | 创业板单日 ≤−2% | 指数 |
+
+- **去重**：同 `kind + code` 30 分钟内只推一次；`/monitor/simulate` 可绕过去重做链路演示。
+- **交易时段才跑**：后台 60s 一次；收盘后可用状态条「检查告警」手动触发。
+- **红线**：告警只提示，不自动下单；采纳/忽略走 `/api/v2/decision` 留痕。
+
+---
+
 ---
 
 ## 6. 核验面板（K 线 / 分时 / 筹码分布）

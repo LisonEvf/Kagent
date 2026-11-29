@@ -23,11 +23,17 @@ export function StatusBar({
   onRefresh,
   refreshing,
   onOpenSettings,
+  unseenAlerts,
+  onBell,
+  onCheckAlerts,
 }: {
   data: Bootstrap
   onRefresh: () => void
   refreshing: boolean
   onOpenSettings: () => void
+  unseenAlerts: number
+  onBell: () => void
+  onCheckAlerts: () => void
 }) {
   const [now, setNow] = useState(() => new Date())
   useEffect(() => {
@@ -113,7 +119,23 @@ export function StatusBar({
         挂起 <b>{pending}</b> / {judgements.length}
       </span>
 
+      <span
+        className="sb-chip clickable"
+        onClick={onBell}
+        title="实时告警（SSE /api/v2/stream）：点开最新一条"
+        style={unseenAlerts > 0 ? {
+          color: 'var(--falsified)', borderColor: 'rgba(255,92,92,.4)',
+          background: 'rgba(255,92,92,.08)',
+        } : undefined}
+      >
+        🔔 实时 <b>{unseenAlerts}</b>
+      </span>
+
       <span className="sb-chip mono" title="本机时间">{now.toTimeString().slice(0, 8)}</span>
+
+      <button className="sb-btn" onClick={onCheckAlerts} title="立即评估一次告警规则">
+        检查告警
+      </button>
 
       <button className={`sb-btn ${refreshing ? 'busy' : ''}`} onClick={onRefresh}>
         <span className={refreshing ? 'spin' : ''}>↻</span> 重新取数

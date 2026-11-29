@@ -43,6 +43,14 @@ interface UiState {
   // 证据抽屉
   evidence: EvidenceTarget | null
 
+  // 实时告警（SSE）
+  liveAlerts: Alert[]
+  unseenAlerts: number
+  pushLiveAlert: (a: Alert) => void
+  clearUnseen: () => void
+  openLatestAlert: () => void
+  checkAlerts: () => Promise<void>
+
   // 关注弹窗
   alert: Alert | null
   alertAutoShown: boolean
@@ -109,6 +117,9 @@ export const useStore = create<UiState>((set, get) => ({
   stockCache: {},
 
   evidence: null,
+
+  liveAlerts: [],
+  unseenAlerts: 0,
 
   alert: null,
   alertAutoShown: false,
@@ -229,6 +240,38 @@ export const useStore = create<UiState>((set, get) => ({
       return detail
     } catch {
       return null
+    }
+  },
+
+  pushLiveAlert(a) {
+    set((s) => ({
+      liveAlerts: [...s.liveAlerts.slice(-19), a],
+      unseenAlerts: s.unseenAlerts + 1,
+    }))
+    if (a.level === 'danger') {
+      get().openAlert(a)
+      if (a.code) void get().loadStock(a.code)
+    } else {
+      get().notify(`⚠ ${a.title}`)
+    }
+  },
+  clearUnseen() {
+    set({ unseenAlerts: 0 })
+  },
+  openLatestAlert() {
+    const latest = get().liveAlerts[get().liveAlerts.length - 1]
+    if (latest) {
+      get().openAlert(latest)
+      if (latest.code) void get().loadStock(latest.code)
+    }
+  },
+  async checkAlerts() {
+    try {
+      const r = await api.monitorCheck()
+      r.new.forEach((a) => get().pushLiveAlert(a as Alert))
+      if (r.new.length === 0) get().notify('已检查：暂无新告警')
+    } catch (err) {
+      get().notify(`检查失败：${err instanceof Error ? err.message : err}`)
     }
   },
 

@@ -139,6 +139,12 @@ export const api = {
   auction(): Promise<AuctionPayload> {
     return request('/api/v2/auction')
   },
+  monitorCheck(): Promise<{ ok: boolean; new: unknown[]; seq: number }> {
+    return request('/api/v2/monitor/check', { method: 'POST' })
+  },
+  monitorSimulate(kind: string): Promise<{ ok: boolean; new: unknown[] }> {
+    return request(`/api/v2/monitor/simulate?kind=${encodeURIComponent(kind)}`, { method: 'POST' })
+  },
   addHolding(payload: { code: string; name?: string; cost: number; shares: number }): Promise<{ ok: boolean; items: unknown[] }> {
     return request('/api/v2/holdings', {
       method: 'POST',

@@ -25,7 +25,7 @@ from kagent.api.event_bus import EventBus
 from kagent.api.sse import sse_stream
 from kagent.contracts.human_decision import HumanDecision
 from kagent.live.api import router as live_router
-from kagent.live.api import warm as warm_live
+from kagent.live.api import start_monitor, warm as warm_live
 from kagent.memory.store import MemoryStore
 
 
@@ -50,6 +50,7 @@ class Annotation(BaseModel):
 async def lifespan(app: FastAPI):
     """lifespan：启动时后台预热行情快照（首屏不必等 2s 取数）。"""
     threading.Thread(target=warm_live, name="live-warm", daemon=True).start()
+    start_monitor()
     yield
     # 关闭：stop scheduler / close store
 

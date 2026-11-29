@@ -49,6 +49,11 @@ export default function App() {
   const loadAction = useStore((s) => s.loadAction)
   const auction = useStore((s) => s.auction)
   const loadAuction = useStore((s) => s.loadAuction)
+  const pushLiveAlert = useStore((s) => s.pushLiveAlert)
+  const unseenAlerts = useStore((s) => s.unseenAlerts)
+  const clearUnseen = useStore((s) => s.clearUnseen)
+  const openLatestAlert = useStore((s) => s.openLatestAlert)
+  const checkAlerts = useStore((s) => s.checkAlerts)
 
   const hasData = Boolean(data)
 
@@ -57,6 +62,20 @@ export default function App() {
   // 行动台：交易计划（依赖快照，bootstrap 之后拉一次）
   useEffect(() => { void loadAction() }, [loadAction])
   useEffect(() => { void loadAuction() }, [loadAuction])
+
+  // 实时告警：SSE /api/v2/stream（15s 心跳；EventSource 自带断线重连）
+  useEffect(() => {
+    const es = new EventSource('/api/v2/stream')
+    es.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data) as { type?: string; alert?: unknown }
+        if (msg.type === 'alert' && msg.alert) pushLiveAlert(msg.alert as never)
+      } catch {
+        /* 忽略心跳/坏消息 */
+      }
+    }
+    return () => es.close()
+  }, [pushLiveAlert])
 
   // Ctrl+, / Cmd+, 打开模型接入（与 DSH 一致的快捷键习惯）
   useEffect(() => {
@@ -136,7 +155,9 @@ export default function App() {
   return (
     <div className="app">
       <StatusBar data={data} onRefresh={() => void refresh()} refreshing={refreshing}
-        onOpenSettings={() => void openSettings()} />
+        onOpenSettings={() => void openSettings()} unseenAlerts={unseenAlerts}
+        onBell={() => { clearUnseen(); openLatestAlert() }}
+        onCheckAlerts={() => void checkAlerts()} />
 
       <div className="body">
         <WatchPool data={data} onOpenStock={(code, name) => void openVerify(code, name)} />

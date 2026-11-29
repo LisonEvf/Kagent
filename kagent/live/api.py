@@ -13,10 +13,12 @@ from datetime import datetime
 from types import SimpleNamespace
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from kagent.llm import settings_store
 from kagent.live import holdings_store
+from kagent.live.monitor import AlertHub, evaluate
 from kagent.live.action import build_action
 from kagent.live.auction import auction_verdict, intraday_t, summarize_auction, summarize_board_open
 from kagent.live.discussion import build_discussion
@@ -43,6 +45,9 @@ _narrative: dict[str, tuple[dict, dict]] = {}
 _narrative_fail: dict[str, tuple[float, dict]] = {}
 _enriching: set[str] = set()
 BOOTSTRAP_TTL = 45
+
+# 实时告警环（SSE 推送 + 后台轮询，交易时段才跑）
+_alerts = AlertHub()
 NARRATIVE_RETRY_S = 300
 
 
@@ -495,3 +500,93 @@ def auction_panel() -> dict:
     }
     _cache["auction_panel"] = (now, payload)
     return payload
+
+
+def start_monitor() -> None:
+    """启动后台告警轮询（仅交易时段实际评估）。"""
+    try:
+        _alerts.start(_run_monitor)
+    except Exception:  # noqa: BLE001 - 告警线程失败不影响主服务
+        pass
+
+
+def _run_monitor() -> list[dict]:
+    """执行一次告警评估（供后台线程 / 手动 check 调用）。"""
+    data = bootstrap()
+    snap = get_service().market_snapshot()
+    return evaluate(snap, data["judgements"], holdings_store.list_holdings(),
+                    get_service().stock)
+
+
+@router.get("/alerts/live")
+def alerts_live(since: int = 0) -> dict:
+    return {"seq": _alerts.latest_seq(), "items": _alerts.since(since) if since else _alerts.list()}
+
+
+@router.post("/monitor/check")
+def monitor_check() -> dict:
+    """手动跑一次评估（盘中每 60s 后台也会跑）。"""
+    fresh = _alerts.push(_run_monitor())
+    return {"ok": True, "new": fresh, "seq": _alerts.latest_seq(), "alerts": _alerts.list()}
+
+
+@router.post("/monitor/clear")
+def monitor_clear() -> dict:
+    _alerts.clear()
+    return {"ok": True}
+
+
+@router.post("/monitor/simulate")
+def monitor_simulate(kind: str = "T_OVERHEAT") -> dict:
+    """演示用：注入一条合成告警，验证 SSE → 前端弹窗链路。"""
+    hs = holdings_store.list_holdings()
+    h = hs[0] if hs else {"code": "300308", "name": "中际旭创", "cost": 480.0, "shares": 100}
+    base = {"HOLDING_STOP": ("danger", "跌破止损"),
+            "T_OVERHEAT": ("warn", "分时偏离 +5.4%，量能 0.78x"),
+            "BREADTH_COLLAPSE": ("danger", "上涨占比 28%，宽度转弱")}.get(kind)
+    if not base:
+        raise HTTPException(status_code=400, detail="kind 必须是 HOLDING_STOP / T_OVERHEAT / BREADTH_COLLAPSE")
+    level, title = base
+    alert = {
+        "id": f"SIM-{kind}-{int(time.time())}",
+        "level": level,
+        "kind": kind,
+        "code": h["code"],
+        "name": h["name"],
+        "title": f"{h['name']} {title}（模拟）",
+        "subtitle": f"模拟告警 · {datetime.now():%H:%M:%S}",
+        "why": ["这是 /monitor/simulate 注入的演示事件", "验证 SSE 推送与弹窗链路，不代表真实行情"],
+        "judgement_id": None,
+        "confidence": 0.8,
+        "need_confirm": True,
+        "created_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "actions": ["open_chart", "accept", "ignore"],
+    }
+    fresh = _alerts.force(alert)
+    return {"ok": True, "new": fresh, "seq": _alerts.latest_seq()}
+
+
+@router.get("/stream")
+async def stream(since: int = 0) -> StreamingResponse:
+    """SSE：实时告警流（15s 心跳）。"""
+    import asyncio
+    import json
+
+    async def gen():
+        seq = since or _alerts.latest_seq()
+        yield "retry: 3000\n\n"
+        last_ping = 0.0
+        while True:
+            fresh = _alerts.since(seq)
+            if fresh:
+                seq = fresh[-1]["seq"]
+                for a in fresh:
+                    yield f"data: {json.dumps({'type': 'alert', 'alert': a}, ensure_ascii=False)}\n\n"
+                last_ping = time.time()
+            elif time.time() - last_ping >= 15:
+                yield f"data: {json.dumps({'type': 'ping', 'seq': seq})}\n\n"
+                last_ping = time.time()
+            await asyncio.sleep(2)
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

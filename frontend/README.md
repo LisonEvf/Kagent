@@ -58,6 +58,7 @@ npm run dev        # http://localhost:5173（/api 已代理到 127.0.0.1:8000）
 | `VerificationPanel.tsx` | 核验面板：分时 / 日 K（lightweight-charts，关键位）+ 筹码分布（SVG） |
 | `ChipProfile.tsx` | 筹码分布：对数价格轴、60 日收盘路径、价格分箱筹码柱、现价/成本/峰/90% 区间 |
 | `MiniChart.tsx` / `Sparkline.tsx` | 纯 SVG 迷你图（弹窗与卡片用，避免图表库初始化开销） |
+| `AuctionPanel.tsx` | 竞价面板：结论、三看打勾、板块高开、龙头竞价序列、做 T 偏离 |
 | `LlmSettings.tsx` | 模型接入弹窗：服务商预设 / base_url+key / 模型 / 测试连接 / 保存即热切换（`Ctrl+,`） |
 | `store/useStore.ts` | 数据加载、25s 判断轮询、浮层状态、标的行情缓存、人工留痕 |
 | `api.ts` | `/api/v2` 客户端（bootstrap / judgements / stock / decision / action / holdings / llm-*） |
