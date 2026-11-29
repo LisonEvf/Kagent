@@ -27,6 +27,27 @@ opentdx 快照 ──► judgements.py（规则+公式算出：结构/置信度/
 
 ---
 
+## 1.5 最简单：在 UI 里换（推荐）
+
+状态条点「叙述 模板 ⚙」（或按 `Ctrl+,`）打开「模型接入」：
+
+![模型接入](ui-shots/13-llm-settings.png)
+
+1. 左侧选服务商（DeepSeek / OpenAI / 通义 / Kimi / GLM / SiliconFlow / Ollama / vLLM / pi-ai 网关 / 自定义 / 关闭）；
+2. 填 Base URL、API Key（已保存的 key 只显示掩码，留空表示不改）、模型；
+3. 点「测试连接」——会发一条 16 token 的极短请求，回显 `连接成功 · 396ms · mock-llm`：  
+
+   ![测试连接](ui-shots/14-llm-test.png)
+
+4. 点「保存并应用」——**热切换，无需重启后端**：清空叙述缓存 → 重建 provider → 后台重算今天的判断卡 → 状态条变成 `叙述 <model>`、卡片出现 `LLM` 徽章：
+
+   ![应用后](ui-shots/15-llm-applied.png)
+
+保存的配置写在 `data/settings/llm.json`（已 gitignore），优先级 **运行时 UI 配置 > 环境变量/.env > 代码默认**；
+「恢复默认」按钮会删掉这个文件并回到环境变量。
+
+---
+
 ## 2. 三种 provider
 
 | `LLM_PROVIDER` | 走什么协议 | 需要配置 | 适用 |

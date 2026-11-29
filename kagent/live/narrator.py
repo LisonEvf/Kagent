@@ -21,6 +21,7 @@ import time
 from typing import Any
 
 from kagent.config import settings
+from kagent.llm import settings_store
 from kagent.llm.providers import LLMProvider, ProviderError, build_provider, describe
 from kagent.llm.validation import check_forbidden_words
 
@@ -152,8 +153,10 @@ def check_numbers(texts: list[str], allowed: set[str]) -> tuple[bool, list[str]]
 class JudgementNarrator:
     """判断卡叙述器：给模板卡补充 LLM 文本；失败即回退。"""
 
-    def __init__(self, provider: LLMProvider | None = None) -> None:
-        self.provider = provider or build_provider()
+    def __init__(self, provider: LLMProvider | None = None, cfg=None) -> None:
+        # cfg：LLM 相关配置（环境变量 + UI 运行时覆盖），用于 build_provider / 采样参数
+        self.cfg = cfg or settings_store.effective()
+        self.provider = provider or build_provider(self.cfg)
         self._cache: dict[str, tuple[float, dict]] = {}
 
     # ---- 对外 ----
@@ -199,8 +202,8 @@ class JudgementNarrator:
             res = self.provider.complete(
                 [{"role": "system", "content": SYSTEM_PROMPT},
                  {"role": "user", "content": prompt}],
-                temperature=settings.llm_temperature,
-                max_tokens=settings.llm_max_output_tokens,
+                temperature=getattr(self.cfg, "llm_temperature", settings.llm_temperature),
+                max_tokens=int(getattr(self.cfg, "llm_max_output_tokens", settings.llm_max_output_tokens)),
                 json_mode=True,
             )
         except ProviderError as exc:

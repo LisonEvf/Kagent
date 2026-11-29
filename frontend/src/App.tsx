@@ -16,6 +16,7 @@ import { EvidenceDrawer } from './components/EvidenceDrawer'
 import { AttentionModal } from './components/AttentionModal'
 import { VerificationPanel } from './components/VerificationPanel'
 import { VerificationPlanCard } from './components/VerificationPlanCard'
+import { LlmSettings } from './components/LlmSettings'
 import { useStore } from './store/useStore'
 
 export default function App() {
@@ -42,10 +43,23 @@ export default function App() {
   const closeAlert = useStore((s) => s.closeAlert)
   const decide = useStore((s) => s.decide)
   const clearToast = useStore((s) => s.clearToast)
+  const openSettings = useStore((s) => s.openSettings)
 
   const hasData = Boolean(data)
 
   useEffect(() => { void loadBootstrap() }, [loadBootstrap])
+
+  // Ctrl+, / Cmd+, 打开模型接入（与 DSH 一致的快捷键习惯）
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === ',') {
+        e.preventDefault()
+        void openSettings()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [openSettings])
 
   // 判断轮询：置信度「及时跟变」（25s；失败静默，不打断阅读）
   useEffect(() => {
@@ -112,7 +126,8 @@ export default function App() {
 
   return (
     <div className="app">
-      <StatusBar data={data} onRefresh={() => void refresh()} refreshing={refreshing} />
+      <StatusBar data={data} onRefresh={() => void refresh()} refreshing={refreshing}
+        onOpenSettings={() => void openSettings()} />
 
       <div className="body">
         <WatchPool data={data} onOpenStock={(code, name) => void openVerify(code, name)} />
@@ -200,6 +215,8 @@ export default function App() {
         judgements={data.judgements}
         onEvidence={(j) => openEvidence(j, 'input')}
       />
+
+      <LlmSettings />
 
       {toast && <div className="toast" onClick={clearToast}>{toast}</div>}
     </div>

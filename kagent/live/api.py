@@ -10,10 +10,12 @@ import os
 import threading
 import time
 from datetime import datetime
+from types import SimpleNamespace
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from kagent.llm import settings_store
 from kagent.live.discussion import build_discussion
 from kagent.live.judgements import (
     apply_narrative_fields,
@@ -245,6 +247,109 @@ class DecisionBody(BaseModel):
     action: str = Field(..., description="accept | doubt | ignore | confirm")
     reason: str = Field(default="", max_length=500)
     code: str = Field(default="")
+
+
+class LlmConfigBody(BaseModel):
+    """UI「模型接入」提交体。api_key 留空 = 保持原值。"""
+
+    provider: str = Field("offline", description="openai | gateway | offline | auto")
+    base_url: str = ""
+    api_key: str = ""
+    clear_api_key: bool = False
+    model: str = ""
+    gateway_url: str = ""
+    gateway_token: str = ""
+    temperature: float | None = None
+    timeout_s: float | None = None
+    max_tokens: int | None = None
+
+
+def _reset_llm_runtime() -> None:
+    """热切换：重建 narrator + 清空叙述缓存与 bootstrap 缓存。"""
+    from kagent.live.narrator import reset_narrator
+
+    reset_narrator()
+    _narrative.clear()
+    _narrative_fail.clear()
+    _cache.pop("bootstrap", None)
+
+
+@router.get("/llm/config")
+def llm_get_config() -> dict:
+    """当前 LLM 配置（key 已掩码）+ 前端预设。"""
+    return {
+        "config": settings_store.public_config(),
+        "narrator": get_narrator().describe(),
+        "presets": settings_store.PRESETS,
+    }
+
+
+@router.put("/llm/config")
+def llm_set_config(body: LlmConfigBody) -> dict:
+    payload = body.model_dump()
+    try:
+        merged = settings_store.apply_payload(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    _reset_llm_runtime()
+    return {
+        "ok": True,
+        "config": settings_store.public_config(),
+        "narrator": get_narrator().describe(),
+        "effective": {k: merged[k] for k in ("llm_provider", "llm_base_url", "llm_model")},
+    }
+
+
+@router.post("/llm/test")
+def llm_test(body: LlmConfigBody) -> dict:
+    """用当前表单（未保存）试连通：发一条 16 token 的极短请求。"""
+    from kagent.llm.providers import ProviderError, build_provider
+
+    try:
+        merged = settings_store.merge_payload(body.model_dump())
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+
+    provider = build_provider(SimpleNamespace(**merged))
+    if provider.name == "offline":
+        return {"ok": False, "error": "当前是 offline，未配置模型"}
+    try:
+        res = provider.complete(
+            [{"role": "user", "content": "只回复两个字：可用"}],
+            temperature=0.0, max_tokens=16, json_mode=False,
+        )
+    except ProviderError as exc:
+        return {"ok": False, "provider": provider.name, "error": str(exc)}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "provider": provider.name, "error": f"{type(exc).__name__}: {exc}"}
+    return {
+        "ok": True,
+        "provider": res.provider,
+        "model": res.model,
+        "latency_ms": res.latency_ms,
+        "sample": (res.text or "")[:120],
+    }
+
+
+@router.post("/llm/reset")
+def llm_reset() -> dict:
+    """恢复环境变量默认（删除运行时覆盖文件）。"""
+    settings_store.reset_to_env()
+    _reset_llm_runtime()
+    return {"ok": True, "config": settings_store.public_config(),
+            "narrator": get_narrator().describe()}
+
+
+@router.post("/llm/regenerate")
+def llm_regenerate() -> dict:
+    """立即用新配置重算今天的叙述（后台跑，不阻塞）。"""
+    snap = get_service().market_snapshot()
+    _narrative.clear()
+    _narrative_fail.clear()
+    _cache.pop("bootstrap", None)
+    payload = _bootstrap(snap)
+    _schedule_enrich(snap, payload["judgements"])
+    return {"ok": True, "scheduled": get_narrator().enabled()}
 
 
 @router.post("/decision")

@@ -27,3 +27,5 @@ Thumbs.db
 _inspect.ps1
 
 data/cache/
+
+data/settings/

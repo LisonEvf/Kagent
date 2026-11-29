@@ -311,3 +311,14 @@ Phase 0 工程基建期间的关键决策与踩坑记录。遵循 `docs/plan.md`
   4. 新增 `GET /api/v2/narrative`（provider/model/缓存/失败原因/env 开关），UI 状态条显示「叙述 模板 / 模型名」，判断卡加 `LLM`/`模板` 徽章，证据抽屉显示 provider、prompt 版本、耗时与降级原因。
 - **理由**：换模型是运维动作，不该改代码；但「LLM 只改措辞」的边界必须用**数字白名单**兜住——否则换一个爱编数字的模型就会污染判断卡。
 - **影响**：`kagent/config.py`（`llm_provider/llm_base_url/llm_api_key/llm_model/...`）、`kagent/live/api.py`、`judgements.apply_narrative_fields`、前端 `JudgementCard`/`EvidenceDrawer`/`StatusBar`/`useStore`；测试 `tests/test_llm_switch.py` 16 例；文档 `docs/llm-switch.md`；自带 `scripts/mock_llm_server.py` 可在无 key 情况下验证整条链路。
+
+## D7-10 UI 模型接入（热切换，像 DSH 的设置页）
+
+- **背景**：上一轮换模型只能改环境变量 + 重启；用户要求在 UI 里换。
+- **决策**：
+  1. 新增 `kagent/llm/settings_store.py`：运行时覆盖层（`data/settings/llm.json`），优先级 **UI 配置 > 环境变量 > 默认**；读接口只回掩码 key，空 key 提交表示「保持不变」，`clear_api_key` 显式清空；
+  2. 新增 `/api/v2/llm/config|test|reset|regenerate`：保存后 `reset_narrator()` + 清空叙述/ bootstrap 缓存 → 热切换；`test` 用表单（未保存）发 16 token 请求；
+  3. 前端 `LlmSettings.tsx`：服务商预设（11 个）/ base_url / key（掩码占位）/ 模型 datalist / 高级参数（温度、超时、输出上限）/ 测试连接回显 / 恢复默认 / 保存并应用；`Ctrl+,` 打开；
+  4. 状态条「叙述 …⚙」一键进入；保存后 1.2s 重新拉 bootstrap，25s 轮询拿到新叙述。
+- **理由**：换模型是配置动作，应该像 DSH 一样「选服务商 → 填 key → 测试 → 保存」，而不是改 env 重启；但 key 不能明文回显、不能写进仓库（`data/settings/` 已 gitignore）。
+- **影响**：`tests/test_llm_settings.py` 13 例（合并校验/掩码/清空/重置/API 400/测试成功与失败）；文档 `docs/llm-switch.md` §1.5 与截图 `ui-shots/13~15`；全量 369 passed。

@@ -41,6 +41,18 @@ async def chat(body: dict) -> JSONResponse:
     user = messages[-1].get("content", "") if messages else ""
     ids = re.findall(r'"id":\s*"(J-\d{8}-\d{2})"', user)
 
+    if not ids:
+        # 「测试连接」用的极短请求：直接回一句可用
+        content = "可用"
+        return JSONResponse({
+            "id": "chatcmpl-mock",
+            "object": "chat.completion",
+            "model": body.get("model", "mock-llm"),
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": content},
+                         "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 8, "completion_tokens": 2, "total_tokens": 10},
+        })
+
     items = [
         {
             "id": jid,

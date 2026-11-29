@@ -22,10 +22,12 @@ export function StatusBar({
   data,
   onRefresh,
   refreshing,
+  onOpenSettings,
 }: {
   data: Bootstrap
   onRefresh: () => void
   refreshing: boolean
+  onOpenSettings: () => void
 }) {
   const [now, setNow] = useState(() => new Date())
   useEffect(() => {
@@ -86,17 +88,20 @@ export function StatusBar({
 
       {meta.narrative && (
         <span
-          className="sb-chip"
+          className="sb-chip clickable"
+          onClick={onOpenSettings}
           title={
-            meta.narrative.source === 'llm'
+            (meta.narrative.source === 'llm'
               ? `判断卡叙述由 ${meta.narrative.provider} · ${meta.narrative.model} 生成（只改文字，数值经数字白名单校验）`
-              : `规则模板${meta.narrative.reason ? ` · ${meta.narrative.reason}` : ''}（LLM_PROVIDER=${meta.narrative.provider}）`
+              : `规则模板${meta.narrative.reason ? ` · ${meta.narrative.reason}` : ''}（LLM_PROVIDER=${meta.narrative.provider}）`)
+            + ' · 点击更换模型'
           }
           style={meta.narrative.source === 'llm'
             ? { color: '#8fc6f5', borderColor: 'rgba(63,169,255,.3)', background: 'rgba(63,169,255,.07)' }
             : undefined}
         >
           叙述 <b>{meta.narrative.source === 'llm' ? (meta.narrative.model || 'LLM') : '模板'}</b>
+          <span className="faint" style={{ fontSize: 10 }}>⚙</span>
         </span>
       )}
 

@@ -1,0 +1,252 @@
+/**
+ * 模型接入（LLM 设置弹窗）：像 DSH 一样在 UI 里选 provider / 填 base_url+key / 测试 / 保存即生效。
+ * 只影响判断卡的叙述文本；结构、置信度、规则命中、风控不经过 LLM。
+ */
+
+import { useEffect, useMemo, useState } from 'react'
+import { useStore } from '../store/useStore'
+import type { LlmConfigPayload, LlmPreset } from '../api'
+
+interface Form {
+  preset: string
+  provider: string
+  base_url: string
+  api_key: string
+  model: string
+  gateway_url: string
+  gateway_token: string
+  temperature: number
+  timeout_s: number
+  max_tokens: number
+  clearKey: boolean
+}
+
+const EMPTY: Form = {
+  preset: 'offline', provider: 'offline', base_url: '', api_key: '', model: '',
+  gateway_url: '', gateway_token: '', temperature: 0.2, timeout_s: 20, max_tokens: 900,
+  clearKey: false,
+}
+
+export function LlmSettings() {
+  const settingsOpen = useStore((s) => s.settingsOpen)
+  const cfg = useStore((s) => s.llmConfig)
+  const presets = useStore((s) => s.llmPresets)
+  const busy = useStore((s) => s.llmBusy)
+  const test = useStore((s) => s.llmTest)
+  const close = useStore((s) => s.closeSettings)
+  const save = useStore((s) => s.saveLlm)
+  const testConn = useStore((s) => s.testLlm)
+  const reset = useStore((s) => s.resetLlm)
+
+  const [form, setForm] = useState<Form>(EMPTY)
+  const [showKey, setShowKey] = useState(false)
+  const [advanced, setAdvanced] = useState(false)
+
+  useEffect(() => {
+    if (!cfg) return
+    const match = presets.find(
+      (p) => p.provider === cfg.provider && (p.base_url === cfg.base_url || (!p.base_url && !cfg.base_url)),
+    )
+    setForm({
+      preset: match?.id ?? 'custom',
+      provider: cfg.provider,
+      base_url: cfg.base_url,
+      api_key: '',
+      model: cfg.model,
+      gateway_url: cfg.gateway_url,
+      gateway_token: '',
+      temperature: cfg.temperature,
+      timeout_s: cfg.timeout_s,
+      max_tokens: cfg.max_tokens,
+      clearKey: false,
+    })
+    setShowKey(false)
+  }, [cfg, presets])
+
+  useEffect(() => {
+    if (!settingsOpen) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [settingsOpen, close])
+
+  const preset = useMemo(() => presets.find((p) => p.id === form.preset), [presets, form.preset])
+  const isGateway = form.provider === 'gateway'
+  const isOffline = form.provider === 'offline'
+
+  if (!settingsOpen) return null
+
+  const applyPreset = (p: LlmPreset) => {
+    setForm((f) => ({
+      ...f,
+      preset: p.id,
+      provider: p.provider,
+      base_url: p.base_url || f.base_url,
+      model: p.model || f.model,
+    }))
+  }
+
+  const payload = (): LlmConfigPayload => ({
+    provider: form.provider,
+    base_url: form.base_url.trim(),
+    api_key: form.api_key.trim(),
+    clear_api_key: form.clearKey,
+    model: form.model.trim(),
+    gateway_url: form.gateway_url.trim(),
+    gateway_token: form.gateway_token.trim(),
+    temperature: form.temperature,
+    timeout_s: form.timeout_s,
+    max_tokens: form.max_tokens,
+  })
+
+  const statusLabel = cfg
+    ? (cfg.provider === 'offline'
+      ? '未接入（规则模板）'
+      : `${cfg.provider} · ${cfg.model || '—'}${cfg.has_api_key ? ` · key ${cfg.api_key_masked}` : ''}`)
+    : '加载中…'
+
+  return (
+    <>
+      <div className="backdrop" onClick={close} />
+      <div className="settings-wrap" role="dialog" aria-modal="true" aria-label="模型接入">
+        <div className="settings">
+          <div className="s-head">
+            <div>
+              <h3>模型接入</h3>
+              <div className="sub">
+                当前：<b>{statusLabel}</b>
+                <span className={`src ${cfg?.source ?? ''}`}>
+                  {cfg?.source === 'runtime' ? '运行时配置' : cfg?.source === 'env' ? '环境变量' : '默认'}
+                </span>
+              </div>
+            </div>
+            <button className="dr-close" onClick={close} aria-label="关闭">×</button>
+          </div>
+
+          <div className="s-body">
+            <aside className="s-presets">
+              <div className="s-label">服务商</div>
+              {presets.map((p) => (
+                <button key={p.id}
+                  className={`s-preset ${form.preset === p.id ? 'on' : ''}`}
+                  onClick={() => applyPreset(p)}>
+                  <span>{p.name}</span>
+                  {p.id === 'offline' && <i className="offline">不调用</i>}
+                </button>
+              ))}
+            </aside>
+
+            <div className="s-form">
+              {isGateway ? (
+                <>
+                  <label className="fld">
+                    <span>网关地址</span>
+                    <input className="inp" value={form.gateway_url}
+                      placeholder="http://127.0.0.1:8080"
+                      onChange={(e) => setForm({ ...form, gateway_url: e.target.value })} />
+                  </label>
+                  <label className="fld">
+                    <span>网关 Token</span>
+                    <input className="inp" type="password" value={form.gateway_token}
+                      placeholder={cfg?.gateway_token_set ? '已保存，留空保持不变' : '可留空'}
+                      onChange={(e) => setForm({ ...form, gateway_token: e.target.value })} />
+                  </label>
+                </>
+              ) : (
+                <label className="fld">
+                  <span>Base URL</span>
+                  <input className="inp" value={form.base_url} disabled={isOffline}
+                    placeholder="https://api.deepseek.com/v1"
+                    onChange={(e) => setForm({ ...form, base_url: e.target.value, preset: 'custom' })} />
+                </label>
+              )}
+
+              <label className="fld">
+                <span>API Key</span>
+                <div className="keyrow">
+                  <input className="inp" value={form.api_key} disabled={isOffline}
+                    type={showKey ? 'text' : 'password'}
+                    placeholder={cfg?.has_api_key ? `已保存 ${cfg.api_key_masked}，留空保持不变` : 'sk-...'}
+                    onChange={(e) => setForm({ ...form, api_key: e.target.value })} />
+                  <button className="ghost" onClick={() => setShowKey((v) => !v)} disabled={isOffline}>
+                    {showKey ? '隐藏' : '显示'}
+                  </button>
+                </div>
+                {cfg?.has_api_key && !form.clearKey && (
+                  <button className="link" onClick={() => setForm({ ...form, clearKey: true, api_key: '' })}>
+                    清除已保存的 key
+                  </button>
+                )}
+                {form.clearKey && <span className="warnline">保存后将清空 key</span>}
+              </label>
+
+              <label className="fld">
+                <span>模型</span>
+                <input className="inp" value={form.model} disabled={isOffline}
+                  list="llm-models" placeholder={preset?.model || 'deepseek-chat'}
+                  onChange={(e) => setForm({ ...form, model: e.target.value })} />
+                <datalist id="llm-models">
+                  {(preset?.models ?? []).map((m) => <option key={m} value={m} />)}
+                </datalist>
+              </label>
+
+              <button className="link" onClick={() => setAdvanced((v) => !v)}>
+                {advanced ? '收起高级参数' : '高级参数（温度 / 超时 / 输出上限）'}
+              </button>
+              {advanced && (
+                <div className="adv">
+                  <label className="fld">
+                    <span>温度 {form.temperature.toFixed(1)}</span>
+                    <input type="range" min={0} max={1} step={0.1} value={form.temperature}
+                      onChange={(e) => setForm({ ...form, temperature: Number(e.target.value) })} />
+                  </label>
+                  <label className="fld">
+                    <span>超时（秒）</span>
+                    <input className="inp" type="number" min={3} max={120} value={form.timeout_s}
+                      onChange={(e) => setForm({ ...form, timeout_s: Number(e.target.value) })} />
+                  </label>
+                  <label className="fld">
+                    <span>输出上限 tokens</span>
+                    <input className="inp" type="number" min={128} max={4096} step={64} value={form.max_tokens}
+                      onChange={(e) => setForm({ ...form, max_tokens: Number(e.target.value) })} />
+                  </label>
+                </div>
+              )}
+
+              {test && (
+                <div className={`testbox ${test.ok ? 'ok' : 'bad'}`}>
+                  {test.ok ? (
+                    <>
+                      <b>连接成功</b> · {test.latency_ms}ms · {test.model}
+                      {test.sample && <div className="sample">返回：{test.sample}</div>}
+                    </>
+                  ) : (
+                    <>
+                      <b>连接失败</b>
+                      <div className="sample">{test.error}</div>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="s-foot">
+            <span className="tip">
+              只改判断卡 5 个文本字段（标题/结论/何时/为何/如何），
+              结构、置信度、规则命中、风控不经过 LLM；失败自动回退规则模板。
+            </span>
+            <button className="sb-btn" onClick={() => void reset()} disabled={busy}>恢复默认</button>
+            <button className="sb-btn" onClick={() => void testConn(payload())} disabled={busy || isOffline}>
+              {busy ? '处理中…' : '测试连接'}
+            </button>
+            <button className="sb-btn primary" disabled={busy || isOffline}
+              onClick={async () => { if (await save(payload())) close() }}>
+              保存并应用
+            </button>
+          </div>
+        </div>
+      </div>
+    </>
+  )
+}

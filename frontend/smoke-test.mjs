@@ -48,6 +48,19 @@ await page.locator('.drawer .tab', { hasText: '筹码分布' }).click()
 await page.waitForTimeout(600)
 const chipSvg = await page.locator('.drawer.wide svg').count()
 
+// 关掉核验面板，避免遮挡状态条
+await page.locator('.drawer .dr-close').click()
+await page.waitForTimeout(300)
+
+// 模型接入弹窗（UI 换 LLM）
+await page.locator('.statusbar .sb-chip', { hasText: '叙述' }).click()
+await page.waitForSelector('.settings', { timeout: 10000 })
+const presets = await page.locator('.s-preset').count()
+const hasTestBtn = await page.locator('.s-foot .sb-btn', { hasText: '测试连接' }).count()
+const hasSaveBtn = await page.locator('.s-foot .sb-btn.primary').count()
+await page.locator('.settings .dr-close').click()
+await page.waitForTimeout(200)
+
 await page.screenshot({ path: join(tmpdir(), 'kagent-smoke-v2.png') })
 await browser.close()
 
@@ -64,11 +77,14 @@ const report = {
   verifyTabs: tabsCount,
   verifyCanvas: hasCanvas,
   chipSvg,
+  settingsPresets: presets,
+  settingsButtons: hasTestBtn + hasSaveBtn,
   errors,
   ok:
     cards === 4 && suspended === 4 && timelineNodes === 8 && messages >= 8 &&
     evidenceRows >= 3 && tabs === 4 && tabsCount === 3 && hasCanvas > 0 &&
-    chipSvg > 0 && errors.length === 0,
+    chipSvg > 0 && presets >= 8 && hasTestBtn === 1 && hasSaveBtn === 1 &&
+    errors.length === 0,
 }
 console.log(JSON.stringify(report, null, 2))
 process.exit(report.ok ? 0 : 1)

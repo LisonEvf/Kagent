@@ -96,6 +96,9 @@ python run_backend.py 8000
 | `offline`（默认） | 不调用模型，纯规则模板 | — |
 | `auto` | 有 key → openai，否则有网关 → gateway | 同上 |
 
+也可以在 **UI 里直接换**：状态条点「叙述 … ⚙」（或 `Ctrl+,`）→ 选服务商 / 填 base_url+key → **测试连接** → **保存并应用**（热切换，不重启后端）。
+保存的配置落在 `data/settings/llm.json`（已 gitignore），优先级：UI 运行时配置 > 环境变量 > 默认。
+
 验证生效：状态条出现蓝色 `叙述 <model>`、判断卡出现 `LLM` 徽章、`GET /api/v2/narrative` 返回 provider 与失败原因。
 没有真实 key 也能自测：`python scripts/mock_llm_server.py 8899` 起一个假 OpenAI 服务。
 

@@ -25,6 +25,60 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 }
 
+export interface LlmPreset {
+  id: string
+  name: string
+  provider: 'openai' | 'gateway' | 'offline' | 'auto'
+  base_url: string
+  model: string
+  models: string[]
+  need_key: boolean
+}
+
+export interface LlmConfig {
+  provider: string
+  base_url: string
+  model: string
+  temperature: number
+  timeout_s: number
+  max_tokens: number
+  gateway_url: string
+  gateway_token_set: boolean
+  api_key_masked: string
+  has_api_key: boolean
+  source: 'runtime' | 'env' | 'default'
+  runtime_override: boolean
+  settings_path: string
+}
+
+export interface LlmConfigPayload {
+  provider: string
+  base_url: string
+  api_key: string
+  clear_api_key?: boolean
+  model: string
+  gateway_url?: string
+  gateway_token?: string
+  temperature?: number
+  timeout_s?: number
+  max_tokens?: number
+}
+
+export interface LlmConfigResponse {
+  config: LlmConfig
+  narrator: { provider: string; model: string; base_url: string; configured: boolean }
+  presets: LlmPreset[]
+}
+
+export interface LlmTestResponse {
+  ok: boolean
+  provider?: string
+  model?: string
+  latency_ms?: number
+  sample?: string
+  error?: string
+}
+
 export const api = {
   bootstrap(force = false): Promise<Bootstrap> {
     return request<Bootstrap>(`/api/v2/bootstrap${force ? '?force=true' : ''}`)
@@ -51,5 +105,30 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     })
+  },
+
+  // ── LLM 模型接入（UI 换模型）──
+  llmConfig(): Promise<LlmConfigResponse> {
+    return request('/api/v2/llm/config')
+  },
+  llmSave(payload: LlmConfigPayload): Promise<LlmConfigResponse & { ok: boolean }> {
+    return request('/api/v2/llm/config', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+  },
+  llmTest(payload: LlmConfigPayload): Promise<LlmTestResponse> {
+    return request('/api/v2/llm/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+  },
+  llmReset(): Promise<LlmConfigResponse & { ok: boolean }> {
+    return request('/api/v2/llm/reset', { method: 'POST' })
+  },
+  llmRegenerate(): Promise<{ ok: boolean; scheduled: boolean }> {
+    return request('/api/v2/llm/regenerate', { method: 'POST' })
   },
 }

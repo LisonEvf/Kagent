@@ -4,6 +4,7 @@
  */
 import { create } from 'zustand'
 import { api } from '../api'
+import type { LlmConfig, LlmConfigPayload, LlmPreset, LlmTestResponse } from '../api'
 import type {
   Alert,
   Bootstrap,
@@ -45,6 +46,18 @@ interface UiState {
   alert: Alert | null
   alertAutoShown: boolean
   decisions: Record<string, DecisionAction>
+
+  // LLM 模型接入（设置弹窗）
+  settingsOpen: boolean
+  llmConfig: LlmConfig | null
+  llmPresets: LlmPreset[]
+  llmBusy: boolean
+  llmTest: LlmTestResponse | null
+  openSettings: () => Promise<void>
+  closeSettings: () => void
+  saveLlm: (payload: LlmConfigPayload) => Promise<boolean>
+  testLlm: (payload: LlmConfigPayload) => Promise<void>
+  resetLlm: () => Promise<void>
 
   // 提示
   toast: string | null
@@ -90,6 +103,12 @@ export const useStore = create<UiState>((set, get) => ({
   alert: null,
   alertAutoShown: false,
   decisions: {},
+
+  settingsOpen: false,
+  llmConfig: null,
+  llmPresets: [],
+  llmBusy: false,
+  llmTest: null,
 
   toast: null,
   toastTimer: null,
@@ -221,6 +240,59 @@ export const useStore = create<UiState>((set, get) => ({
       get().notify(`${label} · 已留痕（不产生交易指令）`)
     } catch (err) {
       get().notify(`${label}（本地记录；后端留痕失败：${err instanceof Error ? err.message : err}）`)
+    }
+  },
+
+  async openSettings() {
+    set({ settingsOpen: true, llmBusy: true, llmTest: null })
+    try {
+      const r = await api.llmConfig()
+      set({ llmConfig: r.config, llmPresets: r.presets, llmBusy: false })
+    } catch (err) {
+      set({ llmBusy: false })
+      get().notify(`读取 LLM 配置失败：${err instanceof Error ? err.message : err}`)
+    }
+  },
+  closeSettings() {
+    set({ settingsOpen: false, llmTest: null })
+  },
+  async saveLlm(payload) {
+    set({ llmBusy: true, llmTest: null })
+    try {
+      const r = await api.llmSave(payload)
+      set({ llmConfig: r.config, llmBusy: false })
+      get().notify(`已应用：${r.config.provider} · ${r.config.model || '—'}`)
+      // 触发生成 + 拉新数据（叙述在后台线程生成，25s 轮询会拿到）
+      void api.llmRegenerate().catch(() => undefined)
+      window.setTimeout(() => { void get().loadBootstrap() }, 1200)
+      window.setTimeout(() => { void get().refreshJudgements() }, 5000)
+      return true
+    } catch (err) {
+      set({ llmBusy: false })
+      get().notify(`保存失败：${err instanceof Error ? err.message : err}`)
+      return false
+    }
+  },
+  async testLlm(payload) {
+    set({ llmBusy: true, llmTest: null })
+    try {
+      const r = await api.llmTest(payload)
+      set({ llmBusy: false, llmTest: r })
+    } catch (err) {
+      set({ llmBusy: false, llmTest: { ok: false, error: err instanceof Error ? err.message : String(err) } })
+    }
+  },
+  async resetLlm() {
+    set({ llmBusy: true, llmTest: null })
+    try {
+      const r = await api.llmReset()
+      set({ llmConfig: r.config, llmBusy: false })
+      get().notify('已恢复环境变量默认')
+      void api.llmRegenerate().catch(() => undefined)
+      window.setTimeout(() => { void get().loadBootstrap() }, 1200)
+    } catch (err) {
+      set({ llmBusy: false })
+      get().notify(`恢复失败：${err instanceof Error ? err.message : err}`)
     }
   },
 
