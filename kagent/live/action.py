@@ -303,21 +303,49 @@ def build_holding(h: dict, stock: dict) -> dict:
 
 # ------------------------------------------------------------------ 汇总
 
-def build_action(snap: dict, cards: list[dict], stock_fn, holdings: list[dict]) -> dict:
+def build_action(snap: dict, cards: list[dict], stock_fn, holdings: list[dict],
+                 fills: list[dict] | None = None) -> dict:
     phase, note = session_phase()
     windows = build_windows(snap, cards)
     plans = []
+    fills = fills or []
+    as_of = snap.get("as_of") or ""
     for leader in (snap.get("leaders") or [])[:3]:
         try:
             stock = stock_fn(leader["code"])
         except Exception:  # noqa: BLE001 - 单票取数失败不影响整体
             continue
-        plans.append(build_plan(leader, stock, cards))
+        plan = build_plan(leader, stock, cards)
+        code = plan["code"]
+        today_fills = [f for f in fills
+                       if str(f.get("code")) == code and (not f.get("date") or f["date"] == as_of)]
+        buys = [f for f in today_fills if f.get("side") == "buy"]
+        plan["execution"] = {
+            "status": "executed" if buys else "pending",
+            "fills_n": len(today_fills),
+            "avg_price": round(sum(float(f["price"]) * int(f["shares"]) for f in buys)
+                               / max(sum(int(f["shares"]) for f in buys), 1), 2) if buys else None,
+        }
+        plan["t1"] = (
+            f"T+1：已建仓，竞价高开 ≥{plan['entry']['zone'][1]:.2f} 不追；"
+            f"回踩 {plan['entry']['zone'][0]:.2f} 附近可加；跌破 {plan['stop']['price']:.2f} 走"
+            if buys else
+            f"T+1：未执行 → 同一触发条件仍有效（竞价 0~+{3}% 且量比≥1.2），只做确认不追"
+        )
+        plan["t2"] = (
+            "T+2：浮盈 ≥5% 止损上移成本；跌破 MA5 减半；加速后首阴先减半"
+            if buys else
+            "T+2：连续两日未触发 → 计划作废，按新结构重新生成"
+        )
+        plans.append(plan)
 
     hs = []
     for h in holdings:
         try:
-            hs.append(build_holding(h, stock_fn(h["code"])))
+            hp = build_holding(h, stock_fn(h["code"]))
+            hp["t1"] = (f"T+1：跌破止损 {hp['stop']:.2f} 离场；浮盈 ≥15% 止损上移到成本 {hp['cost']:.2f}")
+            hp["t2"] = f"T+2：跌破 MA20 {hp['ma20']:.2f} 减半；板块涨停腰斩先减半"
+            hs.append(hp)
         except Exception:  # noqa: BLE001
             continue
 

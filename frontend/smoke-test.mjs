@@ -58,6 +58,7 @@ await page.waitForTimeout(300)
 // 模型接入弹窗（UI 换 LLM）
 await page.locator('.statusbar .sb-chip', { hasText: '叙述' }).click()
 await page.waitForSelector('.settings', { timeout: 10000 })
+await page.waitForSelector('.s-preset', { timeout: 10000 })
 const presets = await page.locator('.s-preset').count()
 const hasTestBtn = await page.locator('.s-foot .sb-btn', { hasText: '测试连接' }).count()
 const hasSaveBtn = await page.locator('.s-foot .sb-btn.primary').count()

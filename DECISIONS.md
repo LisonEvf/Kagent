@@ -355,3 +355,18 @@ Phase 0 工程基建期间的关键决策与踩坑记录。遵循 `docs/plan.md`
   4. 只提示、不自动下单；采纳/忽略仍走 `/api/v2/decision` 留痕。
 - **理由**：告警必须可解释（每条 why 引用止损位/偏离/量能）且不轰炸（30 分钟去重）；交易时段才评估，收盘后可手动。
 - **影响**：`tests/test_monitor.py` 11 例（6 条规则、去重、环形缓冲、API）；全量 405 passed；截图 `ui-shots/21-live-alert.png`。当前数据触发的真实告警是「中际旭创 分时偏离 +9.37%、量能 0.80x → 反 T」。
+
+## D7-14 涨停池落库 / 成交回单 / T+1-T+2 演进
+
+- **背景**：竞价面板还缺「昨日涨停溢价」「竞价量比」；计划执行后没有偏差核对；计划只到 T+1。
+- **决策**：
+  1. `kagent/live/pool_store.py`：每交易日落 `limit_up_<date>.json` / `auction_<date>.json`（幂等、gitignore），
+     `premium()` 用昨日池 × 今日 open/pre_close 算开盘溢价；竞价量比 = 今日 9:25 matched ÷ 昨日 matched。
+     首个交易日无历史 → 返回 None，UI 显示「待下一交易日」，不造假；
+  2. `kagent/live/fills.py`（**本地模型 ornith 生成 + 人工复核**）+ `fills_store.py` + `deviation.py`：
+     CSV 解析（中英文表头/无表头/BOM/全角/千分位）、去重落库、逐笔偏差（预案外/追高/买在止损下/无持仓卖出/计划未执行）；
+  3. `action.build_action` 接收 fills，给每张计划加 `execution{status,fills_n,avg_price}` 与 `t1/t2` 演进文本；
+     持仓同样带 T+1/T+2；
+  4. UI：行动台新增「成交回单」区块（粘贴→预览→导入→偏差表）与计划卡上的已执行徽章 + T+1/T+2 两行。
+- **理由**：偏差必须引用计划里已公示的价位，不能事后编标准；T+2 是条件文本而非预测，执行/未执行走不同分支。
+- **影响**：`tests/test_pool_store.py` 4 例、`tests/test_fills.py` 13 例、`test_action` +1 例；全量 **423 passed**；截图 `ui-shots/22-fills.png`。

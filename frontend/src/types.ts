@@ -450,6 +450,9 @@ export interface TradePlan {
   evidence: string[]
   gaps: string[]
   judgement_id: string | null
+  execution?: { status: 'executed' | 'pending'; fills_n: number; avg_price: number | null }
+  t1?: string
+  t2?: string
 }
 
 export interface HoldingPlan {
@@ -467,6 +470,8 @@ export interface HoldingPlan {
   reason: string
   falsify: string[]
   window: string
+  t1?: string
+  t2?: string
 }
 
 export interface ActionPayload {
@@ -531,11 +536,80 @@ export interface AuctionPayload {
     chg: number
     pre_close: number
     auction: AuctionSummary
+    vol_ratio: number | null
   }>
+  premium: {
+    base_date: string
+    pool_n: number
+    matched_n: number
+    avg_open: number
+    avg_close: number
+    positive: boolean
+    samples: Array<{ code: string; name: string; open_pct: number; close_pct: number }>
+  } | null
   holdings_t: Array<{
     code: string
     name: string
     t: { ok: boolean; last_p: number; avg: number; deviation_pct: number; vol_ratio: number; side: string; reason: string }
   }>
   gaps: string[]
+}
+
+
+// ───────── 成交回单（/api/v2/fills）─────────
+export interface FillRow {
+  date: string
+  code: string
+  name: string
+  side: 'buy' | 'sell'
+  price: number
+  shares: number
+  amount: number
+  time: string
+}
+
+export interface FillIssue {
+  code: string
+  text: string
+}
+
+export interface DeviationRow extends FillRow {
+  plan: string | null
+  plan_zone: [number, number] | null
+  issues: FillIssue[]
+}
+
+export interface DeviationSummary {
+  n: number
+  buy_n: number
+  sell_n: number
+  buy_amount: number
+  sell_amount: number
+  net_cash: number
+  off_plan: number
+  chase: number
+  below_stop: number
+  sell_no_position: number
+  average_down: number
+  not_executed: number
+  clean: boolean
+}
+
+export interface FillsAnalysis {
+  rows: DeviationRow[]
+  summary: DeviationSummary
+  not_executed: Array<{ code: string; name: string; zone: [number, number]; stop: number }>
+}
+
+export interface FillsResponse {
+  ok: boolean
+  parsed: {
+    ok: boolean
+    rows: FillRow[]
+    errors: Array<{ line: number; reason: string }>
+    columns: Record<string, number>
+  }
+  analysis: FillsAnalysis | null
+  added?: number
+  total?: number
 }

@@ -1,6 +1,6 @@
 /** 后端 API 客户端（/api/v2，经 Vite proxy 到 FastAPI）。 */
 
-import type { ActionPayload, AuctionPayload, Bootstrap, DecisionAction, Judgement, StockDetail } from './types'
+import type { ActionPayload, AuctionPayload, Bootstrap, DecisionAction, FillsResponse, Judgement, StockDetail } from './types'
 
 const TIMEOUT_MS = 20000
 
@@ -138,6 +138,24 @@ export const api = {
   },
   auction(): Promise<AuctionPayload> {
     return request('/api/v2/auction')
+  },
+  fillsPreview(csv: string): Promise<FillsResponse> {
+    return request('/api/v2/fills/preview', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ csv }),
+    })
+  },
+  fillsSave(csv: string): Promise<FillsResponse> {
+    return request('/api/v2/fills', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ csv }),
+    })
+  },
+  fillsList(): Promise<{ items: unknown[]; analysis: FillsResponse['analysis'] }> {
+    return request('/api/v2/fills')
+  },
+  fillsClear(): Promise<{ ok: boolean }> {
+    return request('/api/v2/fills', { method: 'DELETE' })
   },
   monitorCheck(): Promise<{ ok: boolean; new: unknown[]; seq: number }> {
     return request('/api/v2/monitor/check', { method: 'POST' })

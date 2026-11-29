@@ -72,6 +72,8 @@ v1 的九态演示 UI 已被 v2 取代：删掉 `demoData` / `demoSse` / `contra
 | UI | **行动台**（时段清单 / 标的计划：买点·止损·目标·仓位·盈亏比 / 持仓卖出侧）· 判断挂起台（2×2）· 市场脉冲 · 验证清单 · 团队讨论 · 证据抽屉四 TAB · **关注弹窗** · 核验面板（分时 / 日 K / 筹码分布） |
 | 交易计划 | `kagent/live/action.py`：5 个时段「看什么/做什么/不做什么/缺什么」+ 标的计划（次日竞价 0~+3% 买点、1.5×ATR 止损、2R/3R 目标、风险 1% 定仓）+ 持仓止损/减仓 |
 | 竞价面板 | `kagent/live/auction.py`（本地模型 ornith 生成 + 人工复核）：板块高开家数 / 龙头竞价序列 / 全市场高开 / 做 T 偏离 + `auction_verdict` 四档结论 |
+| 成交回单 | `kagent/live/fills.py`（ornith 生成解析器）+ `deviation.py`：预案外/追高/买在止损下/无持仓卖出/计划未执行 → 汇总与逐笔偏差 |
+| 计划演进 | `action.py` 的 `execution` + `t1/t2`：已执行→止损上移/MA5 减半；未执行→两日作废 |
 | 实时告警 | `kagent/live/monitor.py`：持仓破止损/破 MA20、做 T 偏离、宽度崩塌、指数回撤 → `AlertHub` 去重 → `GET /api/v2/stream` SSE → 前端 `danger` 自动弹窗、`warn` 提示 + 铃铛 |
 | 持仓 | `kagent/live/holdings_store.py` + `/api/v2/holdings`：本地手工录入，只算卖出侧，不同步券商 |
 | 测试 | `tests/test_live_v2.py` 18 例（判断卡/证据白盒/置信度历史/讨论/验证清单/筹码/结构判定/API 红线） |

@@ -17,7 +17,9 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from kagent.llm import settings_store
-from kagent.live import holdings_store
+from kagent.live import fills_store, holdings_store, pool_store
+from kagent.live.deviation import analyze as analyze_fills
+from kagent.live.fills import parse_fills
 from kagent.live.monitor import AlertHub, evaluate
 from kagent.live.action import build_action
 from kagent.live.auction import auction_verdict, intraday_t, summarize_auction, summarize_board_open
@@ -427,7 +429,8 @@ def action() -> dict:
     data = bootstrap()
     snap = get_service().market_snapshot()
     payload = build_action(snap, data["judgements"], get_service().stock,
-                           holdings_store.list_holdings())
+                           holdings_store.list_holdings(),
+                           fills_store.list_fills(snap.get("as_of")))
     _cache["action"] = (now, payload)
     return payload
 
@@ -457,17 +460,33 @@ def auction_panel() -> dict:
                        "stats": summarize_board_open(members)})
 
     leaders = []
+    prev_auc = pool_store.prev_auction(snap.get("as_of") or "")
+    to_save = []
     for l in (snap.get("leaders") or [])[:3]:
         try:
             raw = svc.auction(l["code"])
         except Exception:  # noqa: BLE001
             raw = {"items": [], "pre_close": 0.0}
         pre = raw.get("pre_close") or round(l["close"] / (1 + l["chg"] / 100), 2)
+        summ = summarize_auction(raw.get("items") or [], pre)
+        prev = prev_auc.get(l["code"])
+        vol_ratio = None
+        if prev and prev.get("matched") and summ.get("matched_last"):
+            vol_ratio = round(summ["matched_last"] / prev["matched"], 2)
         leaders.append({
             "code": l["code"], "name": l["name"], "chg": l["chg"],
             "pre_close": pre,
-            "auction": summarize_auction(raw.get("items") or [], pre),
+            "auction": summ,
+            "vol_ratio": vol_ratio,
         })
+        if summ.get("matched_last"):
+            to_save.append({"code": l["code"], "name": l["name"], "pre_close": pre,
+                            "matched": summ["matched_last"], "price": summ.get("last_price", 0)})
+    try:
+        if to_save and snap.get("as_of"):
+            pool_store.save_auction(snap["as_of"], to_save)
+    except Exception:  # noqa: BLE001
+        pass
 
     t_list = []
     for h in holdings_store.list_holdings():
@@ -492,6 +511,7 @@ def auction_panel() -> dict:
         "verdict": verdict,
         "boards": boards,
         "leaders": leaders,
+        "premium": snap.get("limit_up_premium"),
         "holdings_t": t_list,
         "gaps": [
             "昨日涨停溢价需要昨日涨停池 + 今日开盘价，当前未落库历史池",
@@ -590,3 +610,46 @@ async def stream(since: int = 0) -> StreamingResponse:
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+class FillsBody(BaseModel):
+    csv: str = Field(..., description="券商成交回单 CSV 文本")
+    save: bool = True
+
+
+def _fills_analysis(rows: list[dict]) -> dict:
+    payload = action()
+    return analyze_fills(rows, payload.get("plans", []), payload.get("holdings", []))
+
+
+@router.post("/fills/preview")
+def fills_preview(body: FillsBody) -> dict:
+    """只解析 + 算偏差，不落库。"""
+    parsed = parse_fills(body.csv)
+    return {"ok": parsed["ok"], "parsed": parsed,
+            "analysis": _fills_analysis(parsed["rows"]) if parsed["ok"] else None}
+
+
+@router.post("/fills")
+def fills_save(body: FillsBody) -> dict:
+    """解析 + 去重落库 + 算偏差。"""
+    parsed = parse_fills(body.csv)
+    if not parsed["ok"]:
+        return {"ok": False, "parsed": parsed, "analysis": None, "added": 0}
+    items, added = fills_store.add_fills(parsed["rows"])
+    _cache.pop("action", None)
+    return {"ok": True, "parsed": parsed, "added": added, "total": len(items),
+            "analysis": _fills_analysis(items)}
+
+
+@router.get("/fills")
+def fills_list(date: str | None = None) -> dict:
+    items = fills_store.list_fills(date)
+    return {"items": items, "analysis": _fills_analysis(items) if items else None}
+
+
+@router.delete("/fills")
+def fills_clear() -> dict:
+    fills_store.clear()
+    _cache.pop("action", None)
+    return {"ok": True}

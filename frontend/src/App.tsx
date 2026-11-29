@@ -54,6 +54,7 @@ export default function App() {
   const clearUnseen = useStore((s) => s.clearUnseen)
   const openLatestAlert = useStore((s) => s.openLatestAlert)
   const checkAlerts = useStore((s) => s.checkAlerts)
+  const loadFills = useStore((s) => s.loadFills)
 
   const hasData = Boolean(data)
 
@@ -62,6 +63,7 @@ export default function App() {
   // 行动台：交易计划（依赖快照，bootstrap 之后拉一次）
   useEffect(() => { void loadAction() }, [loadAction])
   useEffect(() => { void loadAuction() }, [loadAuction])
+  useEffect(() => { void loadFills() }, [loadFills])
 
   // 实时告警：SSE /api/v2/stream（15s 心跳；EventSource 自带断线重连）
   useEffect(() => {

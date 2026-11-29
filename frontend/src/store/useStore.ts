@@ -5,7 +5,7 @@
 import { create } from 'zustand'
 import { api } from '../api'
 import type { LlmConfig, LlmConfigPayload, LlmPreset, LlmTestResponse } from '../api'
-import type { ActionPayload, AuctionPayload } from '../types'
+import type { ActionPayload, AuctionPayload, FillsAnalysis, FillsResponse } from '../types'
 import type {
   Alert,
   Bootstrap,
@@ -60,8 +60,15 @@ interface UiState {
   action: ActionPayload | null
   actionLoading: boolean
   auction: AuctionPayload | null
+  fills: FillsAnalysis | null
+  fillsPreview: FillsResponse | null
+  fillsBusy: boolean
   loadAction: () => Promise<void>
   loadAuction: () => Promise<void>
+  loadFills: () => Promise<void>
+  previewFills: (csv: string) => Promise<void>
+  importFills: (csv: string) => Promise<boolean>
+  clearFills: () => Promise<void>
   addHolding: (p: { code: string; cost: number; shares: number; name?: string }) => Promise<void>
   removeHolding: (code: string) => Promise<void>
 
@@ -128,6 +135,9 @@ export const useStore = create<UiState>((set, get) => ({
   action: null,
   actionLoading: false,
   auction: null,
+  fills: null,
+  fillsPreview: null,
+  fillsBusy: false,
 
   settingsOpen: false,
   llmConfig: null,
@@ -317,6 +327,48 @@ export const useStore = create<UiState>((set, get) => ({
       /* 竞价数据失败不影响主流程 */
     }
   },
+  async loadFills() {
+    try {
+      const r = await api.fillsList()
+      set({ fills: r.analysis })
+    } catch {
+      /* 无回单时忽略 */
+    }
+  },
+  async previewFills(csv) {
+    set({ fillsBusy: true, fillsPreview: null })
+    try {
+      const r = await api.fillsPreview(csv)
+      set({ fillsBusy: false, fillsPreview: r })
+    } catch (err) {
+      set({ fillsBusy: false })
+      get().notify(`解析失败：${err instanceof Error ? err.message : err}`)
+    }
+  },
+  async importFills(csv) {
+    set({ fillsBusy: true })
+    try {
+      const r = await api.fillsSave(csv)
+      set({ fillsBusy: false, fillsPreview: r, fills: r.analysis })
+      if (r.ok) {
+        get().notify(`已导入 ${r.added ?? 0} 条回单` + ((r.added ?? 0) === 0 ? '（重复未新增）' : ''))
+        await get().loadAction()
+        return true
+      }
+      get().notify('回单解析失败，请检查格式')
+      return false
+    } catch (err) {
+      set({ fillsBusy: false })
+      get().notify(`导入失败：${err instanceof Error ? err.message : err}`)
+      return false
+    }
+  },
+  async clearFills() {
+    await api.fillsClear()
+    set({ fills: null, fillsPreview: null })
+    await get().loadAction()
+  },
+
   async addHolding(p) {
     try {
       await api.addHolding(p)

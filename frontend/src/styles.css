@@ -1415,3 +1415,38 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
 .ap-t .t-side.up { color: var(--up); border-color: rgba(246,70,93,.3); }
 .ap-t .t-side.down { color: var(--down); border-color: rgba(14,203,129,.3); }
 .ap-gaps { margin-top: 7px; font-size: 9.5px; color: #46536a; }
+
+.ap-sep { display: inline-block; width: 1px; height: 10px; background: var(--line); margin: 0 8px; vertical-align: middle; }
+
+/* ───────────────────────── 成交回单 ───────────────────────── */
+.fills-form { margin: 6px 0 8px; }
+.fills-btns { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.fills-view {
+  margin: 8px 0 4px; border: 1px solid var(--line); border-radius: 6px;
+  padding: 8px 10px; background: rgba(10, 15, 22, 0.6);
+}
+.fv-sum { display: flex; flex-wrap: wrap; gap: 10px; font-size: 10.5px; color: var(--faint); }
+.fv-sum b { color: var(--text); font-family: var(--mono); }
+.fv-sum .bad b { color: var(--falsified); }
+.fv-sum .ok { color: var(--confirmed); }
+.fills-table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 11px; }
+.fills-table th {
+  text-align: left; color: var(--faint); font-weight: 500; padding: 4px 6px;
+  border-bottom: 1px solid var(--line); font-size: 9.5px; white-space: nowrap;
+}
+.fills-table td { padding: 4px 6px; border-bottom: 1px solid var(--line-soft); color: #b9c7d9; }
+.fv-issue {
+  display: inline-block; margin-right: 4px; padding: 0 5px; border-radius: 3px;
+  background: rgba(255, 92, 92, 0.08); border: 1px solid rgba(255, 92, 92, 0.25);
+  color: #f0b0b0; font-size: 9.5px;
+}
+.fv-missing { margin-top: 6px; font-size: 10px; color: var(--pending); }
+.fv-errors { margin-top: 4px; font-size: 10px; color: var(--falsified); }
+.action-sec-title .lim.bad { color: var(--falsified); }
+
+.plan-exec {
+  font-size: 9px; padding: 1px 5px; border-radius: 3px;
+  color: var(--confirmed); border: 1px solid rgba(34,201,160,.35);
+  background: rgba(34,201,160,.08);
+}
+.plan-evo { margin-top: 6px; padding-top: 5px; border-top: 1px dashed var(--line-soft); font-size: 9.8px; color: #8b9bb0; line-height: 1.5; }

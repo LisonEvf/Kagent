@@ -39,6 +39,20 @@ export function AuctionPanel({ data }: { data: AuctionPayload }) {
       <div className="ap-market">
         全市场高开 <b>{data.market.open_up}</b> / {data.market.open_n}
         <span className="faint">（{(data.market.open_ratio * 100).toFixed(1)}%）</span>
+        <span className="ap-sep" />
+        昨日涨停溢价{' '}
+        {data.premium ? (
+          <>
+            <b className={data.premium.avg_open >= 0 ? 'up' : 'down'}>
+              {data.premium.avg_open >= 0 ? '+' : ''}{data.premium.avg_open.toFixed(2)}%
+            </b>
+            <span className="faint">
+              （{data.premium.base_date} 的 {data.premium.matched_n}/{data.premium.pool_n} 只）
+            </span>
+          </>
+        ) : (
+          <span className="faint">待下一交易日（需昨日涨停池）</span>
+        )}
       </div>
 
       <div className="ap-boards">
@@ -74,6 +88,7 @@ export function AuctionPanel({ data }: { data: AuctionPayload }) {
               </span>
               <span className="faint mono" style={{ marginLeft: 'auto' }}>
                 竞价量 {l.auction.matched_last}
+                {l.vol_ratio !== null && <> · 量比 {l.vol_ratio.toFixed(2)}x</>}
               </span>
             </div>
             <div className="ls">

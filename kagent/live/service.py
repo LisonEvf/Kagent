@@ -24,6 +24,7 @@ from typing import Any, Callable
 import opentdx
 from opentdx import ADJUST, BOARD_TYPE, MARKET, PERIOD
 
+from kagent.live import pool_store
 from kagent.live.chips import chip_distribution
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -196,6 +197,7 @@ class LiveMarketService:
     _mem: dict[str, tuple[float, Any]] = field(default_factory=dict)
     quality: str = "ok"
     degraded_reason: str = ""
+    _pool_saved_date: str = ""
 
     # ---- client
     def client(self):
@@ -519,6 +521,17 @@ class LiveMarketService:
         top = sorted(main_rows, key=lambda r: r["chg"], reverse=True)[:12]
         bottom = sorted(main_rows, key=lambda r: r["chg"])[:8]
 
+        # 涨停池持久化 + 昨日涨停溢价（同一交易日只写一次）
+        trade_date = daily[-1]["d"] if daily else datetime.now().strftime("%Y-%m-%d")
+        premium = None
+        try:
+            if self._pool_saved_date != trade_date:
+                pool_store.save_limit_up(trade_date, [r for r in rows if r["is_limit_up"]])
+                self._pool_saved_date = trade_date
+            premium = pool_store.premium(trade_date, rows)
+        except Exception:  # noqa: BLE001 - 落库失败不影响快照
+            premium = None
+
         # 流动性：两市成交额（上证指数 + 深证成指口径）
         today_amt = breadth["amount_yi"]
         liq_ratio = daily[-1]["amt_ratio"] if daily else 1.0
@@ -557,6 +570,7 @@ class LiveMarketService:
                           "small": zz["chg"], "large": s50["chg"]},
             "structure": {"type": structure, "reasons": structure_reasons,
                           "decided_by": "rules:R_STRUCT_01..06"},
+            "limit_up_premium": premium,
         }
 
     # ---- 个股

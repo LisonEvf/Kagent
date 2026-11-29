@@ -176,6 +176,28 @@ def test_build_action_assembles_everything():
     assert out["gaps"]
 
 
+def test_build_action_marks_execution_and_t_plus():
+    snap = make_snapshot()
+    cards = build_judgements(snap)
+    fill = {"date": snap["as_of"], "code": "300308", "side": "buy",
+            "price": 513.57, "shares": 100, "time": "09:31"}
+    holding = {"code": "300308", "name": "中际旭创", "cost": 480.0, "shares": 100}
+    out = build_action(snap, cards, lambda c: make_stock(), [holding], fills=[fill])
+    p = out["plans"][0]
+    assert p["execution"]["status"] == "executed"
+    assert p["execution"]["fills_n"] == 1
+    assert p["execution"]["avg_price"] == 513.57
+    assert "已建仓" in p["t1"] and "T+2" in p["t2"]
+    # 未买入的标的 → pending + 作废规则
+    other = next(x for x in out["plans"] if x["code"] != "300308") if len(out["plans"]) > 1 else None
+    if other:
+        assert other["execution"]["status"] == "pending"
+        assert "未执行" in other["t1"] and "作废" in other["t2"]
+    # 持仓也有 T+1/T+2
+    h = out["holdings"][0]
+    assert "止损" in h["t1"] and "MA20" in h["t2"]
+
+
 def test_build_action_survives_stock_error():
     snap = make_snapshot()
     cards = build_judgements(snap)
