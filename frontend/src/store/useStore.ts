@@ -5,7 +5,7 @@
 import { create } from 'zustand'
 import { api } from '../api'
 import type { LlmConfig, LlmConfigPayload, LlmPreset, LlmTestResponse } from '../api'
-import type { ActionPayload } from '../types'
+import type { ActionPayload, AuctionPayload } from '../types'
 import type {
   Alert,
   Bootstrap,
@@ -51,7 +51,9 @@ interface UiState {
   // 行动台（交易计划 / 持仓）
   action: ActionPayload | null
   actionLoading: boolean
+  auction: AuctionPayload | null
   loadAction: () => Promise<void>
+  loadAuction: () => Promise<void>
   addHolding: (p: { code: string; cost: number; shares: number; name?: string }) => Promise<void>
   removeHolding: (code: string) => Promise<void>
 
@@ -114,6 +116,7 @@ export const useStore = create<UiState>((set, get) => ({
 
   action: null,
   actionLoading: false,
+  auction: null,
 
   settingsOpen: false,
   llmConfig: null,
@@ -263,10 +266,19 @@ export const useStore = create<UiState>((set, get) => ({
       set({ actionLoading: false })
     }
   },
+  async loadAuction() {
+    try {
+      const auction = await api.auction()
+      set({ auction })
+    } catch {
+      /* 竞价数据失败不影响主流程 */
+    }
+  },
   async addHolding(p) {
     try {
       await api.addHolding(p)
       await get().loadAction()
+      await get().loadAuction()
       get().notify(`已录入持仓 ${p.code}（仅本地，不同步券商）`)
     } catch (err) {
       get().notify(`录入失败：${err instanceof Error ? err.message : err}`)
@@ -276,6 +288,7 @@ export const useStore = create<UiState>((set, get) => ({
     try {
       await api.removeHolding(code)
       await get().loadAction()
+      await get().loadAuction()
     } catch (err) {
       get().notify(`删除失败：${err instanceof Error ? err.message : err}`)
     }

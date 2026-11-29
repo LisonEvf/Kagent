@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from kagent.llm import settings_store
 from kagent.live import holdings_store
 from kagent.live.action import build_action
+from kagent.live.auction import auction_verdict, intraday_t, summarize_auction, summarize_board_open
 from kagent.live.discussion import build_discussion
 from kagent.live.judgements import (
     apply_narrative_fields,
@@ -423,4 +424,74 @@ def action() -> dict:
     payload = build_action(snap, data["judgements"], get_service().stock,
                            holdings_store.list_holdings())
     _cache["action"] = (now, payload)
+    return payload
+
+
+@router.get("/auction")
+def auction_panel() -> dict:
+    """竞价面板：全市场高开家数 + 热概念板块高开 + 龙头竞价明细 + 持仓做 T 偏离。"""
+    now = time.time()
+    hit = _cache.get("auction_panel")
+    if hit and now - hit[0] < 30:
+        return hit[1]
+
+    svc = get_service()
+    snap = svc.market_snapshot()
+    b = snap["breadth"]
+
+    boards = []
+    for h in (snap.get("hot_concepts") or [])[:2]:
+        code = h.get("code")
+        if not code:
+            continue
+        try:
+            members = svc.board_members(code)
+        except Exception:  # noqa: BLE001
+            continue
+        boards.append({"name": h["name"], "code": code,
+                       "stats": summarize_board_open(members)})
+
+    leaders = []
+    for l in (snap.get("leaders") or [])[:3]:
+        try:
+            raw = svc.auction(l["code"])
+        except Exception:  # noqa: BLE001
+            raw = {"items": [], "pre_close": 0.0}
+        pre = raw.get("pre_close") or round(l["close"] / (1 + l["chg"] / 100), 2)
+        leaders.append({
+            "code": l["code"], "name": l["name"], "chg": l["chg"],
+            "pre_close": pre,
+            "auction": summarize_auction(raw.get("items") or [], pre),
+        })
+
+    t_list = []
+    for h in holdings_store.list_holdings():
+        try:
+            st = svc.stock(h["code"])
+        except Exception:  # noqa: BLE001
+            continue
+        t_list.append({"code": h["code"], "name": h.get("name") or st.get("name"),
+                       "t": intraday_t(st.get("intraday") or [], st["quote"]["pre_close"])})
+
+    lead = leaders[0] if leaders else {"name": "龙头", "auction": {"open_pct": 0.0}}
+    verdict = auction_verdict(
+        (boards[0]["stats"]["ratio"] if boards else 0.0),
+        lead["auction"]["open_pct"],
+        lead["name"],
+    )
+    payload = {
+        "as_of": snap.get("as_of"),
+        "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "market": {"n": b["n"], "open_n": b.get("open_n", 0),
+                   "open_up": b.get("open_up", 0), "open_ratio": b.get("open_ratio", 0)},
+        "verdict": verdict,
+        "boards": boards,
+        "leaders": leaders,
+        "holdings_t": t_list,
+        "gaps": [
+            "昨日涨停溢价需要昨日涨停池 + 今日开盘价，当前未落库历史池",
+            "竞价明细来自 opentdx stock_auction（部分标的无快照时显示 pending）",
+        ],
+    }
+    _cache["auction_panel"] = (now, payload)
     return payload

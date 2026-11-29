@@ -488,3 +488,54 @@ export interface ActionPayload {
   limits: { total_cap: number; single_cap: number; risk_per_trade: number; stop_atr: number; note: string }
   gaps: string[]
 }
+
+
+// ───────── 竞价面板（/api/v2/auction）─────────
+export interface AuctionSummary {
+  ok: boolean
+  pre_close: number
+  last_price: number
+  open_pct: number
+  matched_last: number
+  unmatched_last: number
+  trend: string
+  series: Array<{ t: string; p: number; m: number }>
+  n: number
+}
+
+export interface BoardOpenStats {
+  n: number
+  up_open: number
+  flat_open: number
+  down_open: number
+  ratio: number
+  label: string
+  strong: Array<{ name: string; open_pct: number }>
+}
+
+export interface AuctionCheck {
+  k: string
+  ok: boolean
+  value: string
+}
+
+export interface AuctionPayload {
+  as_of: string
+  generated_at: string
+  market: { n: number; open_n: number; open_up: number; open_ratio: number }
+  verdict: { level: 'ok' | 'half' | 'wait' | 'no'; text: string; checks: AuctionCheck[] }
+  boards: Array<{ name: string; code: string; stats: BoardOpenStats }>
+  leaders: Array<{
+    code: string
+    name: string
+    chg: number
+    pre_close: number
+    auction: AuctionSummary
+  }>
+  holdings_t: Array<{
+    code: string
+    name: string
+    t: { ok: boolean; last_p: number; avg: number; deviation_pct: number; vol_ratio: number; side: string; reason: string }
+  }>
+  gaps: string[]
+}

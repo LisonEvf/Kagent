@@ -333,3 +333,14 @@ Phase 0 工程基建期间的关键决策与踩坑记录。遵循 `docs/plan.md`
   4. 所有「缺数据」显式列出（竞价 tick、炸板率、异动计数、账户资金、成交回单），不假装实时。
 - **理由**：判断可以挂起，但计划必须可执行、可证伪、可复算；宁可标「缺实时」，也不能给一个看起来精确的假价位。
 - **影响**：`tests/test_action.py` 15 例（止损/目标/仓位边界、涨停/过热/背离三种立场、持仓三种动作、时段结构、存储校验、API）；全量 384 passed；截图 `ui-shots/16~17`；文档 `docs/ui-v2-spec.md` §5.5。
+
+## D7-12 竞价面板：用本地模型 ornith 生成核心模块，人做复核与集成
+
+- **背景**：行动台的「竞价」时段此前只有文字 if-then，没有实时读数。opentdx 有 `stock_auction`（9:15–9:25 序列）与 `stock_board_members`（open/pre_close），足以算出「板块高开家数」「龙头竞价量价」「做 T 偏离」。
+- **做法**：
+  1. 用 `scripts/ornith_ask.py` 指挥本地 llama.cpp 模型 **ornith**（Q4_K_M, 35B, 127.0.0.1:11232）生成 `kagent/live/auction.py`：给出函数签名、返回字段、容错要求；模型 96s 首轮空输出（把 token 全用在 `reasoning_content`），加 `chat_template_kwargs.enable_thinking=false` 后 60s 产出 280 行；
+  2. 人工复核：逻辑正确（趋势/高开比/量能比/40 点抽样），补 `auction_verdict` 四档结论；
+  3. 集成：`service.auction()` / `board_members()` / `breadth.open_*` + `/api/v2/auction` + 前端 `AuctionPanel`；
+  4. 用 10 个「正常/空/脏数据」用例把模型生成代码钉住（`tests/test_auction.py`）。
+- **理由**：本地模型适合「输入输出明确、无外部依赖的纯函数」；涉及交易语义的结论（四档 verdict）由人写，模型只做计算。生成代码必须过测试才能进主干。
+- **影响**：竞价时段读数从「待采集」变为真实值（板块 81.2%、龙头 +1.11%、全市场 61.5%）；结论「板块达标但龙头溢价不足 → 半仓试错」；做 T 偏离 +9.37%/0.80x → 反 T。全量 394 passed。

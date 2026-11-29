@@ -1,6 +1,6 @@
 /** 后端 API 客户端（/api/v2，经 Vite proxy 到 FastAPI）。 */
 
-import type { ActionPayload, Bootstrap, DecisionAction, Judgement, StockDetail } from './types'
+import type { ActionPayload, AuctionPayload, Bootstrap, DecisionAction, Judgement, StockDetail } from './types'
 
 const TIMEOUT_MS = 20000
 
@@ -135,6 +135,9 @@ export const api = {
   // ── 行动台 / 持仓 ──
   action(): Promise<ActionPayload> {
     return request('/api/v2/action')
+  },
+  auction(): Promise<AuctionPayload> {
+    return request('/api/v2/auction')
   },
   addHolding(payload: { code: string; name?: string; cost: number; shares: number }): Promise<{ ok: boolean; items: unknown[] }> {
     return request('/api/v2/holdings', {

@@ -47,6 +47,8 @@ export default function App() {
   const openSettings = useStore((s) => s.openSettings)
   const action = useStore((s) => s.action)
   const loadAction = useStore((s) => s.loadAction)
+  const auction = useStore((s) => s.auction)
+  const loadAuction = useStore((s) => s.loadAuction)
 
   const hasData = Boolean(data)
 
@@ -54,6 +56,7 @@ export default function App() {
 
   // 行动台：交易计划（依赖快照，bootstrap 之后拉一次）
   useEffect(() => { void loadAction() }, [loadAction])
+  useEffect(() => { void loadAuction() }, [loadAuction])
 
   // Ctrl+, / Cmd+, 打开模型接入（与 DSH 一致的快捷键习惯）
   useEffect(() => {
@@ -167,6 +170,7 @@ export default function App() {
 
           <ActionDesk
             action={action}
+            auction={auction}
             decisions={decisions}
             onOpenStock={(code, name, tab) => void openVerify(code, name, tab)}
             onDecide={(target, act) => void decide(target, act)}

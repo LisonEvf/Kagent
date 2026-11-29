@@ -385,6 +385,16 @@ class LiveMarketService:
         breadth["up_ratio"] = _round(breadth["up"] / max(breadth["n"], 1), 4)
         breadth["limit_up_ratio"] = _round(breadth["limit_up"] / max(breadth["n"], 1), 4)
 
+        # 竞价高开家数（open vs pre_close；真实可算，无需额外接口）
+        open_rows = [r for r in rows if r["open"] > 0]
+        open_up = sum(1 for r in open_rows if r["open"] > r["pre_close"])
+        open_flat = sum(1 for r in open_rows if r["open"] == r["pre_close"])
+        breadth["open_n"] = len(open_rows)
+        breadth["open_up"] = open_up
+        breadth["open_flat"] = open_flat
+        breadth["open_down"] = len(open_rows) - open_up - open_flat
+        breadth["open_ratio"] = _round(open_up / max(len(open_rows), 1), 4)
+
         # 指数
         indexes = self._retry(lambda: _norm_index_quotes(c), tries=3, delay=0.5,
                               validate=lambda r: bool(r)) or []
@@ -454,8 +464,10 @@ class LiveMarketService:
                 r["boards"].append(bname)
                 if btype != "4":  # 4=概念
                     continue
-                slot = concept_hits.setdefault(bname, {"name": bname, "count": 0, "codes": [],
-                                                      "limit_ups": 0, "amount_yi": 0.0})
+                slot = concept_hits.setdefault(bname, {"name": bname, "code": "", "count": 0,
+                                                      "codes": [], "limit_ups": 0, "amount_yi": 0.0})
+                if not slot["code"]:
+                    slot["code"] = str(b.get("board_symbol") or "")
                 slot["count"] += 1
                 slot["codes"].append(r["code"])
                 slot["amount_yi"] = _round(slot["amount_yi"] + r["amount_yi"], 1)
@@ -679,6 +691,35 @@ class LiveMarketService:
             "data_quality": {"source": "opentdx", "quality": self.quality,
                              "collected_at": datetime.now().isoformat(timespec="seconds")},
         }
+
+    # ---- 竞价 / 板块高开
+    def auction(self, code: str) -> dict:
+        """单只标的的集合竞价快照（9:15–9:25）。"""
+        code = bare_code(code)
+        return self.cached(f"auction_{code}", 120, lambda: self._build_auction(code))
+
+    def _build_auction(self, code: str) -> dict:
+        c = self.client()
+        mk = market_of(code)
+        raw = self._retry(lambda: c.stock_auction(mk, code), tries=3, delay=0.5,
+                          validate=lambda r: bool(r)) or {}
+        items = raw.get("items", []) if isinstance(raw, dict) else []
+        try:
+            info = c.stock_symbol_info(mk, code)
+            info = info[0] if isinstance(info, list) and info else (info or {})
+        except Exception:  # noqa: BLE001
+            info = {}
+        return {"code": code, "name": str(info.get("name") or ""),
+                "pre_close": _round(_f(info.get("pre_close")), 2), "items": items}
+
+    def board_members(self, board_symbol: str, count: int = 500) -> list[dict]:
+        """板块成分股原始行情（用于「高开家数」统计）。"""
+        return self.cached(
+            f"board_members_{board_symbol}_{count}", 300,
+            lambda: self._retry(
+                lambda: self.client().stock_board_members(board_symbol, count=count),
+                tries=3, delay=0.5, validate=lambda r: bool(r)) or [],
+        )
 
     # ---- 预热
     def warm(self) -> None:

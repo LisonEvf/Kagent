@@ -71,6 +71,7 @@ v1 的九态演示 UI 已被 v2 取代：删掉 `demoData` / `demoSse` / `contra
 | API | `kagent/live/api.py`：`/api/v2/bootstrap`、`/judgements`（25s 轮询）、`/stock/{code}`、`/decision`（人工留痕）、`/decisions` |
 | UI | **行动台**（时段清单 / 标的计划：买点·止损·目标·仓位·盈亏比 / 持仓卖出侧）· 判断挂起台（2×2）· 市场脉冲 · 验证清单 · 团队讨论 · 证据抽屉四 TAB · **关注弹窗** · 核验面板（分时 / 日 K / 筹码分布） |
 | 交易计划 | `kagent/live/action.py`：5 个时段「看什么/做什么/不做什么/缺什么」+ 标的计划（次日竞价 0~+3% 买点、1.5×ATR 止损、2R/3R 目标、风险 1% 定仓）+ 持仓止损/减仓 |
+| 竞价面板 | `kagent/live/auction.py`（本地模型 ornith 生成 + 人工复核）：板块高开家数 / 龙头竞价序列 / 全市场高开 / 做 T 偏离 + `auction_verdict` 四档结论 |
 | 持仓 | `kagent/live/holdings_store.py` + `/api/v2/holdings`：本地手工录入，只算卖出侧，不同步券商 |
 | 测试 | `tests/test_live_v2.py` 18 例（判断卡/证据白盒/置信度历史/讨论/验证清单/筹码/结构判定/API 红线） |
 

@@ -5,9 +5,27 @@
  */
 
 import { useEffect, useMemo, useState } from 'react'
-import type { ActionPayload, DecisionAction, TradePlan } from '../types'
+import type { ActionPayload, AuctionPayload, DecisionAction, TradePlan } from '../types'
 import { pct, toneOf } from '../format'
 import { useStore } from '../store/useStore'
+import { AuctionPanel } from './AuctionPanel'
+import type { ActionWindow } from '../types'
+
+/** 竞价窗口：用真实竞价数据覆盖「待采集」读数 */
+function lookOf(win: ActionWindow, auction: AuctionPayload | null): ActionWindow['look'] {
+  if (win.id !== 'auction' || !auction) return win.look
+  const board = auction.boards[0]
+  const lead = auction.leaders[0]
+  return win.look.map((l, i) => {
+    if (i === 0 && board) {
+      return { ...l, v: `${(board.stats.ratio * 100).toFixed(1)}%（${board.name}）`, state: 'live' as const }
+    }
+    if (i === 1 && lead) {
+      return { ...l, v: `${lead.auction.open_pct >= 0 ? '+' : ''}${lead.auction.open_pct.toFixed(2)}%`, state: 'live' as const }
+    }
+    return l
+  })
+}
 
 const STATE_LABEL: Record<string, string> = {
   done: '已完成',
@@ -18,11 +36,13 @@ const STATE_LABEL: Record<string, string> = {
 
 export function ActionDesk({
   action,
+  auction,
   onOpenStock,
   onDecide,
   decisions,
 }: {
   action: ActionPayload | null
+  auction: AuctionPayload | null
   onOpenStock: (code: string, name: string, tab?: 'intraday' | 'daily' | 'chip') => void
   onDecide: (target: string, action: DecisionAction) => void
   decisions: Record<string, DecisionAction>
@@ -82,7 +102,7 @@ export function ActionDesk({
         <div className="action-win-body">
           <div className="aw-goal">{win.goal}</div>
           <div className="aw-look">
-            {win.look.map((l) => (
+            {lookOf(win, auction).map((l) => (
               <div className={`look ${l.state}`} key={l.k}>
                 <span className="k">{l.k}</span>
                 <span className="v">{l.v}</span>
@@ -107,6 +127,8 @@ export function ActionDesk({
             <div className="aw-gap">缺数据：{win.gaps.join('；')}</div>
           )}
         </div>
+
+        {win.id === 'auction' && auction && <AuctionPanel data={auction} />}
 
         <div className="action-sec-title">
           标的计划 <span>{action.plans.length} 只 · 只做多</span>
