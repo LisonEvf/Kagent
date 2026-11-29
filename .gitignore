@@ -25,3 +25,5 @@ Thumbs.db
 
 # Local scratch
 _inspect.ps1
+
+data/cache/

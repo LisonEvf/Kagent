@@ -1,29 +1,46 @@
-/** 时间轴 §8.1 ⑥ 常驻 高64：盘后复盘 → 盘前 → 竞价 → 开盘验证 → 盘中 → 做T → 收盘日志。
- * 点击节点切换主舞台状态（§8.2 各态）。 */
-import { useStore } from '../store/useStore'
-import { TIMELINE } from '../store/demoData'
+/** 时间轴：当日闭环 + 下一验证节点倒计时（判断挂起的时间锚点）。 */
 
-const TONE_COLOR: Record<string, string> = { ok: '#2e7d32', warn: '#ed6c00', block: '#d32f2f' }
+import { useEffect, useState } from 'react'
+import type { TimelineNode } from '../types'
 
-export function Timeline() {
-  const { phase, setPhase } = useStore()
+function until(target: string): string {
+  const t = new Date(target.replace(' ', 'T'))
+  if (Number.isNaN(t.getTime())) return '—'
+  const diff = t.getTime() - Date.now()
+  if (diff <= 0) return '已到点'
+  const h = Math.floor(diff / 3600000)
+  const m = Math.floor((diff % 3600000) / 60000)
+  if (h >= 24) return `${Math.floor(h / 24)}d ${h % 24}h`
+  return `${h}h ${String(m).padStart(2, '0')}m`
+}
+
+export function Timeline({
+  nodes,
+  nextCheck,
+}: {
+  nodes: TimelineNode[]
+  nextCheck: string
+}) {
+  const [, setTick] = useState(0)
+  useEffect(() => {
+    const t = window.setInterval(() => setTick((v) => v + 1), 30000)
+    return () => window.clearInterval(t)
+  }, [])
+
   return (
-    <nav className="timeline" aria-label="交易日时间轴">
-      {TIMELINE.map((node, i) => (
-        <span key={node.id} style={{ display: 'contents' }}>
-          <button
-            className={`tl-node ${node.phase === phase ? 'active' : ''}`}
-            onClick={() => setPhase(node.phase)}
-            aria-current={node.phase === phase ? 'step' : undefined}
-            title={node.label}
-          >
-            <span className="tl-time">{node.time}</span>
-            <span className="tl-label">{node.label}</span>
-            <span className="tl-dot" style={{ background: TONE_COLOR[node.tone ?? 'ok'] || '#ccc' }} />
-          </button>
-          {i < TIMELINE.length - 1 && <span className="tl-connector" />}
-        </span>
+    <footer className="timeline">
+      {nodes.map((n, i) => (
+        <div className={`tl-node ${n.state}`} key={n.id}>
+          {i > 0 && <span className="line" />}
+          <span className="tm">{n.time}</span>
+          <span className="lb">{n.label}</span>
+        </div>
       ))}
-    </nav>
+      <div className="tl-count">
+        <span>下一验证节点</span>
+        <b>{nextCheck}</b>
+        <span>还有 {until(nextCheck)}</span>
+      </div>
+    </footer>
   )
 }

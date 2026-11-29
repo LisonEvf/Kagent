@@ -1,29 +1,98 @@
-/** 左栏 ③ WatchPool §8.1 三栏：L1 大盘情绪 · L2 主线核心 · L3 持仓与候选。
- * 盘中折叠为图标条；折叠后左侧带角标（§8.2 折叠规则）。 */
-import { useStore } from '../store/useStore'
-import { StockChip } from './StockChip'
-import { WATCH_POOL } from '../store/demoData'
+/** 左栏观察池：L1 大盘情绪 / L2 主线核心 / L3 持仓与候选。点击标的唤起核验面板。 */
 
-const LAYER_TITLE: Record<string, string> = {
-  L1: 'L1 大盘情绪',
-  L2: 'L2 主线核心',
-  L3: 'L3 持仓与候选',
-}
+import type { Bootstrap } from '../types'
+import { pct, toneOf } from '../format'
 
-export function WatchPool() {
-  const { leftCollapsed, leftCorner, openVerify } = useStore()
+export function WatchPool({
+  data,
+  onOpenStock,
+}: {
+  data: Bootstrap
+  onOpenStock: (code: string, name: string) => void
+}) {
+  const { watchlist, alerts } = data
+  const alertCodes = new Set(alerts.filter((a) => a.code).map((a) => a.code))
 
   return (
-    <aside className="watchpool" aria-label="观察池">
-      {leftCollapsed && leftCorner > 0 && <span className="corner-badge" title="有未读事件">{leftCorner}</span>}
-      {(['L1', 'L2', 'L3'] as const).map((layer) => (
-        <div key={layer}>
-          <div className="layer-title">{LAYER_TITLE[layer]}</div>
-          {WATCH_POOL.filter((s) => s.layer === layer).map((s) => (
-            <StockChip key={s.code + s.name} stock={s} onClick={openVerify} />
+    <aside className="watchpool">
+      <div className="wp-head">
+        <h3>观察池</h3>
+        <span className="count">
+          L2 {watchlist.L2.length} · L3 {watchlist.L3.length}
+        </span>
+      </div>
+
+      <div className="wp-scroll">
+        <section className="wp-section">
+          <div className="wp-section-head">
+            <b>L1 大盘情绪</b><span className="ln" />
+          </div>
+          {watchlist.L1.map((it) => {
+            if (it.kind === 'index') {
+              return (
+                <div key={it.code} className="wp-item" style={{ cursor: 'default' }}>
+                  <div className="nm">{it.name}</div>
+                  <div className={`val num ${toneOf(it.chg)}`}>{pct(it.chg)}</div>
+                  <div className="sub"><span className="cd">{it.code}</span><span>{it.value}</span></div>
+                </div>
+              )
+            }
+            return (
+              <div key={it.code} className="wp-item">
+                <div className="nm">{it.name}</div>
+                <div className="val num">{it.value}</div>
+              </div>
+            )
+          })}
+        </section>
+
+        <section className="wp-section">
+          <div className="wp-section-head">
+            <b>L2 主线核心</b><span className="ln" />
+            <span style={{ fontSize: 10, color: 'var(--faint)' }}>点开看 K 线/分时</span>
+          </div>
+          {watchlist.L2.map((it) => (
+            <div key={it.code} className="wp-item" onClick={() => onOpenStock(it.code, it.name)}>
+              <div className="nm">
+                {alertCodes.has(it.code) && <span className="alert-dot" />}
+                {it.name}
+                <span className="role">{it.role}</span>
+              </div>
+              <div className={`val num ${toneOf(it.chg)}`}>{pct(it.chg)}</div>
+              <div className="sub">
+                <span className="cd">{it.code}</span>
+                <span>{it.sector}</span>
+                <span className="num" style={{ marginLeft: 'auto' }}>
+                  主力 {it.main_net_yi && it.main_net_yi > 0 ? '+' : ''}{it.main_net_yi?.toFixed(2)} 亿
+                </span>
+              </div>
+            </div>
           ))}
-        </div>
-      ))}
+        </section>
+
+        <section className="wp-section">
+          <div className="wp-section-head">
+            <b>L3 持仓与候选</b><span className="ln" />
+          </div>
+          {watchlist.L3.length === 0 ? (
+            <div className="wp-empty">
+              空仓 · 无持仓风险暴露<br />
+              做 T 窗口不激活，风控 R4/R7 不适用
+            </div>
+          ) : (
+            watchlist.L3.map((it) => (
+              <div key={it.code} className="wp-item" onClick={() => onOpenStock(it.code, it.name)}>
+                <div className="nm">{it.name}</div>
+                <div className={`val num ${toneOf(it.chg)}`}>{pct(it.chg)}</div>
+              </div>
+            ))
+          )}
+        </section>
+      </div>
+
+      <div className="wp-foot">
+        {watchlist.note} · 标的芯片可点，图表标注可回溯 event_id
+      </div>
     </aside>
   )
 }

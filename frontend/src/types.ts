@@ -1,182 +1,410 @@
-/**
- * UI 领域类型（对应 plan §7 契约 + §8 UI 规范）。
- * 与后端 pydantic 契约字段对齐，但按展示需要重组。
- */
+/** UI v2 领域类型：与后端 /api/v2 契约一一对应（kagent/live/judgements.py / service.py）。 */
 
-// 采信徽章 5 态（§7.1 / §8.6）
-export type BadgeState = 'confirmed' | 'recompute' | 'pending' | 'falsified' | 'warning'
+export type Stance = 'ATTACK' | 'DEFEND' | 'OBSERVE'
+export type JudgementStatus = 'SUSPENDED' | 'CONFIRMED' | 'FALSIFIED' | 'REVISED' | 'PENDING'
+export type Tone = 'up' | 'down' | 'flat'
+export type EvidenceTab = 'input' | 'llm' | 'rules' | 'verify'
+export type DecisionAction = 'accept' | 'doubt' | 'ignore' | 'confirm'
 
-export const BADGE_GLYPH: Record<BadgeState, string> = {
-  confirmed: '✅',
-  recompute: '🔁',
-  pending: '⏳',
-  falsified: '❌',
-  warning: '⚠️',
+export interface Meta {
+  source: string
+  quality: 'ok' | 'degraded'
+  collected_at: string
+  trade_date: string
+  next_trading_day: string
+  generated_at: string
+  ttl_s: number
+  data_mode: string
+  narrative?: {
+    provider: string
+    model: string
+    source: 'llm' | 'template'
+    enabled: boolean
+    reason?: string
+    prompt_id?: string
+    prompt_version?: string
+    latency_ms?: number
+    cached?: boolean
+    provider_info?: { provider: string; model: string; base_url: string; configured: boolean }
+  }
 }
 
-export const BADGE_LABEL: Record<BadgeState, string> = {
-  confirmed: '已采信',
-  recompute: '需重算',
-  pending: '待验证',
-  falsified: '已证伪',
-  warning: '待处理',
+export interface PhaseBlock {
+  name: string
+  note: string
+  next_check: string
 }
 
-// 状态机阶段（§8.2 S0-S9）
-export type PhaseState =
-  | 'IDLE'
-  | 'AFTER_HOURS_REVIEW'
-  | 'PLAN_READY'
-  | 'PREMARKET'
-  | 'AUCTION'
-  | 'OPEN_VERIFY'
-  | 'INTRADAY_MONITOR'
-  | 'T_WINDOW'
-  | 'BLOCK'
-  | 'RISK_HALT'
-  | 'CLOSE_JOURNAL'
+export interface IndexQuote {
+  code: string
+  name: string
+  close: number
+  pre_close: number
+  chg: number
+  amount_yi: number
+  high: number
+  low: number
+  open: number
+  spark?: number[]
+  ma20?: number
+  dev_ma20?: number
+}
 
-// 证据链四 TAB（§8.3）
-export type EvidenceTab = 'input' | 'llm' | 'rules' | 'verification'
+export interface Breadth {
+  n: number
+  up: number
+  down: number
+  flat: number
+  limit_up: number
+  limit_down: number
+  up_gt5: number
+  down_lt5: number
+  median: number
+  mean: number
+  amount_yi: number
+  main_net_yi: number
+  up_ratio: number
+  limit_up_ratio: number
+}
 
-// 单条自动捕获输入（§8.3 TAB1）
-export interface InputRow {
+export interface Liquidity {
+  amount_yi: number
+  ratio: number
+  state: 'EXPANDING' | 'CONTRACTING' | 'NEUTRAL'
+  main_net_yi: number
+}
+
+export interface SizeBias {
+  spread: number
+  state: 'SMALL_HOT' | 'LARGE_HOT' | 'BALANCED'
+  small: number
+  large: number
+}
+
+export interface ConceptRow {
+  code: string
+  name: string
+  chg: number
+  lead_code: string
+  lead_name: string
+  lead_chg: number
+}
+
+export interface HotConcept {
+  name: string
+  count: number
+  codes: string[]
+  limit_ups: number
+  amount_yi: number
+}
+
+export interface Leader {
+  code: string
+  name: string
+  chg: number
+  close: number
+  amount_yi: number
+  turnover: number
+  main_net_yi: number
+  concepts: string[]
+  sector: string
+}
+
+export interface StructureBlock {
+  type: string
+  reasons: string[]
+  decided_by: string
+}
+
+export interface DailyCtx {
+  d: string
+  cyb_chg: number
+  sh_chg: number
+  kc_chg: number
+  spread: number
+  amt_total_yi: number
+  amt_ratio: number
+  tech_strength: number
+}
+
+export interface Market {
+  date: string
+  structure: StructureBlock
+  tone: Stance
+  indexes: IndexQuote[]
+  breadth: Breadth
+  liquidity: Liquidity
+  size_bias: SizeBias
+  concepts: ConceptRow[]
+  industries: ConceptRow[]
+  hot_concepts: HotConcept[]
+  leaders: Leader[]
+  top_list: Array<{ code: string; name: string; chg: number; close: number; amount_yi: number }>
+  bottom_list: Array<{ code: string; name: string; chg: number; close: number; amount_yi: number }>
+  daily: DailyCtx[]
+}
+
+export interface EvidenceRow {
   field: string
+  label: string
   value: string
-  collectedAt: string
+  when: string
   source: string
   quality: 'ok' | 'warn' | 'bad'
   derived: boolean
+  why: string
 }
 
-// 单条 LLM 推理步骤（§8.3 TAB2）
-export interface LlmStep {
-  idx: number
-  text: string
-  inputRefs: string[]
-  promptId: string
-  summary: string
-}
-
-// 单条规则命中（§8.3 TAB3）
-export interface RuleHit {
-  ruleId: string
-  threshold: string
-  result: 'pass' | 'fail' | 'skip'
-  note?: string
-  flowNotTriggered?: boolean
-}
-
-// 验证记录（§8.3 TAB4）
-export interface VerificationRecord {
-  nodeId: string
-  phase: string
-  time: string
-  badgeBefore: BadgeState
-  badgeAfter: BadgeState
-  eventId: string
-  chartRef?: { code: string; time: string }
-}
-
-// 证据抽屉当前对象
-export interface EvidenceBundle {
-  eventId: string
-  agent: string
-  conclusion: string
-  inputs: InputRow[]
-  llm: LlmStep[]
-  rules: RuleHit[]
-  verification: VerificationRecord[]
-  rawJson: string
-}
-
-// 结论卡（§8.6 / §8.2 各态）
-export interface ConclusionCard {
+export interface RuleRow {
   id: string
-  agent: string
-  role: 'review' | 'plan' | 'flow' | 'risk' | 'human' | 'auction' | 'open30' | 'sentinel' | 'ttrade' | 'journal'
-  title: string
-  conclusion: string
-  confidence: number
-  badge: BadgeState | null
-  evidenceSummary: string
-  source: string
-  missingEvidence: boolean
-  falsifyConditions?: string[]
-  // 关联 event_id（供 Stage 内查 EvidenceBundle 做四 TAB）
-  eventId?: string
-  // 徽章对应的核验时间（badge 展示 verifiedAt，来自后端 VerificationVerdict.timestamp）
-  verifiedAt?: string
-  // 四按钮
-  showEvidence?: boolean
-  showJournal?: boolean
-  showVerify?: boolean
-  showAccept?: boolean
-  cardType?: 'review' | 'plan' | 'verification' | 't' | 'risk' | 'journal'
+  ok: boolean | null
+  detail: string
 }
 
-// 讨论流消息（§8.4）
-export interface DiscussionMessage {
-  id: string
-  eventId: string
-  agent: string
-  role: string
-  phase: string
-  time: string
-  text: string
-  atRefs?: string[]      // @责任链引用
-  inputRef?: string      // 关联 event_id
-  ruleVersion?: string
-  rawInput?: string      // 原始输入（可展开）
-  unverifiable?: boolean // 不可核验
-}
-
-// 盘中结构化事件（§8.2 E5：折叠/角标/事件抽屉）
-export interface IntradayEvent {
-  id: string
-  eventId: string
-  agent: string
-  // 信号类型（对齐后端 SignalEvent.kind）
-  kind: 'intraday' | 'auction' | 'open30' | 'risk' | 'human' | 'plan' | 'custom'
-  // 语义标签（如 STYLE_SHIFT / BULL_TRAP）
+export interface BreakdownRow {
   label: string
-  text: string
-  confidence: number
-  phase: string
-  time: string
-  handled: boolean   // 是否已处理（采纳/忽略）
-  lastAction?: 'accept' | 'ignore'  // 最近一次人工处置（采纳/忽略）
-  target?: string    // 关联标的/板块
-  code?: string      // 关联代码
-  needConfirm?: boolean
+  score: number
+  weight: number
+  note: string
 }
 
-// 标的芯片（§8.6）
-export interface StockChip {
+export interface HistoryPoint {
+  t: string
+  v: number
+  why: string
+  label?: string
+}
+
+export interface MetricChip {
+  label: string
+  value: string
+  tone: Tone
+}
+
+export interface Judgement {
+  id: string
+  seq: number
+  agent: string
+  agent_role: string
+  title: string
+  claim: string
+  stance: Stance
+  status: JudgementStatus
+  status_label: string
+  confidence: number
+  confidence_prev: number | null
+  confidence_delta: number | null
+  confidence_history: HistoryPoint[]
+  breakdown: BreakdownRow[]
+  when: { at: string; trigger: string; detail: string }
+  why: { text: string; refs: string[] }
+  how: { verify: string; method: string; refs: string[] }
+  metrics: MetricChip[]
+  evidence: EvidenceRow[]
+  rules: RuleRow[]
+  falsify: string[]
+  confirm: string[]
+  codes: string[]
+  concepts: string[]
+  next_check: string
+  horizon: string
+  narrative_source: 'template' | 'llm'
+  fallback_used: boolean
+  llm?: {
+    provider?: string
+    model?: string
+    prompt_id?: string
+    prompt_version?: string
+    latency_ms?: number
+    cached?: boolean
+    reason?: string
+  }
+}
+
+export interface WatchItem {
   code: string
   name: string
-  layer: 'L1' | 'L2' | 'L3'
-  changePct?: number
-  role?: 'leader' | 'pioneer' | 'military' | 'holding' | 'candidate'
-  badge?: BadgeState
+  chg: number
+  value: string
+  kind?: string
+  role?: string
+  sector?: string
+  amount_yi?: number
+  main_net_yi?: number
+  turnover?: number
   alert?: boolean
+  judgement_ids?: string[]
 }
 
-// 时间轴节点
+export interface Watchlist {
+  L1: WatchItem[]
+  L2: WatchItem[]
+  L3: WatchItem[]
+  note: string
+}
+
+export interface Alert {
+  id: string
+  level: 'info' | 'warn' | 'danger'
+  kind: string
+  code: string
+  name: string
+  title: string
+  subtitle: string
+  why: string[]
+  judgement_id: string | null
+  confidence: number
+  need_confirm: boolean
+  created_at: string
+  actions: string[]
+}
+
+export type AgentRoleKey =
+  | 'review' | 'plan' | 'flow' | 'risk' | 'auction'
+  | 'open30' | 'sentinel' | 'journal' | 'ttrade' | 'human'
+
+export interface DiscussionMessage {
+  id: string
+  event_id: string
+  date: string
+  agent: string
+  agent_role: string
+  role_key: AgentRoleKey
+  time: string
+  text: string
+  refs: Array<{ label: string; value: string; field: string }>
+  at: string[]
+  rule_version: string
+  tone: 'normal' | 'warn' | 'block' | 'evidence'
+  card_id: string | null
+  tag: string
+}
+
+export interface VerificationPoint {
+  text: string
+  value: string
+  result: 'pending' | 'confirmed' | 'falsified' | 'warn'
+}
+
+export interface VerificationStage {
+  stage: string
+  label: string
+  at: string
+  status: 'pending' | 'confirmed' | 'falsified'
+  points: VerificationPoint[]
+}
+
+export interface VerificationPlan {
+  hypothesis_id: string
+  stages: VerificationStage[]
+  next_check: string
+  rule_version: string
+  note: string
+}
+
 export interface TimelineNode {
   id: string
   time: string
   label: string
-  phase: PhaseState
-  active: boolean
-  tone?: 'ok' | 'warn' | 'block'
+  phase: string
+  state: 'done' | 'next' | 'todo'
+  date: string
 }
 
-// 风控状态（状态条 §8.7）
-export type RiskTone = 'OK' | 'WARN' | 'BLOCK'
+export interface RiskBlock {
+  tone: 'OK' | 'WARN' | 'BLOCK'
+  position_cap: number
+  position_pct: number
+  blocks: Array<{ rule: string; text: string }>
+  notes: string[]
+}
 
-// 市场基调灯（状态条）
-export type MarketTone = 'ATTACK' | 'DEFEND' | 'OBSERVE'
+export interface Bootstrap {
+  meta: Meta
+  phase: PhaseBlock
+  market: Market
+  judgements: Judgement[]
+  watchlist: Watchlist
+  alerts: Alert[]
+  discussion: DiscussionMessage[]
+  verification: VerificationPlan
+  timeline: TimelineNode[]
+  risk: RiskBlock
+}
 
-// 核验面板周期 TAB
-export type ChartPeriod = 'intraday' | 'D5' | 'DAILY' | 'WEEKLY'
+export interface KBar {
+  d: string
+  o: number
+  h: number
+  l: number
+  c: number
+  v: number
+  amt: number
+  turnover: number
+}
+
+export interface IntradayPoint {
+  t: string
+  p: number
+  avg: number
+  v: number
+}
+
+export interface ChipBin {
+  price: number
+  weight: number
+  profit: boolean
+}
+
+export interface ChipData {
+  bins: ChipBin[]
+  avg_cost: number
+  profit_ratio: number
+  range90: [number, number]
+  peak: number
+  last_close: number
+  bars_used: number
+  method: string
+  derived: boolean
+}
+
+export interface KeyLevel {
+  type: string
+  label: string
+  value: number
+  source: string
+}
+
+export interface StockDetail {
+  code: string
+  market: string
+  name: string
+  as_of: string
+  quote: {
+    close: number
+    pre_close: number
+    open: number
+    high: number
+    low: number
+    chg: number
+    amount_yi: number
+    turnover: number
+    vol_ratio: number
+    main_net_yi: number
+    main_net_5d_yi: number
+  }
+  kline: KBar[]
+  intraday: IntradayPoint[]
+  chip: ChipData
+  key_levels: KeyLevel[]
+  flow: {
+    main_in_yi: number
+    main_out_yi: number
+    main_net_yi: number
+    retail_net_yi: number
+    note: string
+    derived: boolean
+  }
+  sector: { concepts: string[]; industry: string[]; sector_limit_ups: number }
+  data_quality: { source: string; quality: string; collected_at: string }
+}

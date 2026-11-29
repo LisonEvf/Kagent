@@ -1,0 +1,374 @@
+"""UI v2 测试：真实数据契约（stub）→ 判断引擎 → 挂起/证据/置信度 → API。
+
+全部离线：行情用 2026-11-27 真实盘面快照（数值取自 opentdx 实测）构造 stub，
+不触发网络。覆盖：
+- 判断卡：挂起状态、置信度上限、when/why/how、证据白盒字段；
+- 置信度演化：历史点同公式、数量与区间；
+- 讨论流 / 观察池 / 告警 / 验证清单：结构完整、可追溯 event_id；
+- 筹码分布：权重归一、获利盘、区间、空数据降级；
+- 结构判定（规则引擎）与下一交易日推算；
+- FastAPI /api/v2 路由（bootstrap / judgements / stock / decision）。
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from kagent.api.app import create_app
+from kagent.api.event_bus import EventBus
+from kagent.live import api as live_api
+from kagent.live.chips import chip_distribution
+from kagent.live.discussion import build_discussion
+from kagent.live.judgements import (
+    build_alerts,
+    build_judgements,
+    build_verification,
+    build_watchlist,
+)
+from kagent.live.service import classify_structure, next_trading_day, session_phase
+from kagent.memory.store import InMemoryMemoryStore
+
+
+# --------------------------------------------------------------- fixtures
+
+def make_snapshot() -> dict:
+    """2026-11-27 真实盘面（数值来自 opentdx 实测）。"""
+    return {
+        "as_of": "2026-11-27",
+        "collected_at": "2026-11-29T18:00:00",
+        "source": "opentdx 0.2.4（stub）",
+        "quality": "ok",
+        "breadth": {
+            "n": 5580, "up": 5382, "down": 181, "flat": 17,
+            "limit_up": 534, "limit_down": 6, "up_gt5": 3881, "down_lt5": 12,
+            "median": 6.91, "mean": 7.31, "amount_yi": 20172.8,
+            "main_net_yi": 1123.9, "up_ratio": 0.9645, "limit_up_ratio": 0.0957,
+        },
+        "indexes": [
+            {"code": "000001", "name": "上证指数", "close": 3606.49, "pre_close": 3476.88,
+             "chg": 3.73, "amount_yi": 9297.8, "high": 3610.72, "low": 3467.41,
+             "open": 3482.38, "spark": [3400, 3476, 3606], "ma20": 3540.0, "dev_ma20": 1.88},
+            {"code": "399006", "name": "创业板指", "close": 2443.96, "pre_close": 2189.82,
+             "chg": 11.61, "amount_yi": 5503.3, "high": 2444.6, "low": 2199.2,
+             "open": 2202.8, "spark": [2200, 2189, 2443], "ma20": 2384.5, "dev_ma20": 2.49},
+            {"code": "000688", "name": "科创50", "close": 1346.25, "pre_close": 1169.99,
+             "chg": 15.07, "amount_yi": 1315.9, "high": 1346.3, "low": 1160.0,
+             "open": 1170.0, "spark": [1180, 1170, 1346], "ma20": 1246.6, "dev_ma20": 8.0},
+            {"code": "000852", "name": "中证1000", "close": 5982.91, "pre_close": 5531.84,
+             "chg": 8.15, "amount_yi": 3655.7, "high": 5985, "low": 5530,
+             "open": 5540, "spark": [5600, 5531, 5982], "ma20": 5800, "dev_ma20": 3.1},
+            {"code": "000016", "name": "上证50", "close": 2834.68, "pre_close": 2753.71,
+             "chg": 2.94, "amount_yi": 1816.6, "high": 2840, "low": 2750,
+             "open": 2755, "spark": [2770, 2753, 2834], "ma20": 2800, "dev_ma20": 1.2},
+        ],
+        "daily": [
+            {"d": "2026-11-20", "cyb_chg": -3.54, "sh_chg": -1.23, "kc_chg": -3.12,
+             "spread": -5.34, "amt_total_yi": 14222.0, "amt_ratio": 1.06, "tech_strength": -3.29},
+            {"d": "2026-11-23", "cyb_chg": 3.08, "sh_chg": 0.15, "kc_chg": -0.26,
+             "spread": 3.75, "amt_total_yi": 15528.8, "amt_ratio": 1.14, "tech_strength": 1.08},
+            {"d": "2026-11-24", "cyb_chg": -0.05, "sh_chg": 0.27, "kc_chg": 1.81,
+             "spread": -0.68, "amt_total_yi": 16550.9, "amt_ratio": 1.17, "tech_strength": 1.07},
+            {"d": "2026-11-25", "cyb_chg": -4.19, "sh_chg": -2.03, "kc_chg": -5.12,
+             "spread": -3.62, "amt_total_yi": 13831.0, "amt_ratio": 0.95, "tech_strength": -4.75},
+            {"d": "2026-11-26", "cyb_chg": 0.29, "sh_chg": 0.01, "kc_chg": -1.36,
+             "spread": -0.24, "amt_total_yi": 13173.8, "amt_ratio": 0.90, "tech_strength": -0.70},
+            {"d": "2026-11-27", "cyb_chg": 11.61, "sh_chg": 3.73, "kc_chg": 15.07,
+             "spread": 5.21, "amt_total_yi": 19997.9, "amt_ratio": 1.36, "tech_strength": 13.69},
+        ],
+        "concepts": [
+            {"code": "880672", "name": "存储芯片", "chg": 13.62,
+             "lead_code": "920186", "lead_name": "中科仪", "lead_chg": 12.0},
+            {"code": "880670", "name": "先进封装", "chg": 12.94,
+             "lead_code": "688172", "lead_name": "燕东微", "lead_chg": 20.01},
+        ],
+        "industries": [],
+        "hot_concepts": [
+            {"name": "芯片", "count": 20, "codes": ["300308"], "limit_ups": 207, "amount_yi": 900.0},
+            {"name": "数据中心", "count": 12, "codes": ["300502"], "limit_ups": 116, "amount_yi": 500.0},
+            {"name": "5G概念", "count": 11, "codes": ["300394"], "limit_ups": 81, "amount_yi": 400.0},
+        ],
+        "leaders": [
+            {"code": "300308", "name": "中际旭创", "chg": 19.98, "close": 516.15,
+             "amount_yi": 333.97, "turnover": 6.38, "main_net_yi": 39.63,
+             "concepts": ["5G概念", "数据中心"], "sector": "5G概念", "sector_limit_ups": 207},
+            {"code": "300502", "name": "新易盛", "chg": 20.0, "close": 226.84,
+             "amount_yi": 269.24, "turnover": 10.39, "main_net_yi": 31.79,
+             "concepts": ["5G概念", "芯片"], "sector": "5G概念", "sector_limit_ups": 207},
+        ],
+        "top_list": [{"code": "300308", "name": "中际旭创", "chg": 19.98,
+                      "close": 516.15, "amount_yi": 333.97}],
+        "bottom_list": [],
+        "liquidity": {"amount_yi": 20172.8, "ratio": 1.36, "state": "EXPANDING",
+                      "main_net_yi": 1123.9},
+        "size_bias": {"spread": 5.21, "state": "SMALL_HOT", "small": 8.15, "large": 2.94},
+        "structure": {"type": "情绪高潮",
+                      "reasons": ["涨停 534 家 ≥80", "上涨占比 96% ≥70%", "小盘强于大盘 +5.21pct"],
+                      "decided_by": "rules:R_STRUCT_01..06"},
+    }
+
+
+STOCK = {
+    "code": "300308", "market": "SZ", "name": "中际旭创", "as_of": "2026-11-27",
+    "quote": {"close": 516.15, "pre_close": 430.18, "open": 434.95, "high": 516.15,
+              "low": 430.69, "chg": 19.98, "amount_yi": 333.97, "turnover": 6.38,
+              "vol_ratio": 1.44, "main_net_yi": 39.63, "main_net_5d_yi": 51.28},
+    "kline": [{"d": "2026-11-26", "o": 429.0, "h": 440.0, "l": 428.0, "c": 430.18,
+               "v": 18641820.0, "amt": 555378752.0, "turnover": 2.15},
+              {"d": "2026-11-27", "o": 434.95, "h": 516.15, "l": 430.69, "c": 516.15,
+               "v": 70822016.0, "amt": 33396779008.0, "turnover": 6.38}],
+    "intraday": [{"t": "09:30", "p": 440.87, "avg": 440.87, "v": 19528.0},
+                 {"t": "14:59", "p": 516.15, "avg": 471.91, "v": 5543.0}],
+    "chip": {"bins": [{"price": 400.0, "weight": 0.5, "profit": True},
+                      {"price": 500.0, "weight": 0.5, "profit": True}],
+             "avg_cost": 450.0, "profit_ratio": 1.0, "range90": [400.0, 500.0],
+             "peak": 420.0, "last_close": 516.15, "bars_used": 2,
+             "method": "stub", "derived": True},
+    "key_levels": [{"type": "prev_high", "label": "昨高", "value": 440.0, "source": "日K"}],
+    "flow": {"main_in_yi": 209.42, "main_out_yi": 169.79, "main_net_yi": 39.63,
+             "retail_net_yi": -39.64, "note": "仅交叉验证，不进入触发条件", "derived": True},
+    "sector": {"concepts": ["5G概念"], "industry": ["山东板块"], "sector_limit_ups": 207},
+    "data_quality": {"source": "opentdx", "quality": "ok", "collected_at": "2026-11-29T18:00"},
+}
+
+
+class StubService:
+    def market_snapshot(self, force: bool = False) -> dict:
+        return make_snapshot()
+
+    def stock(self, code: str) -> dict:
+        return STOCK
+
+
+# --------------------------------------------------------------- 判断卡
+
+def test_judgements_are_suspended_with_bounded_confidence():
+    cards = build_judgements(make_snapshot())
+    assert len(cards) == 4
+    assert {c["id"] for c in cards} == {f"J-20261127-0{i}" for i in range(1, 5)}
+    for c in cards:
+        assert c["status"] == "SUSPENDED"
+        assert 0.30 <= c["confidence"] <= 0.90
+        assert c["status_label"].startswith("挂起")
+        assert c["next_check"].startswith("2026-11-30")
+        assert len(c["falsify"]) >= 1
+        assert len(c["confirm"]) >= 1
+        assert c["narrative_source"] == "template"
+        assert c["fallback_used"] is True
+
+
+def test_when_why_how_present_and_data_backed():
+    cards = build_judgements(make_snapshot())
+    for c in cards:
+        assert set(c["when"]) == {"at", "trigger", "detail"}
+        assert c["when"]["at"].startswith("2026-11-27")
+        assert "534" in c["why"]["text"] or "20,173" in c["why"]["text"] or "5.21" in c["why"]["text"]
+        assert c["how"]["method"]
+        assert c["how"]["verify"]
+
+
+def test_evidence_rows_are_whitebox():
+    cards = build_judgements(make_snapshot())
+    for c in cards:
+        assert len(c["evidence"]) >= 3
+        for e in c["evidence"]:
+            for key in ("field", "label", "value", "when", "source", "quality", "derived", "why"):
+                assert key in e
+            assert e["why"]
+            assert e["quality"] in ("ok", "warn", "bad")
+    # 资金类证据必须声明「仅交叉验证」
+    flow_rows = [e for c in cards for e in c["evidence"] if "capital_flow" in e["source"]]
+    assert flow_rows, "应包含资金流交叉验证证据"
+    assert all("交叉验证" in e["why"] for e in flow_rows)
+
+
+def test_confidence_history_recomputes_same_formula():
+    cards = build_judgements(make_snapshot())
+    for c in cards:
+        hist = c["confidence_history"]
+        assert 2 <= len(hist) <= 6
+        for h in hist:
+            assert 0.30 <= h["v"] <= 0.90
+            assert h["t"] and h["why"]
+        # 最后一点 = 当日置信度（同一公式）
+        assert abs(hist[-1]["v"] - c["confidence"]) < 1e-9
+        # 11-26 是低量能日 → 抱团/过热判断当日置信度明显更低
+        assert hist[-2]["v"] < c["confidence"]
+
+
+def test_breakdown_weights_sum_to_one():
+    for c in build_judgements(make_snapshot()):
+        assert abs(sum(b["weight"] for b in c["breakdown"]) - 1.0) < 1e-9
+        for b in c["breakdown"]:
+            assert 0 <= b["score"] <= 1
+            assert b["note"]
+
+
+# --------------------------------------------------------------- 观察池 / 告警 / 讨论
+
+def test_watchlist_layers_and_roles():
+    snap = make_snapshot()
+    cards = build_judgements(snap)
+    wl = build_watchlist(snap, cards)
+    assert set(wl) == {"L1", "L2", "L3", "note"}
+    assert len(wl["L1"]) == 5
+    assert [x["role"] for x in wl["L2"]][:2] == ["龙头", "先锋"]
+    assert wl["L2"][0]["alert"] is True
+    assert wl["L3"] == []
+
+
+def test_alerts_carry_judgement_and_real_numbers():
+    snap = make_snapshot()
+    cards = build_judgements(snap)
+    alerts = build_alerts(snap, cards)
+    assert len(alerts) == 3
+    top = alerts[0]
+    assert top["code"] == "300308"
+    assert top["need_confirm"] is True
+    assert any("207" in w for w in top["why"])
+    assert top["judgement_id"] == cards[0]["id"]
+
+
+def test_discussion_has_event_ids_and_references():
+    snap = make_snapshot()
+    cards = build_judgements(snap)
+    msgs = build_discussion(snap, cards)
+    assert len(msgs) >= 8
+    ids = [m["event_id"] for m in msgs]
+    assert len(set(ids)) == len(ids)
+    assert any(m["at"] for m in msgs), "应有 @ 责任链"
+    assert any(m["tone"] == "block" for m in msgs), "应有风控红线消息"
+    for m in msgs:
+        assert m["agent"] and m["time"] and m["rule_version"]
+        assert m["text"]
+        for r in m["refs"]:
+            assert r["label"] and r["value"] and r["field"]
+
+
+def test_verification_plan_three_stages_pending():
+    snap = make_snapshot()
+    cards = build_judgements(snap)
+    plan = build_verification(snap, cards)
+    assert [s["stage"] for s in plan["stages"]] == ["auction", "open30", "intraday"]
+    for st in plan["stages"]:
+        assert st["status"] == "pending"
+        assert len(st["points"]) == 2
+        assert all(p["result"] == "pending" for p in st["points"])
+    assert plan["next_check"].startswith("2026-11-30")
+
+
+# --------------------------------------------------------------- 筹码 / 结构 / 日期
+
+def test_chip_distribution_normalises_and_reports():
+    bars = []
+    price = 10.0
+    for i in range(40):
+        o = price
+        price = price * (1.01 if i % 3 else 0.995)
+        bars.append({"d": f"2026-10-{i+1:02d}", "o": o, "h": max(o, price) * 1.02,
+                     "l": min(o, price) * 0.98, "c": price,
+                     "v": 1_000_000.0, "amt": price * 1_000_000.0, "turnover": 3.0})
+    chip = chip_distribution(bars, bins=32, window=40)
+    assert chip["derived"] is True
+    assert len(chip["bins"]) == 32
+    assert abs(sum(b["weight"] for b in chip["bins"]) - 1.0) < 1e-3  # 输出保留 5 位小数
+    assert 0.0 <= chip["profit_ratio"] <= 1.0
+    assert chip["range90"][0] <= chip["range90"][1]
+    assert chip["avg_cost"] > 0
+    assert chip["bars_used"] == 40
+
+
+def test_chip_distribution_empty_is_safe():
+    chip = chip_distribution([], bins=16)
+    assert chip["bins"] == []
+    assert chip["derived"] is True
+
+
+def test_classify_structure_rules():
+    breadth = {"up": 5382, "down": 181, "flat": 17, "n": 5580, "limit_up": 534,
+               "limit_down": 6, "up_ratio": 0.9645}
+    assert classify_structure(breadth, 1.36, 5.21)[0] == "情绪高潮"
+
+    panic = {"up": 800, "down": 4600, "flat": 100, "n": 5500, "limit_up": 12,
+             "limit_down": 60, "up_ratio": 0.145}
+    assert classify_structure(panic, 0.8, -2.0)[0] == "撤退"
+
+    broad = {"up": 3600, "down": 1500, "flat": 200, "n": 5300, "limit_up": 70,
+             "limit_down": 3, "up_ratio": 0.679}
+    assert classify_structure(broad, 1.0, 0.5)[0] == "普涨"
+
+
+def test_next_trading_day_skips_weekend():
+    assert next_trading_day(datetime(2026, 11, 27, 18, 0)) == "2026-11-30"  # 周五 → 周一
+    assert next_trading_day(datetime(2026, 11, 28, 10, 0)) == "2026-11-30"  # 周六 → 周一
+
+
+def test_session_phase_weekend_idle():
+    phase, note = session_phase(datetime(2026, 11, 29, 10, 0))
+    assert phase == "IDLE"
+    assert "周末" in note
+
+
+# --------------------------------------------------------------- API
+
+@pytest.fixture()
+def client(monkeypatch) -> TestClient:
+    monkeypatch.setattr(live_api, "_service", StubService())
+    live_api._cache.clear()
+    app: FastAPI = create_app(InMemoryMemoryStore(), EventBus())
+    return TestClient(app)
+
+
+def test_api_bootstrap_shape(client: TestClient):
+    r = client.get("/api/v2/bootstrap")
+    assert r.status_code == 200
+    body = r.json()
+    for key in ("meta", "phase", "market", "judgements", "watchlist",
+                "alerts", "discussion", "verification", "timeline", "risk"):
+        assert key in body
+    assert body["meta"]["trade_date"] == "2026-11-27"
+    assert body["market"]["structure"]["type"] == "情绪高潮"
+    assert body["meta"]["next_trading_day"] == "2026-11-30"
+    assert body["risk"]["position_cap"] == 0.6
+    assert len(body["timeline"]) == 8
+
+
+def test_api_judgements_lite(client: TestClient):
+    r = client.get("/api/v2/judgements")
+    assert r.status_code == 200
+    body = r.json()
+    assert len(body["judgements"]) == 4
+    for j in body["judgements"]:
+        assert {"id", "title", "status", "confidence", "confidence_history"} <= set(j)
+
+
+def test_api_stock_and_decision(client: TestClient):
+    r = client.get("/api/v2/stock/300308")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["name"] == "中际旭创"
+    assert body["chip"]["derived"] is True
+    assert len(body["kline"]) == 2
+
+    ok = client.post("/api/v2/decision",
+                     json={"target": "J-20261127-01", "action": "accept", "reason": "等竞价确认"})
+    assert ok.status_code == 200
+    assert ok.json()["ok"] is True
+
+    bad = client.post("/api/v2/decision",
+                      json={"target": "x", "action": "buy"})
+    assert bad.status_code == 400
+
+    listed = client.get("/api/v2/decisions").json()
+    assert listed["n"] == 1
+    assert listed["items"][0]["operator"] == "human"
+
+
+def test_api_has_no_order_endpoint(client: TestClient):
+    """红线：不提供任何下单/交易接口。"""
+    paths = {route.path for route in client.app.routes}
+    for forbidden in ("/orders", "/order", "/trade", "/api/v2/order"):
+        assert forbidden not in paths

@@ -1,204 +1,344 @@
-/** 核验面板 §8.5：点击标的唤起。分时/5日/日K/周K + 标注层（Canvas 叠加，不改图表库渲染）。
- * 标注规则：关键位（昨高/今开/分时均线）水平虚线；验证点画竖线/区间框/事件标记。
- * DoD：点击标的 500ms 内打开图表。 */
-import { useEffect, useRef, useState } from 'react'
-import { createChart, ColorType, type IChartApi, type ISeriesApi, type Time } from 'lightweight-charts'
+/**
+ * 核验面板（plan §8.5）：点击标的唤起。
+ * 分时 / 日K（lightweight-charts + 关键位/验证标记）+ 筹码分布（SVG）。
+ * 目的：让用户用「Agent 判断 + 图表」做二次确认。
+ */
+
+import { useEffect, useMemo, useRef } from 'react'
+import {
+  ColorType,
+  LineStyle,
+  createChart,
+  type Time,
+  type UTCTimestamp,
+} from 'lightweight-charts'
 import { useStore } from '../store/useStore'
-import { palette } from '../theme'
-import type { ChartPeriod } from '../types'
+import { chartTheme, palette } from '../theme'
+import { ChipProfile } from './ChipProfile'
+import { pct, toneOf, yi } from '../format'
+import type { Judgement, StockDetail } from '../types'
 
-interface Candle { time: Time; open: number; high: number; low: number; close: number; }
+const TABS: Array<{ id: 'intraday' | 'daily' | 'chip'; label: string }> = [
+  { id: 'intraday', label: '分时' },
+  { id: 'daily', label: '日 K' },
+  { id: 'chip', label: '筹码分布' },
+]
 
-// 模块级引用，供标注函数访问
-let chartApi: IChartApi | null = null
-let seriesApi: ISeriesApi<'Candlestick', Time> | null = null
+export function VerificationPanel({
+  judgements,
+  onEvidence,
+}: {
+  judgements: Judgement[]
+  onEvidence: (j: Judgement) => void
+}) {
+  const { verify, setVerifyTab, closeVerify, stock, stockLoading, stockError } = useStore()
 
-// 合成 K 线数据（演示；真实后端上线后由行情接口供给）
-function genCandles(period: ChartPeriod, base: number): Candle[] {
-  const cfg = {
-    intraday: { n: 240, step: 0.5 },
-    D5: { n: 5 * 24, step: 1 },
-    DAILY: { n: 60, step: 2 },
-    WEEKLY: { n: 26, step: 4 },
-  }[period]
-  const out: Candle[] = []
-  let price = base
-  let i = 0
-  const seed = base * 7
-  for (let k = 0; k < cfg.n; k++) {
-    const drift = Math.sin((k + seed) / 6) * cfg.step
-    const open = price
-    const close = price + drift + (Math.random() - 0.5) * cfg.step
-    const high = Math.max(open, close) + Math.random() * cfg.step
-    const low = Math.min(open, close) - Math.random() * cfg.step
-    out.push({ time: fmtTime(period, i++), open, high, low, close })
-    price = close
-  }
-  return out
-}
-
-function fmtTime(period: ChartPeriod, i: number): Time {
-  if (period === 'DAILY' || period === 'WEEKLY') {
-    const d = new Date(2026, 10, 20 + i)
-    return Math.floor(d.getTime() / 1000) as Time // 日/周级用 Unix 秒时间戳（库按 yyyy-mm-dd 解析）
-  }
-  // 分钟/小时级：lightweight-charts 的 HorzScale 要求 Unix 秒级时间戳，
-  // "HH:MM" 字符串会触发库内日期解析失败（"Invalid date string=00:00"）并抛出，
-  // 导致整个 React 树渲染崩溃。intraday=1 分钟、D5=1 小时。
-  const seconds = period === 'intraday' ? 60 : 3600
-  const start = Math.floor(new Date(2026, 10, 20, 9, 30).getTime() / 1000)
-  return (start + i * seconds) as Time
-}
-
-export function VerificationPanel() {
-  const { verifyOpen, verifyCode, verifyName, verifyPeriod, setVerifyPeriod, closeVerify } = useStore()
-  const chartRef = useRef<HTMLDivElement>(null)
-  const canvasRef = useRef<HTMLCanvasElement>(null)
-  const [price, setPrice] = useState(0)
-  const [change, setChange] = useState(0)
-  const closeRef = useRef<HTMLButtonElement>(null)
-
-  // 焦点管理 + Esc（native dialog 语义）
   useEffect(() => {
-    if (!verifyOpen) return
-    const prev = document.activeElement as HTMLElement | null
-    closeRef.current?.focus()
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeVerify()
-    }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeVerify() }
     document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('keydown', onKey)
-      prev?.focus()
-    }
-  }, [verifyOpen, closeVerify])
+    return () => document.removeEventListener('keydown', onKey)
+  }, [closeVerify])
 
-  useEffect(() => {
-    if (!verifyOpen || !chartRef.current) return
-    const t0 = performance.now()
-    const chart = createChart(chartRef.current, {
-      width: chartRef.current.clientWidth,
-      height: 360,
-      layout: { background: { type: ColorType.Solid, color: '#fff' }, textColor: '#5f6368' },
-      grid: { vertLines: { color: '#f0f0f0' }, horzLines: { color: '#f0f0f0' } },
-      timeScale: { timeVisible: true, secondsVisible: false },
-      rightPriceScale: { borderColor: '#e0e0e0' },
-      crosshair: { mode: 0 },
-    })
-    const s = chart.addCandlestickSeries({
-      upColor: '#d32f2f', downColor: '#2e7d32',
-      borderUpColor: '#d32f2f', borderDownColor: '#2e7d32',
-      wickUpColor: '#d32f2f', wickDownColor: '#2e7d32',
-    })
-    const data = genCandles(verifyPeriod, verifyCode.length * 3 + 40)
-    s.setData(data)
-    const last = data[data.length - 1]
-    setPrice(Number((last.close).toFixed(2)))
-    setChange(Number((((last.close - data[0].open) / data[0].open) * 100).toFixed(2)))
-    chartApi = chart
-    seriesApi = s
-    // DoD：500ms 内打开图表（createChart 同步完成）
-    const elapsedMs = performance.now() - t0
-    void elapsedMs
-    return () => {
-      chart.remove()
-      chartApi = null
-      seriesApi = null
-    }
-  }, [verifyOpen, verifyPeriod, verifyCode])
+  const related = useMemo(() => {
+    if (!stock) return []
+    return judgements.filter((j) => j.codes.includes(stock.code))
+  }, [judgements, stock])
 
-  // Canvas 标注层：关键位水平虚线 + 验证点竖线（§8.5）
-  useEffect(() => {
-    const canvas = canvasRef.current
-    const chart = chartApi
-    if (!canvas || !chart) return
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return
-    const dpr = window.devicePixelRatio || 1
-    canvas.width = canvas.clientWidth * dpr
-    canvas.height = canvas.clientHeight * dpr
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    ctx.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight)
-
-    const data = genCandles(verifyPeriod, verifyCode.length * 3 + 40)
-    if (!seriesApi || data.length < 2) return
-
-    // 关键位：最高/最低水平虚线（昨高/今开近似）
-    const hi = Math.max(...data.map((d) => d.high))
-    const lo = Math.min(...data.map((d) => d.low))
-    drawHLine(ctx, hi, '#546e7a', '最高位', canvas.clientWidth)
-    drawHLine(ctx, lo, '#546e7a', '最低位', canvas.clientWidth)
-
-    // 验证点竖线（开盘验证 @09:31 附近）
-    drawVLine(ctx, chart, data.length - 60, '#d32f2f', canvas.clientHeight)
-    drawVLine(ctx, chart, data.length - 20, '#2e7d32', canvas.clientHeight)
-  }, [verifyPeriod, verifyCode, verifyOpen])
-
-  if (!verifyOpen) return null
+  if (!verify) return null
+  const tab = verify.tab
 
   return (
     <>
-      <div className="drawer-overlay" style={{ zIndex: 99 }} onClick={closeVerify} />
-      <div className="verify-panel">
-        <div className="verify-head">
-          <span id="verify-title" className="code">{verifyName} · {verifyCode}</span>
-          <span className="price" style={{ color: change >= 0 ? palette.block : palette.pass }}>
-            {price.toFixed(2)} <span style={{ fontSize: 12 }}>({change >= 0 ? '+' : ''}{change}%)</span>
-          </span>
-          <span style={{ flex: 1 }} />
-          <button ref={closeRef} className="close" onClick={closeVerify} aria-label="关闭核验面板">×</button>
+      <div className="backdrop" onClick={closeVerify} />
+      <aside className="drawer wide" role="dialog" aria-label="核验面板">
+        <div className="vp-head">
+          <div>
+            <div className="nm">{verify.name || stock?.name || verify.code}</div>
+            <div className="cd">{verify.code} · {stock?.market ?? ''} · 数据 {stock?.data_quality?.source ?? 'opentdx'}</div>
+          </div>
+          {stock && (
+            <div className="px">
+              <div className={`v ${toneOf(stock.quote.chg)}`}>{stock.quote.close.toFixed(2)}</div>
+              <div className={`c ${toneOf(stock.quote.chg)}`}>
+                {pct(stock.quote.chg)} · 昨收 {stock.quote.pre_close.toFixed(2)}
+              </div>
+            </div>
+          )}
+          <button className="dr-close" onClick={closeVerify} aria-label="关闭">×</button>
         </div>
 
-        <div className="verify-periods">
-          {([['intraday', '分时'], ['D5', '5日'], ['DAILY', '日K'], ['WEEKLY', '周K']] as [ChartPeriod, string][]).map(([p, label]) => (
-            <button key={p} className={verifyPeriod === p ? 'active' : ''} onClick={() => setVerifyPeriod(p)}>{label}</button>
+        <div className="tabs">
+          {TABS.map((t) => (
+            <button key={t.id} className={`tab ${tab === t.id ? 'on' : ''}`} onClick={() => setVerifyTab(t.id)}>
+              {t.label}
+            </button>
           ))}
+          {stock && (
+            <span className="faint" style={{ marginLeft: 'auto', fontSize: 10, alignSelf: 'center' }}>
+              关键位 {stock.key_levels.length} · 验证标记 0（待下一交易日）
+            </span>
+          )}
         </div>
 
-        <div className="verify-chart" ref={chartRef}>
-          <canvas ref={canvasRef} className="annotation" style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '360px' }} />
+        <div className="vp-body">
+          {stockLoading && <div className="faint" style={{ padding: 24 }}>正在从 opentdx 取 K 线 / 分时…</div>}
+          {stockError && (
+            <div className="boot-err" style={{ margin: 12 }}>
+              行情不可用：{stockError}
+            </div>
+          )}
+          {stock && tab !== 'chip' && (
+            <ChartBox tab={tab} stock={stock} />
+          )}
+          {stock && tab === 'chip' && (
+            <div className="chart-box">
+              <div className="ch">
+                <b>筹码分布</b>
+                <span>{stock.chip.method} · derived</span>
+                <span className="lg">
+                  <span><i style={{ background: 'rgba(246,70,93,.6)', width: 8, height: 8, display: 'inline-block' }} />获利盘</span>
+                  <span><i style={{ background: 'rgba(14,203,129,.5)', width: 8, height: 8, display: 'inline-block' }} />套牢盘</span>
+                </span>
+              </div>
+              <div style={{ padding: '4px 8px 6px' }}>
+                <ChipProfile chip={stock.chip} bars={stock.kline} height={330} />
+              </div>
+            </div>
+          )}
+
+          {stock && (
+            <>
+              <div className="vp-stats">
+                <div className="vp-stat"><div className="k">成交额</div><div className="v">{yi(stock.quote.amount_yi)}</div></div>
+                <div className="vp-stat"><div className="k">换手率</div><div className="v">{stock.quote.turnover.toFixed(2)}%</div></div>
+                <div className="vp-stat">
+                  <div className="k">主力净流入</div>
+                  <div className={`v ${toneOf(stock.flow.main_net_yi)}`}>
+                    {stock.flow.main_net_yi > 0 ? '+' : ''}{stock.flow.main_net_yi.toFixed(2)} 亿
+                  </div>
+                </div>
+                <div className="vp-stat">
+                  <div className="k">5 日主力</div>
+                  <div className={`v ${toneOf(stock.quote.main_net_5d_yi)}`}>
+                    {stock.quote.main_net_5d_yi > 0 ? '+' : ''}{stock.quote.main_net_5d_yi.toFixed(2)} 亿
+                  </div>
+                </div>
+                <div className="vp-stat"><div className="k">获利盘</div><div className="v">{(stock.chip.profit_ratio * 100).toFixed(0)}%</div></div>
+                <div className="vp-stat"><div className="k">筹码平均成本</div><div className="v">{stock.chip.avg_cost.toFixed(2)}</div></div>
+                <div className="vp-stat"><div className="k">90% 成本区间</div><div className="v" style={{ fontSize: 11 }}>{stock.chip.range90[0].toFixed(1)}–{stock.chip.range90[1].toFixed(1)}</div></div>
+                <div className="vp-stat"><div className="k">板块涨停数</div><div className="v">{stock.sector.sector_limit_ups}</div></div>
+              </div>
+
+              <div className="keylevels">
+                {stock.key_levels.map((k) => (
+                  <span className="kl" key={k.type + k.value}>{k.label} <b>{k.value}</b></span>
+                ))}
+              </div>
+
+              <div style={{ marginTop: 12, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {stock.sector.concepts.slice(0, 6).map((c) => (
+                  <span className="kl" key={c}>{c}</span>
+                ))}
+                {stock.sector.industry.map((c) => (
+                  <span className="kl" key={c} style={{ color: 'var(--faint)' }}>{c}</span>
+                ))}
+              </div>
+
+              {related.length > 0 && (
+                <div style={{ marginTop: 14 }}>
+                  <div className="faint" style={{ fontSize: 10, marginBottom: 6 }}>相关挂起判断（点开看证据）</div>
+                  {related.map((j) => (
+                    <div key={j.id} className="rule-strip" style={{ cursor: 'pointer', marginBottom: 6 }}
+                      onClick={() => onEvidence(j)}>
+                      <span className="tag">{j.agent}</span>
+                      <b>{j.title}</b>
+                      <span className="why">置信度 {j.confidence.toFixed(2)} · {j.status_label}</span>
+                      <span className="why" style={{ marginLeft: 'auto' }}>证据 {j.evidence.length}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
         </div>
 
-        <div className="verify-info">
-          <div><b>资金流</b>：主力 +1.2 亿（推算）</div>
-          <div><b>板块</b>：机器人 · 先锋</div>
-          <div><b>相关结论</b>：抱团延续 ✅ / 风格切换 ⏳</div>
+        <div className="dr-foot">
+          <span>资金流：{stock?.flow.note ?? '仅交叉验证'}</span>
+          <span>筹码：{stock?.chip.derived ? '派生口径（换手衰减+三角核）' : '—'}</span>
+          <span style={{ marginLeft: 'auto' }}>
+            {stock ? `${stock.chip.bars_used} 根日线 · ${stock.data_quality.collected_at}` : ''}
+          </span>
         </div>
-      </div>
+      </aside>
     </>
   )
 }
 
-function drawHLine(ctx: CanvasRenderingContext2D, priceVal: number, color: string, label: string, width: number) {
-  // v4 API：price→pixel 用 seriesApi.priceToCoordinate（chart 无 priceToPixel）。
-  if (!seriesApi) return
-  const toPixel = seriesApi.priceToCoordinate(priceVal)
-  if (toPixel === null || !isFinite(toPixel)) return
-  ctx.strokeStyle = color
-  ctx.setLineDash([4, 3])
-  ctx.lineWidth = 1
-  ctx.beginPath()
-  ctx.moveTo(0, toPixel)
-  ctx.lineTo(width, toPixel)
-  ctx.stroke()
-  ctx.setLineDash([])
-  ctx.fillStyle = color
-  ctx.fillText(label, 6, toPixel - 3)
-}
 
-function drawVLine(ctx: CanvasRenderingContext2D, chart: IChartApi, idx: number, color: string, height: number) {
-  const api = seriesApi
-  if (!api) return
-  const time = api.data()
-  if (!time || idx >= time.length) return
-  // v4 API：time→pixel 用 chart.timeScale().timeToCoordinate（chart 无 timeToPixel）。
-  const x = chart.timeScale().timeToCoordinate(time[idx].time)
-  if (x === null || !isFinite(x)) return
-  ctx.strokeStyle = color
-  ctx.setLineDash([])
-  ctx.lineWidth = 1
-  ctx.beginPath()
-  ctx.moveTo(x, 0)
-  ctx.lineTo(x, height)
-  ctx.stroke()
+function ChartBox({ tab, stock }: { tab: 'intraday' | 'daily'; stock: StockDetail }) {
+  const priceRef = useRef<HTMLDivElement>(null)
+  const volRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const priceEl = priceRef.current
+    const volEl = volRef.current
+    if (!priceEl || !volEl) return
+
+    const baseOptions = {
+      layout: {
+        background: { type: ColorType.Solid as const, color: chartTheme.bg },
+        textColor: chartTheme.text,
+        fontSize: 10,
+        attributionLogo: false,
+      },
+      grid: { vertLines: { color: chartTheme.grid }, horzLines: { color: chartTheme.grid } },
+      crosshair: { mode: 0 as const },
+      localization: { priceFormatter: (p: number) => p.toFixed(2) },
+    }
+
+    const price = createChart(priceEl, {
+      ...baseOptions,
+      width: priceEl.clientWidth,
+      height: 288,
+      rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.08, bottom: 0.06 } },
+      timeScale: { borderVisible: false, visible: false, secondsVisible: false },
+    })
+    const volChart = createChart(volEl, {
+      ...baseOptions,
+      width: volEl.clientWidth,
+      height: 62,
+      rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.18, bottom: 0 } },
+      timeScale: { borderVisible: false, timeVisible: tab === 'intraday', secondsVisible: false },
+    })
+
+    const vol = volChart.addHistogramSeries({
+      priceFormat: {
+        type: 'custom',
+        minMove: 1,
+        formatter: (v: number) => (v >= 10000 ? `${(v / 10000).toFixed(1)}万` : String(Math.round(v))),
+      },
+      lastValueVisible: false,
+      priceLineVisible: false,
+    })
+
+    if (tab === 'daily') {
+      const s = price.addCandlestickSeries({
+        upColor: chartTheme.up,
+        downColor: chartTheme.down,
+        borderUpColor: chartTheme.up,
+        borderDownColor: chartTheme.down,
+        wickUpColor: chartTheme.up,
+        wickDownColor: chartTheme.down,
+      })
+      s.setData(stock.kline.map((d) => ({
+        time: d.d as Time, open: d.o, high: d.h, low: d.l, close: d.c,
+      })))
+      vol.setData(stock.kline.map((d) => ({
+        time: d.d as Time,
+        value: d.v,
+        color: d.c >= d.o ? 'rgba(246,70,93,0.35)' : 'rgba(14,203,129,0.35)',
+      })))
+      for (const k of stock.key_levels) {
+        const labeled = k.type === 'ma20' || k.type === 'prev_high'
+        s.createPriceLine({
+          price: k.value,
+          color: k.type === 'chip_peak' ? palette.dim
+            : k.type === 'ma20' ? palette.pending : palette.accent,
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: labeled,
+          title: labeled ? k.label : '',
+        })
+      }
+    } else {
+      // 分时：lightweight-charts 时间轴按 UTC 显示，用 Date.UTC 构造「墙上时间」，
+      // 避免把 570 分钟直接 setMinutes（会被当成分钟数滚进小时，09:30 变 18:30）。
+      const [yy, mo, dd] = stock.as_of.split('-').map(Number)
+      const ts = (i: number): UTCTimestamp => {
+        const mins = i < 120 ? 570 + i : 780 + (i - 120)
+        return Math.floor(Date.UTC(yy, mo - 1, dd, Math.floor(mins / 60), mins % 60) / 1000) as UTCTimestamp
+      }
+      const pts = stock.intraday
+      const s = price.addLineSeries({
+        color: palette.up, lineWidth: 2, priceLineVisible: false, lastValueVisible: true,
+      })
+      s.setData(pts.map((p, i) => ({ time: ts(i), value: p.p })))
+      const avg = price.addLineSeries({
+        color: palette.pending, lineWidth: 1, priceLineVisible: false, lastValueVisible: false,
+      })
+      avg.setData(pts.map((p, i) => ({ time: ts(i), value: p.avg })))
+      vol.setData(pts.map((p, i) => ({
+        time: ts(i),
+        value: p.v,
+        color: p.p >= (i > 0 ? pts[i - 1].p : p.p)
+          ? 'rgba(246,70,93,0.3)' : 'rgba(14,203,129,0.3)',
+      })))
+      s.createPriceLine({
+        price: stock.quote.pre_close,
+        color: palette.faint,
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: '昨收',
+      })
+    }
+
+    // 主图与量图时间轴双向同步（避免拖动/缩放后错位）
+    let locked = false
+    const fromPrice = (r: { from: number; to: number } | null) => {
+      if (!r || locked) return
+      locked = true
+      volChart.timeScale().setVisibleLogicalRange(r)
+      locked = false
+    }
+    const fromVol = (r: { from: number; to: number } | null) => {
+      if (!r || locked) return
+      locked = true
+      price.timeScale().setVisibleLogicalRange(r)
+      locked = false
+    }
+    price.timeScale().subscribeVisibleLogicalRangeChange(fromPrice)
+    volChart.timeScale().subscribeVisibleLogicalRangeChange(fromVol)
+
+    price.timeScale().fitContent()
+    volChart.timeScale().fitContent()
+
+    const ro = new ResizeObserver(() => {
+      price.applyOptions({ width: priceEl.clientWidth })
+      volChart.applyOptions({ width: volEl.clientWidth })
+    })
+    ro.observe(priceEl)
+
+    return () => {
+      ro.disconnect()
+      price.timeScale().unsubscribeVisibleLogicalRangeChange(fromPrice)
+      volChart.timeScale().unsubscribeVisibleLogicalRangeChange(fromVol)
+      price.remove()
+      volChart.remove()
+    }
+  }, [tab, stock])
+
+  return (
+    <div className="chart-box">
+      <div className="ch">
+        <b>{tab === 'daily' ? '日 K · QFQ' : '分时 · 1 分钟'}</b>
+        <span>{tab === 'daily' ? `${stock.kline.length} 根` : `${stock.intraday.length} 点`}</span>
+        <span className="lg">
+          {tab === 'daily' ? (
+            <>
+              <span><i style={{ background: palette.accent }} />昨高/今开</span>
+              <span><i style={{ background: palette.pending }} />MA20</span>
+            </>
+          ) : (
+            <>
+              <span><i style={{ background: palette.up }} />价格</span>
+              <span><i style={{ background: palette.pending }} />均价</span>
+            </>
+          )}
+        </span>
+      </div>
+      <div ref={priceRef} className="pane-price" />
+      <div ref={volRef} className="pane-vol" />
+    </div>
+  )
 }

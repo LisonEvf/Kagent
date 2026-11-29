@@ -1,46 +1,50 @@
 /**
- * 主题：语义化配色（plan §8.7）。
- * 动画只用于徽章状态变更（脉冲一次）；不做持续性动画。
+ * 设计令牌（深色盯盘台）。
+ * 中国市场配色：涨=红、跌=绿；判断状态：挂起=琥珀、采信=青绿、证伪=红、修正=紫。
  */
 export const palette = {
-  // 语义色
-  pass: '#2e7d32',        // 通过/采信 绿
-  passBg: 'rgba(46,125,50,0.12)',
-  warn: '#ed6c00',        // 警告/待定 黄
-  warnBg: 'rgba(237,108,0,0.12)',
-  block: '#d32f2f',       // 拦截/证伪 红
-  blockBg: 'rgba(211,47,47,0.12)',
-  flow: '#546e7a',        // 资金背离 灰蓝
-  corrected: '#9e9e9e',   // 已修正 灰
-  ink: '#1a1a1a',
-  inkS: '#5f6368',        // 次级文字
-  inkSS: '#9aa0a6',       // 三级文字
-  line: '#e0e0e0',        // 边框
-  surface: '#ffffff',
-  surfaceAlt: '#f7f8fa',
-  panel: '#0f1216',       // 暗色侧栏底
-  panelAlt: '#161a20',
-  iconBar: '#20262e',
-
-  // 角色色（讨论流 §8.4）
-  roleReview: '#1565c0',  // 复盘 蓝
-  rolePlan: '#7b1fa2',    // 预案 紫
-  roleFlow: '#00838f',    // 验证 青
-  roleRisk: '#d32f2f',    // 风控 红
-  roleHuman: '#2e7d32',   // 人工 绿
-  roleCapital: '#546e7a', // 资金 灰
+  bg: '#080b11',
+  panel: '#0e131b',
+  panel2: '#131a24',
+  panel3: '#1a2230',
+  line: '#1f2836',
+  lineSoft: '#17202c',
+  text: '#e8eef7',
+  dim: '#8b98ab',
+  faint: '#5d6b7f',
+  up: '#f6465d',
+  down: '#0ecb81',
+  flat: '#8b98ab',
+  accent: '#3fa9ff',
+  pending: '#f5b53d',
+  confirmed: '#22c9a0',
+  falsified: '#ff5c5c',
+  revised: '#b57bff',
+  warn: '#f5b53d',
+  block: '#ff5c5c',
+  flow: '#7f8ea3',
+  agent: {
+    review: '#4c8dff',
+    plan: '#a06bff',
+    flow: '#7f8ea3',
+    risk: '#ff6b6b',
+    auction: '#22d3ee',
+    open30: '#22c55e',
+    sentinel: '#f5b53d',
+    journal: '#94a3b8',
+    ttrade: '#fb923c',
+    human: '#34d399',
+  },
 } as const
 
-export type Palette = typeof palette
-
-export const statusTone: Record<string, { label: string; color: string; dot: string }> = {
-  ATTACK: { label: '攻', color: palette.block, dot: palette.block },
-  DEFEND: { label: '守', color: palette.pass, dot: palette.pass },
-  OBSERVE: { label: '观', color: palette.warn, dot: palette.warn },
-} as const
-
-export const riskTone: Record<string, string> = {
-  OK: palette.pass,
-  WARN: palette.warn,
-  BLOCK: palette.block,
-} as const
+export const chartTheme = {
+  bg: palette.panel,
+  grid: '#151d29',
+  text: palette.dim,
+  up: palette.up,
+  down: palette.down,
+  line: palette.accent,
+  avg: palette.pending,
+  volumeUp: 'rgba(246,70,93,0.45)',
+  volumeDown: 'rgba(14,203,129,0.45)',
+}

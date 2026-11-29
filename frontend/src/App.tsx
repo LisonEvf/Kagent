@@ -1,177 +1,208 @@
 /**
- * App.tsx — 工作台根组件（plan §8.1 工作站布局：状态条 + 三栏 + 时间轴）。
- * 数据源：无后端时跑演示 SSE 流（demoSse）；真实后端上线后切换 SseConnection('/sse')。
+ * 盯盘台根组件（plan §8.1 布局 + v2 设计）：
+ * 状态条 → 观察池 / 判断挂起台 + 市场脉冲 / 团队讨论 → 时间轴。
+ * 数据：/api/v2/bootstrap（opentdx 真实行情，45s TTL）+ 25s 判断轮询。
+ * 交互：标的/板块可点开核验面板（K线/分时/筹码）；关注弹窗支持二次确认留痕。
  */
-import { useEffect, useMemo, useState } from 'react'
+
+import { useEffect, useMemo } from 'react'
 import { StatusBar } from './components/StatusBar'
 import { WatchPool } from './components/WatchPool'
-import { MainStage } from './components/MainStage'
-import { SignalFeed } from './components/SignalFeed'
+import { JudgementDeck, deckStats } from './components/JudgementCard'
+import { MarketPulse } from './components/MarketPulse'
+import { DiscussionFlow, DiscussionSummary } from './components/DiscussionFlow'
 import { Timeline } from './components/Timeline'
 import { EvidenceDrawer } from './components/EvidenceDrawer'
-import { EventDrawer } from './components/EventDrawer'
+import { AttentionModal } from './components/AttentionModal'
 import { VerificationPanel } from './components/VerificationPanel'
+import { VerificationPlanCard } from './components/VerificationPlanCard'
 import { useStore } from './store/useStore'
-import { playDemoSse } from './store/demoSse'
-import { SseConnection } from './store/sseClient'
-import type { SseMessage } from './store/sseClient'
-import type { PhaseState } from './types'
-import type { IntradayEvent } from './types'
-import { mapPhase, envelopeToBundle, discussionToMessage } from './contract'
-
-// 置信度兜底：后端缺字段/越界时归一到 [0,1]
-function clampConfidence(v: unknown): number {
-  const n = typeof v === 'number' ? v : Number(v)
-  if (!Number.isFinite(n)) return 0
-  return Math.min(1, Math.max(0, n))
-}
-
-const PHASE_LABEL: Record<PhaseState, string> = {
-  IDLE: '夜间空闲',
-  AFTER_HOURS_REVIEW: '盘后复盘',
-  PLAN_READY: '预案待确认 · 剩余 12:00',
-  PREMARKET: '盘前',
-  AUCTION: '集合竞价',
-  OPEN_VERIFY: '开盘验证',
-  INTRADAY_MONITOR: '盘中监控',
-  T_WINDOW: '做 T 窗口',
-  BLOCK: '🚫 风控拦截 · 等待人工决策',
-  RISK_HALT: '🚫 风控熔断 · 等待人工决策',
-  CLOSE_JOURNAL: '收盘日志',
-}
 
 export default function App() {
-  const { evidence, phase, setPhase, addMessage, setMarketTone, setRiskTone, leftCollapsed, rightFeedExpanded, currentEvent } =
-    useStore()
-  const [bannerDismissed, setBannerDismissed] = useState<Set<PhaseState>>(new Set())
-  const [, setDemoDone] = useState(false)
+  const data = useStore((s) => s.data)
+  const loading = useStore((s) => s.loading)
+  const error = useStore((s) => s.error)
+  const refreshing = useStore((s) => s.refreshing)
+  const evidence = useStore((s) => s.evidence)
+  const alert = useStore((s) => s.alert)
+  const decisions = useStore((s) => s.decisions)
+  const toast = useStore((s) => s.toast)
+  const stockCache = useStore((s) => s.stockCache)
+  const alertAutoShown = useStore((s) => s.alertAutoShown)
+  const loadStock = useStore((s) => s.loadStock)
 
+  const loadBootstrap = useStore((s) => s.loadBootstrap)
+  const refresh = useStore((s) => s.refresh)
+  const refreshJudgements = useStore((s) => s.refreshJudgements)
+  const openEvidence = useStore((s) => s.openEvidence)
+  const closeEvidence = useStore((s) => s.closeEvidence)
+  const setEvidenceTab = useStore((s) => s.setEvidenceTab)
+  const openVerify = useStore((s) => s.openVerify)
+  const openAlert = useStore((s) => s.openAlert)
+  const closeAlert = useStore((s) => s.closeAlert)
+  const decide = useStore((s) => s.decide)
+  const clearToast = useStore((s) => s.clearToast)
+
+  const hasData = Boolean(data)
+
+  useEffect(() => { void loadBootstrap() }, [loadBootstrap])
+
+  // 判断轮询：置信度「及时跟变」（25s；失败静默，不打断阅读）
   useEffect(() => {
-    // 真实后端事件处理（对齐后端 event: 类型：phase / status / discussion）
-    const onMessage = (msg: SseMessage) => {
-      if (msg.type === 'phase') {
-        // §E11 / E10：后端 phase 名（AFTER_HOURS/INTRADAY/CLOSE）→ 前端 PhaseState
-        setPhase(mapPhase((msg.payload as { phase: string }).phase))
-      } else if (msg.type === 'status') {
-        const s = msg.payload as { marketTone?: string; riskTone?: string }
-        if (s.marketTone) setMarketTone(s.marketTone as 'ATTACK' | 'DEFEND' | 'OBSERVE')
-        if (s.riskTone) setRiskTone(s.riskTone as 'OK' | 'WARN' | 'BLOCK')
-      } else if (msg.type === 'discussion') {
-        // §E10：后端 UnifiedEnvelope（带 agent_id/event_id、无 text）→ 证据抽屉；
-        // 否则为简单讨论消息 → 讨论流（demoSse 消息带 text 走此支）。
-        const p = msg.payload as Record<string, unknown>
-        if (typeof p.agent_id === 'string' && typeof p.event_id === 'string' && !('text' in p)) {
-          useStore.getState().openEvidence(envelopeToBundle(p as never))
-        } else {
-          addMessage(discussionToMessage(p))
-        }
-      } else if (msg.type === 'event') {
-        // §E5：后端 SignalEvent（无 agent_id）→ 盘中结构化事件，触发折叠展开 + 抽屉。
-        const p = msg.payload as Record<string, unknown>
-        useStore.getState().addEvent({
-          id: String(p.id ?? p.event_id ?? `evt-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`),
-          eventId: String(p.event_id ?? p.id ?? ''),
-          agent: String(p.agent ?? p.agent_id ?? 'IntradaySentinel'),
-          kind: (String(p.kind ?? 'intraday') as IntradayEvent['kind']) || 'intraday',
-          label: String(p.type ?? p.scenario_judgement ?? p.conclusion ?? '盘中事件'),
-          text: String(p.conclusion ?? p.scenario_judgement ?? p.type ?? '盘中信号'),
-          confidence: clampConfidence(p.confidence),
-          phase: 'INTRADAY_MONITOR',
-          time: String(p.timestamp ?? ''),
-          handled: false,
-          target: String(p.target ?? p.sector ?? ''),
-          code: String(p.code ?? ''),
-          needConfirm: p.need_human_confirm === true,
-        })
-      }
-    }
+    if (!hasData) return
+    const t = window.setInterval(() => { void refreshJudgements() }, 25000)
+    return () => window.clearInterval(t)
+  }, [hasData, refreshJudgements])
 
-    let stop: (() => void) | undefined
-    let conn: SseConnection | null = null
-    let realConnected = false
-    let demoStarted = false
-    let timer: ReturnType<typeof setTimeout> | undefined
-
-    const startDemo = () => {
-      if (demoStarted) return
-      demoStarted = true
-      useStore.setState({ demoMode: true })
-      stop = playDemoSse(onMessage, () => setDemoDone(true))
-    }
-
-    // 优先真实 SSE；400ms 内未连上才降级演示流（plan §E11）
-    const onOpen = () => {
-      realConnected = true
-      if (timer) window.clearTimeout(timer)
-      if (demoStarted) stop?.() // 慢后端：demo 启动后真实流才连上 → 切回真实
-    }
-
-    conn = new SseConnection('/sse')
-    conn.connect(onMessage, onOpen)
-
-    timer = window.setTimeout(() => {
-      if (!realConnected) {
-        conn!.close()
-        startDemo()
-      }
-    }, 400)
-
-    return () => {
-      if (timer) window.clearTimeout(timer)
-      conn?.close()
-      stop?.()
-    }
-  }, [setPhase, addMessage, setMarketTone, setRiskTone])
-
-  // 时钟（演示）
-  const clock = useMemo(() => {
-    const phaseTime: Record<PhaseState, string> = {
-      IDLE: '20:00', AFTER_HOURS_REVIEW: '15:05', PLAN_READY: '16:40', PREMARKET: '08:30',
-      AUCTION: '09:22', OPEN_VERIFY: '09:58', INTRADAY_MONITOR: '11:05', T_WINDOW: '14:00',
-      BLOCK: '09:59', RISK_HALT: '09:59', CLOSE_JOURNAL: '15:00',
-    }
-    return phaseTime[phase] ?? '00:00'
-  }, [phase])
-
+  // 关注弹窗：首屏自动弹出最高优先级的一条（每会话一次）
+  // 注意：不要在 effect 里用 ref 锁（StrictMode 双调用会先清定时器再命中锁），
+  // 只在定时器真正触发时写 store 的 alertAutoShown。
   useEffect(() => {
-    useStore.setState({ clock })
-  }, [clock])
+    if (!data || alertAutoShown) return
+    const top = data.alerts.find((a) => a.need_confirm)
+    if (!top) return
+    const t = window.setTimeout(() => {
+      const st = useStore.getState()
+      if (st.alert || st.alertAutoShown) return
+      st.openAlert(top)
+      st.markAutoShown()
+      if (top.code) void st.loadStock(top.code)
+    }, 1400)
+    return () => window.clearTimeout(t)
+  }, [data, alertAutoShown])
 
-  const showBanner =
-    (phase === 'BLOCK' || phase === 'RISK_HALT' || phase === 'PLAN_READY') && !bannerDismissed.has(phase)
+  const stats = useMemo(() => (data ? deckStats(data.judgements) : null), [data])
+
+  const alertJudgement = useMemo(() => {
+    if (!data || !alert?.judgement_id) return null
+    return data.judgements.find((j) => j.id === alert.judgement_id) ?? null
+  }, [data, alert])
+
+  // 弹窗打开即预取行情（K线 / 分时 / 筹码）
+  useEffect(() => {
+    if (alert?.code) void loadStock(alert.code)
+  }, [alert?.code, loadStock])
+
+  if (loading && !data) {
+    return (
+      <div className="boot">
+        <div className="logo">KAGENT</div>
+        <div className="bar"><i /></div>
+        <div className="hint">正在从 opentdx 拉取全 A 快照（首次约 2–3 秒）…</div>
+      </div>
+    )
+  }
+
+  if (error && !data) {
+    return (
+      <div className="boot">
+        <div className="logo">KAGENT</div>
+        <div className="err">
+          数据源不可用：{error}
+          <br />
+          请确认后端 <code>python run_backend.py 8000</code> 已启动（opentdx 0.2.4）。
+        </div>
+        <button className="sb-btn primary" onClick={() => void loadBootstrap()}>重试</button>
+      </div>
+    )
+  }
+
+  if (!data) return null
+  const alertStock = alert?.code ? stockCache[alert.code] ?? null : null
 
   return (
-    <div className="workstation">
-      {showBanner && (
-        <div className={`top-banner ${phase === 'BLOCK' || phase === 'RISK_HALT' ? 'block' : 'warn'}`}>
-          <span>{PHASE_LABEL[phase]}</span>
-          <span className="dismiss" onClick={() => setBannerDismissed((s) => new Set(s).add(phase))}>
-            收起 ✕
-          </span>
-        </div>
-      )}
+    <div className="app">
+      <StatusBar data={data} onRefresh={() => void refresh()} refreshing={refreshing} />
 
-      <StatusBar />
+      <div className="body">
+        <WatchPool data={data} onOpenStock={(code, name) => void openVerify(code, name)} />
 
-      <div className={`main ${leftCollapsed ? 'left-collapsed' : ''} ${!rightFeedExpanded ? 'right-collapsed' : ''}`}>
-        <WatchPool />
-        <MainStage />
-        <SignalFeed />
+        <main className="stage">
+          <div className="stage-head">
+            <div className="stage-title">
+              <h2>判断挂起台</h2>
+              <p>
+                共 {stats?.n ?? 0} 条判断 · 挂起 {stats?.suspended ?? 0} · 平均置信度{' '}
+                {(stats?.avg ?? 0).toFixed(2)} · 今日转强 {stats?.rising ?? 0} 条 · 下一验证{' '}
+                {stats?.next ?? '—'}
+              </p>
+            </div>
+            <div className="right">
+              <div className="legend">
+                <span><i style={{ background: 'var(--pending)' }} />挂起待验证</span>
+                <span><i style={{ background: 'var(--confirmed)' }} />采信</span>
+                <span><i style={{ background: 'var(--falsified)' }} />证伪</span>
+              </div>
+              <button className="sb-btn primary" onClick={() => {
+                const top = data.alerts.find((a) => a.need_confirm) ?? data.alerts[0]
+                if (top) openAlert(top)
+              }}>
+                关注提醒 {data.alerts.length}
+              </button>
+            </div>
+          </div>
+
+          <DiscussionSummary data={data} />
+
+          <JudgementDeck
+            judgements={data.judgements}
+            decisions={decisions}
+            onEvidence={(j, tab) => openEvidence(j, tab)}
+            onDecide={(j, action) => void decide(j.id, action)}
+          />
+
+          <MarketPulse market={data.market} onOpenStock={(code, name) => void openVerify(code, name)} />
+
+          <VerificationPlanCard plan={data.verification} />
+        </main>
+
+        <DiscussionFlow
+          data={data}
+          onEvidence={(cardId) => {
+            const j = cardId ? data.judgements.find((x) => x.id === cardId) : undefined
+            if (j) openEvidence(j, 'input')
+          }}
+        />
       </div>
 
-      <Timeline />
+      <Timeline nodes={data.timeline} nextCheck={data.phase.next_check} />
 
       {evidence && (
         <EvidenceDrawer
-          bundle={evidence}
-          onClose={() => useStore.getState().openEvidence(null)}
-          onJump={(code) => useStore.getState().openVerify(code, code)}
+          judgement={evidence.judgement}
+          tab={evidence.tab}
+          verification={data.verification}
+          onTab={setEvidenceTab}
+          onClose={closeEvidence}
+          onDecide={(action) => void decide(evidence.judgement.id, action)}
         />
       )}
 
-      {currentEvent && <EventDrawer event={currentEvent} />}
+      {alert && (
+        <AttentionModal
+          alert={alert}
+          judgement={alertJudgement}
+          stock={alertStock}
+          decision={decisions[alert.id]}
+          onClose={closeAlert}
+          onOpenChart={(code, name, tab) => {
+            closeAlert()
+            void openVerify(code, name, tab)
+          }}
+          onDecide={(target, action, code, reason) => {
+            void decide(target, action, code, reason)
+            closeAlert()
+          }}
+        />
+      )}
 
-      <VerificationPanel />
+      <VerificationPanel
+        judgements={data.judgements}
+        onEvidence={(j) => openEvidence(j, 'input')}
+      />
+
+      {toast && <div className="toast" onClick={clearToast}>{toast}</div>}
     </div>
   )
 }
+

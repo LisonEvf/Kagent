@@ -56,6 +56,53 @@ Phase 6 DoD（plan §9）：风格变换仅双维度触发；做 T 100% 经风�
 
 ---
 
+## Phase 7 交付（UI v2：判断挂起台 + 真实数据）
+
+> 设计规格：[`docs/ui-v2-spec.md`](docs/ui-v2-spec.md) · 截图：[`docs/ui-shots/`](docs/ui-shots/) · 真实数据探针：[`scripts/probe_mcp_live.py`](scripts/probe_mcp_live.py)
+
+v1 的九态演示 UI 已被 v2 取代：删掉 `demoData` / `demoSse` / `contract.ts` 与演示 Stage，全部数据来自 opentdx 实盘（与 MCP local server 同源）。
+
+| 领域 | 交付物 |
+|---|---|
+| 数据服务 | `kagent/live/service.py`：全 A 快照（5,580 只）/ 指数 40 日 / 397 板块 / 龙头概念归属 / 个股 K 线·分时·资金·筹码；45s TTL + 磁盘缓存降级 |
+| 判断引擎 | `kagent/live/judgements.py`：4 条**挂起判断**（主线抱团 / 情绪过热 / 流动性扩张 / 小盘风格），置信度可复算 + 6 日演化 + WHEN·WHY·HOW + 证伪条件 |
+| 团队讨论 | `kagent/live/discussion.py`：8 条带 `event_id` / `@责任链` / 证据 chip 的消息，含 PlanAgent ↔ RiskAgent 分歧线程 |
+| 筹码分布 | `kagent/live/chips.py`：换手衰减 + 三角核，派生口径白盒（`derived=true` + `method`） |
+| API | `kagent/live/api.py`：`/api/v2/bootstrap`、`/judgements`（25s 轮询）、`/stock/{code}`、`/decision`（人工留痕）、`/decisions` |
+| UI | 判断挂起台（2×2）· 市场脉冲 · 验证清单 · 团队讨论 · 证据抽屉四 TAB · **关注弹窗** · 核验面板（分时 / 日 K / 筹码分布） |
+| 测试 | `tests/test_live_v2.py` 18 例（判断卡/证据白盒/置信度历史/讨论/验证清单/筹码/结构判定/API 红线） |
+
+实测（2026-11-27 收盘，opentdx 0.2.4）：涨停 534 家、上涨占比 96.5%、中位 +6.91%、两市成交 20,173 亿（1.36x 五日均）、科创50 +15.07%、创业板 +11.61%；判断 J1「主线抱团 芯片/数据中心/5G概念」置信度 0.87（11-26 为 0.30，因缩量）。
+
+---
+
+## LLM 接入：换模型只改环境变量
+
+判断卡的「叙述文本」（title/claim/when/why/how）由可插拔 provider 生成，**结构、置信度、规则命中、证伪条件不经过 LLM**。
+
+```bash
+# DeepSeek / OpenAI / 通义 / Kimi / vLLM / Ollama 都走同一个 OpenAI 兼容适配器
+export LLM_PROVIDER=openai
+export LLM_BASE_URL=https://api.deepseek.com/v1
+export LLM_API_KEY=sk-xxxx
+export LLM_MODEL=deepseek-chat
+python run_backend.py 8000
+```
+
+| LLM_PROVIDER | 协议 | 关键变量 |
+|---|---|---|
+| `openai` | `POST {base}/chat/completions` | `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` |
+| `gateway` | pi-ai streamProxy（SSE） | `LLM_GATEWAY_URL` / `LLM_GATEWAY_AUTH_TOKEN` |
+| `offline`（默认） | 不调用模型，纯规则模板 | — |
+| `auto` | 有 key → openai，否则有网关 → gateway | 同上 |
+
+验证生效：状态条出现蓝色 `叙述 <model>`、判断卡出现 `LLM` 徽章、`GET /api/v2/narrative` 返回 provider 与失败原因。
+没有真实 key 也能自测：`python scripts/mock_llm_server.py 8899` 起一个假 OpenAI 服务。
+
+完整说明（含各家 base_url、校验规则、降级表现、常见报错）：[`docs/llm-switch.md`](docs/llm-switch.md)。
+
+---
+
 ## 仓库结构
 
 ```
@@ -77,6 +124,12 @@ kagent/
 │   ├── adapter.py         #   DataAdapter：live opentdx + fixture 降级 + 归一化
 │   ├── health.py          #   health_check()：一次 server_info() 探活
 │   └── enums.py           #   opentdx 枚举封装
+├── live/                  #   UI v2 真实数据 + 判断引擎
+│   ├── service.py         #     opentdx 快照/板块/个股/筹码源（TTL + 磁盘降级）
+│   ├── judgements.py      #     挂起判断卡（置信度可复算 + WHEN/WHY/HOW）
+│   ├── discussion.py      #     团队讨论流（event_id / @责任链 / 证据 chip）
+│   ├── chips.py           #     筹码分布（换手衰减 + 三角核，derived）
+│   └── api.py             #     /api/v2/*（bootstrap / judgements / stock / decision）
 ├── llm/
 │   ├── client.py          #   LLMClient：缓存 + 六道校验 + fallback + 白盒记录
 │   ├── gateway.py         #   pi-ai HTTP 网关客户端（不可用即回退离线）
@@ -121,7 +174,7 @@ pip install -e ".[dev]"     # + pytest / pytest-asyncio
 
 ```bash
 python -m pytest tests/ -q
-# 136 passed（含 tests/test_phase6.py 36 例）
+# 340 passed（含 tests/test_phase6.py 36 例 + tests/test_live_v2.py 18 例）
 ```
 
 测试**完全离线**：数据层走 fixture 回放，LLM 走离线 fallback provider，不依赖实时服务器。
@@ -198,12 +251,13 @@ LLM 仅文本生成 + 归类，**不决定**结构类型、阈值比较、风控
 
 | Phase | 目标 | 状态 |
 |---|---|---|
-| 0（当前） | 工程基建与数据契约 | ✅ 41 例全绿 |
-| 1 | 数据层与记忆层（涨停池、四层记忆读写、LangGraph 状态机骨架） | 待办 |
-| 2 | 复盘与预案 Agent | 待办 |
-| 3 | 竞价、开盘验证与风控 | 待办 |
-| 4 | 盘中验证 Agent | 待办 |
-| 5 | UI 工作台（React） | ✅ 构建/类型检查全绿，dev server 正常运行 |
-| 6 | 影子运行与总验收 | 待办 |
+| 0 | 工程基建与数据契约 | ✅ |
+| 1 | 数据层与记忆层（涨停池、四层记忆、状态机骨架） | ✅ |
+| 2 | 复盘与预案 Agent | ✅ |
+| 3 | 竞价、开盘验证与风控（R1–R9） | ✅ |
+| 4 | 盘中验证 Agent（Sentinel） | ✅ |
+| 5 | UI 工作台（React） | ✅ 已被 v2 取代 |
+| 6 | 做 T / 日志 / 影子运行 | ✅ |
+| 7 | **UI v2：判断挂起台 + 真实数据** | ✅ 340 例全绿，构建全绿 |
 
 完整规格见 [`docs/plan.md`](docs/plan.md)。

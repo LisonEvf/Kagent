@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -23,6 +24,8 @@ from pydantic import BaseModel, Field
 from kagent.api.event_bus import EventBus
 from kagent.api.sse import sse_stream
 from kagent.contracts.human_decision import HumanDecision
+from kagent.live.api import router as live_router
+from kagent.live.api import warm as warm_live
 from kagent.memory.store import MemoryStore
 
 
@@ -45,8 +48,8 @@ class Annotation(BaseModel):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """lifespan：启动 store/gateway/scheduler，关闭时回收。"""
-    # 启动：store / gateway / scheduler（D3 调度器延后实现）
+    """lifespan：启动时后台预热行情快照（首屏不必等 2s 取数）。"""
+    threading.Thread(target=warm_live, name="live-warm", daemon=True).start()
     yield
     # 关闭：stop scheduler / close store
 
@@ -63,6 +66,9 @@ def create_app(store: MemoryStore, event_bus: EventBus) -> FastAPI:
 
     app = FastAPI(title="kagent runtime", description="复盘与盘中验证 Agent",
                   lifespan=lifespan)
+
+    # UI v2：真实行情 + 挂起判断 + 讨论流（只读 + 人工复核留痕）
+    app.include_router(live_router)
 
     # ---------- 健康 / 状态 ----------
 

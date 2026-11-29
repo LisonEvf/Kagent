@@ -237,3 +237,77 @@ Phase 0 工程基建期间的关键决策与踩坑记录。遵循 `docs/plan.md`
 | dev server 正常运行 | `npm run dev`（http://localhost:5173，HTTP 200） | ✅ |
 
 测试套件：构建与类型检查（`tsc -b && vite build`）通过；Playwright smoke-test（`frontend/smoke-test.mjs`）实测全状态机渲染、0 页错误（仅 `/sse` 无后端 500 为预期）、图表 0ms 打开满足 500ms DoD。
+
+---
+
+# Phase 7（UI v2）：判断挂起台与真实数据接入
+
+## D7-01 UI v2 重排：判断挂起台升为视觉中心
+
+- **背景**：plan §8 的九态布局把注意力平均分配，结论卡与证据卡同层，用户第一眼看到的不是「判断 + 确定性 + 何时可能错」。
+- **决策**：主舞台首屏固定为「判断挂起台」（2×2 判断卡），市场脉冲与验证清单下移；左栏保留 L1/L2/L3 观察池，右栏为团队讨论 + 风控裁决。规范见 `docs/ui-v2-spec.md`。
+- **理由**：需求是「像量化新人一样看专业团队讨论」——先给判断、再给证据、最后给图，符合新人从结论追到依据的阅读路径；同时保留 plan §8 的三栏/状态条/时间轴骨架。
+- **影响**：`frontend/src/App.tsx` 重写；删除 S0–S9 专用 Stage 组件与演示数据（`demoData.ts` / `demoSse.ts` / `contract.ts`），改为真实 `/api/v2` 数据驱动。
+
+## D7-02 判断结论强制「挂起」+ 置信度可复算
+
+- **背景**：LLM 可以给出「抱团科技 / 偏热回调 / 流动性扩张」等判断，但 plan §0 要求 LLM 不决定结构、不做阈值比较；结论必须可证伪。
+- **决策**：判断卡状态固定从 `SUSPENDED` 起步，`confidence = Σ(权重 × 归一分)`，clamp `[0.30, 0.90]`；同公式在最近 6 个交易日重算得到历史曲线；结构类型仍由 `classify_structure` 规则判定，两者在 UI 上分开呈现（规则条 vs 判断卡）。
+- **理由**：置信度必须有算式、能随证据变化；上限 0.90 表达「未验证不采信」；历史点用同一公式避免「拍脑袋画曲线」。
+- **影响**：`kagent/live/judgements.py`（`_card_confidence` / `_history` / `breakdown`）；UI 显示 `delta`、上一日数值与「打分分解」。
+
+## D7-03 WHEN / WHY / HOW 三联证据
+
+- **背景**：需求要求判断「给出 when why how 证据」，而不只是结论。
+- **决策**：每张判断卡固定三列：`when`（触发时点 + 触发条件 + 细节）、`why`（带数字的推理与字段引用）、`how`（验证方法 + 阈值来源 + 口径说明）；完整字段级证据进抽屉「自动输入」TAB。
+- **理由**：三列分别回答「什么时候发现的 / 凭什么判断 / 怎么证明我错了」，与 plan §7.1 `input_refs + reasoning_chain + rules_hit` 对齐。
+- **影响**：`Judgement.when/why/how` 契约；抽屉四 TAB 复用同一数据。
+
+## D7-04 关注弹窗：自动弹出 + 二次确认留痕
+
+- **背景**：需求要求「需要关注的标的出现时弹窗，允许点击去看 K 线和分时，用户可结合 Agent 判断与图表二次确认」。
+- **决策**：首屏 1.4s 自动弹出最高优先级 `need_confirm` 告警（每会话一次，`Esc`/关闭可退出）；弹窗左列判断 + 理由 + 二次确认输入，右列 K 线/分时/筹码概览；按钮直达核验面板对应 TAB；采纳/存疑/忽略写 `POST /api/v2/decision`。
+- **理由**：发现路径从「用户自己找」变成「系统推到眼前但仍需人工确认」；留痕满足 plan §4 人工决策记录要求；不产生交易指令。
+- **影响**：`AttentionModal.tsx`、`useStore.decide`、`kagent/live/api.py` `/decision`。
+
+## D7-05 筹码分布：派生算法与白盒标注
+
+- **背景**：plan §3.2 未定义筹码分布；需求明确要求「筹码分布」。
+- **决策**：`kagent/live/chips.py` 用「换手衰减 + 三角核」：每日新增筹码 = 当日换手率，价格上以均价为峰做三角分布，历史筹码按 `(1-换手)` 衰减；输出价格分箱、平均成本、获利盘比例、90% 成本区间、筹码峰，并标 `derived=true` + `method` 文案。价格轴用对数刻度。
+- **理由**：券商筹码分布为私有算法，自建只能近似；必须标明派生口径，避免被当成原始数据（plan §3.3 对炸板率的同款处理）。
+- **影响**：`/api/v2/stock/{code}` 返回 `chip`；核验面板「筹码分布」TAB 与关注弹窗筹码概览共用。
+
+## D7-06 数据源：opentdx 直连 + 磁盘缓存降级
+
+- **背景**：MCP local server 与本地 opentdx 同源；实测首次连接首个请求可能返回 `None`（窗口限流/握手未完成）。
+- **决策**：`LiveMarketService` 建连后先做一次廉价握手调用；所有关键取数走 `_retry(validate=...)`；全 A 成员 <1000 行视为失败；失败读 `data/cache/live/*.json` 并标 `degraded`；TTL 45s。
+- **理由**：首屏不能因一次抖动变空；降级必须可见且不得触发交易（plan §3.4）。
+- **影响**：`kagent/live/service.py`；前端状态条显示 `opentdx / 降级缓存` 与取数时间。
+
+## D7-07 删除演示数据，全部真实数据驱动
+
+- **背景**：v1 前端在无后端时跑 `demoSse` 演示流，验收容易「看着对但数据是假的」。
+- **决策**：删除 `demoData.ts` / `demoSse.ts` / `sseClient.ts` / `contract.ts` 与 S0–S9 演示 Stage；前端只认 `/api/v2/bootstrap`，失败显示明确错误与「重试」，不注入假数据。
+- **理由**：本轮要求「使用 MCP 真实测试」；保留演示流会让真实性问题被掩盖。
+- **影响**：`tests/test_live_v2.py` 用真实盘面数值构造 stub，锁住契约；UI 截图全部来自 2026-11-27 实盘。
+
+## D7-08 图表工程细节（分时时间轴 / 成交量副图 / 归因 logo）
+
+- **背景**：lightweight-charts 的时间轴按 **UTC** 渲染；成交量用 overlay priceScale 会把自己的刻度画到价格轴上（出现 `0.00` / `20000.00` 干扰标签）；默认的 TradingView 归因 logo 在深色 2x 截图里会渲染成乱码文字块。
+- **决策**：
+  1. 分时时间戳用 `Date.UTC(y, m-1, d, hh, mm)` 构造「墙上时间」，不再对 `Date` 调 `setMinutes(570+i)`（绝对值会被当成分钟数滚进小时，09:30 变 18:30）；
+  2. 价格与成交量拆成**两个堆叠 chart**（288px + 62px），通过 `subscribeVisibleLogicalRangeChange` 双向同步逻辑区间，成交量轴单独显示并格式化为 `1.2万`；
+  3. `layout.attributionLogo = false`（本地学习用途），并去掉 overlay scale。
+- **理由**：一张干净的图比「能画出来」重要；UTC/分钟滚动的坑会把整条时间轴画错，必须在代码里留注释。
+- **影响**：`VerificationPanel.tsx` `ChartBox`；截图 `docs/ui-shots/04-verify-intraday.png`、`05-verify-daily.png`。
+
+## D7-09 LLM 接口可插拔（换模型只改环境变量）
+
+- **背景**：v2 的判断卡叙述当时写死为规则模板（`narrative_source="template"`），`LLMClient` 只支持 pi-ai 网关；用户要「换接口」时无处可改。
+- **决策**：
+  1. 新增 `kagent/llm/providers.py`：`OpenAICompatibleProvider`（任何 `/chat/completions`）、`GatewayProvider`（沿用 SSE）、`OfflineProvider`（明确失败，不伪造输出），工厂 `build_provider()` 按 `LLM_PROVIDER=openai|gateway|offline|auto` 选择；
+  2. 新增 `kagent/live/narrator.py`：事实表 + 模板卡 → 一次调用改写 5 个文本字段 → JSON 结构/id/长度/禁止词/**数字白名单**五道校验 → 失败保留模板并把 `reason` 写进卡片；
+  3. 叙述与行情解耦：`/bootstrap` 先返回模板（首屏不等待模型），后台线程生成后替换缓存；每个 `as_of` 只算一次，失败冷却 5 分钟；
+  4. 新增 `GET /api/v2/narrative`（provider/model/缓存/失败原因/env 开关），UI 状态条显示「叙述 模板 / 模型名」，判断卡加 `LLM`/`模板` 徽章，证据抽屉显示 provider、prompt 版本、耗时与降级原因。
+- **理由**：换模型是运维动作，不该改代码；但「LLM 只改措辞」的边界必须用**数字白名单**兜住——否则换一个爱编数字的模型就会污染判断卡。
+- **影响**：`kagent/config.py`（`llm_provider/llm_base_url/llm_api_key/llm_model/...`）、`kagent/live/api.py`、`judgements.apply_narrative_fields`、前端 `JudgementCard`/`EvidenceDrawer`/`StatusBar`/`useStore`；测试 `tests/test_llm_switch.py` 16 例；文档 `docs/llm-switch.md`；自带 `scripts/mock_llm_server.py` 可在无 key 情况下验证整条链路。

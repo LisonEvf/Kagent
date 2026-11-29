@@ -1,0 +1,271 @@
+"""UI v2 API：真实行情 + 挂起判断 + 证据链 + 讨论流。
+
+对外只读为主，唯一写接口是人工对判断/告警的二次确认（留痕，不下单）。
+所有响应带 ``meta.source / quality / collected_at``，前端据此显示数据质量角标。
+"""
+
+from __future__ import annotations
+
+import os
+import threading
+import time
+from datetime import datetime
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+from kagent.live.discussion import build_discussion
+from kagent.live.judgements import (
+    apply_narrative_fields,
+    build_alerts,
+    build_judgements,
+    build_verification,
+    build_watchlist,
+)
+from kagent.live.narrator import get_narrator
+from kagent.live.service import LiveMarketService, next_trading_day, session_phase
+
+router = APIRouter(prefix="/api/v2", tags=["ui-v2"])
+
+_service: LiveMarketService | None = None
+_service_lock = threading.Lock()
+_cache: dict[str, tuple[float, dict]] = {}
+_decisions: list[dict] = []
+_decisions_lock = threading.Lock()
+# 叙述缓存：as_of -> (fields, meta)。LLM 文本与行情解耦：
+# 行情快照 45s 刷新，叙述每个交易日只算一次（模型/提示词变化才重算）。
+_narrative: dict[str, tuple[dict, dict]] = {}
+_narrative_fail: dict[str, tuple[float, dict]] = {}
+_enriching: set[str] = set()
+BOOTSTRAP_TTL = 45
+NARRATIVE_RETRY_S = 300
+
+
+def get_service() -> LiveMarketService:
+    global _service
+    with _service_lock:
+        if _service is None:
+            _service = LiveMarketService()
+        return _service
+
+
+def warm() -> None:
+    """后台预热（应用启动时调用，避免首个请求等 2–3 秒）。"""
+    try:
+        get_service().warm()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _timeline(snap: dict) -> list[dict]:
+    nxt = next_trading_day()
+    phase, _ = session_phase()
+    nodes = [
+        {"id": "review", "time": "15:00", "label": "收盘复盘", "phase": "AFTER_HOURS_REVIEW"},
+        {"id": "plan", "time": "16:30", "label": "三档预案", "phase": "PLAN_READY"},
+        {"id": "premarket", "time": "08:30", "label": "盘前归因", "phase": "PREMARKET"},
+        {"id": "auction", "time": "09:15", "label": "竞价验证", "phase": "AUCTION"},
+        {"id": "open30", "time": "09:30", "label": "开盘 30 分钟", "phase": "OPEN_VERIFY"},
+        {"id": "intraday", "time": "10:00", "label": "盘中监控", "phase": "INTRADAY_MONITOR"},
+        {"id": "t_window", "time": "14:00", "label": "做 T 窗口", "phase": "T_WINDOW"},
+        {"id": "close", "time": "15:00", "label": "收盘日志", "phase": "CLOSE_JOURNAL"},
+    ]
+    order = ["AFTER_HOURS_REVIEW", "PLAN_READY", "PREMARKET", "AUCTION", "OPEN_VERIFY",
+             "INTRADAY_MONITOR", "T_WINDOW", "CLOSE_JOURNAL"]
+    if phase in order:
+        cur = order.index(phase)
+    else:
+        cur = len(order) - 1  # IDLE：视为当日闭环完成
+    for i, n in enumerate(nodes):
+        n["state"] = "done" if i <= cur else ("next" if i == cur + 1 else "todo")
+        n["date"] = snap.get("as_of") if i <= cur else nxt
+    return nodes
+
+
+def _bootstrap(snap: dict, cards: list[dict] | None = None) -> dict:
+    cards = cards or build_judgements(snap)
+    phase, phase_note = session_phase()
+    narrator = get_narrator()
+    as_of = snap["as_of"]
+    success = _narrative.get(as_of)
+    failure = _narrative_fail.get(as_of)
+    if success:
+        apply_narrative_fields(cards, success[0], success[1])
+        source, nmeta = "llm", success[1]
+    elif failure and time.time() - failure[0] < NARRATIVE_RETRY_S:
+        source, nmeta = "template", failure[1]
+    else:
+        source = "template"
+        nmeta = {"provider": narrator.describe().get("provider", "offline"),
+                 "model": narrator.describe().get("model", ""),
+                 "reason": "pending" if narrator.enabled() else "offline"}
+    return {
+        "meta": {
+            "source": snap["source"],
+            "quality": "ok" if snap.get("quality") == "ok" else "degraded",
+            "collected_at": snap["collected_at"],
+            "trade_date": as_of,
+            "next_trading_day": next_trading_day(),
+            "generated_at": datetime.now().isoformat(timespec="seconds"),
+            "ttl_s": BOOTSTRAP_TTL,
+            "data_mode": "live-opentdx",
+            "narrative": {**nmeta, "source": source,
+                          "enabled": narrator.enabled(),
+                          "provider_info": narrator.describe()},
+        },
+        "phase": {"name": phase, "note": phase_note, "next_check": f"{next_trading_day()} 09:15"},
+        "market": {
+            "date": snap["as_of"],
+            "structure": snap["structure"],
+            "tone": ("ATTACK" if snap["structure"]["type"] in ("情绪高潮", "普涨", "抱团") else
+                     "DEFEND" if snap["structure"]["type"] == "撤退" else "OBSERVE"),
+            "indexes": snap["indexes"],
+            "breadth": snap["breadth"],
+            "liquidity": snap["liquidity"],
+            "size_bias": snap["size_bias"],
+            "concepts": snap["concepts"],
+            "industries": snap["industries"],
+            "hot_concepts": snap["hot_concepts"],
+            "leaders": snap["leaders"],
+            "top_list": snap["top_list"],
+            "bottom_list": snap["bottom_list"],
+            "daily": snap["daily"],
+        },
+        "judgements": cards,
+        "watchlist": build_watchlist(snap, cards),
+        "alerts": build_alerts(snap, cards),
+        "discussion": build_discussion(snap, cards),
+        "verification": build_verification(snap, cards),
+        "timeline": _timeline(snap),
+        "risk": {
+            "tone": "WARN" if snap["structure"]["type"] in ("情绪高潮", "撤退") else "OK",
+            "position_cap": 0.6,
+            "position_pct": 0.0,
+            "blocks": [],
+            "notes": [
+                f"规则引擎结构：{snap['structure']['type']}",
+                "情绪高潮态仓位上限 60%，不允许满仓过夜",
+                "无持仓：T 窗口不激活，做 T 建议为空",
+            ],
+        },
+    }
+
+
+def _schedule_enrich(snap: dict, cards: list[dict]) -> None:
+    """后台生成 LLM 叙述（不阻塞首屏；失败降级模板并冷却 5 分钟再试）。"""
+    narrator = get_narrator()
+    if not narrator.enabled():
+        return
+    as_of = snap["as_of"]
+    if as_of in _narrative or as_of in _enriching:
+        return
+    failure = _narrative_fail.get(as_of)
+    if failure and time.time() - failure[0] < NARRATIVE_RETRY_S:
+        return
+
+    _enriching.add(as_of)
+
+    def run() -> None:
+        try:
+            res = narrator.enrich(snap, cards)
+            if res.get("ok"):
+                _narrative[as_of] = (res["cards"], res["meta"])
+                _narrative_fail.pop(as_of, None)
+                _cache.pop("bootstrap", None)  # 让下一次轮询拿到 LLM 文本
+            else:
+                _narrative_fail[as_of] = (time.time(), res.get("meta", {}))
+                _cache.pop("bootstrap", None)  # 让 UI 立刻看到失败原因（fallback 可见）
+        except Exception as exc:  # noqa: BLE001 - 叙述失败不影响判断卡
+            _narrative_fail[as_of] = (time.time(), {"reason": f"narrator_error: {exc}"})
+        finally:
+            _enriching.discard(as_of)
+
+    threading.Thread(target=run, name="narrative", daemon=True).start()
+
+
+@router.get("/bootstrap")
+def bootstrap(force: bool = False) -> dict:
+    now = time.time()
+    if not force:
+        hit = _cache.get("bootstrap")
+        if hit and now - hit[0] < BOOTSTRAP_TTL:
+            return hit[1]
+    snap = get_service().market_snapshot(force=force)
+    payload = _bootstrap(snap)
+    _cache["bootstrap"] = (now, payload)
+    _schedule_enrich(snap, payload["judgements"])
+    return payload
+
+
+@router.get("/narrative")
+def narrative_info() -> dict:
+    """叙述器状态：provider / model / 是否已生成 / 失败原因（排查换接口用）。"""
+    narrator = get_narrator()
+    return {
+        "provider": narrator.describe(),
+        "enabled": narrator.enabled(),
+        "cache": {k: {"source": "llm", "model": v[1].get("model")} for k, v in _narrative.items()},
+        "failures": {k: v[1] for k, v in _narrative_fail.items()},
+        "env": {
+            "LLM_PROVIDER": os.getenv("LLM_PROVIDER", ""),
+            "LLM_BASE_URL": os.getenv("LLM_BASE_URL", ""),
+            "LLM_MODEL": os.getenv("LLM_MODEL", ""),
+            "LLM_API_KEY_set": bool(os.getenv("LLM_API_KEY")),
+        },
+    }
+
+
+@router.get("/judgements")
+def judgements() -> dict:
+    """轻量轮询：只回判断卡的置信度演化（前端 20s 刷一次，保持「及时跟变」）。"""
+    data = bootstrap()
+    return {
+        "generated_at": data["meta"]["generated_at"],
+        "trade_date": data["meta"]["trade_date"],
+        "narrative": data["meta"]["narrative"],
+        "judgements": [{k: c[k] for k in ("id", "title", "claim", "status", "confidence",
+                                          "confidence_delta", "confidence_history",
+                                          "next_check", "stance", "when", "why", "how",
+                                          "narrative_source", "fallback_used", "llm")}
+                       for c in data["judgements"]],
+    }
+
+
+@router.get("/stock/{code}")
+def stock(code: str) -> dict:
+    try:
+        return get_service().stock(code)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=503,
+                            detail=f"行情不可用（{type(exc).__name__}）：稍后重试") from exc
+
+
+class DecisionBody(BaseModel):
+    target: str = Field(..., description="判断卡 id / 告警 id / 代码")
+    action: str = Field(..., description="accept | doubt | ignore | confirm")
+    reason: str = Field(default="", max_length=500)
+    code: str = Field(default="")
+
+
+@router.post("/decision")
+def decision(body: DecisionBody) -> dict:
+    if body.action not in ("accept", "doubt", "ignore", "confirm"):
+        raise HTTPException(status_code=400, detail="action 必须是 accept/doubt/ignore/confirm")
+    rec = {
+        "id": f"HD-{int(time.time() * 1000)}",
+        "target": body.target,
+        "code": body.code,
+        "action": body.action,
+        "reason": body.reason,
+        "at": datetime.now().isoformat(timespec="seconds"),
+        "operator": "human",
+    }
+    with _decisions_lock:
+        _decisions.append(rec)
+    return {"ok": True, "record": rec, "note": "人工复核已留痕；不产生任何交易指令"}
+
+
+@router.get("/decisions")
+def decisions() -> dict:
+    with _decisions_lock:
+        return {"n": len(_decisions), "items": list(_decisions[-50:])}

@@ -27,7 +27,19 @@ class Settings(BaseSettings):
     opentdx_poll_interval_seconds: int = 300
 
     # ---- LLM 层（plan §16 白盒化 + §16.7 成本预算）----
-    # 经 pi-ai HTTP 网关调用（网关管理 auth 并代理到各 LLM provider）
+    # provider: auto | openai | gateway | offline
+    #   openai  = 任何 OpenAI 兼容 /chat/completions（DeepSeek / OpenAI / 通义 / Kimi / vLLM / Ollama）
+    #   gateway = 既有 pi-ai streamProxy（SSE）
+    #   offline = 不调用模型，全部走规则模板（默认最安全）
+    #   auto    = 有 api_key 用 openai，否则有网关用 gateway，否则 offline
+    llm_provider: str = "offline"                # offline 最安全；换接口改成 openai / gateway / auto
+    llm_base_url: str = ""                       # 例：https://api.deepseek.com/v1
+    llm_api_key: str = ""                        # 例：sk-xxx（勿提交仓库）
+    llm_model: str = "deepseek-chat"
+    llm_request_timeout_s: float = 20.0
+    llm_max_output_tokens: int = 900
+
+    # 兼容旧配置（pi-ai 网关）
     llm_gateway_url: str = "http://localhost:8000"
     llm_gateway_auth_token: str = ""
     llm_default_model: str = "deepseek-chat"

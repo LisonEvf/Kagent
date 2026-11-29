@@ -1,182 +1,236 @@
 /**
- * Zustand 根状态（plan §2：Zustand 状态广播）。
- * 承载状态机阶段、讨论流、观察池、证据抽屉、核验面板、折叠与角标。
+ * 根状态（Zustand）：真实数据、判断挂起台、证据抽屉、核验面板、关注弹窗、人工留痕。
+ * 设计原则：状态只存「当前观察对象」，数据一次性由 /api/v2/bootstrap 注入。
  */
 import { create } from 'zustand'
-import { DISCUSSION } from './demoData'
+import { api } from '../api'
 import type {
-  ConclusionCard,
-  DiscussionMessage,
-  EvidenceBundle,
+  Alert,
+  Bootstrap,
+  DecisionAction,
   EvidenceTab,
-  IntradayEvent,
-  PhaseState,
-  RiskTone,
-  ChartPeriod,
+  Judgement,
+  StockDetail,
 } from '../types'
 
-// E5：抽屉自动收起定时器（模块级，按 event id 索引；组件卸载时统一清理）
-const eventTimers = new Map<string, ReturnType<typeof setTimeout>>()
+export interface EvidenceTarget {
+  judgement: Judgement
+  tab: EvidenceTab
+}
 
-export interface UiState {
-  // 状态机
-  phase: PhaseState
-  marketTone: 'ATTACK' | 'DEFEND' | 'OBSERVE'
-  riskTone: RiskTone
-  positionPct: number
-  capacityPct: number
-  clock: string
-  // 演示模式：无后端时跑 demoSse（plan §E11，标志由 window 全局量移入 store）
-  demoMode: boolean
+export interface VerifyTarget {
+  code: string
+  name: string
+  tab: 'intraday' | 'daily' | 'chip'
+}
 
-  // 讨论流
-  messages: DiscussionMessage[]
-  filterAgent: string
-  filterResult: 'all' | 'falsified'
-  jumpToEventId: string | null
-
-  // 左栏 / 右栏折叠（§8.2 折叠规则）
-  leftCollapsed: boolean
-  rightFeedExpanded: boolean
-  riskDeskOpen: boolean
-  // 角标：左栏 L2 未读/告警数，右栏偏差库数
-  leftCorner: number
-  rightCorner: number
-
-  // 盘中结构化事件（E5：折叠/角标/事件抽屉）
-  events: IntradayEvent[]
-  unhandledCount: number
-  currentEvent: IntradayEvent | null
-
-  // 证据抽屉（evidenceTab 控制默认展开 TAB；E3：点 ⚠️ 徽章开验证记录 TAB）
-  evidence: EvidenceBundle | null
-  evidenceTab: EvidenceTab
+interface UiState {
+  data: Bootstrap | null
+  loading: boolean
+  error: string | null
+  lastSync: number
+  refreshing: boolean
 
   // 核验面板
-  verifyOpen: boolean
-  verifyCode: string
-  verifyName: string
-  verifyPeriod: ChartPeriod
+  verify: VerifyTarget | null
+  stock: StockDetail | null
+  stockLoading: boolean
+  stockError: string | null
+  stockCache: Record<string, StockDetail>
 
-  // 当前态主舞台卡片
-  cards: ConclusionCard[]
+  // 证据抽屉
+  evidence: EvidenceTarget | null
 
-  // ── actions ──
-  setPhase: (p: PhaseState) => void
-  addMessage: (m: DiscussionMessage) => void
-  setFilterAgent: (a: string) => void
-  setFilterResult: (r: 'all' | 'falsified') => void
-  jumpTo: (eventId: string) => void
-  clearJump: () => void
-  toggleLeft: () => void
-  toggleFeed: () => void
-  setRiskDesk: (open: boolean) => void
-  setLeftCorner: (n: number) => void
-  addEvent: (e: IntradayEvent) => void
-  handleEvent: (id: string, decision: 'accept' | 'ignore') => void
-  closeEventDrawer: () => void
-  openEvidence: (e: EvidenceBundle | null, tab?: EvidenceTab) => void
-  openVerify: (code: string, name: string) => void
+  // 关注弹窗
+  alert: Alert | null
+  alertAutoShown: boolean
+  decisions: Record<string, DecisionAction>
+
+  // 提示
+  toast: string | null
+  toastTimer: number | null
+
+  loadBootstrap: () => Promise<void>
+  refresh: () => Promise<void>
+  refreshJudgements: () => Promise<void>
+
+  openEvidence: (judgement: Judgement, tab?: EvidenceTab) => void
+  closeEvidence: () => void
+  setEvidenceTab: (tab: EvidenceTab) => void
+
+  openVerify: (code: string, name: string, tab?: VerifyTarget['tab']) => Promise<void>
+  setVerifyTab: (tab: VerifyTarget['tab']) => void
   closeVerify: () => void
-  setVerifyPeriod: (p: ChartPeriod) => void
-  setClock: (c: string) => void
-  setRiskTone: (r: RiskTone) => void
-  setMarketTone: (t: 'ATTACK' | 'DEFEND' | 'OBSERVE') => void
-  setDemoMode: (d: boolean) => void
+  loadStock: (code: string) => Promise<StockDetail | null>
+
+  openAlert: (alert: Alert) => void
+  closeAlert: () => void
+  markAutoShown: () => void
+  decide: (target: string, action: DecisionAction, code?: string, reason?: string) => Promise<void>
+
+  notify: (text: string) => void
+  clearToast: () => void
 }
 
 export const useStore = create<UiState>((set, get) => ({
-  phase: 'AFTER_HOURS_REVIEW',
-  marketTone: 'DEFEND',
-  riskTone: 'WARN',
-  positionPct: 42,
-  capacityPct: 60,
-  clock: '11:05',
-  demoMode: false,
+  data: null,
+  loading: true,
+  error: null,
+  lastSync: 0,
+  refreshing: false,
 
-  messages: DISCUSSION,
-  filterAgent: 'all',
-  filterResult: 'all',
-  jumpToEventId: null,
-
-  leftCollapsed: false,
-  rightFeedExpanded: false,
-  riskDeskOpen: false,
-  leftCorner: 0,
-  rightCorner: 0,
+  verify: null,
+  stock: null,
+  stockLoading: false,
+  stockError: null,
+  stockCache: {},
 
   evidence: null,
-  evidenceTab: 'input',
-  events: [],
-  unhandledCount: 0,
-  currentEvent: null,
-  verifyOpen: false,
-  verifyCode: '',
-  verifyName: '',
-  verifyPeriod: 'intraday',
 
-  cards: [],
+  alert: null,
+  alertAutoShown: false,
+  decisions: {},
 
-  setPhase: (p) => {
-    // 折叠规则（§8.2 / E5）：进入盘中且无未处理事件→折叠左栏与右栏（48px 窄条 + 角标）；
-    // 有未处理事件→展开。角标数 = 未处理事件数。
-    const hasEvent = get().events.some((e) => !e.handled)
-    set({
-      phase: p,
-      leftCollapsed: p === 'INTRADAY_MONITOR' && !hasEvent,
-      rightFeedExpanded: p === 'INTRADAY_MONITOR' && hasEvent,
-      riskDeskOpen: p === 'BLOCK' || p === 'RISK_HALT',
-      leftCorner: p === 'INTRADAY_MONITOR' && !hasEvent ? get().unhandledCount || 3 : 0,
-    })
+  toast: null,
+  toastTimer: null,
+
+  async loadBootstrap() {
+    set({ loading: true, error: null })
+    try {
+      const data = await api.bootstrap()
+      set({ data, loading: false, lastSync: Date.now() })
+    } catch (err) {
+      set({
+        loading: false,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    }
   },
-  addEvent: (e) => {
-    // E5：新事件入列。盘中进入时右栏由窄条展开；抽屉弹出并 3.2s 后自动收起。
-    const { phase, rightFeedExpanded, leftCollapsed } = get()
-    const isIntraday = phase === 'INTRADAY_MONITOR'
-    set({
-      events: [...get().events, e],
-      unhandledCount: get().unhandledCount + (e.handled ? 0 : 1),
-      currentEvent: e,
-      rightFeedExpanded: isIntraday ? true : rightFeedExpanded,
-      leftCollapsed: isIntraday ? false : leftCollapsed,
-    })
-    const existing = eventTimers.get(e.id)
-    if (existing) window.clearTimeout(existing)
-    const timer = window.setTimeout(() => {
-      eventTimers.delete(e.id)
-      const st = useStore.getState()
-      if (st.currentEvent?.id === e.id) st.closeEventDrawer()
-    }, 3200)
-    eventTimers.set(e.id, timer)
+
+  async refresh() {
+    if (get().refreshing) return
+    set({ refreshing: true })
+    try {
+      const data = await api.bootstrap(true)
+      set({ data, lastSync: Date.now(), error: null, refreshing: false })
+      get().notify('已从 opentdx 重新取数')
+    } catch (err) {
+      set({
+        refreshing: false,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    }
   },
-  handleEvent: (id, decision) => {
-    // E5：采纳/忽略——标记已处理、角标 -1、立即关闭抽屉、清理自动收起定时器。
-    const ev = get().events.find((e) => e.id === id)
-    if (!ev) return
-    const timer = eventTimers.get(id)
-    if (timer) { window.clearTimeout(timer); eventTimers.delete(id) }
-    set({
-      events: get().events.map((e) => (e.id === id ? { ...e, handled: true, lastAction: decision } : e)),
-      unhandledCount: Math.max(0, get().unhandledCount - 1),
-      currentEvent: null,
-    })
+
+  async refreshJudgements() {
+    if (!get().data) return
+    try {
+      const r = await api.judgements()
+      const byId = new Map(r.judgements.map((j) => [j.id, j]))
+      const data = get().data
+      if (!data) return
+      set({
+        data: {
+          ...data,
+          meta: { ...data.meta, narrative: r.narrative ?? data.meta.narrative },
+          judgements: data.judgements.map((j) => {
+            const next = byId.get(j.id)
+            // 轮询会带回 LLM 叙述（title/claim/when/why/how）与置信度变化，整卡合并
+            return next ? { ...j, ...next } : j
+          }),
+        },
+        lastSync: Date.now(),
+      })
+    } catch {
+      /* 轮询失败静默：不打断阅读 */
+    }
   },
-  closeEventDrawer: () => set({ currentEvent: null }),
-  addMessage: (m) => set({ messages: [...get().messages, m] }),
-  setFilterAgent: (a) => set({ filterAgent: a }),
-  setFilterResult: (r) => set({ filterResult: r }),
-  jumpTo: (eventId) => set({ jumpToEventId: eventId }),
-  clearJump: () => set({ jumpToEventId: null }),
-  toggleLeft: () => set({ leftCollapsed: !get().leftCollapsed }),
-  toggleFeed: () => set({ rightFeedExpanded: !get().rightFeedExpanded }),
-  setRiskDesk: (open) => set({ riskDeskOpen: open }),
-  setLeftCorner: (n) => set({ leftCorner: n }),
-  openEvidence: (e, tab = 'input') => set({ evidence: e, evidenceTab: tab }),
-  openVerify: (code, name) => set({ verifyOpen: true, verifyCode: code, verifyName: name, verifyPeriod: 'intraday' }),
-  closeVerify: () => set({ verifyOpen: false }),
-  setVerifyPeriod: (p) => set({ verifyPeriod: p }),
-  setClock: (c) => set({ clock: c }),
-  setRiskTone: (r) => set({ riskTone: r }),
-  setMarketTone: (t) => set({ marketTone: t }),
-  setDemoMode: (d) => set({ demoMode: d }),
+
+  openEvidence(judgement, tab = 'input') {
+    set({ evidence: { judgement, tab } })
+  },
+  closeEvidence() {
+    set({ evidence: null })
+  },
+  setEvidenceTab(tab) {
+    const e = get().evidence
+    if (e) set({ evidence: { ...e, tab } })
+  },
+
+  async openVerify(code, name, tab = 'intraday') {
+    set({ verify: { code, name, tab } })
+    const cached = get().stockCache[code]
+    if (cached) {
+      set({ stock: cached, stockError: null })
+      return
+    }
+    set({ stockLoading: true, stockError: null, stock: null })
+    try {
+      const detail = await api.stock(code)
+      set((s) => ({
+        stock: detail,
+        stockLoading: false,
+        stockCache: { ...s.stockCache, [code]: detail },
+      }))
+    } catch (err) {
+      set({
+        stockLoading: false,
+        stockError: err instanceof Error ? err.message : String(err),
+      })
+    }
+  },
+  setVerifyTab(tab) {
+    const v = get().verify
+    if (v) set({ verify: { ...v, tab } })
+  },
+  closeVerify() {
+    set({ verify: null })
+  },
+
+  async loadStock(code) {
+    const cached = get().stockCache[code]
+    if (cached) return cached
+    try {
+      const detail = await api.stock(code)
+      set((s) => ({ stockCache: { ...s.stockCache, [code]: detail } }))
+      return detail
+    } catch {
+      return null
+    }
+  },
+
+  openAlert(alert) {
+    set({ alert })
+  },
+  closeAlert() {
+    set({ alert: null })
+  },
+  markAutoShown() {
+    set({ alertAutoShown: true })
+  },
+
+  async decide(target, action, code, reason) {
+    set((s) => ({ decisions: { ...s.decisions, [target]: action } }))
+    const label =
+      action === 'accept' ? '已采纳'
+        : action === 'doubt' ? '已标记存疑'
+          : action === 'confirm' ? '已确认'
+            : '已忽略'
+    try {
+      await api.decide({ target, action, code: code ?? '', reason: reason ?? '' })
+      get().notify(`${label} · 已留痕（不产生交易指令）`)
+    } catch (err) {
+      get().notify(`${label}（本地记录；后端留痕失败：${err instanceof Error ? err.message : err}）`)
+    }
+  },
+
+  notify(text) {
+    const prev = get().toastTimer
+    if (prev) window.clearTimeout(prev)
+    const timer = window.setTimeout(() => set({ toast: null, toastTimer: null }), 2600)
+    set({ toast: text, toastTimer: timer })
+  },
+  clearToast() {
+    set({ toast: null })
+  },
 }))

@@ -1,0 +1,751 @@
+"""真实行情服务（opentdx 0.2.4，与 MCP local server 同源）。
+
+职责：
+- 拉取全 A 快照 / 指数 / 板块 / 龙头 / 个股（K 线、分时、资金、所属板块）；
+- 归一化为 UI v2 契约（数字带单位、口径与质量标记）；
+- 磁盘缓存（离线/降级可用），TTL 控制实时刷新；
+- 派生筹码分布（见 ``chips.py``）。
+
+红线（plan §1.2 / §16）：本模块只做**数据**，不做判断；判断在 ``judgements.py``。
+所有输出带 ``source`` / ``collected_at`` / ``quality`` / ``derived``。
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import threading
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any, Callable
+
+import opentdx
+from opentdx import ADJUST, BOARD_TYPE, MARKET, PERIOD
+
+from kagent.live.chips import chip_distribution
+
+ROOT = Path(__file__).resolve().parents[2]
+CACHE_DIR = ROOT / "data" / "cache" / "live"
+
+
+# ---------------------------------------------------------------- helpers
+
+def market_of(code: str) -> MARKET:
+    c = code.strip().upper()
+    if c.startswith(("SH", "6")):
+        return MARKET.SH
+    if c.startswith(("BJ", "4", "8", "92")):
+        return MARKET.BJ
+    return MARKET.SZ
+
+
+def bare_code(code: str) -> str:
+    c = code.strip().upper()
+    return c[2:] if c[:2] in ("SH", "SZ", "BJ") else c
+
+
+def is_st(name: str) -> bool:
+    n = (name or "").upper().replace(" ", "")
+    return "ST" in n or "退" in n
+
+
+def limit_pct(code: str, name: str) -> float:
+    """涨跌停幅度（%）：主板 10、创业板/科创 20、北交所 30、ST 5。"""
+    c = bare_code(code)
+    if is_st(name):
+        return 5.0
+    if c.startswith(("300", "301", "688", "689")):
+        return 20.0
+    if c.startswith(("4", "8", "92")):
+        return 30.0
+    return 10.0
+
+
+def _f(v: Any, default: float = 0.0) -> float:
+    try:
+        if v is None:
+            return default
+        return float(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def _round(v: float, n: int = 2) -> float:
+    return float(f"{v:.{n}f}")
+
+
+def _norm_index_quotes(client) -> list[dict]:
+    specs = [
+        (MARKET.SH, "000001", "上证指数"),
+        (MARKET.SZ, "399001", "深证成指"),
+        (MARKET.SZ, "399006", "创业板指"),
+        (MARKET.SH, "000688", "科创50"),
+        (MARKET.SH, "000852", "中证1000"),
+        (MARKET.SH, "000016", "上证50"),
+    ]
+    out = []
+    for mk, code, name in specs:
+        try:
+            raw = client.stock_symbol_info(mk, code)
+            info = raw[0] if isinstance(raw, list) and raw else (raw or {})
+        except Exception:  # noqa: BLE001
+            info = {}
+        pre = _f(info.get("pre_close"))
+        close = _f(info.get("close"))
+        out.append({
+            "code": code,
+            "name": name,
+            "close": _round(close, 2),
+            "pre_close": _round(pre, 2),
+            "chg": _round((close / pre - 1) * 100, 2) if pre else 0.0,
+            "amount_yi": _round(_f(info.get("amount")) / 1e8, 1),
+            "high": _round(_f(info.get("high")), 2),
+            "low": _round(_f(info.get("low")), 2),
+            "open": _round(_f(info.get("open")), 2),
+        })
+    return out
+
+
+def _index_history(client, days: int = 40) -> dict[str, list[dict]]:
+    specs = [
+        (MARKET.SH, "000001", "sh"),
+        (MARKET.SZ, "399001", "sz"),
+        (MARKET.SZ, "399006", "cyb"),
+        (MARKET.SH, "000688", "kc50"),
+        (MARKET.SH, "000852", "zz1000"),
+        (MARKET.SH, "000016", "sz50"),
+    ]
+    out: dict[str, list[dict]] = {}
+    for mk, code, key in specs:
+        try:
+            kl = client.stock_kline(mk, code, PERIOD.DAILY, start=0, count=days, adjust=ADJUST.NONE) or []
+        except Exception:  # noqa: BLE001
+            kl = []
+        out[key] = [
+            {
+                "d": str(k.get("datetime"))[:10],
+                "o": _f(k.get("open")),
+                "h": _f(k.get("high")),
+                "l": _f(k.get("low")),
+                "c": _f(k.get("close")),
+                "v": _f(k.get("vol")),
+                "amt": _f(k.get("amount")),
+            }
+            for k in kl
+        ]
+    return out
+
+
+def _daily_context(hist: dict[str, list[dict]], n: int = 8) -> list[dict]:
+    """把指数历史对齐成「按日上下文」，供置信度演化用（真实口径）。"""
+    base = hist.get("cyb") or []
+    if not base:
+        return []
+    dates = [b["d"] for b in base][-n:]
+    idx_by_key = {k: {x["d"]: x for x in v} for k, v in hist.items()}
+    rows: list[dict] = []
+    amounts: list[float] = []
+    for d in dates:
+        cyb = idx_by_key["cyb"].get(d)
+        sh = idx_by_key["sh"].get(d)
+        sz = idx_by_key["sz"].get(d)
+        kc = idx_by_key["kc50"].get(d)
+        zz = idx_by_key["zz1000"].get(d)
+        s50 = idx_by_key["sz50"].get(d)
+        if not cyb:
+            continue
+        amt_total = _f(sh and sh["amt"]) + _f(sz and sz["amt"])
+
+        # 相邻交易日差分（真实前收）
+        def pct(key: str) -> float:
+            seq = [s for s in hist.get(key, []) if s["d"] <= d]
+            if len(seq) < 2:
+                return 0.0
+            prev = seq[-2]["c"]
+            return (seq[-1]["c"] / prev - 1) * 100 if prev else 0.0
+
+        rows.append({
+            "d": d,
+            "cyb_chg": _round(pct("cyb"), 2),
+            "sh_chg": _round(pct("sh"), 2),
+            "kc_chg": _round(pct("kc50"), 2),
+            "spread": _round(pct("zz1000") - pct("sz50"), 2),
+            "amt_total_yi": _round(amt_total / 1e8, 1),
+        })
+    # 量能倍数：当日 / 前 5 日均值
+    for i, r in enumerate(rows):
+        prev = [x["amt_total_yi"] for x in rows[max(0, i - 5):i]]
+        r["amt_ratio"] = _round(r["amt_total_yi"] / (sum(prev) / len(prev)), 2) if prev else 1.0
+        r["tech_strength"] = _round(0.6 * r["kc_chg"] + 0.4 * r["cyb_chg"], 2)
+    return rows
+
+
+# ---------------------------------------------------------------- service
+
+@dataclass
+class LiveMarketService:
+    """行情快照服务（线程安全 + 磁盘缓存）。"""
+
+    ttl_s: int = 90
+    cache_dir: Path = CACHE_DIR
+    _client: Any = None
+    _lock: threading.RLock = field(default_factory=threading.RLock)
+    _build_lock: threading.Lock = field(default_factory=threading.Lock)
+    _mem: dict[str, tuple[float, Any]] = field(default_factory=dict)
+    quality: str = "ok"
+    degraded_reason: str = ""
+
+    # ---- client
+    def client(self):
+        if self._client is None:
+            client = opentdx.TdxClient()
+            # 首连握手：opentdx 新建连接后第一次请求可能被丢（返回 None），
+            # 先用一次廉价调用把连接打热，避免首屏快照拿到空数据。
+            try:
+                client.stock_symbol_info(MARKET.SH, "000001")
+            except Exception:  # noqa: BLE001
+                pass
+            self._client = client
+        return self._client
+
+    @staticmethod
+    def _retry(fn: Callable[[], Any], tries: int = 4, delay: float = 0.7,
+               validate: Callable[[Any], bool] | None = None) -> Any:
+        """带校验的重试（行情服务器窗口限流时首次请求可能返回 None/空）。"""
+        last = None
+        for i in range(tries):
+            try:
+                last = fn()
+            except Exception:  # noqa: BLE001
+                last = None
+            ok = (validate(last) if validate else (last is not None and last != []))
+            if ok:
+                return last
+            time.sleep(delay * (i + 1))
+        return last
+
+    def _disk_path(self, key: str) -> Path:
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        return self.cache_dir / f"{key}.json"
+
+    def _read_disk(self, key: str) -> Any | None:
+        p = self._disk_path(key)
+        if not p.exists():
+            return None
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _write_disk(self, key: str, value: Any) -> None:
+        try:
+            p = self._disk_path(key)
+            p.write_text(json.dumps(value, ensure_ascii=False, default=str), encoding="utf-8")
+        except Exception:  # noqa: BLE001
+            pass
+
+    def cached(self, key: str, ttl: int, fn: Callable[[], Any], disk: bool = True) -> Any:
+        now = time.time()
+        with self._lock:
+            hit = self._mem.get(key)
+            if hit and now - hit[0] < ttl:
+                return hit[1]
+        # 单飞：并发请求（预热线程 + 首个请求）只跑一次真实取数
+        with self._build_lock:
+            with self._lock:
+                hit = self._mem.get(key)
+                if hit and time.time() - hit[0] < ttl:
+                    return hit[1]
+            try:
+                value = fn()
+                self.quality = "ok"
+                self.degraded_reason = ""
+            except Exception as exc:  # noqa: BLE001
+                self.quality = "degraded"
+                self.degraded_reason = f"{type(exc).__name__}: {exc}"
+                value = self._read_disk(key) if disk else None
+                if value is None:
+                    raise
+            with self._lock:
+                self._mem[key] = (time.time(), value)
+            if disk:
+                self._write_disk(key, value)
+            return value
+
+    # ---- snapshot
+    def market_snapshot(self, force: bool = False) -> dict:
+        key = "market_snapshot"
+        if force:
+            with self._lock:
+                self._mem.pop(key, None)
+        else:
+            # 先看内存
+            with self._lock:
+                hit = self._mem.get(key)
+                if hit and time.time() - hit[0] < self.ttl_s:
+                    return hit[1]
+            # 再看磁盘：收盘后当日快照不会变，直接返回并后台刷新（stale-while-revalidate），
+            # 保证进程重启后首屏不必等 2s 的全 A 取数。盘中仅允许 60s 的磁盘陈旧度。
+            disk = self._read_disk(key)
+            if disk:
+                age = self._disk_age(key)
+                max_stale = 60 if session_phase()[0] not in ("IDLE", "CLOSE_JOURNAL") else 4 * 3600
+                if age <= max_stale:
+                    with self._lock:
+                        self._mem[key] = (time.time(), disk)
+                    self._refresh_bg()
+                    return disk
+        return self.cached(key, self.ttl_s, self._build_snapshot)
+
+    def _disk_age(self, key: str) -> float:
+        p = self._disk_path(key)
+        try:
+            return max(0.0, time.time() - p.stat().st_mtime)
+        except OSError:
+            return float("inf")
+
+    def _refresh_bg(self) -> None:
+        """后台刷新快照（单飞，不阻塞请求）。"""
+        if getattr(self, "_refreshing", False):
+            return
+        self._refreshing = True
+
+        def run() -> None:
+            try:
+                with self._lock:
+                    self._mem.pop("market_snapshot", None)
+                self.cached("market_snapshot", self.ttl_s, self._build_snapshot)
+            except Exception:  # noqa: BLE001
+                self.quality = "degraded"
+            finally:
+                self._refreshing = False
+
+        threading.Thread(target=run, name="live-refresh", daemon=True).start()
+
+    def _build_snapshot(self) -> dict:
+        c = self.client()
+        members = self._retry(
+            lambda: c.stock_board_members(opentdx.CATEGORY.A),
+            tries=4, delay=0.8,
+            validate=lambda r: bool(r) and len(r) > 1000,
+        ) or []
+        if len(members) < 1000:
+            raise RuntimeError(f"全A快照为空（{len(members)} 行），行情源降级")
+        rows: list[dict] = []
+        for m in members:
+            pre = _f(m.get("pre_close"))
+            close = _f(m.get("close"))
+            if pre <= 0 or close <= 0:
+                continue
+            code = str(m.get("code") or "")
+            name = str(m.get("name") or "").strip()
+            chg = (close / pre - 1) * 100
+            lp = limit_pct(code, name)
+            rows.append({
+                "code": code,
+                "name": name,
+                "pre_close": pre,
+                "open": _f(m.get("open")),
+                "high": _f(m.get("high")),
+                "low": _f(m.get("low")),
+                "close": close,
+                "chg": _round(chg, 2),
+                "amount": _f(m.get("amount")),
+                "amount_yi": _round(_f(m.get("amount")) / 1e8, 2),
+                "vol": _f(m.get("vol")),
+                "turnover": _round(_f(m.get("turnover")), 2),
+                "vol_ratio": _round(_f(m.get("vol_ratio")), 2),
+                "main_net": _f(m.get("main_net_amount")),
+                "is_limit_up": chg >= lp * 0.98,
+                "is_limit_down": chg <= -lp * 0.98,
+                "is_st": is_st(name),
+                "is_bj": bare_code(code).startswith(("4", "8", "92")),
+                "mv_yi": _round(_f(m.get("total_market_cap_ab")) / 1e8, 1),
+            })
+
+        chgs = [r["chg"] for r in rows]
+        total_amount = sum(r["amount"] for r in rows)
+        main_net = sum(r["main_net"] for r in rows)
+        breadth = {
+            "n": len(rows),
+            "up": sum(1 for x in chgs if x > 0),
+            "down": sum(1 for x in chgs if x < 0),
+            "flat": sum(1 for x in chgs if x == 0),
+            "limit_up": sum(1 for r in rows if r["is_limit_up"]),
+            "limit_down": sum(1 for r in rows if r["is_limit_down"]),
+            "up_gt5": sum(1 for x in chgs if x >= 5),
+            "down_lt5": sum(1 for x in chgs if x <= -5),
+            "median": _round(stat_median(chgs), 2),
+            "mean": _round(sum(chgs) / len(chgs), 2) if chgs else 0.0,
+            "amount_yi": _round(total_amount / 1e8, 1),
+            "main_net_yi": _round(main_net / 1e8, 1),
+        }
+        breadth["up_ratio"] = _round(breadth["up"] / max(breadth["n"], 1), 4)
+        breadth["limit_up_ratio"] = _round(breadth["limit_up"] / max(breadth["n"], 1), 4)
+
+        # 指数
+        indexes = self._retry(lambda: _norm_index_quotes(c), tries=3, delay=0.5,
+                              validate=lambda r: bool(r)) or []
+        hist = self._retry(lambda: _index_history(c), tries=3, delay=0.5,
+                           validate=lambda r: bool(r.get("cyb"))) or {}
+        daily = _daily_context(hist)
+        for ix in indexes:
+            key = {"000001": "sh", "399001": "sz", "399006": "cyb",
+                   "000688": "kc50", "000852": "zz1000", "000016": "sz50"}.get(ix["code"], "")
+            spark = [x["c"] for x in hist.get(key, [])][-20:]
+            ix["spark"] = spark
+            ma20 = hist.get(key, [])[-20:]
+            if ma20:
+                avg = sum(x["c"] for x in ma20) / len(ma20)
+                ix["ma20"] = _round(avg, 2)
+                ix["dev_ma20"] = _round((ix["close"] / avg - 1) * 100, 2) if avg else 0.0
+
+        # 板块：概念 + 行业（价格/前收取涨幅）
+        def board_rows(bt) -> list[dict]:
+            try:
+                lst = self._retry(lambda: c.stock_board_list(bt), tries=3, delay=0.6,
+                                  validate=lambda r: bool(r)) or []
+            except Exception:  # noqa: BLE001
+                return []
+            out = []
+            for b in lst:
+                pre = _f(b.get("pre_close"))
+                price = _f(b.get("price"))
+                if pre <= 0 or price <= 0:
+                    continue
+                out.append({
+                    "code": str(b.get("code") or ""),
+                    "name": str(b.get("name") or ""),
+                    "chg": _round((price / pre - 1) * 100, 2),
+                    "lead_code": str(b.get("symbol_code") or ""),
+                    "lead_name": str(b.get("symbol_name") or ""),
+                    "lead_chg": _round(_f(b.get("symbol_rise_speed")), 2),
+                })
+            out.sort(key=lambda x: x["chg"], reverse=True)
+            return out
+
+        concepts = board_rows(BOARD_TYPE.GN)
+        industries = board_rows(BOARD_TYPE.HY)
+
+        # 龙头：非 BJ / 非 ST，涨幅靠前且成交额大
+        pool = [r for r in rows if not r["is_bj"] and not r["is_st"]]
+        candidates = sorted(
+            [r for r in pool if r["is_limit_up"] or r["chg"] >= 9.0],
+            key=lambda r: r["amount"], reverse=True,
+        )[:26]
+
+        # 用「所属板块」反查抱团概念（真实 board 归属，不是关键词硬编码）
+        concept_hits: dict[str, dict] = {}
+        for r in candidates[:22]:
+            try:
+                boards = self._retry(
+                    lambda r=r: c.stock_belong_board(market_of(r["code"]), bare_code(r["code"])),
+                    tries=2, delay=0.4, validate=lambda b: bool(b)) or []
+            except Exception:  # noqa: BLE001
+                continue
+            r["boards"] = []
+            for b in boards:
+                bname = str(b.get("board_symbol_name") or "")
+                btype = str(b.get("board_type") or "")
+                if not bname:
+                    continue
+                r["boards"].append(bname)
+                if btype != "4":  # 4=概念
+                    continue
+                slot = concept_hits.setdefault(bname, {"name": bname, "count": 0, "codes": [],
+                                                      "limit_ups": 0, "amount_yi": 0.0})
+                slot["count"] += 1
+                slot["codes"].append(r["code"])
+                slot["amount_yi"] = _round(slot["amount_yi"] + r["amount_yi"], 1)
+                try:
+                    slot["limit_ups"] = max(slot["limit_ups"], int(b.get("涨停数") or 0))
+                except (TypeError, ValueError):
+                    pass
+
+        hot_concepts = sorted(concept_hits.values(), key=lambda x: (x["count"], x["limit_ups"]),
+                              reverse=True)[:6]
+        top_concept_names = {x["name"] for x in hot_concepts[:3]}
+
+        leaders = []
+        for r in candidates:
+            in_hot = [b for b in r.get("boards", []) if b in top_concept_names]
+            if in_hot and len(leaders) < 8:
+                leaders.append({
+                    "code": r["code"],
+                    "name": r["name"],
+                    "chg": r["chg"],
+                    "close": _round(r["close"], 2),
+                    "amount_yi": r["amount_yi"],
+                    "turnover": r["turnover"],
+                    "main_net_yi": _round(r["main_net"] / 1e8, 2),
+                    "concepts": in_hot[:4],
+                    "sector": in_hot[0] if in_hot else "",
+                    "sector_limit_ups": max(
+                        (concept_hits[b]["limit_ups"] for b in in_hot if b in concept_hits),
+                        default=0,
+                    ),
+                })
+        if len(leaders) < 4:
+            for r in candidates:
+                if r["code"] in {x["code"] for x in leaders}:
+                    continue
+                leaders.append({
+                    "code": r["code"], "name": r["name"], "chg": r["chg"],
+                    "close": _round(r["close"], 2), "amount_yi": r["amount_yi"],
+                    "turnover": r["turnover"],
+                    "main_net_yi": _round(r["main_net"] / 1e8, 2),
+                    "concepts": r.get("boards", [])[:4], "sector": "",
+                    "sector_limit_ups": 0,
+                })
+                if len(leaders) >= 6:
+                    break
+
+        # 涨跌幅榜（主板口径，BJ 单列）
+        main_rows = [r for r in pool if abs(r["chg"]) < 100]
+        top = sorted(main_rows, key=lambda r: r["chg"], reverse=True)[:12]
+        bottom = sorted(main_rows, key=lambda r: r["chg"])[:8]
+
+        # 流动性：两市成交额（上证指数 + 深证成指口径）
+        today_amt = breadth["amount_yi"]
+        liq_ratio = daily[-1]["amt_ratio"] if daily else 1.0
+        liq_state = "EXPANDING" if liq_ratio >= 1.15 else ("CONTRACTING" if liq_ratio <= 0.85 else "NEUTRAL")
+
+        # 大小盘
+        zz = next((x for x in indexes if x["code"] == "000852"), {"chg": 0.0})
+        s50 = next((x for x in indexes if x["code"] == "000016"), {"chg": 0.0})
+        spread = _round(zz["chg"] - s50["chg"], 2)
+        size_state = "SMALL_HOT" if spread >= 1.0 else ("LARGE_HOT" if spread <= -1.0 else "BALANCED")
+
+        # 结构判定（规则引擎，plan §6.1）
+        structure, structure_reasons = classify_structure(breadth, liq_ratio, spread)
+
+        return {
+            "as_of": daily[-1]["d"] if daily else datetime.now().strftime("%Y-%m-%d"),
+            "collected_at": datetime.now().isoformat(timespec="seconds"),
+            "source": "opentdx 0.2.4（与 MCP local server 同源）",
+            "quality": "ok",
+            "breadth": breadth,
+            "indexes": indexes,
+            "daily": daily,
+            "concepts": concepts[:14],
+            "industries": industries[:10],
+            "hot_concepts": hot_concepts,
+            "leaders": leaders,
+            "top_list": top,
+            "bottom_list": bottom,
+            "liquidity": {
+                "amount_yi": today_amt,
+                "ratio": liq_ratio,
+                "state": liq_state,
+                "main_net_yi": breadth["main_net_yi"],
+            },
+            "size_bias": {"spread": spread, "state": size_state,
+                          "small": zz["chg"], "large": s50["chg"]},
+            "structure": {"type": structure, "reasons": structure_reasons,
+                          "decided_by": "rules:R_STRUCT_01..06"},
+        }
+
+    # ---- 个股
+    def stock(self, code: str) -> dict:
+        code = bare_code(code)
+        key = f"stock_{code}"
+        snap = self.market_snapshot()
+        return self.cached(key, max(self.ttl_s, 300), lambda: self._build_stock(code, snap))
+
+    def _build_stock(self, code: str, snap: dict) -> dict:
+        c = self.client()
+        mk = market_of(code)
+        try:
+            info_raw = c.stock_symbol_info(mk, code)
+            info = info_raw[0] if isinstance(info_raw, list) and info_raw else (info_raw or {})
+        except Exception:  # noqa: BLE001
+            info = {}
+        try:
+            kl = self._retry(lambda: c.stock_kline(mk, code, PERIOD.DAILY, start=0, count=250,
+                                                   adjust=ADJUST.QFQ),
+                             tries=3, delay=0.5, validate=lambda r: bool(r)) or []
+        except Exception:  # noqa: BLE001
+            kl = []
+        try:
+            tick = self._retry(lambda: c.stock_tick_chart(mk, code),
+                               tries=3, delay=0.5, validate=lambda r: bool(r)) or []
+        except Exception:  # noqa: BLE001
+            tick = []
+        try:
+            flow = c.stock_capital_flow(mk, code) or {}
+        except Exception:  # noqa: BLE001
+            flow = {}
+        try:
+            boards = self._retry(lambda: c.stock_belong_board(mk, code),
+                                 tries=3, delay=0.5, validate=lambda r: bool(r)) or []
+        except Exception:  # noqa: BLE001
+            boards = []
+
+        bars = [
+            {"d": str(k.get("datetime"))[:10], "o": _round(_f(k.get("open"))),
+             "h": _round(_f(k.get("high"))), "l": _round(_f(k.get("low"))),
+             "c": _round(_f(k.get("close"))), "v": _f(k.get("vol")),
+             "amt": _f(k.get("amount")), "turnover": _round(_f(k.get("turnover")), 2)}
+            for k in kl
+        ]
+        # 分时：均价用累计额/量重建（opentdx tick 无 avg 字段）
+        intraday = []
+        cum_amt = 0.0
+        cum_vol = 0.0
+        for t in tick:
+            price = _f(t.get("price"))
+            vol = _f(t.get("vol"))
+            ts = str(t.get("time") or "")
+            cum_vol += vol
+            cum_amt += price * vol
+            intraday.append({
+                "t": ts[-8:-3] if len(ts) >= 8 else ts,
+                "p": _round(price),
+                "avg": _round(cum_amt / cum_vol, 2) if cum_vol else _round(price),
+                "v": vol,
+            })
+
+        pre = _f(info.get("pre_close"))
+        close = _f(info.get("close"))
+        chips = chip_distribution(bars, bins=56, window=120)
+
+        # 关键位（昨高/今开/20 日均/筹码峰）
+        key_levels = []
+        if len(bars) >= 2:
+            key_levels.append({"type": "prev_high", "label": "昨高",
+                               "value": bars[-2]["h"], "source": "日K"})
+            key_levels.append({"type": "prev_close", "label": "昨收",
+                               "value": bars[-2]["c"], "source": "日K"})
+        if bars:
+            key_levels.append({"type": "open", "label": "今开",
+                               "value": bars[-1]["o"], "source": "日K"})
+            ma20 = bars[-20:]
+            key_levels.append({"type": "ma20", "label": "MA20",
+                               "value": _round(sum(b["c"] for b in ma20) / len(ma20), 2),
+                               "source": "日K"})
+        if chips.get("peak"):
+            key_levels.append({"type": "chip_peak", "label": "筹码峰",
+                               "value": chips["peak"], "source": "筹码分布(派生)"})
+
+        concepts = [str(b.get("board_symbol_name")) for b in boards
+                    if str(b.get("board_type")) == "4" and b.get("board_symbol_name")][:8]
+        industry = [str(b.get("board_symbol_name")) for b in boards
+                    if str(b.get("board_type")) == "3" and b.get("board_symbol_name")][:3]
+        limit_ups = 0
+        for b in boards:
+            try:
+                limit_ups = max(limit_ups, int(b.get("涨停数") or 0))
+            except (TypeError, ValueError):
+                pass
+
+        flow_main = _f(flow.get("今日主力净流入"))
+        return {
+            "code": code,
+            "market": {MARKET.SH: "SH", MARKET.SZ: "SZ", MARKET.BJ: "BJ"}[mk],
+            "name": str(info.get("name") or ""),
+            "as_of": snap.get("as_of"),
+            "quote": {
+                "close": _round(close, 2),
+                "pre_close": _round(pre, 2),
+                "open": _round(_f(info.get("open")), 2),
+                "high": _round(_f(info.get("high")), 2),
+                "low": _round(_f(info.get("low")), 2),
+                "chg": _round((close / pre - 1) * 100, 2) if pre else 0.0,
+                "amount_yi": _round(_f(info.get("amount")) / 1e8, 2),
+                "turnover": _round(_f(info.get("turnover")), 2),
+                "vol_ratio": _round(_f(info.get("vr")), 2),
+                "main_net_yi": _round(flow_main / 1e8, 2),
+                "main_net_5d_yi": _round(_f(flow.get("5日主力净流入")) / 1e8, 2),
+            },
+            "kline": bars[-120:],
+            "intraday": intraday,
+            "chip": chips,
+            "key_levels": key_levels,
+            "flow": {
+                "main_in_yi": _round(_f(flow.get("今日主力流入")) / 1e8, 2),
+                "main_out_yi": _round(_f(flow.get("今日主力流出")) / 1e8, 2),
+                "main_net_yi": _round(flow_main / 1e8, 2),
+                "retail_net_yi": _round(_f(flow.get("今日散户净流入")) / 1e8, 2),
+                "note": "仅交叉验证，不进入触发条件",
+                "derived": True,
+            },
+            "sector": {
+                "concepts": concepts,
+                "industry": industry,
+                "sector_limit_ups": limit_ups,
+            },
+            "data_quality": {"source": "opentdx", "quality": self.quality,
+                             "collected_at": datetime.now().isoformat(timespec="seconds")},
+        }
+
+    # ---- 预热
+    def warm(self) -> None:
+        try:
+            self.market_snapshot()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def stat_median(xs: list[float]) -> float:
+    if not xs:
+        return 0.0
+    s = sorted(xs)
+    n = len(s)
+    return s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2
+
+
+def classify_structure(breadth: dict, liq_ratio: float, spread: float) -> tuple[str, list[str]]:
+    """规则引擎结构判定（plan §6.1，纯规则，LLM 不参与）。"""
+    up = breadth["up"]
+    limit_up = breadth["limit_up"]
+    limit_down = breadth["limit_down"]
+    up_ratio = breadth["up_ratio"]
+    reasons: list[str] = []
+
+    if limit_up >= 80 and up_ratio >= 0.7:
+        reasons.append(f"涨停 {limit_up} 家 ≥80")
+        reasons.append(f"上涨占比 {up_ratio:.0%} ≥70%")
+        if spread >= 1.0:
+            reasons.append(f"小盘强于大盘 {spread:+.2f}pct")
+        return "情绪高潮", reasons
+    if up >= 3500 and limit_up >= 60 and limit_down <= 5:
+        reasons.append(f"上涨 {up} 家 ≥3500")
+        reasons.append(f"涨停 {limit_up} 家、跌停 {limit_down} 家")
+        return "普涨", reasons
+    if up_ratio < 0.35 and limit_up < 40:
+        reasons.append(f"上涨占比 {up_ratio:.0%} <35%")
+        reasons.append(f"涨停仅 {limit_up} 家")
+        return "撤退", reasons
+    reasons.append(f"涨停 {limit_up} 家 / 上涨占比 {up_ratio:.0%}")
+    return "混沌", reasons
+
+
+def next_trading_day(now: datetime | None = None) -> str:
+    d = (now or datetime.now()).date()
+    d += timedelta(days=1)
+    while d.weekday() >= 5:
+        d += timedelta(days=1)
+    return d.isoformat()
+
+
+def session_phase(now: datetime | None = None) -> tuple[str, str]:
+    """返回 (phase, 说明)。盘后/周末 → IDLE。"""
+    now = now or datetime.now()
+    hm = now.hour * 60 + now.minute
+    if now.weekday() >= 5:
+        return "IDLE", "周末 · 复盘判断挂起，待下一交易日验证"
+    if 555 <= hm < 565:      # 09:15-09:25
+        return "AUCTION", "集合竞价"
+    if 565 <= hm <= 570:
+        return "AUCTION", "竞价撮合中"
+    if 570 <= hm < 600:
+        return "OPEN_VERIFY", "开盘 30 分钟验证"
+    if 600 <= hm < 840:
+        return "INTRADAY_MONITOR", "盘中监控"
+    if 840 <= hm < 900:
+        return "T_WINDOW", "做 T 窗口"
+    if 900 <= hm < 1020:
+        return "CLOSE_JOURNAL", "收盘日志"
+    return "IDLE", "盘后空闲 · 复盘判断挂起"
