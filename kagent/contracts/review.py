@@ -27,7 +27,9 @@ class StructureHypothesis(BaseModel):
                         description="若{可观察条件}则{结构}延续，否则{备选结构}")
     # §7.2 新字段（plan）：date / structure_confidence / evidence / size_bias / sector_flow。
     date: str = Field(default="", description="判断日期 YYYY-MM-DD")
-    structure_confidence: float = Field(default=0.0, ge=0.0, le=1.0, description="结构置信度")
+    structure_confidence: float = Field(default=0.0, ge=0.0, le=1.0, description="结构置信度（经 Area 3 校准器，样本不足时=原始值）")
+    # Area 3：校准器输入（pre-calibration）——供影子运行事后记录样本、量化 ECE before/after。
+    raw_structure_confidence: float = Field(default=0.0, ge=0.0, le=1.0, description="结构置信度原始值（校准前）")
     evidence: dict = Field(default_factory=dict, description="证据：涨停/炸板/涨跌家数/集中度")
     size_bias: dict = Field(default_factory=dict, description="大小盘偏向")
     sector_flow: dict = Field(default_factory=dict, description="板块资金流向（outflow/inflow/switch）")

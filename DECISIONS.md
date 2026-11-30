@@ -499,3 +499,33 @@ open(p,'w',encoding='utf-8').write(s)
   3. UI：`LlmSettings` 模型行加「获取可用模型」按钮，结果以 chip 列表展示，点击填入；错误原地显示。
 - **验证**：`tests/test_llm_models.py` 8 例（两种返回格式、排序、401、非 JSON、require_model、API 成功/失败/offline）；
   全量 **479 passed**；实测本地 llama.cpp 返回 `ornith`；截图 `ui-shots/28-llm-models.png`。
+
+## D3-01 置信度校准（Area 3）：影子运行事后记录样本 + ECE before/after
+
+- **背景**：GOVERNANCE_PLAN.md §3 要求「结构判定、诱多/诱空两类 ECE 有量化输出（before/after）」，
+  样本不足时 UI 标「校准不足」而非显示高精度。`kagent/metrics/calibration.py` 的 `CalibrationStore`
+  此前**从未被喂样本**（无 `.record()` 调用）→ `sufficient` 恒 False → `calibrate()` 恒返回原始值 →
+  校准器是死代码；且无任何处量化 ECE before/after。
+- **决策**：
+  1. `CalibrationStore.calibration_ece(name)`：从已记录样本算校准前后 ECE——样本 < 2 返回 `None`；
+     样本不足（< MIN_SAMPLES=30）时校准器不生效，`after == before`（**保守，不伪造改善**）；
+     样本充足时 PAVA 拟合后重算，`after <= before`。
+  2. **记录循环**：影子运行 `run_live`（真实数据模式）新建**内存态**校准库（`CalibrationStore()`，
+     不污染持久化 `data/calibration.json`），`run_live_day` 在事后打标签后调用
+     `_record_calibration_samples(res, store)`：结构判定记 `(raw_structure_confidence, label=="match")`，
+     诱多/诱空记 `(0.7, label=="real")`（仅 match/mismatch 与 real/false 产生样本，unknown 无监督不记）。
+  3. **原始置信度（pre-calibration）捕获**：新增 `StructureHypothesis.raw_structure_confidence` 字段，
+     `review.py` 以 `result.confidence`（规则引擎输出，校准前）填充；`live_runner._extract` 抽取并写入
+     `LiveDayResult.raw_structure_confidence`。诱多/诱空原始置信度提炼为
+     `IntradaySentinel.TRAP_RAW_CONFIDENCE = 0.7`（原三处硬编码 0.7 改用之），影子运行据此记原始样本。
+  4. **报告暴露**：`LiveReport` / `ShadowReport` 加 `calibration_ece_summary`（`structure`/`intraday`
+     的 before/after + `status` 角标）并写入 `to_dict().summary.calibration`；`status()` 样本不足标
+     「校准不足(需≥30样本)」。
+- **理由**：铁律——LLM 不决定校准，治理指标由规则统计生成。影子运行是「只记录不执行」的样本来源，
+  用**事后、不穿越**的 ground-truth 标签喂校准器，满足 plan §1.3.2 无穿越约束；内存态库保证测试隔离。
+- **影响**：`StructureHypothesis` 契约新增一个可选字段（默认 0.0，fixture 不受影响）；
+  `run_live` 签名新增 `calibrators` 可选参数（默认内存态库，行为向后兼容）；
+  全量 **586 passed**（+8 新测：ECE before/after 量化、记录循环、校准不足角标）；
+  唯一失败 `tests/test_freshness.py::test_trading_phases_and_market_ttl` 为既有、与本次无关（盘后 `_snap_ttl` 返回 300）。
+- **日期**：2026-11-30
+
