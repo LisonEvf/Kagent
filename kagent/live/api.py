@@ -37,7 +37,7 @@ from kagent.live.judgements import (
 )
 from kagent.live.narrator import get_narrator
 from kagent.live.pulse import TRADING_PHASES, poll_interval
-from kagent.live.service import LiveMarketService, next_trading_day, session_phase
+from kagent.live.service import LiveMarketService, market_open_now, next_trading_day, session_phase
 
 router = APIRouter(prefix="/api/v2", tags=["ui-v2"])
 
@@ -721,7 +721,8 @@ def pulse_state() -> dict:
         st = dict(_pulse_state)
     phase = session_phase()[0]
     return {**st, "current_phase": phase, "interval_s": poll_interval(phase),
-            "trading": phase in TRADING_PHASES}
+            # 真实连续竞价（午休 false，但 pulse 仍按 180s 维持缓存）
+            "trading": market_open_now()}
 
 
 @router.get("/alerts/live")
