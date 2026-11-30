@@ -72,6 +72,12 @@ def node_after_hours(state: AgentState) -> dict:
     )
     out["review_card"] = card.model_dump()
     out["structure_hypothesis"] = hyp.model_dump()
+    # Area 7：生成行动汇总面板
+    from kagent.metrics.action_builder import build_action_summary
+    out["action_summary"] = build_action_summary(
+        "AFTER_HOURS", state.get("trade_date", ""),
+        structure_hypothesis=out.get("structure_hypothesis"),
+    ).model_dump()
     return out
 
 
@@ -154,6 +160,12 @@ def node_auction(state: AgentState) -> dict:
             "kind": "degraded_alert",
             "detail": f"数据质量 {state.get('data_quality')}：竞价验证降级 pending",
         }]
+    # Area 7：生成行动汇总面板
+    from kagent.metrics.action_builder import build_action_summary
+    out["action_summary"] = build_action_summary(
+        "AUCTION", state.get("trade_date", ""),
+        auction_verdict=out.get("auction_verdict"),
+    ).model_dump()
     # plan D4：竞价结果人工复核挂起（configurable.human_in_the_loop）。
     # resume value 任意；此处仅记录，恢复后继续到 OPEN_VERIFY。
     if _human_in_the_loop_enabled():
@@ -192,6 +204,37 @@ def node_open_verify(state: AgentState) -> dict:
     out["open30_verdict"] = verdict.model_dump()
     out["open30_hint"] = verdict.hint_text
     out["verification_records"] = [verdict.model_dump()]
+
+    # Area 5：存在持仓时，回查原始输入重算开盘验证裁决，交叉核验 verdict.result 自洽。
+    # 冲突写入 conflict_records（谁与权威数据源一致 / 是否升级风险），不改变 verdict 本身。
+    if state.get("holdings"):
+        try:
+            from kagent.agents.conflict import recheck_open30_result
+
+            authoritative = recheck_open30_result(
+                sector_limit_up=state.get("sector_limit_up"),
+                leader_board_time_ok=state.get("leader_board_time_ok", False),
+                fail_limit_rate=state.get("fail_limit_rate", 0.0),
+                advance_non_main=state.get("advance_non_main"),
+                structure_type=structure_type,
+            )
+            from kagent.agents.conflict import resolve_fact_conflict
+
+            conflict = resolve_fact_conflict(
+                field="open30_result",
+                side_a=verdict.result,
+                side_b=verdict.result,  # 同节点双源：开盘重算 vs 缓存结论
+                authoritative_value=authoritative,
+            )
+            out.setdefault("conflict_records", []).append(conflict.to_dict())
+        except ValueError:
+            # 权威源不足：记 unresolved，不阻断
+            out.setdefault("conflict_records", []).append({
+                "field": "open30_result",
+                "outcome": "unresolved",
+                "cross_checked": False,
+                "note": "open30 权威源不足：全部判定参数缺失",
+            })
     # C13/R8：开盘30分钟证伪且持仓 → 风险冻结（RISK_HALT，仅减仓建议）
     if verdict.result == "falsified" and state.get("holdings"):
         out["risk_halt"] = True
@@ -200,6 +243,14 @@ def node_open_verify(state: AgentState) -> dict:
             "kind": "degraded_alert",
             "detail": f"数据质量 {state.get('data_quality')}：开盘验证降级 pending",
         }]
+    # Area 7：生成行动汇总面板
+    from kagent.metrics.action_builder import build_action_summary
+    out["action_summary"] = build_action_summary(
+        "OPEN_VERIFY", state.get("trade_date", ""),
+        risk_halt=out.get("risk_halt", False),
+        open30_verdict=out.get("open30_verdict"),
+        holdings=state.get("holdings"),
+    ).model_dump()
     return out
 
 
@@ -269,6 +320,14 @@ def node_intraday(state: AgentState) -> dict:
     if dedup.should_emit(event):
         out["signal_events"] = [event]
         out["discussion"] = [alerts.to_envelope()]
+    # Area 7：生成行动汇总面板
+    from kagent.metrics.action_builder import build_action_summary
+    events_for_summary = out.get("signal_events") or []
+    out["action_summary"] = build_action_summary(
+        "INTRADAY", state.get("trade_date", ""),
+        risk_halt=out.get("risk_halt", False),
+        signal_events=[e.model_dump() if hasattr(e, "model_dump") else e for e in events_for_summary],
+    ).model_dump()
     return out
 
 
@@ -326,6 +385,13 @@ def node_t_window(state: AgentState) -> dict:
     else:
         intent.risk_approved = True
         out["trade_intent"] = intent.model_dump()
+    # Area 7：生成行动汇总面板
+    from kagent.metrics.action_builder import build_action_summary
+    out["action_summary"] = build_action_summary(
+        "T_WINDOW", state.get("trade_date", ""),
+        risk_halt=out.get("risk_halt", False),
+        trade_intent=out.get("trade_intent"),
+    ).model_dump()
     return out
 
 
@@ -369,12 +435,46 @@ def node_close(state: AgentState) -> dict:
         "conclusion": "badge_closed", "hypothesis_id": hyp_id,
         "overall_badge": overall_badge, "icon": BadgeMachine.icon(overall_badge),
     })
+    # Area 4：执行偏差核对 —— 每交易日从 trade_intent 生成 ≥1 ExecutionDeviation（proxy 源）。
+    intent_raw = state.get("trade_intent")
+    if intent_raw:
+        from kagent.contracts.human_decision import HumanDecision
+        from kagent.contracts.risk import TradeIntent
+        from kagent.live.deviation import check_execution_deviation, summarize_deviations
+        intent = TradeIntent(**intent_raw)
+        # 无券商回单：人工决策台 confirm（proxy 近似核对），off_plan 双保险
+        in_pool = bool(state.get("watchlist")) or bool(intent.target.get("code"))
+        decision = HumanDecision(action="confirm", target=f"H-{state.get('trade_date', 'day')}",
+                                 approved_by="proxy", reason="无券商回单，proxy 近似")
+        dev = check_execution_deviation(date=state.get("trade_date", ""), intent=intent,
+                                        decision=decision, in_pool=in_pool,
+                                        source="human_decision_proxy")
+        out["execution_deviations"] = [dev.to_dict()]
+        out["discussion"].append({
+            "agent_id": "ExecutionDeviation", "kind": "deviation",
+            "conclusion": "deviation_checked",
+            "deviation": dev.to_dict(),
+            "summary": summarize_deviations([dev]),
+        })
+    else:
+        out["execution_deviations"] = []
+    # Area 7：生成行动汇总面板
+    from kagent.metrics.action_builder import build_action_summary
+    out["action_summary"] = build_action_summary(
+        "CLOSE", state.get("trade_date", ""),
+    ).model_dump()
     return out
 
 
 def node_risk_halt(state: AgentState) -> dict:
     # 仅允许减仓建议
-    return {"phase": "RISK_HALT", "risk_halt": True}
+    out = {"phase": "RISK_HALT", "risk_halt": True}
+    # Area 7：风控冻结行动面板
+    from kagent.metrics.action_builder import build_action_summary
+    out["action_summary"] = build_action_summary(
+        "RISK_HALT", "", risk_halt=True,
+    ).model_dump()
+    return out
 
 
 def _open_verify_branch(state: AgentState) -> str:

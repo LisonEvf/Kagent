@@ -84,8 +84,12 @@ class RuntimeCtl(TypedDict, total=False):
     trade_intent: dict
     journal_entry: dict
     deviation_records: list
+    # Area 4：执行偏差核对（建议规模 vs 人工确认规模，proxy/broker 源）
+    execution_deviations: list
     # C13：三段验证收口 —— 从 verification_records 投影的最终结论卡徽章（O-05 / B4）
     overall_badge: str
+    # Area 7：行动汇总面板（每 Phase 结束时生成，供 SSE/UI 展示）
+    action_summary: dict
 
 
 class AgentState(MarketInputs, PlanContext, RuntimeCtl, total=False):
@@ -94,6 +98,8 @@ class AgentState(MarketInputs, PlanContext, RuntimeCtl, total=False):
     signal_events: Annotated[list[SignalEvent], operator.add]
     discussion: Annotated[list[dict], operator.add]
     verification_records: Annotated[list[dict], operator.add]
+    # Area 5：Agent 间事实冲突裁决记录（谁与权威数据源一致、是否交叉核验）
+    conflict_records: Annotated[list[dict], operator.add]
 
 
 # 供 invoke_orchestrator 校验输入：未知键会被 LangGraph 静默丢弃，必须显式报错。

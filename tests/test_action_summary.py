@@ -223,3 +223,66 @@ class TestDedupWindows:
         hub._seen[key] = time.time() - DEDUP_WINDOWS["bull_trap"] - 1
         fresh3 = hub.push([alert])
         assert len(fresh3) == 1
+
+
+# ───────────── ActionSummary Builder（Orchestrator 集成）─────────────
+
+class TestActionBuilder:
+    def test_after_hours_with_hypothesis(self):
+        from kagent.metrics.action_builder import build_action_summary
+        hyp = {"structure_type": "reversal", "guess": "若量能萎缩则反转延续", "confidence_label": "MEDIUM"}
+        summary = build_action_summary("AFTER_HOURS", "2026-12-01", structure_hypothesis=hyp)
+        assert summary.phase == "AFTER_HOURS"
+        assert len(summary.items) >= 1
+        assert any("reversal" in i.instruction for i in summary.items)
+
+    def test_auction_confirmed(self):
+        from kagent.metrics.action_builder import build_action_summary
+        verdict = {"result": "confirmed", "stage": "auction"}
+        summary = build_action_summary("AUCTION", "2026-12-01", auction_verdict=verdict)
+        assert any(i.priority == "DO" and "开仓" in i.category for i in summary.items)
+
+    def test_auction_falsified(self):
+        from kagent.metrics.action_builder import build_action_summary
+        verdict = {"result": "falsified", "stage": "auction"}
+        summary = build_action_summary("AUCTION", "2026-12-01", auction_verdict=verdict)
+        assert any(i.priority == "DON'T" for i in summary.items)
+
+    def test_open_verify_falsified_with_holdings(self):
+        from kagent.metrics.action_builder import build_action_summary
+        verdict = {"result": "falsified"}
+        holdings = [{"code": "SH600519"}]
+        summary = build_action_summary("OPEN_VERIFY", "2026-12-01",
+                                        open30_verdict=verdict, holdings=holdings)
+        assert any(i.priority == "DON'T" for i in summary.items)
+        assert any("减仓" in i.instruction for i in summary.items)
+
+    def test_intraday_bull_trap(self):
+        from kagent.metrics.action_builder import build_action_summary
+        events = [{"conclusion": "bull_trap", "code": "SZ000001", "evidence": []}]
+        summary = build_action_summary("INTRADAY", "2026-12-01", signal_events=events)
+        assert any(i.priority == "DON'T" and "诱多" in i.instruction for i in summary.items)
+
+    def test_risk_halt_forces_dont(self):
+        from kagent.metrics.action_builder import build_action_summary
+        summary = build_action_summary("INTRADAY", "2026-12-01", risk_halt=True)
+        assert summary.risk_status == "HALT"
+        assert any(i.priority == "DON'T" and i.category == "风控" for i in summary.items)
+
+    def test_t_window_approved(self):
+        from kagent.metrics.action_builder import build_action_summary
+        intent = {"direction": "buy", "target": {"code": "SH600519"},
+                  "size_ratio": 0.3, "risk_approved": True}
+        summary = build_action_summary("T_WINDOW", "2026-12-01", trade_intent=intent)
+        assert any(i.priority == "DO" and "做T" in i.category for i in summary.items)
+
+    def test_close_empty_items(self):
+        from kagent.metrics.action_builder import build_action_summary
+        summary = build_action_summary("CLOSE", "2026-12-01")
+        assert summary.items == []
+
+    def test_risk_halt_phase(self):
+        from kagent.metrics.action_builder import build_action_summary
+        summary = build_action_summary("RISK_HALT", "2026-12-01", risk_halt=True)
+        assert summary.risk_status == "HALT"
+        assert len(summary.items) >= 1
