@@ -204,5 +204,72 @@ class TradeScheduler:
     async def stop(self) -> None:
         """停止调度器。"""
         if self._scheduler is not None and self._scheduler.running:
-            self._scheduler.stop()
+            self._scheduler.shutdown(wait=False)
         self._scheduler = None
+
+    # ---------- 错过补偿三层防护 ----------
+
+    @staticmethod
+    def prev_trading_day(date_str: str | None = None) -> str:
+        """返回上一个交易日（跳过周末）。"""
+        from datetime import timedelta as _td
+        d = Clock.now().date() if date_str is None else __import__("datetime").date.fromisoformat(date_str)
+        d -= _td(days=1)
+        while d.weekday() >= 5:
+            d -= _td(days=1)
+        return d.isoformat()
+
+    async def catch_up_on_start(self) -> list[str]:
+        """L1 启动追赶：检查当天已过时刻的 job，在交易时段内立即补跑。
+
+        只补跑幂等 job（周期触发如 sentinel_tick 不需要追赶）。
+        返回实际补跑的 job 名列表。
+        """
+        from kagent.live.service import market_open_now, session_phase
+
+        now = Clock.now()
+        today = Clock.today()
+        hm_now = now.hour * 60 + now.minute
+
+        # 非交易时段不追赶
+        phase, _ = session_phase(now)
+        if phase == "IDLE":
+            return []
+
+        caught: list[str] = []
+        for spec in self._jobs.values():
+            if not spec.idempotent:
+                continue  # 周期触发不需要追赶
+            if spec.interval_seconds:
+                continue
+            job_hm = spec.hour * 60 + spec.minute
+            if job_hm >= hm_now:
+                continue  # 还没到时间
+            # 已过时刻 → 检查幂等标记
+            ran = await self._guarded_run(spec, today)
+            if ran:
+                caught.append(spec.name)
+        return caught
+
+    async def check_yesterday_completion(self) -> bool:
+        """L3 次日回补：检查昨日 journal 是否完成，未完成则补跑。
+
+        应在 premarket job 之前调用。
+        返回 True=补跑了昨日闭环，False=昨日已完成或无需补。
+        """
+        yesterday = self.prev_trading_day()
+        journal_key = f"journal:{yesterday}"
+
+        if self._store is not None:
+            done = await self._store.work_get(journal_key)
+            if done:
+                return False  # 昨日已完成
+
+        # 昨日未完成 → 补跑 journal
+        spec = self._jobs.get("journal")
+        if spec is None:
+            return False
+        await spec.handler(yesterday)
+        if self._store is not None:
+            await self._store.work_set(journal_key, "1")
+        return True

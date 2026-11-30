@@ -46,13 +46,50 @@ class Annotation(BaseModel):
     stage: str = ""
 
 
+_scheduler_instance = None
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """lifespan：启动时后台预热行情快照（首屏不必等 2s 取数）。"""
+    """lifespan：启动预热 + 调度器 + 错过补偿。
+
+    L1: 启动 TradeScheduler（APScheduler cron job 自动触发）
+    L1: catch_up_on_start（当天已过时刻的 job 立即补跑）
+    L3: check_yesterday_completion（昨日未闭环则补跑）
+    """
+    global _scheduler_instance
     threading.Thread(target=warm_live, name="live-warm", daemon=True).start()
     start_monitor()
+
+    # L1+L2: 启动 APScheduler（misfire_grace_time=300 自动生效）
+    from kagent.runtime.scheduler import TradeScheduler
+    store = getattr(app.state, "store", None)
+    scheduler = TradeScheduler(store=store)
+    scheduler.register_defaults()
+    await scheduler.start()
+    _scheduler_instance = scheduler
+
+    # L1: 启动追赶（当天已过的 job 补跑）
+    caught = await scheduler.catch_up_on_start()
+    if caught:
+        import logging
+        logging.getLogger("kagent.scheduler").info(
+            "catch_up_on_start: 补跑 %s", caught
+        )
+
+    # L3: 昨日闭环检查
+    completed = await scheduler.check_yesterday_completion()
+    if completed:
+        import logging
+        logging.getLogger("kagent.scheduler").info(
+            "check_yesterday_completion: 补跑昨日 journal"
+        )
+
     yield
-    # 关闭：stop scheduler / close store
+
+    # 关闭
+    await scheduler.stop()
+    _scheduler_instance = None
 
 
 def create_app(store: MemoryStore, event_bus: EventBus) -> FastAPI:
