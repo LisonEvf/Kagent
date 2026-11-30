@@ -36,7 +36,8 @@ PHASE_POLL_S: dict[str, int] = {
 DEFAULT_POLL_S = 60
 
 # 需要评估告警/刷新行动台的交易时段（与 monitor.AlertHub 的门槛一致）
-TRADING_PHASES = ("AUCTION", "OPEN_VERIFY", "INTRADAY_MONITOR", "T_WINDOW")
+# Area 10 fix: CLOSE_JOURNAL 加入交易时段，收盘后脉冲继续运行
+TRADING_PHASES = ("AUCTION", "OPEN_VERIFY", "INTRADAY_MONITOR", "T_WINDOW", "CLOSE_JOURNAL")
 
 
 def poll_interval(phase: str | None = None, now: datetime | None = None) -> int:

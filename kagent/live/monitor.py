@@ -409,7 +409,8 @@ class AlertHub:
                         return
                 first = False
                 try:
-                    if session_phase()[0] not in ("AUCTION", "OPEN_VERIFY", "INTRADAY_MONITOR", "T_WINDOW"):
+                    # Area 10 fix: CLOSE_JOURNAL 加入白名单，收盘后脉冲不停转
+                    if session_phase()[0] not in ("AUCTION", "OPEN_VERIFY", "INTRADAY_MONITOR", "T_WINDOW", "CLOSE_JOURNAL"):
                         continue
                     self.push(runner())
                 except Exception:  # noqa: BLE001 - 后台线程不能死
