@@ -184,6 +184,27 @@ function ChartBox({ tab, stock }: { tab: 'intraday' | 'daily'; stock: StockDetai
     const volEl = volRef.current
     if (!priceEl || !volEl) return
 
+    // 分时：固定 4 小时（240 分钟）长度，午休折叠。
+    // 时间轴用「合成时间」= 09:30 + 交易分钟序号，刻度再映射回墙上时间，
+    // 这样半天数据只占左半边，不会被 fitContent 拉满（顶格）。
+    const isIntraday = tab === 'intraday'
+    const [yy, mo, dd] = stock.as_of.split('-').map(Number)
+    const BASE = Math.floor(Date.UTC(yy, mo - 1, dd, 9, 30) / 1000)
+    const SESSION_MIN = 240
+    const synth = (slot: number): UTCTimestamp => (BASE + slot * 60) as UTCTimestamp
+    const slotOf = (t: string): number => {
+      const [h, m] = t.split(':').map(Number)
+      const mins = h * 60 + m
+      return mins < 780 ? mins - 570 : 120 + (mins - 780)
+    }
+    const realLabel = (time: Time): string => {
+      const sec = typeof time === 'number' ? time : 0
+      const slot = Math.round((sec - BASE) / 60)
+      if (slot === 120) return '11:30/13:00'
+      const mins = 570 + slot + (slot > 120 ? 90 : 0)
+      return `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`
+    }
+
     const baseOptions = {
       layout: {
         background: { type: ColorType.Solid as const, color: chartTheme.bg },
@@ -193,7 +214,10 @@ function ChartBox({ tab, stock }: { tab: 'intraday' | 'daily'; stock: StockDetai
       },
       grid: { vertLines: { color: chartTheme.grid }, horzLines: { color: chartTheme.grid } },
       crosshair: { mode: 0 as const },
-      localization: { priceFormatter: (p: number) => p.toFixed(2) },
+      localization: {
+        priceFormatter: (p: number) => p.toFixed(2),
+        ...(isIntraday ? { timeFormatter: realLabel } : {}),
+      },
     }
 
     const price = createChart(priceEl, {
@@ -201,14 +225,20 @@ function ChartBox({ tab, stock }: { tab: 'intraday' | 'daily'; stock: StockDetai
       width: priceEl.clientWidth,
       height: 288,
       rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.08, bottom: 0.06 } },
-      timeScale: { borderVisible: false, visible: false, secondsVisible: false },
+      timeScale: {
+        borderVisible: false, visible: false, secondsVisible: false,
+        ...(isIntraday ? { tickMarkFormatter: realLabel, handleScale: false, handleScroll: false, rightOffset: 8 } : {}),
+      },
     })
     const volChart = createChart(volEl, {
       ...baseOptions,
       width: volEl.clientWidth,
       height: 62,
       rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.18, bottom: 0 } },
-      timeScale: { borderVisible: false, timeVisible: tab === 'intraday', secondsVisible: false },
+      timeScale: {
+        borderVisible: false, timeVisible: isIntraday, secondsVisible: false,
+        ...(isIntraday ? { tickMarkFormatter: realLabel, handleScale: false, handleScroll: false, rightOffset: 8 } : {}),
+      },
     })
 
     const vol = volChart.addHistogramSeries({
@@ -251,28 +281,27 @@ function ChartBox({ tab, stock }: { tab: 'intraday' | 'daily'; stock: StockDetai
         })
       }
     } else {
-      // 分时：lightweight-charts 时间轴按 UTC 显示，用 Date.UTC 构造「墙上时间」，
-      // 避免把 570 分钟直接 setMinutes（会被当成分钟数滚进小时，09:30 变 18:30）。
-      const [yy, mo, dd] = stock.as_of.split('-').map(Number)
-      const ts = (i: number): UTCTimestamp => {
-        const mins = i < 120 ? 570 + i : 780 + (i - 120)
-        return Math.floor(Date.UTC(yy, mo - 1, dd, Math.floor(mins / 60), mins % 60) / 1000) as UTCTimestamp
-      }
       const pts = stock.intraday
+      const bars = pts.map((p, i) => ({ ...p, slot: slotOf(p.t), i }))
       const s = price.addLineSeries({
         color: palette.up, lineWidth: 2, priceLineVisible: false, lastValueVisible: true,
       })
-      s.setData(pts.map((p, i) => ({ time: ts(i), value: p.p })))
       const avg = price.addLineSeries({
         color: palette.pending, lineWidth: 1, priceLineVisible: false, lastValueVisible: false,
       })
-      avg.setData(pts.map((p, i) => ({ time: ts(i), value: p.avg })))
-      vol.setData(pts.map((p, i) => ({
-        time: ts(i),
-        value: p.v,
-        color: p.p >= (i > 0 ? pts[i - 1].p : p.p)
+      // 固定 4 小时横轴：用 whitespace 数据把时间轴补到 240 分钟，
+      // 半天数据只占左半边（fitContent 也只铺满 240 格）。
+      const lastSlot = bars.length ? bars[bars.length - 1].slot : 0
+      const pad = Array.from({ length: Math.max(0, SESSION_MIN - lastSlot) },
+        (_, k) => ({ time: synth(lastSlot + 1 + k) }))
+      s.setData([...bars.map((b) => ({ time: synth(b.slot), value: b.p })), ...pad] as never)
+      avg.setData([...bars.map((b) => ({ time: synth(b.slot), value: b.avg })), ...pad] as never)
+      vol.setData([...bars.map((b) => ({
+        time: synth(b.slot),
+        value: b.v,
+        color: b.p >= (b.i > 0 ? pts[b.i - 1].p : b.p)
           ? 'rgba(246,70,93,0.3)' : 'rgba(14,203,129,0.3)',
-      })))
+      })), ...pad] as never)
       s.createPriceLine({
         price: stock.quote.pre_close,
         color: palette.faint,
@@ -283,36 +312,48 @@ function ChartBox({ tab, stock }: { tab: 'intraday' | 'daily'; stock: StockDetai
       })
     }
 
-    // 主图与量图时间轴双向同步（避免拖动/缩放后错位）
-    let locked = false
-    const fromPrice = (r: { from: number; to: number } | null) => {
-      if (!r || locked) return
-      locked = true
-      volChart.timeScale().setVisibleLogicalRange(r)
-      locked = false
+    // 分时：whitespace 已把轴补到 240 分钟，fitContent 即可铺满固定 4 小时；
+    // 不做双图联动（联动回调会互相覆盖回自动范围），handleScale/handleScroll 也已关闭。
+    let fromPrice: ((r: { from: number; to: number } | null) => void) | null = null
+    let fromVol: ((r: { from: number; to: number } | null) => void) | null = null
+    if (isIntraday) {
+      price.timeScale().fitContent()
+      volChart.timeScale().fitContent()
+    } else {
+      price.timeScale().fitContent()
+      volChart.timeScale().fitContent()
+      // 主图与量图时间轴双向同步（避免拖动/缩放后错位）
+      let locked = false
+      fromPrice = (r) => {
+        if (!r || locked) return
+        locked = true
+        volChart.timeScale().setVisibleLogicalRange(r)
+        locked = false
+      }
+      fromVol = (r) => {
+        if (!r || locked) return
+        locked = true
+        price.timeScale().setVisibleLogicalRange(r)
+        locked = false
+      }
+      price.timeScale().subscribeVisibleLogicalRangeChange(fromPrice)
+      volChart.timeScale().subscribeVisibleLogicalRangeChange(fromVol)
     }
-    const fromVol = (r: { from: number; to: number } | null) => {
-      if (!r || locked) return
-      locked = true
-      price.timeScale().setVisibleLogicalRange(r)
-      locked = false
-    }
-    price.timeScale().subscribeVisibleLogicalRangeChange(fromPrice)
-    volChart.timeScale().subscribeVisibleLogicalRangeChange(fromVol)
-
-    price.timeScale().fitContent()
-    volChart.timeScale().fitContent()
 
     const ro = new ResizeObserver(() => {
       price.applyOptions({ width: priceEl.clientWidth })
       volChart.applyOptions({ width: volEl.clientWidth })
+      if (isIntraday) {
+        price.timeScale().fitContent()
+        volChart.timeScale().fitContent()
+      }
     })
     ro.observe(priceEl)
 
     return () => {
       ro.disconnect()
-      price.timeScale().unsubscribeVisibleLogicalRangeChange(fromPrice)
-      volChart.timeScale().unsubscribeVisibleLogicalRangeChange(fromVol)
+      if (fromPrice) price.timeScale().unsubscribeVisibleLogicalRangeChange(fromPrice)
+      if (fromVol) volChart.timeScale().unsubscribeVisibleLogicalRangeChange(fromVol)
       price.remove()
       volChart.remove()
     }
@@ -322,7 +363,11 @@ function ChartBox({ tab, stock }: { tab: 'intraday' | 'daily'; stock: StockDetai
     <div className="chart-box">
       <div className="ch">
         <b>{tab === 'daily' ? '日 K · QFQ' : '分时 · 1 分钟'}</b>
-        <span>{tab === 'daily' ? `${stock.kline.length} 根` : `${stock.intraday.length} 点`}</span>
+        <span>
+          {tab === 'daily'
+            ? `${stock.kline.length} 根`
+            : `${stock.intraday.length} 点 · 09:30–15:00（240 分钟）`}
+        </span>
         <span className="lg">
           {tab === 'daily' ? (
             <>

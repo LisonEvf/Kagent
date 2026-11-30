@@ -9,7 +9,11 @@ export default defineConfig({
     strictPort: false,
     // Windows：编辑器原子写会生成 .xxx.tmpdir 临时目录，Vite 的 fs watcher 会 EBUSY 崩掉
     watch: {
-      ignored: ['**/*.tmpdir/**', '**/node_modules/**', '**/.git/**'],
+      // Windows 上 fs watcher 会因 EBUSY 静默失效（表现为改了代码页面不更新），
+      // 用轮询保证 HMR 可靠。
+      usePolling: true,
+      interval: 400,
+      ignored: ['**/*.tmpdir/**', '**/node_modules/**', '**/.git/**', '**/dist/**'],
     },
     // Proxy agent SSE + REST to the Python backend once built.
     // Until then the frontend serves a demo SSE stream (see src/store/demoSse.ts).

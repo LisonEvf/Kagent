@@ -448,3 +448,15 @@ Phase 0 工程基建期间的关键决策与踩坑记录。遵循 `docs/plan.md`
 - **UI**：状态条新增「逐笔 1s/5s + Xs 前」；右栏顶部新增「阶段分析卡」（阶段/Agent/时间/来源 LLM·模板/置信度/证据/证伪 + 手动刷新 ↻）；逐笔报价合并进指数卡与龙头列表（1s 跳动），宽度仍按慢层 30s。
 - **验证**：`tests/test_fast_analysis.py` 11 例（快层构建/循环、6 阶段模板、限频、LLM 接受与两类拒绝、API）；全量 **471 passed**；实测 12:10 午休 tick `interval_s=1.0 / effective_s=5.0`、seq 2→4/6s、阶段分析 12:10:18 生成；截图 `ui-shots/25-tick-analysis.png`。
 - **重启**：换代码后必须重启后端（`python run_backend.py 8000`），否则 `/tick`、`/analysis` 仍是旧进程的 404。
+
+## D7-20 分时固定 4 小时横轴（不按数据顶格）
+
+- **现象**：上午 11:30 打开分时，120 个点被 `fitContent` 拉满整幅宽度，视觉上像是全天走完；弹窗里的迷你分时同样被拉伸。
+- **决策**：横轴固定 **240 分钟**（09:30–11:30 + 13:00–15:00，午休折叠），数据只画到当前时刻，右侧留白表示「还没走的时间」。
+  1. 大图（`VerificationPanel.ChartBox`）：合成时间轴 `09:30 + 交易分钟序号`，用 **whitespace 数据**把轴补到 240 格再 `fitContent`；`tickMarkFormatter` 映射回墙上时间（11:30/13:00 双标，右端 15:00）；分时禁用缩放/拖动；
+  2. 弹窗迷你图（`MiniIntraday`）：按 `slot / 240 × 宽度` 定位，并画 10:00 / 13:00 / 14:00 三条参考线；
+  3. 标题旁标注 `09:30–15:00（240 分钟）`，让人知道这是固定窗口而不是数据长度。
+- **踩坑**：
+  - 一开始用 `setVisibleLogicalRange(0..240)`，价格图总被量图的联动回调覆盖回自动范围（量图接受了、价格图没接受）→ 改为**分时不联动**（缩放已禁用，本来不需要），并用 whitespace 补格；
+  - Windows 下 Vite fs watcher 会静默失效（改了代码页面不更新，但 `hmr update` 日志正常）→ `server.watch.usePolling: true, interval: 400`。
+- **验证**：截图 `ui-shots/26-intraday-fixed.png`（120 点只占左半，轴到 15:00）、`27-intraday-mini.png`；471 tests、构建与冒烟均通过。

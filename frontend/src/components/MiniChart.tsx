@@ -94,10 +94,23 @@ export function MiniIntraday({
   const hi = Math.max(...prices, base) * 1.002
   const span = hi - lo || 1
   const maxVol = Math.max(...data.map((d) => d.v)) || 1
-  const bw = width / data.length
+
+  // 固定 4 小时（240 分钟）横轴：半天数据只画左半边，不拉伸顶格。
+  // 午休折叠：9:30–11:30 → 0..120，13:00–15:00 → 120..240。
+  const SESSION = 240
+  const PAD_L = 2
+  const PAD_R = 2
+  const innerW = width - PAD_L - PAD_R
+  const slotOf = (t: string): number => {
+    const [h, m] = t.split(':').map(Number)
+    const mins = h * 60 + m
+    return mins < 780 ? mins - 570 : 120 + (mins - 780)
+  }
+  const slots = data.map((d) => Math.max(0, Math.min(SESSION, slotOf(d.t))))
+  const bw = innerW / SESSION
 
   const y = (p: number) => PAD_T + (1 - (p - lo) / span) * priceH
-  const x = (i: number) => i * bw + bw / 2
+  const x = (i: number) => PAD_L + slots[i] * bw
 
   const line = data.map((d, i) => `${x(i).toFixed(1)},${y(d.p).toFixed(1)}`).join(' ')
   const avg = data.map((d, i) => `${x(i).toFixed(1)},${y(d.avg).toFixed(1)}`).join(' ')
@@ -125,6 +138,14 @@ export function MiniIntraday({
             width={Math.max(0.8, bw * 0.56)} height={(d.v / maxVol) * volH}
             fill={d.p >= (data[i - 1]?.p ?? d.p) ? palette.up : palette.down} opacity={0.35} />
         ) : null
+      ))}
+      {[{ slot: 60, label: '10:30' }, { slot: 120, label: '13:00' }, { slot: 180, label: '14:00' }].map((m) => (
+        <g key={m.slot} opacity={0.5}>
+          <line x1={x(0) + m.slot * bw} x2={x(0) + m.slot * bw}
+            y1={PAD_T} y2={height - PAD_B} stroke={palette.faint} strokeWidth={0.5} strokeDasharray="2 4" />
+          <text x={x(0) + m.slot * bw + 2} y={height - 2} fontSize={6.5} fill={palette.faint}
+            fontFamily="monospace">{m.label}</text>
+        </g>
       ))}
       <text x={width - 3} y={PAD_T + 8} textAnchor="end" fontSize={8} fill={palette.faint}
         fontFamily="monospace">{hi.toFixed(2)}</text>
