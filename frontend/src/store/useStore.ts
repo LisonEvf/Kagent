@@ -5,7 +5,7 @@
 import { create } from 'zustand'
 import { api } from '../api'
 import type { LlmConfig, LlmConfigPayload, LlmPreset, LlmTestResponse } from '../api'
-import type { ActionPayload, AuctionPayload, FillsAnalysis, FillsResponse, MarketSlice, PulseState } from '../types'
+import type { ActionPayload, AnalysisState, AuctionPayload, FillsAnalysis, FillsResponse, MarketSlice, PhaseAnalysis, PulseState, TickPayload } from '../types'
 import type {
   Alert,
   Bootstrap,
@@ -34,7 +34,13 @@ interface UiState {
   lastSync: number
   refreshing: boolean
   pulse: PulseState | null
+  tick: TickPayload | null
+  analysis: AnalysisState | null
   refreshMarket: () => Promise<void>
+  refreshTick: () => Promise<void>
+  refreshAnalysis: () => Promise<void>
+  runAnalysis: () => Promise<void>
+  setAnalysis: (a: PhaseAnalysis) => void
   appendLiveMessage: (msg: DiscussionMessage) => void
 
   // 核验面板
@@ -121,6 +127,8 @@ export const useStore = create<UiState>((set, get) => ({
   lastSync: 0,
   refreshing: false,
   pulse: null,
+  tick: null,
+  analysis: null,
 
   verify: null,
   stock: null,
@@ -201,6 +209,64 @@ export const useStore = create<UiState>((set, get) => ({
     } catch {
       /* 行情切片失败静默：保留上一帧 */
     }
+  },
+  async refreshTick() {
+    try {
+      const tick = await api.tick()
+      const data = get().data
+      if (!data) {
+        set({ tick })
+        return
+      }
+      const byCode = new Map(tick.indexes.map((x) => [x.code, x]))
+      const leader = new Map(tick.leaders.map((x) => [x.code, x]))
+      set({
+        tick,
+        data: {
+          ...data,
+          market: {
+            ...data.market,
+            indexes: data.market.indexes.map((ix) => {
+              const t = byCode.get(ix.code)
+              return t ? { ...ix, close: t.price, chg: t.chg, amount_yi: t.amount_yi } : ix
+            }),
+            leaders: data.market.leaders.map((l) => {
+              const t = leader.get(l.code)
+              return t ? { ...l, close: t.price, chg: t.chg } : l
+            }),
+          },
+        },
+      })
+    } catch {
+      /* 逐笔失败保留上一帧 */
+    }
+  },
+  async refreshAnalysis() {
+    try {
+      set({ analysis: await api.analysis() })
+    } catch {
+      /* 分析未就绪时忽略 */
+    }
+  },
+  async runAnalysis() {
+    try {
+      await api.runAnalysis()
+      await get().refreshAnalysis()
+    } catch (err) {
+      get().notify(`分析失败：${err instanceof Error ? err.message : err}`)
+    }
+  },
+  setAnalysis(a) {
+    const cur = get().analysis
+    set({
+      analysis: {
+        seq: (cur?.seq ?? 0) + 1,
+        latest: a,
+        history: { ...(cur?.history ?? {}), [a.phase]: a },
+        profiles: cur?.profiles ?? {},
+        enabled: cur?.enabled ?? a.source === 'llm',
+      },
+    })
   },
   appendLiveMessage(msg) {
     const data = get().data

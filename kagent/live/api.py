@@ -20,10 +20,13 @@ from kagent.data.limit_rules import chase_open_max, t_dev_pct
 from kagent.llm import settings_store
 from kagent.live import fills_store, holdings_store, pool_store
 from kagent.live.deviation import analyze as analyze_fills
+from kagent.live.fast import FastTicker
 from kagent.live.fills import parse_fills
 from kagent.live.monitor import AlertHub, alert_to_message, evaluate
 from kagent.live.action import build_action
 from kagent.live.auction import auction_verdict, intraday_t, summarize_auction, summarize_board_open
+from kagent.config import settings
+from kagent.live.analyst import PROFILES, PhaseAnalyst, analysis_to_message
 from kagent.live.discussion import build_discussion
 from kagent.live.judgements import (
     apply_narrative_fields,
@@ -54,6 +57,12 @@ BOOTSTRAP_TTL_TRADING = 30  # 交易时段（与快照脉冲对齐）
 
 # 实时告警环（SSE 推送 + 后台轮询，交易时段才跑）
 _alerts = AlertHub()
+
+# 1s 逐笔层 + 分阶段分析器（阶段分析按 profile 限频，LLM 不可用则模板）
+_fast: FastTicker | None = None
+_analyst: PhaseAnalyst | None = None
+_analysis_state: dict = {"seq": 0, "latest": None}
+_analysis_lock = threading.Lock()
 
 # 告警 → 讨论流消息环（同一告警只生成一次；SSE /messages 重连可补）
 _messages: list[dict] = []
@@ -589,7 +598,21 @@ def auction_panel() -> dict:
 
 
 def start_monitor() -> None:
-    """启动后台脉冲（D7-15）：分时段刷新数据 + 告警评估，仅交易时段实际执行。"""
+    """启动后台脉冲 + 1s 逐笔层 + 分阶段分析器。"""
+    global _fast, _analyst
+    try:
+        if _fast is None:
+            _fast = FastTicker(get_service(),
+                               interval_s=settings.fast_tick_interval_s,
+                               slow_interval_s=settings.fast_tick_slow_s)
+        _fast.start()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        if _analyst is None:
+            _analyst = PhaseAnalyst()
+    except Exception:  # noqa: BLE001
+        _analyst = None
     try:
         _alerts.start(_run_monitor, interval_fn=poll_interval)
     except Exception:  # noqa: BLE001 - 告警线程失败不影响主服务
@@ -602,6 +625,36 @@ def _prev_limit_up_n(as_of: str) -> int | None:
         return len(rows) or None
     except Exception:  # noqa: BLE001
         return None
+
+
+def _maybe_analyze(phase: str, snap: dict) -> dict | None:
+    """按阶段 profile 限频执行一次阶段分析；结果进讨论流并推 SSE。"""
+    if _analyst is None or not _analyst.due(phase):
+        return None
+    extra: dict = {}
+    if phase == "AUCTION":
+        try:
+            panel = auction_panel()
+            if panel.get("boards"):
+                b = panel["boards"][0]
+                extra["board_ratio"] = b["stats"]["ratio"]
+                extra["board_name"] = b["name"]
+            if panel.get("leaders"):
+                extra["leader_open"] = panel["leaders"][0]["auction"]["open_pct"]
+        except Exception:  # noqa: BLE001
+            pass
+    tick = _fast.latest() if _fast is not None else None
+    result = _analyst.analyze(phase, snap, tick, extra)
+    msg = analysis_to_message(result)
+    with _msg_lock:
+        if all(m["id"] != msg["id"] for m in _messages):
+            _messages.append(msg)
+            if len(_messages) > MAX_MESSAGES:
+                del _messages[: len(_messages) - MAX_MESSAGES]
+    with _analysis_lock:
+        _analysis_state["seq"] += 1
+        _analysis_state["latest"] = result
+    return result
 
 
 def _record_messages(alerts: list[dict]) -> list[dict]:
@@ -649,6 +702,7 @@ def _run_monitor() -> list[dict]:
                       fills=fills_store.list_fills(), as_of=as_of,
                       prev_limit_up_n=_prev_limit_up_n(as_of))
     _record_messages(alerts)
+    _maybe_analyze(phase, snap)
 
     with _pulse_lock:
         _pulse_state["seq"] += 1
@@ -731,6 +785,7 @@ async def stream(since: int = 0) -> StreamingResponse:
     async def gen():
         seq = since or _alerts.latest_seq()
         last_pulse = _pulse_state["seq"]
+        last_analysis = 0
         yield "retry: 3000\n\n"
         last_ping = 0.0
         while True:
@@ -741,6 +796,13 @@ async def stream(since: int = 0) -> StreamingResponse:
                     yield f"data: {json.dumps({'type': 'alert', 'alert': a}, ensure_ascii=False)}\n\n"
                     yield (f"data: {json.dumps({'type': 'message', 'message': alert_to_message(a)}, ensure_ascii=False)}\n\n")
                 last_ping = time.time()
+            with _analysis_lock:
+                a_seq = _analysis_state["seq"]
+                a_latest = _analysis_state["latest"]
+            if a_seq != last_analysis and a_latest:
+                last_analysis = a_seq
+                yield f"data: {json.dumps({'type': 'analysis', 'analysis': a_latest}, ensure_ascii=False)}\n\n"
+                yield (f"data: {json.dumps({'type': 'message', 'message': analysis_to_message(a_latest)}, ensure_ascii=False)}\n\n")
             if _pulse_state["seq"] != last_pulse:
                 last_pulse = _pulse_state["seq"]
                 with _pulse_lock:
@@ -869,3 +931,52 @@ def messages(since: int = 0) -> dict:
     with _msg_lock:
         items = list(_messages)
     return {"items": items, "n": len(items)}
+
+
+@router.get("/tick")
+def tick() -> dict:
+    """1 秒逐笔层：指数/龙头/持仓报价（竞价窗口含 9:15 序列）。"""
+    if _fast is None:
+        raise HTTPException(status_code=503, detail="逐笔层未启动")
+    return _fast.latest()
+
+
+@router.get("/analysis")
+def analysis_state() -> dict:
+    """分阶段分析：最新一条 + 各阶段历史 + 频率配置（前端展示/排查用）。"""
+    with _analysis_lock:
+        st = {"seq": _analysis_state["seq"], "latest": _analysis_state["latest"]}
+    profiles = {
+        phase: {k: prof[k] for k in ("agent", "role", "min_interval", "focus")}
+        for phase, prof in PROFILES.items()
+    }
+    return {**st, "history": _analyst.history() if _analyst else {}, "profiles": profiles,
+            "enabled": _analyst.enabled() if _analyst else False}
+
+
+@router.post("/analysis/run")
+def analysis_run(phase: str | None = None) -> dict:
+    """手动触发一次阶段分析（忽略限频，用于验证/演示）。"""
+    snap = get_service().market_snapshot()
+    p = phase or session_phase()[0]
+    if _analyst is None:
+        raise HTTPException(status_code=503, detail="分析器未启动")
+    extra: dict = {}
+    if p == "AUCTION":
+        try:
+            panel = auction_panel()
+            if panel.get("boards"):
+                b = panel["boards"][0]
+                extra = {"board_ratio": b["stats"]["ratio"], "board_name": b["name"],
+                         "leader_open": panel["leaders"][0]["auction"]["open_pct"] if panel.get("leaders") else None}
+        except Exception:  # noqa: BLE001
+            pass
+    result = _analyst.analyze(p, snap, _fast.latest() if _fast else None, extra)
+    msg = analysis_to_message(result)
+    with _msg_lock:
+        if all(m["id"] != msg["id"] for m in _messages):
+            _messages.append(msg)
+    with _analysis_lock:
+        _analysis_state["seq"] += 1
+        _analysis_state["latest"] = result
+    return {"ok": True, "analysis": result, "message": msg}

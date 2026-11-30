@@ -38,6 +38,7 @@ export function StatusBar({
 }) {
   const lastSync = useStore((s) => s.lastSync)
   const pulse = useStore((s) => s.pulse)
+  const tick = useStore((s) => s.tick)
   const [now, setNow] = useState(() => new Date())
   useEffect(() => {
     const t = window.setInterval(() => setNow(new Date()), 1000)
@@ -55,6 +56,10 @@ export function StatusBar({
     : Math.max(0, Math.round((now.getTime() - collected.getTime()) / 1000))
   const uiAge = lastSync ? Math.max(0, Math.round((now.getTime() - lastSync) / 1000)) : null
   const stale = dataAge !== null && dataAge > (pulse?.trading ? 60 : 300)
+  const tickAge = tick?.t
+    ? Math.max(0, Math.round((now.getTime() - new Date(`${meta.trade_date}T${tick.t}`).getTime()) / 1000))
+    : null
+  const tickStale = tickAge !== null && tickAge > (tick?.trading ? 5 : 12)
   const phaseLabel = phase.note.includes('午间休市')
     ? '午间休市'
     : phase.name === 'IDLE'
@@ -126,6 +131,25 @@ export function StatusBar({
         </span>
       )}
 
+      <span
+        className="sb-chip"
+        title={
+          tick
+            ? `逐笔层：seq ${tick.seq} · ${tick.t} · ${tick.quality}`
+              + `（${tick.trading ? '交易中 1s' : '休市 5s'}）`
+            : '逐笔层未启动'
+        }
+        style={tickStale ? { color: 'var(--pending)', borderColor: 'rgba(245,181,61,.35)' } : undefined}
+      >
+        <span className="dot" style={{ background: tick?.trading ? 'var(--up)' : 'var(--faint)' }} />
+        逐笔 <b>{tick?.trading ? '1s' : '5s'}</b>
+        {tickAge !== null && (
+          <span className={tickStale ? '' : 'faint'} style={{ fontFamily: 'var(--mono)' }}>
+            {tickAge}s 前
+          </span>
+        )}
+      </span>
+
       {meta.narrative && (
         <span
           className="sb-chip clickable"
@@ -168,11 +192,11 @@ export function StatusBar({
       <span className="sb-chip mono" title="本机时间">{now.toTimeString().slice(0, 8)}</span>
 
       <button className="sb-btn" onClick={onCheckAlerts} title="立即评估一次告警规则">
-        检查告警
+        检查
       </button>
 
       <button className={`sb-btn ${refreshing ? 'busy' : ''}`} onClick={onRefresh}>
-        <span className={refreshing ? 'spin' : ''}>↻</span> 重新取数
+        <span className={refreshing ? 'spin' : ''}>↻</span> 取数
       </button>
     </header>
   )

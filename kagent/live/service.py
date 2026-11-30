@@ -292,6 +292,12 @@ class LiveMarketService:
             return 120
         return max(self.ttl_s, 300)
 
+    def snapshot_peek(self) -> dict | None:
+        """只读内存快照（不触发构建），供 1s 逐笔层避免被全 A 取数阻塞。"""
+        with self._lock:
+            hit = self._mem.get("market_snapshot")
+            return hit[1] if hit else None
+
     def market_snapshot(self, force: bool = False) -> dict:
         key = "market_snapshot"
         ttl = self._snap_ttl()

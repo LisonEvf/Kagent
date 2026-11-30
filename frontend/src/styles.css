@@ -87,8 +87,11 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
 .statusbar {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 0 14px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
   background: linear-gradient(180deg, #0d121a, #0a0f16);
   border-bottom: 1px solid var(--line);
   position: relative;
@@ -1490,3 +1493,29 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
   0%, 100% { opacity: 1; box-shadow: 0 0 6px rgba(34,201,160,.8); }
   50% { opacity: .35; box-shadow: none; }
 }
+
+/* ───────────────────────── 阶段分析卡 ───────────────────────── */
+.pa-card {
+  border: 1px solid rgba(63,169,255,.25); border-radius: 8px;
+  background: linear-gradient(180deg, rgba(63,169,255,.08), rgba(63,169,255,.02));
+  padding: 8px 10px; margin-bottom: 4px;
+}
+.pa-head { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.pa-phase {
+  font-size: 9.5px; padding: 1px 6px; border-radius: 3px;
+  background: rgba(63,169,255,.15); border: 1px solid rgba(63,169,255,.35); color: #9ed1ff;
+}
+.pa-agent { font-size: 10px; color: var(--dim); }
+.pa-time { font-family: var(--mono); font-size: 9.5px; color: var(--faint); }
+.pa-src { font-size: 9px; padding: 0 5px; border-radius: 2px; border: 1px solid var(--line); color: var(--faint); }
+.pa-src.llm { color: #8fc6f5; border-color: rgba(63,169,255,.35); }
+.pa-run { margin-left: auto; border: none; background: transparent; color: var(--faint); font-size: 13px; }
+.pa-run:hover { color: var(--accent); }
+.pa-headline { margin-top: 4px; font-size: 12px; font-weight: 600; color: var(--text); line-height: 1.45; }
+.pa-view { margin-top: 3px; font-size: 11px; color: #b9c7d9; line-height: 1.55; }
+.pa-foot { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; font-size: 9.5px; color: var(--faint); }
+.pa-conf { font-family: var(--mono); }
+.pa-conf.high { color: var(--up); }
+.pa-conf.mid { color: var(--pending); }
+.pa-ev { padding: 0 5px; border-radius: 2px; background: var(--panel2); border: 1px solid var(--line-soft); }
+.pa-falsify { margin-top: 4px; font-size: 9.5px; color: #d99a9a; }

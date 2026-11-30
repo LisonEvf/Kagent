@@ -426,3 +426,25 @@ Phase 0 工程基建期间的关键决策与踩坑记录。遵循 `docs/plan.md`
   4. 讨论流时间改为 phase-aware：盘中从当前时间回推（11:16–11:58），收盘后 15:05–15:40，不再出现「盘中显示未来时间」。
 - **验证**：`tests/test_freshness.py` 10 例（午休节奏、`/market`、告警→消息、扩散/退潮、买点触发）；全量 **460 passed**；实测 11:57 状态条「数据 26s 前」、phase「午间休市」、模拟告警后讨论流 8→9 条（TTradingAgent）；截图 `ui-shots/24-live-refresh.png`。
 - **注意**：改完后必须**重启后端进程**，否则页面仍会连到旧代码（本次即由此踩坑）。
+
+## D7-19 每阶段 LLM 分析 + 1 秒逐笔层（快慢双层）
+
+- **需求**：LLM 每日一次不够，至少要覆盖每个阶段且按职责分频；竞价/盘中数据提高到每秒。
+- **为什么不是「全 A 每秒」**：一次全 A 快照 ≈1.3s、约 30 次 opentdx 调用，1s 节奏会把数据源打满；宽度/涨停统计本身不需要 1s 粒度。因此拆成**快慢双层**：
+  1. **慢层**（`service.market_snapshot`，竞价 20s / 开盘·盘中·做T 30s / 午休 180s）：全 A 宽度、涨停、板块、龙头榜；
+  2. **快层**（`kagent/live/fast.py`，交易时段 1s，午休/盘后 5s）：6 个指数 + 龙头 + 持仓报价，竞价窗口每 2s 拉 9:15 序列。快层用**独立 TdxClient**，且只读 `snapshot_peek()`（不触发全 A 构建），避免 1s 请求被 1.3s 的慢层阻塞。
+- **分阶段分析**（`kagent/live/analyst.py`）：
+
+  | 阶段 | Agent | 最小间隔 | 说明 |
+  |---|---|---|---|
+  | 竞价 | AuctionAgent | 45s | 高开家数、龙头溢价、量比 |
+  | 开盘 | Open30Agent | 90s | 量能、封板、涨停梯队 |
+  | 盘中 | IntradaySentinel | 180s | 宽度、量能、主线、大小盘价差 |
+  | 尾盘 | TTradingAgent | 180s | 持仓浮盈/偏离、留不留 |
+  | 收盘 | JournalAgent | 600s | 结构、涨停跌停、明日预案 |
+  | 盘后 | ReviewAgent | 3600s | 复盘结论 |
+
+  每次输出 `headline/view/confidence/evidence/falsify`；LLM 可用则调用（JSON + 数字白名单 + 禁止词校验，失败回退模板），日预算 120 次（`ANALYST_DAILY_BUDGET`）；结果写入讨论流（`PA-*` 消息）并经 SSE `type=analysis` 推送。
+- **UI**：状态条新增「逐笔 1s/5s + Xs 前」；右栏顶部新增「阶段分析卡」（阶段/Agent/时间/来源 LLM·模板/置信度/证据/证伪 + 手动刷新 ↻）；逐笔报价合并进指数卡与龙头列表（1s 跳动），宽度仍按慢层 30s。
+- **验证**：`tests/test_fast_analysis.py` 11 例（快层构建/循环、6 阶段模板、限频、LLM 接受与两类拒绝、API）；全量 **471 passed**；实测 12:10 午休 tick `interval_s=1.0 / effective_s=5.0`、seq 2→4/6s、阶段分析 12:10:18 生成；截图 `ui-shots/25-tick-analysis.png`。
+- **重启**：换代码后必须重启后端（`python run_backend.py 8000`），否则 `/tick`、`/analysis` 仍是旧进程的 404。

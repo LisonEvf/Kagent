@@ -1,6 +1,6 @@
 /** 后端 API 客户端（/api/v2，经 Vite proxy 到 FastAPI）。 */
 
-import type { ActionPayload, AuctionPayload, Bootstrap, DecisionAction, FillsResponse, Judgement, MarketSlice, StockDetail } from './types'
+import type { ActionPayload, AnalysisState, AuctionPayload, Bootstrap, DecisionAction, FillsResponse, Judgement, MarketSlice, StockDetail, TickPayload } from './types'
 
 const TIMEOUT_MS = 20000
 
@@ -141,6 +141,15 @@ export const api = {
   },
   market(): Promise<MarketSlice> {
     return request('/api/v2/market')
+  },
+  tick(): Promise<TickPayload> {
+    return request('/api/v2/tick')
+  },
+  analysis(): Promise<AnalysisState> {
+    return request('/api/v2/analysis')
+  },
+  runAnalysis(phase?: string): Promise<{ ok: boolean; analysis: unknown }> {
+    return request(`/api/v2/analysis/run${phase ? `?phase=${phase}` : ''}`, { method: 'POST' })
   },
   messages(): Promise<{ items: unknown[]; n: number }> {
     return request('/api/v2/messages')

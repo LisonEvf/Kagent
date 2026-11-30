@@ -158,4 +158,5 @@ def test_api_messages_after_monitor_check(client):
     body = client.get("/api/v2/messages").json()
     assert body["n"] >= 0
     for m in body["items"]:
-        assert m["agent"] and m["text"] and m["id"].startswith("LM-")
+        assert m["agent"] and m["text"]
+        assert m["id"].startswith(("LM-", "PA-"))   # 告警消息 / 阶段分析消息

@@ -1,7 +1,7 @@
 /** 右栏讨论流：像看一个专业团队在自己面前讨论（分歧可见、证据可点、责任链可追）。 */
 
 import { useMemo, useState } from 'react'
-import type { Bootstrap, DiscussionMessage } from '../types'
+import type { AnalysisState, Bootstrap, DiscussionMessage, PhaseAnalysis } from '../types'
 import { palette } from '../theme'
 import { pct } from '../format'
 
@@ -36,11 +36,20 @@ function renderText(text: string) {
   )
 }
 
+const PHASE_CN: Record<string, string> = {
+  AUCTION: '竞价', OPEN_VERIFY: '开盘 30 分', INTRADAY_MONITOR: '盘中',
+  T_WINDOW: '尾盘', CLOSE_JOURNAL: '收盘', IDLE: '盘后',
+}
+
 export function DiscussionFlow({
   data,
+  analysis,
+  onRunAnalysis,
   onEvidence,
 }: {
   data: Bootstrap
+  analysis: AnalysisState | null
+  onRunAnalysis: () => void
   onEvidence: (cardId: string | null) => void
 }) {
   const [filter, setFilter] = useState<FilterId>('all')
@@ -73,6 +82,7 @@ export function DiscussionFlow({
       </div>
 
       <div className="feed-scroll">
+        {analysis?.latest && <PhaseCard a={analysis.latest} onRun={onRunAnalysis} />}
         {list.map((m) => <Message key={m.id} m={m} onEvidence={onEvidence} />)}
         {list.length === 0 && (
           <div className="wp-empty">当前过滤下没有消息</div>
@@ -155,6 +165,29 @@ export function DiscussionSummary({ data }: { data: Bootstrap }) {
       <span className="why" style={{ marginLeft: 'auto' }}>
         最高置信判断：{j1?.title} {j1 ? j1.confidence.toFixed(2) : '—'}
       </span>
+    </div>
+  )
+}
+
+
+function PhaseCard({ a, onRun }: { a: PhaseAnalysis; onRun: () => void }) {
+  const tone = a.confidence >= 0.7 ? 'high' : a.confidence >= 0.55 ? 'mid' : 'low'
+  return (
+    <div className="pa-card">
+      <div className="pa-head">
+        <span className="pa-phase">{PHASE_CN[a.phase] ?? a.phase}</span>
+        <span className="pa-agent">{a.agent}</span>
+        <span className="pa-time">{a.at}</span>
+        <span className={`pa-src ${a.source}`}>{a.source === 'llm' ? 'LLM' : '模板'}</span>
+        <button className="pa-run" onClick={onRun} title="立即生成一次（忽略限频）">↻</button>
+      </div>
+      <div className="pa-headline">{a.headline}</div>
+      <div className="pa-view">{a.view}</div>
+      <div className="pa-foot">
+        <span className={`pa-conf ${tone}`}>置信 {a.confidence.toFixed(2)}</span>
+        {a.evidence.slice(0, 2).map((e) => <span className="pa-ev" key={e}>{e}</span>)}
+      </div>
+      {a.falsify && <div className="pa-falsify">证伪：{a.falsify}</div>}
     </div>
   )
 }

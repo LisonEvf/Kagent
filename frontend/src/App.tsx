@@ -51,6 +51,12 @@ export default function App() {
   const loadAuction = useStore((s) => s.loadAuction)
   const pushLiveAlert = useStore((s) => s.pushLiveAlert)
   const refreshMarket = useStore((s) => s.refreshMarket)
+  const tick = useStore((s) => s.tick)
+  const analysis = useStore((s) => s.analysis)
+  const refreshTick = useStore((s) => s.refreshTick)
+  const refreshAnalysis = useStore((s) => s.refreshAnalysis)
+  const runAnalysis = useStore((s) => s.runAnalysis)
+  const setAnalysis = useStore((s) => s.setAnalysis)
   const appendLiveMessage = useStore((s) => s.appendLiveMessage)
   const unseenAlerts = useStore((s) => s.unseenAlerts)
   const clearUnseen = useStore((s) => s.clearUnseen)
@@ -76,7 +82,7 @@ export default function App() {
     es.onmessage = (ev) => {
       try {
         const msg = JSON.parse(ev.data) as {
-          type?: string; alert?: unknown; message?: unknown; phase?: string
+          type?: string; alert?: unknown; message?: unknown; analysis?: unknown; phase?: string
         }
         if (msg.type === 'alert' && msg.alert) {
           pushLiveAlert(msg.alert as never)
@@ -84,6 +90,10 @@ export default function App() {
         }
         if (msg.type === 'message' && msg.message) {
           appendLiveMessage(msg.message as never)
+          return
+        }
+        if (msg.type === 'analysis' && msg.analysis) {
+          setAnalysis(msg.analysis as never)
           return
         }
         if (msg.type === 'pulse') {
@@ -94,6 +104,7 @@ export default function App() {
           // 行情（指数/宽度/量能/观察池）跟着脉冲刷新——这是此前漏掉的一环
           void st.refreshMarket()
           void st.refreshJudgements()
+          void st.refreshAnalysis()
           void st.loadAction()
           if (msg.phase === 'AUCTION') void st.loadAuction()
         }
@@ -129,6 +140,24 @@ export default function App() {
     return () => { window.clearInterval(marketTimer); window.clearInterval(cardTimer) }
   }, [hasData, phaseName, refreshMarket, refreshJudgements])
 
+  // 1s 逐笔层：交易时段 1s，午休/盘后 5s（tick.trading 由后端给出）
+  const tickTrading = tick?.trading
+  useEffect(() => {
+    if (!hasData) return
+    void refreshTick()
+    const trading = tickTrading ?? ['AUCTION', 'OPEN_VERIFY', 'INTRADAY_MONITOR', 'T_WINDOW'].includes(phaseName)
+    const t = window.setInterval(() => { void refreshTick() }, trading ? 1000 : 5000)
+    return () => window.clearInterval(t)
+  }, [hasData, tickTrading, phaseName, refreshTick])
+
+  // 阶段分析兜底拉取（SSE analysis 事件是主路径）
+  useEffect(() => {
+    if (!hasData) return
+    void refreshAnalysis()
+    const t = window.setInterval(() => { void refreshAnalysis() }, 15000)
+    return () => window.clearInterval(t)
+  }, [hasData, refreshAnalysis])
+
   // 切回标签页立刻补一帧（浏览器会节流后台定时器）
   useEffect(() => {
     const onVisible = () => {
@@ -136,6 +165,7 @@ export default function App() {
       const st = useStore.getState()
       void st.refreshMarket()
       void st.refreshJudgements()
+      void st.refreshTick()
     }
     document.addEventListener('visibilitychange', onVisible)
     return () => document.removeEventListener('visibilitychange', onVisible)
@@ -256,6 +286,8 @@ export default function App() {
 
         <DiscussionFlow
           data={data}
+          analysis={analysis}
+          onRunAnalysis={() => void runAnalysis()}
           onEvidence={(cardId) => {
             const j = cardId ? data.judgements.find((x) => x.id === cardId) : undefined
             if (j) openEvidence(j, 'input')

@@ -74,8 +74,12 @@ v1 的九态演示 UI 已被 v2 取代：删掉 `demoData` / `demoSse` / `contra
 | 竞价面板 | `kagent/live/auction.py`（本地模型 ornith 生成 + 人工复核）：板块高开家数 / 龙头竞价序列 / 全市场高开 / 做 T 偏离 + `auction_verdict` 四档结论（含**高开超分板溢价被吃线 → 停止追高**档） |
 | 成交回单 | `kagent/live/fills.py`（ornith 生成解析器）+ `deviation.py`：预案外/追高/买在止损下/无持仓卖出/计划未执行 → 汇总与逐笔偏差 |
 | 计划演进 | `action.py` 的 `execution` + `t1/t2`：**按建仓状态四分支**（未建仓/当日建仓/T-1 建仓/日期未录，见 T+1 门控）；已执行→止损上移/MA5 减半；未执行→两日作废 |
+| 逐笔层 | `kagent/live/fast.py`：交易时段 1s（6 指数 + 龙头 + 持仓 + 竞价 9:15 序列），午休/盘后 5s；独立连接 + 只读快照，不阻塞慢层 |
+| 阶段分析 | `kagent/live/analyst.py`：竞价 45s / 开盘 90s / 盘中·尾盘 180s / 收盘 600s / 盘后 3600s，按职责分 Agent；LLM 不可用走模板 |
 | 数据脉冲 | `kagent/live/pulse.py`：竞价 20s / 开盘 30s / 盘中 30s / 午休 180s 自动刷新快照；SSE `pulse` 驱动前端刷新 `market/judgements/action/auction`，附 15s 兜底与 `visibilitychange` 补帧 |
 | 实时告警 | `kagent/live/monitor.py`：持仓破止损/破 MA20、做 T 偏离、宽度崩塌、指数回撤 + **计划侧卖出信号**（高开超溢价被吃线/跌破计划止损 → `PLAN_CHASE_OFF`/`PLAN_STOP`）→ `AlertHub` 去重 → SSE → 前端弹窗/铃铛 |
+| 逐笔层 | `kagent/live/fast.py`：交易时段 1s（6 指数 + 龙头 + 持仓 + 竞价 9:15 序列），午休/盘后 5s；独立连接 + 只读快照，不阻塞慢层 |
+| 阶段分析 | `kagent/live/analyst.py`：竞价 45s / 开盘 90s / 盘中·尾盘 180s / 收盘 600s / 盘后 3600s，按职责分 Agent；LLM 不可用走模板 |
 | 数据脉冲 | `kagent/live/pulse.py`（D7-15）：后台分时段自动刷新（竞价 20s / 开盘 30s / 盘中 45s / 盘后 600s），脉冲只跑纯规则**不调 LLM**；SSE `type=pulse` 通知前端节流跟刷；LLM 叙述每交易日一次 + 失败指数退避 + 限流器（最小间隔 60s、日预算 40 次） |
 | 分板阈值 | `kagent/data/limit_rules.py`（D7-16）：溢价被吃线（主板 5% / 创业·科创 8% / 北交 12% / ST 2.5%）、成本止损地板、止损封顶、做 T 偏离、浮盈上移线全部分板，不再一刀切 |
 | T+1 门控 | `kagent/live/t1.py`（D7-17）：卖出信号先判建仓状态——未建仓→**停止建仓**；当日建仓→**被骗**（T+1 今日卖不掉，规划次日出场）；T-1 建仓→可卖/**做 T**；持仓支持 `bought_at` 建仓日期 |

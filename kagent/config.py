@@ -26,6 +26,11 @@ class Settings(BaseSettings):
     # ---- opentdx（plan §1.2.3：锁版本 0.2.4，仅学习用途，控制轮询频率）----
     opentdx_poll_interval_seconds: int = 300
 
+    # ---- 盘中快层 ----
+    fast_tick_interval_s: float = 1.0          # 逐笔层（指数/龙头/持仓）刷新间隔
+    fast_tick_slow_s: float = 5.0              # 非交易时段/午休降频
+    analyst_daily_budget: int = 120            # 阶段分析 LLM 日预算
+
     # ---- LLM 层（plan §16 白盒化 + §16.7 成本预算）----
     # provider: auto | openai | gateway | offline
     #   openai  = 任何 OpenAI 兼容 /chat/completions（DeepSeek / OpenAI / 通义 / Kimi / vLLM / Ollama）

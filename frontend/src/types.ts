@@ -673,3 +673,62 @@ export interface MarketSlice {
   risk: RiskBlock
   pulse: PulseState
 }
+
+
+// ───────── 1 秒逐笔层（/api/v2/tick）─────────
+export interface TickQuote {
+  code: string
+  name: string
+  price: number
+  pre_close: number
+  chg: number
+  amount_yi: number
+  vol: number
+  t: string
+}
+
+export interface TickPayload {
+  t: string
+  ts: string
+  seq: number
+  quality: 'ok' | 'degraded' | 'init'
+  error: string
+  trading: boolean
+  indexes: TickQuote[]
+  leaders: TickQuote[]
+  holdings: TickQuote[]
+  auction: {
+    active: boolean
+    leaders: Array<{
+      code: string; name: string; price: number; matched: number
+      unmatched: number; open_pct: number
+    }>
+  }
+}
+
+// ───────── 分阶段分析（/api/v2/analysis）─────────
+export interface PhaseAnalysis {
+  phase: string
+  at: string
+  agent: string
+  role: string
+  role_key: AgentRoleKey
+  headline: string
+  view: string
+  confidence: number
+  evidence: string[]
+  falsify: string
+  source: 'llm' | 'template'
+  model: string
+  latency_ms?: number
+  prompt_id?: string
+  prompt_version?: string
+}
+
+export interface AnalysisState {
+  seq: number
+  latest: PhaseAnalysis | null
+  history: Record<string, PhaseAnalysis>
+  profiles: Record<string, { agent: string; role: string; min_interval: number; focus: string }>
+  enabled: boolean
+}
