@@ -153,7 +153,8 @@ def test_judgements_are_suspended_with_bounded_confidence():
         assert c["status"] == "SUSPENDED"
         assert 0.30 <= c["confidence"] <= 0.90
         assert c["status_label"].startswith("挂起")
-        assert c["next_check"].startswith("2026-11-30")
+        # next_check 指向真实的下一交易日（不能写死日期，否则隔天就红）
+        assert c["next_check"].startswith(next_trading_day())
         assert len(c["falsify"]) >= 1
         assert len(c["confirm"]) >= 1
         assert c["narrative_source"] == "template"
@@ -257,7 +258,7 @@ def test_verification_plan_three_stages_pending():
         assert st["status"] == "pending"
         assert len(st["points"]) == 2
         assert all(p["result"] == "pending" for p in st["points"])
-    assert plan["next_check"].startswith("2026-11-30")
+    assert plan["next_check"].startswith(next_trading_day())
 
 
 # --------------------------------------------------------------- 筹码 / 结构 / 日期
@@ -331,7 +332,7 @@ def test_api_bootstrap_shape(client: TestClient):
         assert key in body
     assert body["meta"]["trade_date"] == "2026-11-27"
     assert body["market"]["structure"]["type"] == "情绪高潮"
-    assert body["meta"]["next_trading_day"] == "2026-11-30"
+    assert body["meta"]["next_trading_day"] == next_trading_day()
     assert body["risk"]["position_cap"] == 0.6
     assert len(body["timeline"]) == 8
 

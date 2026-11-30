@@ -212,7 +212,7 @@ def summarize_board_open(members: list) -> dict:
     }
 
 
-def intraday_t(points: list, pre_close: float) -> dict:
+def intraday_t(points: list, pre_close: float, dev_th: float = 3.0) -> dict:
     """Summarise a 1-minute intraday tick series.
 
     ``points`` is a time-ascending list shaped like::
@@ -221,7 +221,19 @@ def intraday_t(points: list, pre_close: float) -> dict:
 
     ``p``/``avg`` may be ``0``; every problem is tolerated.  ``pre_close`` is
     accepted for interface compatibility but not required by the metrics.
+
+    ``dev_th`` is the deviation threshold (percent) used for the 正T/反T side
+    hint.  The default 3.0 matches the main-board convention; callers should
+    pass a board-aware value (创业板/科创板/北交所 tolerate larger swings —
+    see ``kagent.data.limit_rules.t_dev_pct``, D7-16).
     """
+    try:
+        dev_th = float(dev_th)
+    except (TypeError, ValueError):
+        dev_th = 3.0
+    if dev_th <= 0:
+        dev_th = 3.0
+    observe = f"观察（不满足偏离{dev_th:g}%或量能未衰减）"
     clean: list[dict] = []
     for raw in points or []:
         if not isinstance(raw, dict):
@@ -246,7 +258,7 @@ def intraday_t(points: list, pre_close: float) -> dict:
             "avg": 0.0,
             "deviation_pct": 0.0,
             "vol_ratio": 1.0,
-            "side": "观察（不满足偏离3%或量能未衰减）",
+            "side": observe,
             "reason": "无有效分时点",
         }
 
@@ -260,12 +272,12 @@ def intraday_t(points: list, pre_close: float) -> dict:
     earlier_avg = sum(earlier) / len(earlier) if earlier else 0.0
     vol_ratio = round(recent_avg / earlier_avg, 2) if earlier_avg > 0 else 1.0
 
-    if deviation_pct >= 3 and vol_ratio < 1:
+    if deviation_pct >= dev_th and vol_ratio < 1:
         side = "反T（先卖后接）"
-    elif deviation_pct <= -3 and vol_ratio < 1:
+    elif deviation_pct <= -dev_th and vol_ratio < 1:
         side = "正T（先接后卖）"
     else:
-        side = "观察（不满足偏离3%或量能未衰减）"
+        side = observe
 
     reason = f"偏离 {deviation_pct:+.2f}%，后5分钟量能 {vol_ratio:.2f}x"
 
@@ -280,20 +292,34 @@ def intraday_t(points: list, pre_close: float) -> dict:
     }
 
 
-def auction_verdict(board_ratio: float, leader_open_pct: float, leader_name: str = "龙头") -> dict:
+def auction_verdict(board_ratio: float, leader_open_pct: float, leader_name: str = "龙头",
+                    chase_max: float = 5.0) -> dict:
     """把「竞价三看」压成一个可执行结论。
 
-    参数：``board_ratio`` 板块高开家数占比（0~1），``leader_open_pct`` 龙头竞价末价相对昨收（%）。
+    参数：``board_ratio`` 板块高开家数占比（0~1），``leader_open_pct`` 龙头竞价末价相对昨收（%），
+    ``chase_max`` 分板「溢价被吃」高开票（%，D7-16：主板 5 / 创业·科创 8 / 北交 12 / ST 2.5，
+    调用方按龙头所属板块用 ``kagent.data.limit_rules.chase_open_max`` 传入）。
     返回 ``{"level": ok|half|wait|no, "text": str, "checks": [...]}``。
     """
     ratio = float(board_ratio or 0.0)
     open_pct = float(leader_open_pct or 0.0)
+    try:
+        chase_max = float(chase_max)
+    except (TypeError, ValueError):
+        chase_max = 5.0
+    over = open_pct > chase_max
     checks = [
         {"k": "板块高开家数 ≥50%", "ok": ratio >= 0.5, "value": f"{ratio * 100:.1f}%"},
         {"k": f"{leader_name} 高开 ≥2%", "ok": open_pct >= 2.0, "value": f"{open_pct:+.2f}%"},
+        {"k": f"高开未超溢价被吃线 {chase_max:g}%", "ok": not over, "value": f"{open_pct:+.2f}%"},
         {"k": "竞价量比 ≥1.2", "ok": False, "value": "缺昨日同期竞价量"},
     ]
-    if ratio >= 0.5 and open_pct >= 2.0:
+    if over:
+        level, text = "no", (
+            f"{leader_name} 竞价高开 {open_pct:+.2f}% 已超过溢价被吃线 {chase_max:g}%："
+            f"隔夜溢价被吃 → 停止追高、停止建仓；持仓按止损位管理"
+        )
+    elif ratio >= 0.5 and open_pct >= 2.0:
         level, text = "ok", "竞价达标：可按计划开首笔（≤单票上限一半），开盘 30 分钟再看板块涨停"
     elif ratio >= 0.5 and open_pct >= 0.0:
         level, text = "half", f"板块达标但{leader_name}溢价不足：只做半仓试错，等 9:45 板块涨停确认再加"

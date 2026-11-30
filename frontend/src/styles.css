@@ -1450,3 +1450,43 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
   background: rgba(34,201,160,.08);
 }
 .plan-evo { margin-top: 6px; padding-top: 5px; border-top: 1px dashed var(--line-soft); font-size: 9.8px; color: #8b9bb0; line-height: 1.5; }
+
+/* ── T+1 门控（D7-17）：建仓状态徽章 / 弹窗门控块 ── */
+.pos-badge {
+  font-size: 9px; padding: 1px 5px; border-radius: 3px; white-space: nowrap;
+  border: 1px solid var(--line); color: var(--faint); background: var(--panel3, rgba(255,255,255,.03));
+}
+.pos-badge.today { color: var(--falsified); border-color: rgba(255,92,92,.4); background: rgba(255,92,92,.08); }
+.pos-badge.earlier { color: var(--confirmed); border-color: rgba(34,201,160,.35); background: rgba(34,201,160,.07); }
+.pos-badge.unknown { color: var(--pending); border-color: rgba(245,181,61,.4); background: rgba(245,181,61,.08); }
+.pos-badge.none { color: var(--dim); }
+
+.t1-gate {
+  border: 1px solid rgba(245,181,61,.3); border-radius: 6px;
+  background: rgba(245,181,61,.05); padding: 7px 9px; margin-top: 8px;
+}
+.t1-gate.today { border-color: rgba(255,92,92,.4); background: rgba(255,92,92,.06); }
+.t1-gate.today h5 { color: var(--falsified); }
+.t1-gate.earlier { border-color: rgba(34,201,160,.3); background: rgba(34,201,160,.05); }
+.t1-gate h5 { display: flex; align-items: center; gap: 6px; }
+.t1-lock, .t1-ok { font-size: 9px; padding: 0 4px; border-radius: 3px; font-weight: 600; }
+.t1-lock { color: var(--falsified); border: 1px solid rgba(255,92,92,.4); background: rgba(255,92,92,.1); }
+.t1-ok { color: var(--confirmed); border: 1px solid rgba(34,201,160,.35); background: rgba(34,201,160,.08); }
+
+/* ── 竞价面板：分板溢价被吃线（D7-16） ── */
+.ap-chase {
+  font-size: 9px; padding: 0 4px; border-radius: 2px;
+  border: 1px solid var(--line); color: var(--faint); white-space: nowrap;
+}
+.ap-chase.over {
+  color: var(--falsified); border-color: rgba(255,92,92,.45);
+  background: rgba(255,92,92,.1); font-weight: 700;
+}
+
+/* ── 状态条：自动刷新脉冲指示（D7-15） ── */
+.sb-chip.auto-refresh { color: var(--confirmed); border-color: rgba(34,201,160,.3); background: rgba(34,201,160,.06); }
+.dot.live { animation: pulse-dot 1.6s ease-in-out infinite; }
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; box-shadow: 0 0 6px rgba(34,201,160,.8); }
+  50% { opacity: .35; box-shadow: none; }
+}

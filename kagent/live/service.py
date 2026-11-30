@@ -277,8 +277,24 @@ class LiveMarketService:
             return value
 
     # ---- snapshot
+    def _snap_ttl(self) -> int:
+        """快照 TTL 分时段（D7-15）：竞价/开盘验证 30s、盘中 45s、收盘 120s、盘后 300s。
+
+        数据刷新频率跟「数据变化速度」对齐：验证窗口每分钟都在变，盘后快照
+        不再变化。后台脉冲（pulse.poll_interval）按同样节奏驱动刷新。
+        """
+        phase = session_phase()[0]
+        if phase in ("AUCTION", "OPEN_VERIFY"):
+            return 30
+        if phase in ("INTRADAY_MONITOR", "T_WINDOW"):
+            return 30
+        if phase == "CLOSE_JOURNAL":
+            return 120
+        return max(self.ttl_s, 300)
+
     def market_snapshot(self, force: bool = False) -> dict:
         key = "market_snapshot"
+        ttl = self._snap_ttl()
         if force:
             with self._lock:
                 self._mem.pop(key, None)
@@ -286,7 +302,7 @@ class LiveMarketService:
             # 先看内存
             with self._lock:
                 hit = self._mem.get(key)
-                if hit and time.time() - hit[0] < self.ttl_s:
+                if hit and time.time() - hit[0] < ttl:
                     return hit[1]
             # 再看磁盘：收盘后当日快照不会变，直接返回并后台刷新（stale-while-revalidate），
             # 保证进程重启后首屏不必等 2s 的全 A 取数。盘中仅允许 60s 的磁盘陈旧度。
@@ -299,7 +315,7 @@ class LiveMarketService:
                         self._mem[key] = (time.time(), disk)
                     self._refresh_bg()
                     return disk
-        return self.cached(key, self.ttl_s, self._build_snapshot)
+        return self.cached(key, ttl, self._build_snapshot)
 
     def _disk_age(self, key: str) -> float:
         p = self._disk_path(key)
@@ -318,7 +334,7 @@ class LiveMarketService:
             try:
                 with self._lock:
                     self._mem.pop("market_snapshot", None)
-                self.cached("market_snapshot", self.ttl_s, self._build_snapshot)
+                self.cached("market_snapshot", self._snap_ttl(), self._build_snapshot)
             except Exception:  # noqa: BLE001
                 self.quality = "degraded"
             finally:
@@ -578,7 +594,11 @@ class LiveMarketService:
         code = bare_code(code)
         key = f"stock_{code}"
         snap = self.market_snapshot()
-        return self.cached(key, max(self.ttl_s, 300), lambda: self._build_stock(code, snap))
+        # D7-15：交易时段个股缓存收紧到 45s（止损/做 T 告警不能吃 5 分钟旧价）
+        phase = session_phase()[0]
+        ttl = 45 if phase in ("AUCTION", "OPEN_VERIFY", "INTRADAY_MONITOR", "T_WINDOW") \
+            else max(self.ttl_s, 300)
+        return self.cached(key, ttl, lambda: self._build_stock(code, snap))
 
     def _build_stock(self, code: str, snap: dict) -> dict:
         c = self.client()
@@ -708,9 +728,10 @@ class LiveMarketService:
 
     # ---- 竞价 / 板块高开
     def auction(self, code: str) -> dict:
-        """单只标的的集合竞价快照（9:15–9:25）。"""
+        """单只标的的集合竞价快照（9:15–9:25）。竞价时段 15s 刷新（D7-15）。"""
         code = bare_code(code)
-        return self.cached(f"auction_{code}", 120, lambda: self._build_auction(code))
+        ttl = 15 if session_phase()[0] == "AUCTION" else 120
+        return self.cached(f"auction_{code}", ttl, lambda: self._build_auction(code))
 
     def _build_auction(self, code: str) -> dict:
         c = self.client()
@@ -727,9 +748,10 @@ class LiveMarketService:
                 "pre_close": _round(_f(info.get("pre_close")), 2), "items": items}
 
     def board_members(self, board_symbol: str, count: int = 500) -> list[dict]:
-        """板块成分股原始行情（用于「高开家数」统计）。"""
+        """板块成分股原始行情（用于「高开家数」统计）。竞价时段 60s 刷新。"""
+        ttl = 60 if session_phase()[0] == "AUCTION" else 300
         return self.cached(
-            f"board_members_{board_symbol}_{count}", 300,
+            f"board_members_{board_symbol}_{count}", ttl,
             lambda: self._retry(
                 lambda: self.client().stock_board_members(board_symbol, count=count),
                 tries=3, delay=0.5, validate=lambda r: bool(r)) or [],
@@ -785,6 +807,15 @@ def next_trading_day(now: datetime | None = None) -> str:
     return d.isoformat()
 
 
+def market_open_now(now: datetime | None = None) -> bool:
+    """真实连续竞价是否进行中（排除午休/集合竞价外的空档）。"""
+    now = now or datetime.now()
+    if now.weekday() >= 5:
+        return False
+    hm = now.hour * 60 + now.minute
+    return (555 <= hm < 690) or (780 <= hm < 900)
+
+
 def session_phase(now: datetime | None = None) -> tuple[str, str]:
     """返回 (phase, 说明)。盘后/周末 → IDLE。"""
     now = now or datetime.now()
@@ -797,6 +828,8 @@ def session_phase(now: datetime | None = None) -> tuple[str, str]:
         return "AUCTION", "竞价撮合中"
     if 570 <= hm < 600:
         return "OPEN_VERIFY", "开盘 30 分钟验证"
+    if 690 <= hm < 780:
+        return "INTRADAY_MONITOR", "午间休市（13:00 恢复）"
     if 600 <= hm < 840:
         return "INTRADAY_MONITOR", "盘中监控"
     if 840 <= hm < 900:

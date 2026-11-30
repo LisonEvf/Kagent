@@ -146,13 +146,18 @@ def test_verdict_levels():
 
 # --------------------------------------------------------------- API
 
-def test_api_auction_panel(monkeypatch):
+def test_api_auction_panel(monkeypatch, tmp_path):
     from fastapi.testclient import TestClient
 
     from kagent.api.app import create_app
     from kagent.api.event_bus import EventBus
     from kagent.live import api as live_api
+    from kagent.live import fills_store, holdings_store
     from kagent.memory.store import InMemoryMemoryStore
+
+    # 隔离本地存储：不读写真实 data/settings（holdings/fills）
+    monkeypatch.setattr(holdings_store, "PATH", tmp_path / "holdings.json")
+    monkeypatch.setattr(fills_store, "PATH", tmp_path / "fills.json")
 
     class Stub:
         def market_snapshot(self, force: bool = False) -> dict:
@@ -179,9 +184,10 @@ def test_api_auction_panel(monkeypatch):
                               {"time": "09:25:00", "price": 434.95, "matched": 4047, "unmatched": -20}]}
 
         def stock(self, code: str) -> dict:
+            # 分时偏离 +5%：超过创业板做 T 提示阈值 4.2%（=7%×0.6，D7-16）
             return {"code": code, "name": "中际旭创",
                     "quote": {"pre_close": 430.18, "close": 516.15},
-                    "intraday": [{"t": f"09:{i:02d}", "p": 10.0 if i < 5 else 10.4,
+                    "intraday": [{"t": f"09:{i:02d}", "p": 10.0 if i < 5 else 10.5,
                                   "avg": 10.0, "v": 200 if i < 5 else 80} for i in range(10)]}
 
     monkeypatch.setattr(live_api, "_service", Stub())
@@ -198,6 +204,23 @@ def test_api_auction_panel(monkeypatch):
     assert len(body["leaders"]) >= 2
     assert body["leaders"][0]["auction"]["open_pct"] == 1.11
     assert body["leaders"][1]["auction"]["ok"] is False
+    # D7-16：龙头带分板溢价被吃线（300308 创业板 → 8%），高开 1.11% 未超限
+    assert body["leaders"][0]["chase_max"] == 8.0
+    assert body["leaders"][0]["over_ceil"] is False
     assert body["verdict"]["level"] in ("ok", "half", "wait", "no")
     assert body["holdings_t"][0]["t"]["side"].startswith("反T")
+    assert body["holdings_t"][0]["dev_th"] == 4.2
     assert body["gaps"]
+
+
+def test_verdict_over_chase_ceiling_is_no():
+    """D7-16：龙头高开超过分板溢价被吃线 → 直接 no（停止追高/停止建仓）。"""
+    # 主板默认线 5%：高开 6% 超限
+    v = auction_verdict(0.8, 6.0, "浪潮信息")
+    assert v["level"] == "no" and "溢价被吃" in v["text"]
+    assert v["checks"][2]["ok"] is False
+    # 创业板线 8%：同样高开 6% 不超限（旧逻辑会用 5% 一刀切）
+    v8 = auction_verdict(0.8, 6.0, "中际旭创", chase_max=8.0)
+    assert v8["level"] == "ok" and v8["checks"][2]["ok"] is True
+    v8over = auction_verdict(0.8, 9.5, "中际旭创", chase_max=8.0)
+    assert v8over["level"] == "no"

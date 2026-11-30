@@ -17,7 +17,17 @@ from __future__ import annotations
 import statistics
 from datetime import datetime
 
+from kagent.data.limit_rules import (
+    CHASE_OPEN_MAX_PCT,
+    board_label,
+    chase_open_max,
+    cost_stop_pct,
+    is_limit_up,
+    max_stop_pct,
+    trail_profit_pct,
+)
 from kagent.live.service import next_trading_day, session_phase
+from kagent.live.t1 import position_state
 
 # 仓位与风险预算（可调；与 plan §6.2 / R3 一致）
 TOTAL_CAP = 0.60        # 情绪高潮态总仓位上限
@@ -95,7 +105,12 @@ def build_windows(snap: dict, cards: list[dict]) -> list[dict]:
                 f"高开 40%~50% → 只做观察池核心，不加新标的",
                 f"高开 <40% 或龙头低开 → 今天不开新仓，持仓按止损位管理",
             ],
-            "avoid": ["不追高开 >5% 的票（隔夜溢价已被吃掉）", "不在竞价阶段满仓（9:30 后还有一次分歧检验）"],
+            "avoid": [
+                "不追高开超过分板溢价被吃线的票（主板 >{main:g}% / 创业·科创 >{gem:g}% / 北交 >{bj:g}% / ST >{st:g}%，隔夜溢价已被吃掉）".format(
+                    main=CHASE_OPEN_MAX_PCT["MAIN"], gem=CHASE_OPEN_MAX_PCT["GEM"],
+                    bj=CHASE_OPEN_MAX_PCT["BJ"], st=CHASE_OPEN_MAX_PCT["ST"]),
+                "不在竞价阶段满仓（9:30 后还有一次分歧检验）",
+            ],
             "gaps": ["板块高开家数 / 龙头竞价已接入（见竞价面板）；竞价量比仍需昨日同期数据"],
         },
         {
@@ -170,7 +185,8 @@ def build_windows(snap: dict, cards: list[dict]) -> list[dict]:
 def _stance(leader: dict, cards: list[dict]) -> tuple[str, str]:
     chg = leader.get("chg", 0.0)
     overheat = next((c for c in cards if c["agent"] == "RiskAgent"), None)
-    if chg >= 19.0:
+    # D7-16：涨停判定分板（旧版写死 chg≥19 只对 20cm 板成立，主板涨停会被漏判）
+    if is_limit_up(str(leader.get("code", "")), leader.get("name", ""), chg):
         return "只做竞价确认", "今日已涨停，次日开盘价决定一切，不追高开"
     if overheat and overheat["confidence"] >= 0.75:
         return "轻仓试错", "情绪高潮态，单票仓位打七折"
@@ -192,19 +208,26 @@ def build_plan(leader: dict, stock: dict, cards: list[dict]) -> dict:
     prev_high5 = max(highs[-6:-1]) if len(highs) >= 6 else close
     prev_low5 = min(lows[-6:-1]) if len(lows) >= 6 else close * 0.95
 
+    # D7-16：分板阈值——溢价被吃线 / 止损幅度封顶（主板 8%、创业·科创 12%、北交 15%）
+    code = str(leader.get("code", ""))
+    name = leader.get("name", "")
+    bl = board_label(code, name)
+    chase_max = chase_open_max(code, name)
+    stop_cap = max_stop_pct(code, name) / 100
+
     # 买点：次日竞价 0~+3%（不追高）；第二买点=突破今高后回踩
     high_today = q.get("high") or (highs[-1] if highs else close)
     entry_lo = round(close * 0.995, 2)
     entry_hi = round(close * 1.03, 2)
     entry = round((entry_lo + entry_hi) / 2, 2)
 
-    # 止损：1.5×ATR，但风险封顶 8%；若 5 日低点在 10% 以内则用更紧的结构位
-    atr_stop = max(entry - STOP_ATR * atr, entry * 0.92)
+    # 止损：1.5×ATR，但风险按分板封顶；若 5 日低点在封顶幅度以内则用更紧的结构位
+    atr_stop = max(entry - STOP_ATR * atr, entry * (1 - stop_cap))
     struct_stop = prev_low5 * 0.995
     stop = round(max(atr_stop, struct_stop) if struct_stop > entry * 0.90 else atr_stop, 2)
     if stop >= entry:
         stop = round(entry * 0.95, 2)
-    stop_pct = min(max((entry - stop) / entry, 0.005), 0.08)
+    stop_pct = min(max((entry - stop) / entry, 0.005), stop_cap)
     r = entry - stop
 
     target1 = round(entry + 2 * r, 2)
@@ -219,12 +242,14 @@ def build_plan(leader: dict, stock: dict, cards: list[dict]) -> dict:
         "name": leader["name"],
         "chg": leader["chg"],
         "close": close,
+        "board": bl,
+        "chase_max": chase_max,
         "stance": stance,
         "stance_reason": why,
         "entry": {
-            "trigger": f"次日竞价高开 0~+3%，且量比 ≥1.2；高开 >5% 放弃",
+            "trigger": f"次日竞价高开 0~+3%，且量比 ≥1.2；高开 >{chase_max:g}% 放弃",
             "zone": [entry_lo, entry_hi],
-            "basis": f"今收 {close:.2f} ±3%；不追隔夜溢价",
+            "basis": f"今收 {close:.2f} ±3%；不追隔夜溢价（{bl}溢价被吃线 {chase_max:g}%）",
         },
         "add": {
             "trigger": f"开盘 30 分钟突破今高 {high_today:.2f} 后回踩不破，且量能不过分放大",
@@ -232,13 +257,13 @@ def build_plan(leader: dict, stock: dict, cards: list[dict]) -> dict:
             "basis": "突破-回踩是持续形态的第二买点；回踩跌破今高即作废",
         },
         "stop": {"price": stop, "pct": round(-stop_pct * 100, 2),
-                 "basis": f"max(买点 −1.5×ATR({atr:.2f}), 买点×0.92)，结构位 {struct_stop:.2f}"},
+                 "basis": f"max(买点 −1.5×ATR({atr:.2f}), 买点×{1 - stop_cap:.2f})，结构位 {struct_stop:.2f}（{bl}封顶 {stop_cap * 100:g}%）"},
         "target": {"t1": target1, "t2": target2, "basis": "T1=2R 或 5 日高点；T2=3R 或 90% 筹码上沿"},
         "rr": rr,
         "size": {"pct": size, "risk_pct": RISK_PER_TRADE,
                  "basis": f"风险 1% ÷ 止损 {stop_pct * 100:.1f}% = {size * 100:.0f}%，封顶 {SINGLE_CAP * 100:.0f}%"},
         "falsify": [
-            f"竞价高开 >5% → 不追（溢价被吃）",
+            f"竞价高开 >{chase_max:g}% → 不追（{bl}溢价被吃线）",
             f"跌破 {stop:.2f}（{(-stop_pct) * 100:.1f}%）→ 止损离场",
             f"{leader.get('sector') or '板块'}涨停数腰斩 → 放弃计划",
         ],
@@ -260,16 +285,21 @@ def build_plan(leader: dict, stock: dict, cards: list[dict]) -> dict:
 # ------------------------------------------------------------------ 持仓
 
 def _holding_action(h: dict, q: dict, prev_low5: float, ma20: float) -> tuple[str, str]:
+    code = str(h.get("code", ""))
+    name = str(h.get("name", ""))
     cost = h["cost"]
     close = q["close"]
     pnl = (close / cost - 1) * 100 if cost else 0.0
-    stop = max(cost * 0.94, prev_low5 * 0.995)
+    # D7-16：成本止损地板与浮盈上移线分板（主板 −6%/+15%，创业·科创 −9%/+20%）
+    c_stop = cost_stop_pct(code, name)
+    trail = trail_profit_pct(code, name)
+    stop = max(cost * (1 - c_stop / 100), prev_low5 * 0.995)
     if close <= stop:
-        return "止损离场", f"跌破止损位 {stop:.2f}（成本 -6% 与 5 日低点取高者）"
+        return "止损离场", f"跌破止损位 {stop:.2f}（成本 −{c_stop:g}% 与 5 日低点取高者）"
     if close < ma20:
         return "减半观察", f"跌破 MA20 {ma20:.2f}，趋势转弱但未到止损"
-    if pnl >= 15:
-        return "持有 + 止损上移", f"浮盈 {pnl:+.1f}%，止损上移到成本 {cost:.2f}"
+    if pnl >= trail:
+        return "持有 + 止损上移", f"浮盈 {pnl:+.1f}% ≥{trail:g}%，止损上移到成本 {cost:.2f}"
     return "持有", f"浮盈 {pnl:+.1f}%，止损 {stop:.2f}（距现价 {(stop / close - 1) * 100:+.1f}%）"
 
 
@@ -283,6 +313,7 @@ def build_holding(h: dict, stock: dict) -> dict:
     action, reason = _holding_action(h, q, prev_low5, ma20)
     cost, shares = h["cost"], h["shares"]
     pnl_pct = (q["close"] / cost - 1) * 100 if cost else 0.0
+    c_stop = cost_stop_pct(str(h.get("code", "")), str(h.get("name", "")))
     return {
         "code": h["code"],
         "name": h.get("name") or stock.get("name") or h["code"],
@@ -292,10 +323,11 @@ def build_holding(h: dict, stock: dict) -> dict:
         "pnl_pct": round(pnl_pct, 2),
         "pnl_amount": round((q["close"] - cost) * shares, 2),
         "value": round(q["close"] * shares, 2),
-        "stop": round(max(cost * 0.94, prev_low5 * 0.995), 2),
+        "stop": round(max(cost * (1 - c_stop / 100), prev_low5 * 0.995), 2),
         "ma20": round(ma20, 2),
         "action": action,
         "reason": reason,
+        "bought_at": h.get("bought_at") or "",
         "falsify": ["跌破止损位即执行，不找理由", "板块涨停数腰斩 → 先减半"],
         "window": "tail",
     }
@@ -326,24 +358,63 @@ def build_action(snap: dict, cards: list[dict], stock_fn, holdings: list[dict],
             "avg_price": round(sum(float(f["price"]) * int(f["shares"]) for f in buys)
                                / max(sum(int(f["shares"]) for f in buys), 1), 2) if buys else None,
         }
-        plan["t1"] = (
-            f"T+1：已建仓，竞价高开 ≥{plan['entry']['zone'][1]:.2f} 不追；"
-            f"回踩 {plan['entry']['zone'][0]:.2f} 附近可加；跌破 {plan['stop']['price']:.2f} 走"
-            if buys else
-            f"T+1：未执行 → 同一触发条件仍有效（竞价 0~+{3}% 且量比≥1.2），只做确认不追"
-        )
-        plan["t2"] = (
-            "T+2：浮盈 ≥5% 止损上移成本；跌破 MA5 减半；加速后首阴先减半"
-            if buys else
-            "T+2：连续两日未触发 → 计划作废，按新结构重新生成"
-        )
+        # D7-17：T+1 门控——t1/t2 文本按「未建仓 / 当日建仓 / T-1 建仓」三分支
+        pos = position_state(code, as_of, holdings, fills)
+        plan["position"] = {k: pos[k] for k in ("state", "label", "since", "sellable", "note")}
+        stop_p = plan["stop"]["price"]
+        entry_lo, entry_hi = plan["entry"]["zone"]
+        chase_max = plan["chase_max"]
+        if pos["state"] == "today":
+            plan["t1"] = (
+                f"T+1：当日已建仓（T+1 锁定，今日不可卖）→ 今天跌破 {stop_p:.2f} 也卖不掉；"
+                f"不补仓、不做 T，规划次日开盘出场（低开直接走，高开冲不回成本反弹也走）"
+            )
+            plan["t2"] = (
+                f"T+2：明日起可卖——开盘跌破止损 {stop_p:.2f} 直接离场；"
+                f"反弹回成本上方先减半；浮盈 ≥5% 止损上移成本"
+            )
+        elif pos["state"] == "earlier":
+            plan["t1"] = (
+                f"T+1：已于 {pos['since']} 建仓（今日可卖）——跌破止损 {stop_p:.2f} 离场；"
+                f"高开 ≥{entry_hi:.2f} 不追；回踩 {entry_lo:.2f} 附近可按计划加；"
+                f"满足分时偏离可做 T（当日了结、≤1/3 仓）"
+            )
+            plan["t2"] = "T+2：浮盈 ≥5% 止损上移成本；跌破 MA5 减半；加速后首阴先减半"
+        elif pos["state"] == "unknown":
+            plan["t1"] = (
+                f"T+1：已建仓但未记录建仓日期——按可卖处理：跌破止损 {stop_p:.2f} 离场；"
+                f"若实为当日建仓则 T+1 今日卖不掉，请补录持仓日期"
+            )
+            plan["t2"] = "T+2：浮盈 ≥5% 止损上移成本；跌破 MA5 减半；加速后首阴先减半"
+        else:  # none：未建仓
+            plan["t1"] = (
+                f"T+1：未执行（未建仓）→ 同一触发条件仍有效（竞价 0~+3% 且量比≥1.2），只做确认不追；"
+                f"若出现卖出信号（高开 >{chase_max:g}% 或跌破 {stop_p:.2f}）→ 停止建仓、计划作废"
+            )
+            plan["t2"] = "T+2：连续两日未触发 → 计划作废，按新结构重新生成"
         plans.append(plan)
 
     hs = []
     for h in holdings:
         try:
             hp = build_holding(h, stock_fn(h["code"]))
-            hp["t1"] = (f"T+1：跌破止损 {hp['stop']:.2f} 离场；浮盈 ≥15% 止损上移到成本 {hp['cost']:.2f}")
+            pos = position_state(hp["code"], as_of, holdings, fills)
+            hp["position"] = {k: pos[k] for k in ("state", "label", "since", "sellable", "note")}
+            if pos["state"] == "today":
+                hp["t1"] = (
+                    f"T+1：当日建仓（T+1 锁定，今日不可卖）——跌破止损 {hp['stop']:.2f} 今天无法执行；"
+                    f"不补仓，规划次日开盘出场"
+                )
+            elif pos["state"] == "unknown":
+                hp["t1"] = (
+                    f"T+1：建仓日期未记录，按可卖处理——跌破止损 {hp['stop']:.2f} 离场；"
+                    f"浮盈 ≥{trail_profit_pct(hp['code'], hp['name']):g}% 止损上移到成本 {hp['cost']:.2f}"
+                )
+            else:
+                hp["t1"] = (
+                    f"T+1（{pos['label']}）：跌破止损 {hp['stop']:.2f} 离场；"
+                    f"浮盈 ≥{trail_profit_pct(hp['code'], hp['name']):g}% 止损上移到成本 {hp['cost']:.2f}"
+                )
             hp["t2"] = f"T+2：跌破 MA20 {hp['ma20']:.2f} 减半；板块涨停腰斩先减半"
             hs.append(hp)
         except Exception:  # noqa: BLE001

@@ -86,6 +86,17 @@ export function AuctionPanel({ data }: { data: AuctionPayload }) {
               <span className={`trend ${l.auction.trend === '抬价' ? 'up' : l.auction.trend === '压价' ? 'down' : ''}`}>
                 {l.auction.trend}
               </span>
+              {l.chase_max !== undefined && (
+                l.over_ceil ? (
+                  <span className="ap-chase over" title={`高开已超过分板溢价被吃线 ${l.chase_max}%：停止追高/停止建仓`}>
+                    超溢价线 {l.chase_max}%
+                  </span>
+                ) : (
+                  <span className="ap-chase" title={`分板溢价被吃线：高开 >${l.chase_max}% 视为隔夜溢价被吃（D7-16 分板阈值）`}>
+                    溢价线 {l.chase_max}%
+                  </span>
+                )
+              )}
               <span className="faint mono" style={{ marginLeft: 'auto' }}>
                 竞价量 {l.auction.matched_last}
                 {l.vol_ratio !== null && <> · 量比 {l.vol_ratio.toFixed(2)}x</>}
@@ -110,7 +121,7 @@ export function AuctionPanel({ data }: { data: AuctionPayload }) {
             <div className="trow" key={h.code}>
               <b>{h.name}</b>
               <span className="mono">{pct(h.t.deviation_pct)}</span>
-              <span className="faint mono">量能 {h.t.vol_ratio.toFixed(2)}x</span>
+              <span className="faint mono">量能 {h.t.vol_ratio.toFixed(2)}x{h.dev_th ? ` · 阈值 ±${h.dev_th}%` : ''}</span>
               <span className={`t-side ${h.t.side.startsWith('反') ? 'up' : h.t.side.startsWith('正') ? 'down' : ''}`}>
                 {h.t.side}
               </span>

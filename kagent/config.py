@@ -48,6 +48,12 @@ class Settings(BaseSettings):
     llm_budget_warn_pct: float = 0.8            # 超 80% 告警
     llm_cache_ttl_seconds: int = 3600           # 复盘/预案调用缓存 1h
 
+    # ---- LLM 叙述限流（D7-15：数据实时刷新与 LLM 频率解耦）----
+    # 叙述每交易日只生成一次；失败按指数退避（api 层）。这里是调用侧兜底：
+    # 任意两次真实调用最小间隔 + 每自然日调用预算，防止异常循环打爆接口。
+    llm_narrator_min_interval_s: int = 60
+    llm_narrator_daily_budget: int = 40
+
     # ---- 阈值（默认值；实际由规则引擎 R_* 使用，此处仅占位与人工确认入口）----
     limit_up_threshold: int = 5
     limit_up_ratio_warn: float = 0.3

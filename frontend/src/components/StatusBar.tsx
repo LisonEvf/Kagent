@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import type { Bootstrap } from '../types'
 import { clock } from '../format'
+import { useStore } from '../store/useStore'
 
 const PHASE_LABEL: Record<string, string> = {
   IDLE: '空闲',
@@ -35,6 +36,8 @@ export function StatusBar({
   onBell: () => void
   onCheckAlerts: () => void
 }) {
+  const lastSync = useStore((s) => s.lastSync)
+  const pulse = useStore((s) => s.pulse)
   const [now, setNow] = useState(() => new Date())
   useEffect(() => {
     const t = window.setInterval(() => setNow(new Date()), 1000)
@@ -45,9 +48,18 @@ export function StatusBar({
   const pending = judgements.filter((j) => j.status === 'SUSPENDED').length
   const structure = market.structure
   const weekend = [0, 6].includes(new Date().getDay())
-  const phaseLabel = phase.name === 'IDLE'
-    ? (weekend ? '周末休市' : '盘后空闲')
-    : PHASE_LABEL[phase.name] ?? phase.name
+  // 数据年龄以「采集时间」为准（诚实反映行情新旧）；UI 刷新时间放 tooltip
+  const collected = new Date(meta.collected_at)
+  const dataAge = Number.isNaN(collected.getTime())
+    ? null
+    : Math.max(0, Math.round((now.getTime() - collected.getTime()) / 1000))
+  const uiAge = lastSync ? Math.max(0, Math.round((now.getTime() - lastSync) / 1000)) : null
+  const stale = dataAge !== null && dataAge > (pulse?.trading ? 60 : 300)
+  const phaseLabel = phase.note.includes('午间休市')
+    ? '午间休市'
+    : phase.name === 'IDLE'
+      ? (weekend ? '周末休市' : '盘后空闲')
+      : PHASE_LABEL[phase.name] ?? phase.name
 
   return (
     <header className="statusbar">
@@ -85,12 +97,34 @@ export function StatusBar({
         风控 {risk.tone}
       </span>
 
-      <span className="sb-chip clickable" title={`${meta.source}；最近取数 ${clock(meta.collected_at)}`}
-        onClick={onRefresh}>
+      <span
+        className="sb-chip clickable"
+        title={
+          `${meta.source}；采集 ${clock(meta.collected_at)}`
+          + (pulse ? `；脉冲 ${pulse.interval_s}s/次（seq ${pulse.seq}）` : '')
+          + (uiAge !== null ? `；UI 最近刷新 ${uiAge}s 前` : '')
+          + '；点击立即取数'
+        }
+        onClick={onRefresh}
+        style={stale ? { color: 'var(--pending)', borderColor: 'rgba(245,181,61,.35)' } : undefined}
+      >
         <span className={`quality-dot ${meta.quality === 'degraded' ? 'degraded' : ''}`} />
         {meta.quality === 'degraded' ? '降级缓存' : 'opentdx'}
         <span className="faint">{clock(meta.collected_at)}</span>
+        {dataAge !== null && (
+          <span className={stale ? '' : 'faint'} style={{ fontFamily: 'var(--mono)' }}>
+            数据 {dataAge}s 前
+          </span>
+        )}
       </span>
+
+      {['AUCTION', 'OPEN_VERIFY', 'INTRADAY_MONITOR', 'T_WINDOW'].includes(phase.name) && (
+        <span className="sb-chip auto-refresh"
+          title="后台数据脉冲自动刷新：竞价 20s / 开盘 30s / 盘中 45s（纯规则评估，不触发 LLM）；前端跟随 SSE pulse 拉取">
+          <span className="dot live" />
+          自动刷新
+        </span>
+      )}
 
       {meta.narrative && (
         <span

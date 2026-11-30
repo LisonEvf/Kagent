@@ -259,6 +259,28 @@ export interface Alert {
   need_confirm: boolean
   created_at: string
   actions: string[]
+  /** T+1 门控（D7-17）：卖出信号对应的建仓状态与行动清单 */
+  t1?: T1Gate
+}
+
+/** 建仓状态（kagent/live/t1.position_state） */
+export interface PositionState {
+  state: 'none' | 'today' | 'earlier' | 'unknown'
+  label: string
+  since: string | null
+  sellable: boolean | null
+  source?: string
+  note: string
+}
+
+/** 卖出信号的 T+1 门控结论（kagent/live/t1.sell_gate） */
+export interface T1Gate {
+  state: PositionState['state']
+  sellable: boolean | null
+  since?: string | null
+  headline: string
+  advice: string[]
+  note?: string
 }
 
 export type AgentRoleKey =
@@ -437,6 +459,8 @@ export interface TradePlan {
   name: string
   chg: number
   close: number
+  board?: string
+  chase_max?: number
   stance: string
   stance_reason: string
   entry: { trigger: string; zone: [number, number]; basis: string }
@@ -451,6 +475,7 @@ export interface TradePlan {
   gaps: string[]
   judgement_id: string | null
   execution?: { status: 'executed' | 'pending'; fills_n: number; avg_price: number | null }
+  position?: PositionState
   t1?: string
   t2?: string
 }
@@ -468,6 +493,8 @@ export interface HoldingPlan {
   ma20: number
   action: string
   reason: string
+  bought_at?: string
+  position?: PositionState
   falsify: string[]
   window: string
   t1?: string
@@ -537,6 +564,9 @@ export interface AuctionPayload {
     pre_close: number
     auction: AuctionSummary
     vol_ratio: number | null
+    /** 分板溢价被吃线（%，D7-16）与是否超限 */
+    chase_max?: number
+    over_ceil?: boolean
   }>
   premium: {
     base_date: string
@@ -550,6 +580,7 @@ export interface AuctionPayload {
   holdings_t: Array<{
     code: string
     name: string
+    dev_th?: number
     t: { ok: boolean; last_p: number; avg: number; deviation_pct: number; vol_ratio: number; side: string; reason: string }
   }>
   gaps: string[]
@@ -612,4 +643,33 @@ export interface FillsResponse {
   analysis: FillsAnalysis | null
   added?: number
   total?: number
+}
+
+
+// ───────── 轻量行情切片（/api/v2/market）─────────
+export interface PulseState {
+  seq: number
+  phase: string
+  collected_at: string
+  alerts_seq: number
+  last_run?: string
+  duration_ms?: number
+  interval_s: number
+  trading: boolean
+}
+
+export interface MarketSlice {
+  meta: {
+    source: string
+    quality: 'ok' | 'degraded'
+    collected_at: string
+    generated_at: string
+    trade_date: string
+    next_trading_day: string
+  }
+  phase: PhaseBlock
+  market: Market
+  watchlist: Watchlist
+  risk: RiskBlock
+  pulse: PulseState
 }

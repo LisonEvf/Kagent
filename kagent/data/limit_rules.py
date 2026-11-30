@@ -1,4 +1,4 @@
-"""分板涨跌停判定（plan A2 / 审计 O-15 / M-02）。
+"""分板涨跌停判定（plan A2 / 审计 O-15 / M-02）+ 分板交易阈值（D7-16）。
 
 旧适配器把所有股票统一用 ``change_pct >= 9.5`` 判涨停，未区分主板/创业/科创/
 北交/ST 的分板阈值，也未用「涨停价」判定（M-02）。本模块按交易所分板：
@@ -8,6 +8,20 @@
 ``is_st(name)``        名称含 ``ST`` 标记 ST 股（涨停 ±4.8%）
 ``is_limit_up/down``   判定涨跌停：先按「涨停价」（有 pre_close/close），
                        否则用涨跌幅阈值；ST 优先取名称。
+
+D7-16 新增：**分板交易阈值表**（单位全部是 %，与 live 层口径一致）。
+「竞价高开 >5% = 溢价被吃」这类阈值对 10cm 主板是半程线，对 20cm 创业板/
+科创板却只是 1/4 行程，一刀切会把创业板的正常溢价误判为「被吃」。因此按
+板块给出默认值，ST 优先于代码分板（与涨跌停判定同一优先级规则）：
+
+``CHASE_OPEN_MAX_PCT``  竞价高开超过此值视为「隔夜溢价被吃」，不追
+``COST_STOP_PCT``       持仓止损相对成本的最大回撤（止损地板）
+``MAX_STOP_PCT``        计划止损相对买点的最大幅度（风险封顶，用于定仓）
+``T_DEV_PCT``           做 T 的分时均价偏离触发阈值
+``TRAIL_PROFIT_PCT``    浮盈达到此值后止损上移到成本
+
+数值是「默认值」，运行时可经语义记忆/threshold_config 覆盖（阈值变更仍需
+人工确认，plan §0 硬边界 5）；调整逻辑见 DECISIONS.md D7-16。
 """
 
 from __future__ import annotations
@@ -70,3 +84,57 @@ def is_limit_down(code: str, name: str, change_pct: float,
         limit_price = round(pre_close * (1 - pct), 2)
         return round(float(close), 2) <= limit_price + _PRICE_TOL
     return change_pct <= -pct * 100 + 1e-6
+
+
+# ---------------------------------------------------------------------------
+# D7-16：分板交易阈值表（单位 %）。锚定逻辑：
+# - 主板（10cm）沿用既有经验值（高开 5% = 半程、成本止损 6%、追高封顶 8%）；
+# - 创业板/科创板（20cm）波动天然更大，取涨停幅的 ~40%（高开 8%）并同比例放宽
+#   止损/做 T 阈值，避免把正常波动误判为「溢价被吃 / 该止损」；
+# - 北交所（30cm）再放宽一档；ST（5cm）收紧到主板的一半左右。
+# 全部是默认值，可被语义记忆覆盖；改动必须走人工确认（plan §0）。
+
+CHASE_OPEN_MAX_PCT = {"MAIN": 5.0, "ST": 2.5, "GEM": 8.0, "STAR": 8.0, "BJ": 12.0}
+COST_STOP_PCT = {"MAIN": 6.0, "ST": 4.0, "GEM": 9.0, "STAR": 9.0, "BJ": 12.0}
+MAX_STOP_PCT = {"MAIN": 8.0, "ST": 6.0, "GEM": 12.0, "STAR": 12.0, "BJ": 15.0}
+T_DEV_PCT = {"MAIN": 5.0, "ST": 3.0, "GEM": 7.0, "STAR": 7.0, "BJ": 8.0}
+TRAIL_PROFIT_PCT = {"MAIN": 15.0, "ST": 10.0, "GEM": 20.0, "STAR": 20.0, "BJ": 25.0}
+
+
+def board_pct(code: str, name: str, table: dict[str, float]) -> float:
+    """按「ST 优先、代码分板兜底」从阈值表取值（%）。"""
+    key = "ST" if is_st(name) else board_of(code)
+    return table.get(key, table["MAIN"])
+
+
+BOARD_LABEL = {"MAIN": "主板", "GEM": "创业板", "STAR": "科创板", "BJ": "北交所", "ST": "ST"}
+
+
+def board_label(code: str, name: str = "") -> str:
+    """板块中文名（用于告警/计划文案，ST 优先）。"""
+    return BOARD_LABEL["ST"] if is_st(name) else BOARD_LABEL.get(board_of(code), "主板")
+
+
+def chase_open_max(code: str, name: str = "") -> float:
+    """竞价高开超过此值（%）视为「隔夜溢价被吃」，不追。"""
+    return board_pct(code, name, CHASE_OPEN_MAX_PCT)
+
+
+def cost_stop_pct(code: str, name: str = "") -> float:
+    """持仓止损地板：成本价 × (1 − 此值/100)。"""
+    return board_pct(code, name, COST_STOP_PCT)
+
+
+def max_stop_pct(code: str, name: str = "") -> float:
+    """计划止损相对买点的最大幅度（%），用于风险封顶与定仓。"""
+    return board_pct(code, name, MAX_STOP_PCT)
+
+
+def t_dev_pct(code: str, name: str = "") -> float:
+    """做 T 的分时均价偏离触发阈值（%）。"""
+    return board_pct(code, name, T_DEV_PCT)
+
+
+def trail_profit_pct(code: str, name: str = "") -> float:
+    """浮盈达到此值（%）后止损上移到成本。"""
+    return board_pct(code, name, TRAIL_PROFIT_PCT)

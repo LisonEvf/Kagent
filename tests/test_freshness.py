@@ -1,0 +1,161 @@
+"""数据新鲜度与主动性测试：午休节奏 / 行情切片 / 告警→讨论流 / 新增规则。"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+import pytest
+
+from kagent.live import pulse
+from kagent.live.monitor import alert_to_message, evaluate
+from kagent.live.service import market_open_now, session_phase
+from tests.test_action import make_stock
+from tests.test_live_v2 import make_snapshot
+
+
+def kinds(alerts):
+    return [a["kind"] for a in alerts]
+
+
+# --------------------------------------------------------------- 午休/节奏
+
+def test_lunch_is_not_market_open():
+    lunch = datetime(2026, 11, 30, 12, 0)
+    phase, note = session_phase(lunch)
+    assert phase == "INTRADAY_MONITOR"
+    assert "午间休市" in note
+    assert market_open_now(lunch) is False
+    assert market_open_now(datetime(2026, 11, 30, 10, 0)) is True
+    assert market_open_now(datetime(2026, 11, 30, 11, 45)) is False
+    assert market_open_now(datetime(2026, 11, 30, 13, 30)) is True
+    assert market_open_now(datetime(2026, 11, 28, 10, 0)) is False   # 周六
+
+
+def test_poll_interval_slows_at_lunch():
+    assert pulse.poll_interval("INTRADAY_MONITOR", datetime(2026, 11, 30, 10, 0)) == 30
+    assert pulse.poll_interval("INTRADAY_MONITOR", datetime(2026, 11, 30, 12, 0)) == 180
+    assert pulse.poll_interval("AUCTION", datetime(2026, 11, 30, 9, 20)) == 20
+    assert pulse.poll_interval("IDLE", datetime(2026, 11, 30, 20, 0)) == 600
+
+
+def test_trading_phases_and_market_ttl():
+    from kagent.live.service import LiveMarketService
+
+    svc = LiveMarketService()
+    assert 20 <= svc._snap_ttl() <= 120
+
+
+# --------------------------------------------------------------- 新增告警规则
+
+def stock_fn(code: str) -> dict:
+    return make_stock(close=516.15)
+
+
+def test_breadth_surge_and_decay():
+    surge = evaluate(make_snapshot(), [], [], stock_fn, prev_limit_up_n=300)
+    assert "BREADTH_SURGE" in kinds(surge)
+    decay = evaluate(make_snapshot(), [], [], stock_fn, prev_limit_up_n=1200)
+    assert "BREADTH_DECAY" in kinds(decay)
+    calm = evaluate(make_snapshot(), [], [], stock_fn, prev_limit_up_n=520)
+    assert "BREADTH_SURGE" not in kinds(calm) and "BREADTH_DECAY" not in kinds(calm)
+
+
+def test_plan_entry_alert_when_price_in_zone():
+    plans = [{
+        "code": "300308", "name": "中际旭创",
+        "entry": {"zone": [510.0, 520.0]},
+        "stop": {"price": 480.79},
+        "size": {"pct": 0.125},
+        "chase_max": 25,
+    }]
+    alerts = evaluate(make_snapshot(), [], [], stock_fn, plans=plans,
+                      fills=[], as_of=make_snapshot()["as_of"])
+    entry = next((a for a in alerts if a["kind"] == "PLAN_ENTRY"), None)
+    assert entry is not None
+    assert "买点区间" in entry["title"]
+    assert entry["need_confirm"] is False
+
+
+def test_plan_entry_not_triggered_above_zone():
+    plans = [{
+        "code": "300308", "name": "中际旭创",
+        "entry": {"zone": [400.0, 410.0]},
+        "stop": {"price": 380.0},
+        "size": {"pct": 0.1},
+        "chase_max": 5,
+    }]
+    alerts = evaluate(make_snapshot(), [], [], stock_fn, plans=plans, fills=[],
+                      as_of=make_snapshot()["as_of"])
+    assert "PLAN_ENTRY" not in kinds(alerts)
+
+
+# --------------------------------------------------------------- 告警 → 消息
+
+def test_alert_to_message_maps_agent_and_text():
+    alert = {
+        "id": "LA-HOLDING_STOP-300308-1",
+        "kind": "HOLDING_STOP", "level": "danger",
+        "code": "300308", "name": "中际旭创",
+        "title": "中际旭创 跌破止损 451.20",
+        "subtitle": "现价 440.00",
+        "why": ["止损位 451.20", "按纪律执行"],
+        "t1": {"headline": "T-1 建仓 · 今日可卖"},
+    }
+    msg = alert_to_message(alert)
+    assert msg["agent"] == "RiskAgent" and msg["role_key"] == "risk"
+    assert msg["tone"] == "block"
+    assert "止损位" in msg["text"] and "今日可卖" in msg["text"]
+    assert msg["event_id"] == alert["id"]
+    assert msg["id"] == f"LM-{alert['id']}"
+
+
+def test_alert_to_message_default_agent_for_unknown_kind():
+    msg = alert_to_message({"id": "X", "kind": "SOMETHING_NEW", "title": "t", "why": []})
+    assert msg["agent"] == "IntradaySentinel" and msg["role_key"] == "sentinel"
+
+
+# --------------------------------------------------------------- API
+
+@pytest.fixture()
+def client(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from kagent.api.app import create_app
+    from kagent.api.event_bus import EventBus
+    from kagent.live import api as live_api
+    from kagent.memory.store import InMemoryMemoryStore
+
+    class Stub:
+        def market_snapshot(self, force: bool = False) -> dict:
+            return make_snapshot()
+
+        def stock(self, code: str) -> dict:
+            return make_stock()
+
+    monkeypatch.setattr(live_api, "_service", Stub())
+    live_api._cache.clear()
+    live_api._narrative.clear()
+    live_api._narrative_fail.clear()
+    live_api._alerts.clear()
+    with live_api._msg_lock:
+        live_api._messages.clear()
+    return TestClient(create_app(InMemoryMemoryStore(), EventBus()))
+
+
+def test_api_market_slice_and_pulse(client):
+    body = client.get("/api/v2/market").json()
+    assert body["market"]["breadth"]["limit_up"] >= 1
+    assert body["meta"]["collected_at"]
+    assert body["pulse"]["interval_s"] >= 5
+    assert body["watchlist"]["L2"]
+
+    pulse_body = client.get("/api/v2/pulse").json()
+    assert "interval_s" in pulse_body and "trading" in pulse_body
+
+
+def test_api_messages_after_monitor_check(client):
+    client.post("/api/v2/monitor/check")
+    body = client.get("/api/v2/messages").json()
+    assert body["n"] >= 0
+    for m in body["items"]:
+        assert m["agent"] and m["text"] and m["id"].startswith("LM-")

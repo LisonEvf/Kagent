@@ -5,11 +5,20 @@
  */
 
 import { useEffect, useMemo, useState } from 'react'
-import type { ActionPayload, AuctionPayload, DecisionAction, FillsAnalysis, TradePlan } from '../types'
+import type { ActionPayload, AuctionPayload, DecisionAction, FillsAnalysis, PositionState, TradePlan } from '../types'
 import { pct, toneOf } from '../format'
 import { useStore } from '../store/useStore'
 import { AuctionPanel } from './AuctionPanel'
 import type { ActionWindow } from '../types'
+
+/** 建仓状态徽章（T+1 门控，D7-17） */
+export function PositionBadge({ pos }: { pos?: PositionState | null }) {
+  if (!pos) return null
+  const cls = pos.state === 'today' ? 'today' : pos.state === 'earlier' ? 'earlier'
+    : pos.state === 'unknown' ? 'unknown' : 'none'
+  const title = pos.note || pos.label
+  return <span className={`pos-badge ${cls}`} title={title}>{pos.label}</span>
+}
 
 /** 竞价窗口：用真实竞价数据覆盖「待采集」读数 */
 function lookOf(win: ActionWindow, auction: AuctionPayload | null): ActionWindow['look'] {
@@ -61,7 +70,7 @@ export function ActionDesk({
   const clearFills = useStore((s) => s.clearFills)
   const [winId, setWinId] = useState('auction')
   const [adding, setAdding] = useState(false)
-  const [form, setForm] = useState({ code: '', cost: '', shares: '' })
+  const [form, setForm] = useState({ code: '', cost: '', shares: '', bought_at: '' })
   const [fillsOpen, setFillsOpen] = useState(false)
   const [csv, setCsv] = useState('')
 
@@ -82,8 +91,11 @@ export function ActionDesk({
     const cost = Number(form.cost)
     const shares = Number(form.shares)
     if (!/^\d{6}$/.test(form.code) || !(cost > 0) || !(shares > 0)) return
-    await addHolding({ code: form.code, cost, shares: Math.round(shares) })
-    setForm({ code: '', cost: '', shares: '' })
+    await addHolding({
+      code: form.code, cost, shares: Math.round(shares),
+      bought_at: form.bought_at || undefined,
+    })
+    setForm({ code: '', cost: '', shares: '', bought_at: '' })
     setAdding(false)
   }
 
@@ -174,9 +186,14 @@ export function ActionDesk({
               onChange={(e) => setForm({ ...form, cost: e.target.value })} />
             <input className="inp" placeholder="股数" type="number" value={form.shares}
               onChange={(e) => setForm({ ...form, shares: e.target.value })} />
+            <label className="faint" style={{ fontSize: 10, display: 'flex', alignItems: 'center', gap: 4 }}>
+              建仓日
+              <input className="inp" type="date" value={form.bought_at}
+                onChange={(e) => setForm({ ...form, bought_at: e.target.value })} />
+            </label>
             <button className="sb-btn primary" onClick={() => void submitHolding()}>保存</button>
             <span className="faint" style={{ fontSize: 10 }}>
-              仅本地（data/settings/holdings.json），不同步券商
+              仅本地（data/settings/holdings.json），不同步券商；建仓日用于 T+1 门控（当日建仓今日不可卖）
             </span>
           </div>
         )}
@@ -193,8 +210,10 @@ export function ActionDesk({
                   <b>{h.name}</b>
                   <span className="cd">{h.code}</span>
                   <span className={`pnl ${toneOf(h.pnl_pct)}`}>{pct(h.pnl_pct)}</span>
+                  <PositionBadge pos={h.position} />
                   <span className="faint mono">
                     {h.shares} 股 · 成本 {h.cost.toFixed(2)} · 市值 {h.value.toLocaleString('zh-CN')} 元
+                    {h.bought_at ? ` · 建仓 ${h.bought_at}` : ''}
                   </span>
                 </div>
                 <div className="hold-rows">
@@ -295,6 +314,7 @@ function PlanCard({
         {p.execution?.status === 'executed' && (
           <span className="plan-exec">已执行 {p.execution.fills_n} 笔 @{p.execution.avg_price?.toFixed(2)}</span>
         )}
+        <PositionBadge pos={p.position} />
       </div>
       <div className="plan-rows">
         <div><span>买点</span>
@@ -307,6 +327,10 @@ function PlanCard({
           <b className="mono up">{p.target.t1.toFixed(2)} / {p.target.t2.toFixed(2)}</b></div>
         <div><span>仓位</span><b className="mono">{Math.round(p.size.pct * 100)}%</b></div>
         <div><span>盈亏比</span><b className="mono">{p.rr.toFixed(1)}</b></div>
+        {p.chase_max !== undefined && (
+          <div><span>溢价被吃线</span>
+            <b className="mono">高开 &gt;{p.chase_max}%{p.board ? `（${p.board}）` : ''}</b></div>
+        )}
       </div>
       <div className="plan-why">{p.stance_reason}</div>
       {(p.t1 || p.t2) && (

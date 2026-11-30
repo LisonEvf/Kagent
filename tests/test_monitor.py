@@ -68,21 +68,145 @@ def test_holding_below_ma20_is_warn():
 
 
 def test_t_overheat_and_oversold():
-    hot = {"300308": {"deviation_pct": 6.2, "vol_ratio": 0.7, "avg": 480.0}}
+    # 300308 是创业板：偏离阈值 ±7%（D7-16 分板），7.5/-7.5 触发
+    hot = {"300308": {"deviation_pct": 7.5, "vol_ratio": 0.7, "avg": 480.0}}
     alerts = evaluate(snap_with(), [], [HOLDING], stock_fn, auction_t=hot)
     assert "T_OVERHEAT" in kinds(alerts)
     a = next(x for x in alerts if x["kind"] == "T_OVERHEAT")
     assert "反 T" in " ".join(a["why"])
+    assert "创业板阈值 ±7%" in " ".join(a["why"])
 
-    cold = {"300308": {"deviation_pct": -5.5, "vol_ratio": 0.6, "avg": 500.0}}
+    cold = {"300308": {"deviation_pct": -7.2, "vol_ratio": 0.6, "avg": 500.0}}
     alerts = evaluate(snap_with(), [], [HOLDING], stock_fn, auction_t=cold)
     assert "T_OVERSOLD" in kinds(alerts)
 
 
+def test_t_threshold_is_board_aware():
+    """同样 +6.2% 偏离：创业板（阈值 7%）不触发，主板（阈值 5%）触发。"""
+    hot = {"deviation_pct": 6.2, "vol_ratio": 0.7, "avg": 480.0}
+    gem = evaluate(snap_with(), [], [HOLDING], stock_fn, auction_t={"300308": hot})
+    assert "T_OVERHEAT" not in kinds(gem)
+    main_holding = {"code": "600519", "name": "贵州茅台", "cost": 480.0, "shares": 100}
+    main = evaluate(snap_with(), [], [main_holding], stock_fn, auction_t={"600519": hot})
+    assert "T_OVERHEAT" in kinds(main)
+
+
 def test_t_needs_volume_decay():
-    hot_but_volume = {"300308": {"deviation_pct": 6.2, "vol_ratio": 1.4, "avg": 480.0}}
+    hot_but_volume = {"300308": {"deviation_pct": 7.5, "vol_ratio": 1.4, "avg": 480.0}}
     alerts = evaluate(snap_with(), [], [HOLDING], stock_fn, auction_t=hot_but_volume)
     assert "T_OVERHEAT" not in kinds(alerts)
+
+
+def test_stop_floor_is_board_aware():
+    """创业板成本止损地板 −9%（旧版一刀切 −6%）：−7% 不触发止损。"""
+    stock = make_stock(close=480 * 0.93)   # −7%：主板会破 −6% 线，创业板不破 −9% 线
+    alerts = evaluate(snap_with(), [], [HOLDING], lambda c: stock)
+    assert "HOLDING_STOP" not in kinds(alerts)
+    stock2 = make_stock(close=480 * 0.90)  # −10% < −9% → 触发
+    alerts2 = evaluate(snap_with(), [], [HOLDING], lambda c: stock2)
+    assert "HOLDING_STOP" in kinds(alerts2)
+
+
+# --------------------------------------------------------------- T+1 门控（D7-17）
+
+AS_OF = "2026-11-30"
+
+
+def _snap_as_of() -> dict:
+    snap = snap_with()
+    snap["as_of"] = AS_OF
+    return snap
+
+
+def test_t1_today_position_stop_breach_is_trap():
+    """当日建仓 + 跌破止损 → T1_TRAP（被骗），不是普通 HOLDING_STOP。"""
+    holding = {**HOLDING, "bought_at": AS_OF}
+    stock = make_stock(close=430.0)
+    alerts = evaluate(_snap_as_of(), [], [holding], lambda c: stock, as_of=AS_OF)
+    assert "T1_TRAP" in kinds(alerts)
+    assert "HOLDING_STOP" not in kinds(alerts)
+    a = next(x for x in alerts if x["kind"] == "T1_TRAP")
+    assert a["level"] == "danger"
+    assert a["t1"]["sellable"] is False
+    assert any("T+1" in w for w in a["why"])
+
+
+def test_t1_earlier_position_stop_breach_sellable():
+    """T-1 建仓 + 跌破止损 → 普通 HOLDING_STOP，且 t1 标记今日可卖。"""
+    holding = {**HOLDING, "bought_at": "2026-11-27"}
+    stock = make_stock(close=430.0)
+    alerts = evaluate(_snap_as_of(), [], [holding], lambda c: stock, as_of=AS_OF)
+    a = next(x for x in alerts if x["kind"] == "HOLDING_STOP")
+    assert a["t1"]["state"] == "earlier" and a["t1"]["sellable"] is True
+    assert any("今日可卖" in w for w in a["why"])
+
+
+def test_t1_today_position_no_t_suggestion():
+    """当日建仓：做 T 建议降级为 info（T+1 锁定，没有可卖底仓）。"""
+    holding = {**HOLDING, "bought_at": AS_OF}
+    hot = {"300308": {"deviation_pct": 7.5, "vol_ratio": 0.7, "avg": 480.0}}
+    alerts = evaluate(_snap_as_of(), [], [holding], stock_fn, auction_t=hot, as_of=AS_OF)
+    a = next(x for x in alerts if x["kind"] == "T_OVERHEAT")
+    assert a["level"] == "info"
+    assert "不做 T" in a["title"]
+
+
+def test_plan_not_opened_sell_signal_aborts():
+    """买入建议后出现卖出信号、未建仓 → PLAN_CHASE_OFF / PLAN_STOP（停止建仓）。"""
+    plan = {"code": "300502", "name": "新易盛", "chase_max": 8.0,
+            "stop": {"price": 210.0}}
+    # 高开 +9% 超过创业板 8% 溢价被吃线
+    stock = make_stock(close=226.0)
+    stock["quote"].update({"pre_close": 200.0, "open": 218.0, "close": 226.0})
+    alerts = evaluate(_snap_as_of(), [], [], lambda c: stock, plans=[plan], as_of=AS_OF)
+    assert "PLAN_CHASE_OFF" in kinds(alerts)
+    a = next(x for x in alerts if x["kind"] == "PLAN_CHASE_OFF")
+    assert a["level"] == "warn" and a["t1"]["state"] == "none"
+    assert any("停止建仓" in w for w in a["why"])
+
+    # 跌破计划止损（未建仓）→ PLAN_STOP
+    stock2 = make_stock(close=205.0)
+    stock2["quote"].update({"pre_close": 210.0, "open": 209.0, "close": 205.0})
+    alerts2 = evaluate(_snap_as_of(), [], [], lambda c: stock2, plans=[plan], as_of=AS_OF)
+    assert "PLAN_STOP" in kinds(alerts2)
+
+
+def test_plan_today_fill_stop_breach_is_trap():
+    """当日有买入回单（已建仓）+ 跌破计划止损 → T1_TRAP（被骗：T+1 卖不掉）。"""
+    plan = {"code": "300502", "name": "新易盛", "chase_max": 8.0,
+            "stop": {"price": 210.0}}
+    fills = [{"date": AS_OF, "code": "300502", "side": "buy",
+              "price": 215.0, "shares": 100}]
+    stock = make_stock(close=205.0)
+    stock["quote"].update({"pre_close": 210.0, "open": 212.0, "close": 205.0})
+    alerts = evaluate(_snap_as_of(), [], [], lambda c: stock,
+                      plans=[plan], fills=fills, as_of=AS_OF)
+    assert "T1_TRAP" in kinds(alerts)
+    a = next(x for x in alerts if x["kind"] == "T1_TRAP")
+    assert a["level"] == "danger" and a["t1"]["sellable"] is False
+    assert any("无法执行" in w or "卖不掉" in w for w in a["why"])
+
+
+def test_plan_healthy_no_alert():
+    """计划标的在买点区间内、未破止损 → 不告警。"""
+    plan = {"code": "300502", "name": "新易盛", "chase_max": 8.0,
+            "stop": {"price": 200.0}}
+    stock = make_stock(close=226.0)
+    stock["quote"].update({"pre_close": 220.0, "open": 223.0, "close": 226.0})
+    alerts = evaluate(_snap_as_of(), [], [], lambda c: stock, plans=[plan], as_of=AS_OF)
+    assert alerts == []
+
+
+def test_plan_for_held_code_not_duplicated():
+    """持仓代码同时出现在计划里 → 只走持仓卖出侧，不重复出计划告警。"""
+    holding = {**HOLDING, "bought_at": "2026-11-27"}
+    plan = {"code": "300308", "name": "中际旭创", "chase_max": 8.0,
+            "stop": {"price": 500.0}}
+    stock = make_stock(close=430.0)
+    alerts = evaluate(_snap_as_of(), [], [holding], lambda c: stock,
+                      plans=[plan], as_of=AS_OF)
+    assert kinds(alerts).count("HOLDING_STOP") == 1
+    assert "PLAN_STOP" not in kinds(alerts)
 
 
 def test_breadth_collapse_and_index_drop():
@@ -122,13 +246,18 @@ def test_alert_hub_caps_size():
 # --------------------------------------------------------------- API
 
 @pytest.fixture()
-def client(monkeypatch):
+def client(monkeypatch, tmp_path):
     from fastapi.testclient import TestClient
 
     from kagent.api.app import create_app
     from kagent.api.event_bus import EventBus
     from kagent.live import api as live_api
+    from kagent.live import fills_store, holdings_store
     from kagent.memory.store import InMemoryMemoryStore
+
+    # 隔离本地存储：测试不读写真实 data/settings（holdings/fills）
+    monkeypatch.setattr(holdings_store, "PATH", tmp_path / "holdings.json")
+    monkeypatch.setattr(fills_store, "PATH", tmp_path / "fills.json")
 
     class Stub:
         def market_snapshot(self, force: bool = False) -> dict:
@@ -136,7 +265,7 @@ def client(monkeypatch):
 
         def stock(self, code: str) -> dict:
             st = make_stock()
-            # 制造分时偏离 +6% 且量能衰减 → T_OVERHEAT
+            # 制造分时偏离 +7.5%（超过创业板阈值 7%）且量能衰减 → T_OVERHEAT
             st["intraday"] = [
                 {"t": f"09:{i:02d}", "p": 480.0 if i < 5 else 516.0,
                  "avg": 480.0, "v": 200 if i < 5 else 80}

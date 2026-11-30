@@ -1,6 +1,6 @@
 /** 后端 API 客户端（/api/v2，经 Vite proxy 到 FastAPI）。 */
 
-import type { ActionPayload, AuctionPayload, Bootstrap, DecisionAction, FillsResponse, Judgement, StockDetail } from './types'
+import type { ActionPayload, AuctionPayload, Bootstrap, DecisionAction, FillsResponse, Judgement, MarketSlice, StockDetail } from './types'
 
 const TIMEOUT_MS = 20000
 
@@ -139,6 +139,12 @@ export const api = {
   auction(): Promise<AuctionPayload> {
     return request('/api/v2/auction')
   },
+  market(): Promise<MarketSlice> {
+    return request('/api/v2/market')
+  },
+  messages(): Promise<{ items: unknown[]; n: number }> {
+    return request('/api/v2/messages')
+  },
   fillsPreview(csv: string): Promise<FillsResponse> {
     return request('/api/v2/fills/preview', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -163,7 +169,7 @@ export const api = {
   monitorSimulate(kind: string): Promise<{ ok: boolean; new: unknown[] }> {
     return request(`/api/v2/monitor/simulate?kind=${encodeURIComponent(kind)}`, { method: 'POST' })
   },
-  addHolding(payload: { code: string; name?: string; cost: number; shares: number }): Promise<{ ok: boolean; items: unknown[] }> {
+  addHolding(payload: { code: string; name?: string; cost: number; shares: number; bought_at?: string }): Promise<{ ok: boolean; items: unknown[] }> {
     return request('/api/v2/holdings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

@@ -16,11 +16,12 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from kagent.data.limit_rules import chase_open_max, t_dev_pct
 from kagent.llm import settings_store
 from kagent.live import fills_store, holdings_store, pool_store
 from kagent.live.deviation import analyze as analyze_fills
 from kagent.live.fills import parse_fills
-from kagent.live.monitor import AlertHub, evaluate
+from kagent.live.monitor import AlertHub, alert_to_message, evaluate
 from kagent.live.action import build_action
 from kagent.live.auction import auction_verdict, intraday_t, summarize_auction, summarize_board_open
 from kagent.live.discussion import build_discussion
@@ -32,6 +33,7 @@ from kagent.live.judgements import (
     build_watchlist,
 )
 from kagent.live.narrator import get_narrator
+from kagent.live.pulse import TRADING_PHASES, poll_interval
 from kagent.live.service import LiveMarketService, next_trading_day, session_phase
 
 router = APIRouter(prefix="/api/v2", tags=["ui-v2"])
@@ -41,16 +43,36 @@ _service_lock = threading.Lock()
 _cache: dict[str, tuple[float, dict]] = {}
 _decisions: list[dict] = []
 _decisions_lock = threading.Lock()
-# 叙述缓存：as_of -> (fields, meta)。LLM 文本与行情解耦：
-# 行情快照 45s 刷新，叙述每个交易日只算一次（模型/提示词变化才重算）。
+# 叙述缓存：as_of -> (fields, meta)。LLM 文本与行情解耦（D7-15）：
+# 行情按脉冲分时段刷新（20~45s），叙述每个交易日只算一次（模型/提示词变化才重算），
+# 失败按指数退避冷却（300s→600s→1800s），连续 MAX_NARRATIVE_FAILS 次后当天不再自动重试。
 _narrative: dict[str, tuple[dict, dict]] = {}
-_narrative_fail: dict[str, tuple[float, dict]] = {}
+_narrative_fail: dict[str, tuple[float, dict, int]] = {}
 _enriching: set[str] = set()
-BOOTSTRAP_TTL = 45
+BOOTSTRAP_TTL = 45          # 盘后/默认
+BOOTSTRAP_TTL_TRADING = 30  # 交易时段（与快照脉冲对齐）
 
 # 实时告警环（SSE 推送 + 后台轮询，交易时段才跑）
 _alerts = AlertHub()
+
+# 告警 → 讨论流消息环（同一告警只生成一次；SSE /messages 重连可补）
+_messages: list[dict] = []
+_msg_lock = threading.Lock()
+MAX_MESSAGES = 80
 NARRATIVE_RETRY_S = 300
+NARRATIVE_RETRY_MAX_S = 1800
+MAX_NARRATIVE_FAILS = 3
+
+# 数据脉冲状态（D7-15）：每次后台刷新 + 告警评估完成后自增，
+# SSE /stream 监测到 seq 变化就推一条轻量 pulse 事件，前端收到再拉 REST 缓存。
+_pulse_state: dict = {"seq": 0, "phase": "", "collected_at": "", "alerts_seq": 0,
+                      "last_run": "", "duration_ms": 0}
+_pulse_lock = threading.Lock()
+
+
+def _narrative_backoff(attempts: int) -> float:
+    """失败冷却：300s 起指数退避，封顶 1800s。"""
+    return min(NARRATIVE_RETRY_S * (2 ** max(attempts - 1, 0)), NARRATIVE_RETRY_MAX_S)
 
 
 def get_service() -> LiveMarketService:
@@ -104,7 +126,9 @@ def _bootstrap(snap: dict, cards: list[dict] | None = None) -> dict:
     if success:
         apply_narrative_fields(cards, success[0], success[1])
         source, nmeta = "llm", success[1]
-    elif failure and time.time() - failure[0] < NARRATIVE_RETRY_S:
+    elif failure:
+        # 退避期内或已达当日失败上限（MAX_NARRATIVE_FAILS）：先用模板，
+        # 是否自动重试由 _schedule_enrich 判定；手动 /llm/regenerate 可重置
         source, nmeta = "template", failure[1]
     else:
         source = "template"
@@ -119,7 +143,7 @@ def _bootstrap(snap: dict, cards: list[dict] | None = None) -> dict:
             "trade_date": as_of,
             "next_trading_day": next_trading_day(),
             "generated_at": datetime.now().isoformat(timespec="seconds"),
-            "ttl_s": BOOTSTRAP_TTL,
+            "ttl_s": BOOTSTRAP_TTL_TRADING if phase in TRADING_PHASES else BOOTSTRAP_TTL,
             "data_mode": "live-opentdx",
             "narrative": {**nmeta, "source": source,
                           "enabled": narrator.enabled(),
@@ -165,7 +189,12 @@ def _bootstrap(snap: dict, cards: list[dict] | None = None) -> dict:
 
 
 def _schedule_enrich(snap: dict, cards: list[dict]) -> None:
-    """后台生成 LLM 叙述（不阻塞首屏；失败降级模板并冷却 5 分钟再试）。"""
+    """后台生成 LLM 叙述（不阻塞首屏）。
+
+    频率控制（D7-15）：每个 ``as_of`` 成功后不再调用；失败按指数退避
+    （300s→600s→1800s），连续 ``MAX_NARRATIVE_FAILS`` 次后当天停止自动重试，
+    只有人工 ``/llm/regenerate`` 或下一个交易日才会再触发。
+    """
     narrator = get_narrator()
     if not narrator.enabled():
         return
@@ -173,8 +202,12 @@ def _schedule_enrich(snap: dict, cards: list[dict]) -> None:
     if as_of in _narrative or as_of in _enriching:
         return
     failure = _narrative_fail.get(as_of)
-    if failure and time.time() - failure[0] < NARRATIVE_RETRY_S:
-        return
+    if failure:
+        attempts = failure[2]
+        if attempts >= MAX_NARRATIVE_FAILS:
+            return
+        if time.time() - failure[0] < _narrative_backoff(attempts):
+            return
 
     _enriching.add(as_of)
 
@@ -186,10 +219,14 @@ def _schedule_enrich(snap: dict, cards: list[dict]) -> None:
                 _narrative_fail.pop(as_of, None)
                 _cache.pop("bootstrap", None)  # 让下一次轮询拿到 LLM 文本
             else:
-                _narrative_fail[as_of] = (time.time(), res.get("meta", {}))
+                prev = _narrative_fail.get(as_of)
+                attempts = (prev[2] if prev else 0) + 1
+                _narrative_fail[as_of] = (time.time(), res.get("meta", {}), attempts)
                 _cache.pop("bootstrap", None)  # 让 UI 立刻看到失败原因（fallback 可见）
         except Exception as exc:  # noqa: BLE001 - 叙述失败不影响判断卡
-            _narrative_fail[as_of] = (time.time(), {"reason": f"narrator_error: {exc}"})
+            prev = _narrative_fail.get(as_of)
+            attempts = (prev[2] if prev else 0) + 1
+            _narrative_fail[as_of] = (time.time(), {"reason": f"narrator_error: {exc}"}, attempts)
         finally:
             _enriching.discard(as_of)
 
@@ -199,9 +236,10 @@ def _schedule_enrich(snap: dict, cards: list[dict]) -> None:
 @router.get("/bootstrap")
 def bootstrap(force: bool = False) -> dict:
     now = time.time()
+    ttl = BOOTSTRAP_TTL_TRADING if session_phase()[0] in TRADING_PHASES else BOOTSTRAP_TTL
     if not force:
         hit = _cache.get("bootstrap")
-        if hit and now - hit[0] < BOOTSTRAP_TTL:
+        if hit and now - hit[0] < ttl:
             return hit[1]
     snap = get_service().market_snapshot(force=force)
     payload = _bootstrap(snap)
@@ -212,13 +250,22 @@ def bootstrap(force: bool = False) -> dict:
 
 @router.get("/narrative")
 def narrative_info() -> dict:
-    """叙述器状态：provider / model / 是否已生成 / 失败原因（排查换接口用）。"""
+    """叙述器状态：provider / model / 是否已生成 / 失败原因与退避（排查换接口用）。"""
     narrator = get_narrator()
     return {
         "provider": narrator.describe(),
         "enabled": narrator.enabled(),
         "cache": {k: {"source": "llm", "model": v[1].get("model")} for k, v in _narrative.items()},
-        "failures": {k: v[1] for k, v in _narrative_fail.items()},
+        "failures": {k: {"meta": v[1], "attempts": v[2],
+                         "retry_in_s": max(0, round(v[0] + _narrative_backoff(v[2]) - time.time()))}
+                     for k, v in _narrative_fail.items()},
+        "rate_limiter": narrator.llm_state(),
+        "policy": {
+            "per_trade_day": 1,
+            "failure_backoff_s": [NARRATIVE_RETRY_S, NARRATIVE_RETRY_S * 2, NARRATIVE_RETRY_MAX_S],
+            "max_auto_fails": MAX_NARRATIVE_FAILS,
+            "note": "行情脉冲（20~45s）只跑纯规则，不触发 LLM；叙述每交易日一次，失败指数退避",
+        },
         "env": {
             "LLM_PROVIDER": os.getenv("LLM_PROVIDER", ""),
             "LLM_BASE_URL": os.getenv("LLM_BASE_URL", ""),
@@ -393,6 +440,7 @@ class HoldingBody(BaseModel):
     cost: float = Field(..., gt=0)
     shares: int = Field(..., gt=0)
     note: str = ""
+    bought_at: str = Field("", description="建仓日期 YYYY-MM-DD（T+1 门控用；留空=未记录）")
 
 
 @router.get("/holdings")
@@ -403,7 +451,8 @@ def holdings_get() -> dict:
 @router.post("/holdings")
 def holdings_add(body: HoldingBody) -> dict:
     try:
-        items = holdings_store.upsert_holding(body.code, body.name, body.cost, body.shares, body.note)
+        items = holdings_store.upsert_holding(body.code, body.name, body.cost, body.shares,
+                                              body.note, body.bought_at)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     _cache.pop("action", None)
@@ -421,26 +470,33 @@ def holdings_del(code: str) -> dict:
 
 @router.get("/action")
 def action() -> dict:
-    """今日行动台：时段清单 + 标的级计划 + 持仓卖出侧。"""
+    """今日行动台：时段清单 + 标的级计划 + 持仓卖出侧。交易时段 30s 缓存。"""
     now = time.time()
+    ttl = 30 if session_phase()[0] in TRADING_PHASES else 300
     hit = _cache.get("action")
-    if hit and now - hit[0] < 30:
+    if hit and now - hit[0] < ttl:
         return hit[1]
     data = bootstrap()
     snap = get_service().market_snapshot()
+    # fills 传全量历史（不按日过滤）：当日执行状态由 build_action 内部按 as_of 筛，
+    # 而 T+1 建仓状态推断（t1.position_state）需要看到历史买入回单
     payload = build_action(snap, data["judgements"], get_service().stock,
                            holdings_store.list_holdings(),
-                           fills_store.list_fills(snap.get("as_of")))
+                           fills_store.list_fills())
     _cache["action"] = (now, payload)
     return payload
 
 
 @router.get("/auction")
 def auction_panel() -> dict:
-    """竞价面板：全市场高开家数 + 热概念板块高开 + 龙头竞价明细 + 持仓做 T 偏离。"""
+    """竞价面板：全市场高开家数 + 热概念板块高开 + 龙头竞价明细 + 持仓做 T 偏离。
+
+    竞价时段 15s 缓存（脉冲会主动预热），其余时段 60s。
+    """
     now = time.time()
+    phase = session_phase()[0]
     hit = _cache.get("auction_panel")
-    if hit and now - hit[0] < 30:
+    if hit and now - hit[0] < (15 if phase == "AUCTION" else 60):
         return hit[1]
 
     svc = get_service()
@@ -473,11 +529,15 @@ def auction_panel() -> dict:
         vol_ratio = None
         if prev and prev.get("matched") and summ.get("matched_last"):
             vol_ratio = round(summ["matched_last"] / prev["matched"], 2)
+        # D7-16：分板溢价被吃线（主板 5% / 创业·科创 8% / 北交 12% / ST 2.5%）
+        c_max = chase_open_max(str(l["code"]), str(l.get("name") or ""))
         leaders.append({
             "code": l["code"], "name": l["name"], "chg": l["chg"],
             "pre_close": pre,
             "auction": summ,
             "vol_ratio": vol_ratio,
+            "chase_max": c_max,
+            "over_ceil": bool(summ.get("ok")) and summ.get("open_pct", 0.0) > c_max,
         })
         if summ.get("matched_last"):
             to_save.append({"code": l["code"], "name": l["name"], "pre_close": pre,
@@ -494,14 +554,20 @@ def auction_panel() -> dict:
             st = svc.stock(h["code"])
         except Exception:  # noqa: BLE001
             continue
+        # 做 T 提示阈值随板块放宽（告警阈值的 0.6 倍：主板 3%、创业 4.2%）
+        hint_th = round(t_dev_pct(str(h["code"]), str(h.get("name") or "")) * 0.6, 1)
         t_list.append({"code": h["code"], "name": h.get("name") or st.get("name"),
-                       "t": intraday_t(st.get("intraday") or [], st["quote"]["pre_close"])})
+                       "dev_th": hint_th,
+                       "t": intraday_t(st.get("intraday") or [], st["quote"]["pre_close"],
+                                       dev_th=hint_th)})
 
-    lead = leaders[0] if leaders else {"name": "龙头", "auction": {"open_pct": 0.0}}
+    lead = leaders[0] if leaders else {"name": "龙头", "auction": {"open_pct": 0.0},
+                                       "chase_max": 5.0}
     verdict = auction_verdict(
         (boards[0]["stats"]["ratio"] if boards else 0.0),
         lead["auction"]["open_pct"],
         lead["name"],
+        chase_max=lead.get("chase_max", 5.0),
     )
     payload = {
         "as_of": snap.get("as_of"),
@@ -523,19 +589,85 @@ def auction_panel() -> dict:
 
 
 def start_monitor() -> None:
-    """启动后台告警轮询（仅交易时段实际评估）。"""
+    """启动后台脉冲（D7-15）：分时段刷新数据 + 告警评估，仅交易时段实际执行。"""
     try:
-        _alerts.start(_run_monitor)
+        _alerts.start(_run_monitor, interval_fn=poll_interval)
     except Exception:  # noqa: BLE001 - 告警线程失败不影响主服务
         pass
 
 
+def _prev_limit_up_n(as_of: str) -> int | None:
+    try:
+        _, rows = pool_store.prev_limit_up(as_of)
+        return len(rows) or None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _record_messages(alerts: list[dict]) -> list[dict]:
+    """告警 → 讨论流消息（按消息 id 去重，保留最近 80 条）。"""
+    if not alerts:
+        return []
+    fresh: list[dict] = []
+    with _msg_lock:
+        seen = {m["id"] for m in _messages}
+        for a in alerts:
+            msg = alert_to_message(a)
+            if msg["id"] in seen:
+                continue
+            seen.add(msg["id"])
+            _messages.append(msg)
+            fresh.append(msg)
+        if len(_messages) > MAX_MESSAGES:
+            del _messages[: len(_messages) - MAX_MESSAGES]
+    return fresh
+
+
 def _run_monitor() -> list[dict]:
-    """执行一次告警评估（供后台线程 / 手动 check 调用）。"""
+    """执行一次脉冲（供后台线程 / 手动 check 调用）。
+
+    一次脉冲 = 刷新行情缓存 → 预热行动台/竞价面板（按时段）→ 纯规则告警评估
+    （含计划标的的 T+1 门控）→ 更新 ``_pulse_state`` 让 SSE 通知前端。
+    **不调用 LLM**（叙述由 _schedule_enrich 按交易日单独管理）。
+    """
+    t0 = time.time()
+    phase = session_phase()[0]
     data = bootstrap()
     snap = get_service().market_snapshot()
-    return evaluate(snap, data["judgements"], holdings_store.list_holdings(),
-                    get_service().stock)
+
+    plans: list[dict] = []
+    try:
+        plans = action().get("plans") or []
+        if phase == "AUCTION":
+            auction_panel()  # 竞价时段预热竞价面板（15s 缓存）
+    except Exception:  # noqa: BLE001 - 预热失败不影响告警评估
+        plans = []
+
+    as_of = snap.get("as_of") or datetime.now().strftime("%Y-%m-%d")
+    alerts = evaluate(snap, data["judgements"], holdings_store.list_holdings(),
+                      get_service().stock, plans=plans,
+                      fills=fills_store.list_fills(), as_of=as_of,
+                      prev_limit_up_n=_prev_limit_up_n(as_of))
+    _record_messages(alerts)
+
+    with _pulse_lock:
+        _pulse_state["seq"] += 1
+        _pulse_state["phase"] = phase
+        _pulse_state["collected_at"] = snap.get("collected_at", "")
+        _pulse_state["alerts_seq"] = _alerts.latest_seq()
+        _pulse_state["last_run"] = datetime.now().isoformat(timespec="seconds")
+        _pulse_state["duration_ms"] = int((time.time() - t0) * 1000)
+    return alerts
+
+
+@router.get("/pulse")
+def pulse_state() -> dict:
+    """数据脉冲状态：当前节奏 / 最近一次刷新时间与耗时（前端「自动更新」角标用）。"""
+    with _pulse_lock:
+        st = dict(_pulse_state)
+    phase = session_phase()[0]
+    return {**st, "current_phase": phase, "interval_s": poll_interval(phase),
+            "trading": phase in TRADING_PHASES}
 
 
 @router.get("/alerts/live")
@@ -588,12 +720,17 @@ def monitor_simulate(kind: str = "T_OVERHEAT") -> dict:
 
 @router.get("/stream")
 async def stream(since: int = 0) -> StreamingResponse:
-    """SSE：实时告警流（15s 心跳）。"""
+    """SSE：实时告警流 + 数据脉冲通知（15s 心跳）。
+
+    ``type=alert`` 新告警；``type=pulse`` 后台完成了一次数据刷新（前端收到后
+    再拉对应 REST 缓存，替代各自的定时轮询，D7-15）；``type=ping`` 心跳。
+    """
     import asyncio
     import json
 
     async def gen():
         seq = since or _alerts.latest_seq()
+        last_pulse = _pulse_state["seq"]
         yield "retry: 3000\n\n"
         last_ping = 0.0
         while True:
@@ -602,8 +739,16 @@ async def stream(since: int = 0) -> StreamingResponse:
                 seq = fresh[-1]["seq"]
                 for a in fresh:
                     yield f"data: {json.dumps({'type': 'alert', 'alert': a}, ensure_ascii=False)}\n\n"
+                    yield (f"data: {json.dumps({'type': 'message', 'message': alert_to_message(a)}, ensure_ascii=False)}\n\n")
                 last_ping = time.time()
-            elif time.time() - last_ping >= 15:
+            if _pulse_state["seq"] != last_pulse:
+                last_pulse = _pulse_state["seq"]
+                with _pulse_lock:
+                    payload = {"type": "pulse", **{k: _pulse_state[k] for k in
+                               ("seq", "phase", "collected_at", "alerts_seq", "duration_ms")}}
+                yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+                last_ping = time.time()
+            elif not fresh and time.time() - last_ping >= 15:
                 yield f"data: {json.dumps({'type': 'ping', 'seq': seq})}\n\n"
                 last_ping = time.time()
             await asyncio.sleep(2)
@@ -653,3 +798,74 @@ def fills_clear() -> dict:
     fills_store.clear()
     _cache.pop("action", None)
     return {"ok": True}
+
+
+def _market_block(snap: dict) -> dict:
+    """与 bootstrap.market 同构的行情块（从最新快照现算，不吃 bootstrap 30s 缓存）。"""
+    phase, phase_note = session_phase()
+    return {
+        "meta": {
+            "source": snap["source"],
+            "quality": "ok" if snap.get("quality") == "ok" else "degraded",
+            "collected_at": snap["collected_at"],
+            "generated_at": datetime.now().isoformat(timespec="seconds"),
+            "trade_date": snap["as_of"],
+            "next_trading_day": next_trading_day(),
+        },
+        "phase": {"name": phase, "note": phase_note,
+                  "next_check": f"{next_trading_day()} 09:15"},
+        "market": {
+            "date": snap["as_of"],
+            "structure": snap["structure"],
+            "tone": ("ATTACK" if snap["structure"]["type"] in ("情绪高潮", "普涨", "抱团") else
+                     "DEFEND" if snap["structure"]["type"] == "撤退" else "OBSERVE"),
+            "indexes": snap["indexes"],
+            "breadth": snap["breadth"],
+            "liquidity": snap["liquidity"],
+            "size_bias": snap["size_bias"],
+            "concepts": snap["concepts"],
+            "industries": snap["industries"],
+            "hot_concepts": snap["hot_concepts"],
+            "leaders": snap["leaders"],
+            "top_list": snap["top_list"],
+            "bottom_list": snap["bottom_list"],
+            "daily": snap["daily"],
+        },
+        "watchlist": build_watchlist(snap, [], holdings_store.list_holdings(),
+                                     get_service().stock),
+        "risk": {
+            "tone": "WARN" if snap["structure"]["type"] in ("情绪高潮", "撤退") else "OK",
+            "position_cap": 0.6,
+            "position_pct": 0.0,
+            "blocks": [],
+            "notes": [
+                f"规则引擎结构：{snap['structure']['type']}",
+                "情绪高潮态仓位上限 60%，不允许满仓过夜",
+                "无持仓：T 窗口不激活，做 T 建议为空",
+            ],
+        },
+        "pulse": {**_pulse_state, "interval_s": poll_interval(phase)},
+    }
+
+
+@router.get("/market")
+def market_slice() -> dict:
+    """轻量行情切片（前端脉冲刷新用）：指数/宽度/量能/板块/观察池 + 脉冲状态。"""
+    phase = session_phase()[0]
+    ttl = 8 if phase in TRADING_PHASES else 60
+    now = time.time()
+    hit = _cache.get("market_slice")
+    if hit and now - hit[0] < ttl:
+        return hit[1]
+    snap = get_service().market_snapshot()
+    payload = _market_block(snap)
+    _cache["market_slice"] = (now, payload)
+    return payload
+
+
+@router.get("/messages")
+def messages(since: int = 0) -> dict:
+    """讨论流实时消息（与 SSE type=message 同构，供重连补齐）。"""
+    with _msg_lock:
+        items = list(_messages)
+    return {"items": items, "n": len(items)}

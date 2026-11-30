@@ -68,15 +68,19 @@ v1 的九态演示 UI 已被 v2 取代：删掉 `demoData` / `demoSse` / `contra
 | 判断引擎 | `kagent/live/judgements.py`：4 条**挂起判断**（主线抱团 / 情绪过热 / 流动性扩张 / 小盘风格），置信度可复算 + 6 日演化 + WHEN·WHY·HOW + 证伪条件 |
 | 团队讨论 | `kagent/live/discussion.py`：8 条带 `event_id` / `@责任链` / 证据 chip 的消息，含 PlanAgent ↔ RiskAgent 分歧线程 |
 | 筹码分布 | `kagent/live/chips.py`：换手衰减 + 三角核，派生口径白盒（`derived=true` + `method`） |
-| API | `kagent/live/api.py`：`/api/v2/bootstrap`、`/judgements`（25s 轮询）、`/stock/{code}`、`/decision`（人工留痕）、`/decisions` |
+| API | `kagent/live/api.py`：`/api/v2/bootstrap`、`/judgements`、`/stock/{code}`、`/decision`（人工留痕）、`/decisions`、`/pulse`（脉冲状态）、`/stream`（SSE：告警 + 脉冲通知） |
 | UI | **行动台**（时段清单 / 标的计划：买点·止损·目标·仓位·盈亏比 / 持仓卖出侧）· 判断挂起台（2×2）· 市场脉冲 · 验证清单 · 团队讨论 · 证据抽屉四 TAB · **关注弹窗** · 核验面板（分时 / 日 K / 筹码分布） |
 | 交易计划 | `kagent/live/action.py`：5 个时段「看什么/做什么/不做什么/缺什么」+ 标的计划（次日竞价 0~+3% 买点、1.5×ATR 止损、2R/3R 目标、风险 1% 定仓）+ 持仓止损/减仓 |
-| 竞价面板 | `kagent/live/auction.py`（本地模型 ornith 生成 + 人工复核）：板块高开家数 / 龙头竞价序列 / 全市场高开 / 做 T 偏离 + `auction_verdict` 四档结论 |
+| 竞价面板 | `kagent/live/auction.py`（本地模型 ornith 生成 + 人工复核）：板块高开家数 / 龙头竞价序列 / 全市场高开 / 做 T 偏离 + `auction_verdict` 四档结论（含**高开超分板溢价被吃线 → 停止追高**档） |
 | 成交回单 | `kagent/live/fills.py`（ornith 生成解析器）+ `deviation.py`：预案外/追高/买在止损下/无持仓卖出/计划未执行 → 汇总与逐笔偏差 |
-| 计划演进 | `action.py` 的 `execution` + `t1/t2`：已执行→止损上移/MA5 减半；未执行→两日作废 |
-| 实时告警 | `kagent/live/monitor.py`：持仓破止损/破 MA20、做 T 偏离、宽度崩塌、指数回撤 → `AlertHub` 去重 → `GET /api/v2/stream` SSE → 前端 `danger` 自动弹窗、`warn` 提示 + 铃铛 |
-| 持仓 | `kagent/live/holdings_store.py` + `/api/v2/holdings`：本地手工录入，只算卖出侧，不同步券商 |
-| 测试 | `tests/test_live_v2.py` 18 例（判断卡/证据白盒/置信度历史/讨论/验证清单/筹码/结构判定/API 红线） |
+| 计划演进 | `action.py` 的 `execution` + `t1/t2`：**按建仓状态四分支**（未建仓/当日建仓/T-1 建仓/日期未录，见 T+1 门控）；已执行→止损上移/MA5 减半；未执行→两日作废 |
+| 数据脉冲 | `kagent/live/pulse.py`：竞价 20s / 开盘 30s / 盘中 30s / 午休 180s 自动刷新快照；SSE `pulse` 驱动前端刷新 `market/judgements/action/auction`，附 15s 兜底与 `visibilitychange` 补帧 |
+| 实时告警 | `kagent/live/monitor.py`：持仓破止损/破 MA20、做 T 偏离、宽度崩塌、指数回撤 + **计划侧卖出信号**（高开超溢价被吃线/跌破计划止损 → `PLAN_CHASE_OFF`/`PLAN_STOP`）→ `AlertHub` 去重 → SSE → 前端弹窗/铃铛 |
+| 数据脉冲 | `kagent/live/pulse.py`（D7-15）：后台分时段自动刷新（竞价 20s / 开盘 30s / 盘中 45s / 盘后 600s），脉冲只跑纯规则**不调 LLM**；SSE `type=pulse` 通知前端节流跟刷；LLM 叙述每交易日一次 + 失败指数退避 + 限流器（最小间隔 60s、日预算 40 次） |
+| 分板阈值 | `kagent/data/limit_rules.py`（D7-16）：溢价被吃线（主板 5% / 创业·科创 8% / 北交 12% / ST 2.5%）、成本止损地板、止损封顶、做 T 偏离、浮盈上移线全部分板，不再一刀切 |
+| T+1 门控 | `kagent/live/t1.py`（D7-17）：卖出信号先判建仓状态——未建仓→**停止建仓**；当日建仓→**被骗**（T+1 今日卖不掉，规划次日出场）；T-1 建仓→可卖/**做 T**；持仓支持 `bought_at` 建仓日期 |
+| 持仓 | `kagent/live/holdings_store.py` + `/api/v2/holdings`：本地手工录入（含建仓日期），只算卖出侧，不同步券商 |
+| 测试 | `tests/test_live_v2.py` 18 例 + `test_t1_pulse.py` 等（判断卡/证据白盒/置信度历史/讨论/验证清单/筹码/结构判定/T+1 门控/脉冲限流/API 红线） |
 
 实测（2026-11-27 收盘，opentdx 0.2.4）：涨停 534 家、上涨占比 96.5%、中位 +6.91%、两市成交 20,173 亿（1.36x 五日均）、科创50 +15.07%、创业板 +11.61%；判断 J1「主线抱团 芯片/数据中心/5G概念」置信度 0.87（11-26 为 0.30，因缩量）。
 

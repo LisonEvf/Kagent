@@ -62,12 +62,15 @@ def leader(chg: float = 19.98, main_net: float = 39.63) -> dict:
 # --------------------------------------------------------------- 计划数学
 
 def test_plan_levels_are_ordered_and_bounded():
+    from kagent.data.limit_rules import max_stop_pct
     cards = build_judgements(make_snapshot())
     p = build_plan(leader(), make_stock(), cards)
     lo, hi = p["entry"]["zone"]
     assert lo < hi
     assert p["stop"]["price"] < lo < hi < p["target"]["t1"] < p["target"]["t2"]
-    assert -8.0 <= p["stop"]["pct"] <= 0.0
+    # 止损幅度封顶分板（D7-16）：300308 创业板 → 12%
+    cap = max_stop_pct("300308", "中际旭创")
+    assert -cap <= p["stop"]["pct"] <= 0.0
     assert p["rr"] >= 1.5
     assert 0 < p["size"]["pct"] <= 0.20
     assert p["size"]["risk_pct"] == 0.01
@@ -76,11 +79,33 @@ def test_plan_levels_are_ordered_and_bounded():
     assert p["add"]["zone"][0] > lo  # 第二买点在突破今高之上
 
 
+def test_plan_chase_ceiling_is_board_aware():
+    """D7-16：溢价被吃线分板——创业板 8%、主板 5%（不再一刀切 5%）。"""
+    cards = build_judgements(make_snapshot())
+    p_gem = build_plan(leader(), make_stock(), cards)
+    assert p_gem["chase_max"] == 8.0 and p_gem["board"] == "创业板"
+    assert any("高开 >8%" in f for f in p_gem["falsify"])
+    assert ">8%" in p_gem["entry"]["trigger"] or "8%" in p_gem["entry"]["trigger"]
+
+    main_leader = {**leader(), "code": "600498", "name": "烽火通信", "chg": 9.9}
+    p_main = build_plan(main_leader, make_stock(), cards)
+    assert p_main["chase_max"] == 5.0 and p_main["board"] == "主板"
+    assert any("高开 >5%" in f for f in p_main["falsify"])
+
+
 def test_limit_up_stance_requires_auction_confirm():
     cards = build_judgements(make_snapshot())
     p = build_plan(leader(chg=19.98), make_stock(), cards)
     assert p["stance"] == "只做竞价确认"
-    assert any("高开 >5%" in f for f in p["falsify"])
+    assert any("高开 >8%" in f for f in p["falsify"])  # 创业板溢价被吃线 8%
+
+
+def test_limit_up_stance_mainboard_10pct():
+    """D7-16：主板 +9.9% 即涨停 → 「只做竞价确认」（旧版 chg≥19 判据会漏掉主板）。"""
+    cards = build_judgements(make_snapshot())
+    main_leader = {**leader(), "code": "600498", "name": "烽火通信", "chg": 9.9}
+    p = build_plan(main_leader, make_stock(), cards)
+    assert p["stance"] == "只做竞价确认"
 
 
 def test_overheat_stance_is_light_when_not_limit_up():
@@ -120,8 +145,8 @@ def test_holding_hold_when_above_ma20():
     plan = build_holding(h, make_stock(close=516.15))
     assert plan["pnl_pct"] == pytest.approx(7.53, abs=0.05)
     assert plan["action"] == "持有"
-    # 止损 = max(成本×0.94, 5日低点×0.995)，必须低于现价、不低于成本 -6%
-    assert plan["stop"] >= round(480 * 0.94, 2) - 0.01
+    # 止损 = max(成本×(1−分板地板), 5日低点×0.995)；创业板地板 −9%（D7-16）
+    assert plan["stop"] >= round(480 * 0.91, 2) - 0.01
     assert plan["stop"] < plan["close"]
 
 
@@ -209,11 +234,70 @@ def test_build_action_survives_stock_error():
     assert out["plans"] == [] and out["holdings"] == []
 
 
+# --------------------------------------------------------------- T+1 门控（D7-17）
+
+def test_build_action_t1_three_way_branches():
+    """t1/t2 按「未建仓 / 当日建仓 / T-1 建仓」三分支，且计划带 position 状态。"""
+    snap = make_snapshot()
+    cards = build_judgements(snap)
+    as_of = snap["as_of"]
+
+    # ① 未建仓（无回单、无持仓）→ 出现卖出信号应停止建仓
+    out = build_action(snap, cards, lambda c: make_stock(), [])
+    p = out["plans"][0]
+    assert p["position"]["state"] == "none"
+    assert "未执行" in p["t1"] and "停止建仓" in p["t1"]
+    assert "作废" in p["t2"]
+
+    # ② 当日建仓（今日买入回单）→ T+1 锁定，被骗警示
+    fill = {"date": as_of, "code": "300308", "side": "buy",
+            "price": 513.57, "shares": 100, "time": "09:31"}
+    out = build_action(snap, cards, lambda c: make_stock(), [], fills=[fill])
+    p = out["plans"][0]
+    assert p["position"]["state"] == "today" and p["position"]["sellable"] is False
+    assert "当日已建仓" in p["t1"] and "卖不掉" in p["t1"]
+    assert "离场" in p["t2"]
+
+    # ③ T-1 建仓（holdings.bought_at 早于今日）→ 今日可卖、可做 T
+    holding = {"code": "300308", "name": "中际旭创", "cost": 480.0, "shares": 100,
+               "bought_at": "2026-11-25"}
+    out = build_action(snap, cards, lambda c: make_stock(), [holding])
+    p = out["plans"][0]
+    assert p["position"]["state"] == "earlier" and p["position"]["sellable"] is True
+    assert "今日可卖" in p["t1"] and "做 T" in p["t1"]
+    h = out["holdings"][0]
+    assert h["bought_at"] == "2026-11-25"
+    assert "今日可卖" in h["t1"] and "止损" in h["t1"]
+
+    # ④ 当日建仓的持仓卡 → 明确 T+1 锁定
+    holding_today = {**holding, "bought_at": as_of}
+    out = build_action(snap, cards, lambda c: make_stock(), [holding_today])
+    h = out["holdings"][0]
+    assert h["position"]["state"] == "today"
+    assert "T+1 锁定" in h["t1"] and "不可卖" in h["t1"]
+
+
+def test_holdings_store_bought_at_roundtrip():
+    holdings_store.upsert_holding("300308", "中际旭创", 480.0, 100, bought_at="2026-11-27")
+    assert holdings_store.list_holdings()[0]["bought_at"] == "2026-11-27"
+    # 只改成本/股数（不传日期）→ 保留旧建仓日期，T+1 依据不丢
+    holdings_store.upsert_holding("300308", "中际旭创", 500.0, 300)
+    item = next(h for h in holdings_store.list_holdings() if h["code"] == "300308")
+    assert item["cost"] == 500.0 and item["bought_at"] == "2026-11-27"
+    # 非法日期 → ValueError（API 层转 400）
+    with pytest.raises(ValueError):
+        holdings_store.upsert_holding("300308", "x", 10, 100, bought_at="2026/11/27")
+    with pytest.raises(ValueError):
+        holdings_store.upsert_holding("300308", "x", 10, 100, bought_at="2026-13-01")
+
+
 # --------------------------------------------------------------- 存储与 API
 
 @pytest.fixture(autouse=True)
 def tmp_holdings(tmp_path, monkeypatch):
+    from kagent.live import fills_store
     monkeypatch.setattr(holdings_store, "PATH", tmp_path / "holdings.json")
+    monkeypatch.setattr(fills_store, "PATH", tmp_path / "fills.json")
     yield
     holdings_store.clear_holdings()
 

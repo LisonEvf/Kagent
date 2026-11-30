@@ -5,7 +5,7 @@
  * 交互：标的/板块可点开核验面板（K线/分时/筹码）；关注弹窗支持二次确认留痕。
  */
 
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { StatusBar } from './components/StatusBar'
 import { WatchPool } from './components/WatchPool'
 import { JudgementDeck, deckStats } from './components/JudgementCard'
@@ -50,6 +50,8 @@ export default function App() {
   const auction = useStore((s) => s.auction)
   const loadAuction = useStore((s) => s.loadAuction)
   const pushLiveAlert = useStore((s) => s.pushLiveAlert)
+  const refreshMarket = useStore((s) => s.refreshMarket)
+  const appendLiveMessage = useStore((s) => s.appendLiveMessage)
   const unseenAlerts = useStore((s) => s.unseenAlerts)
   const clearUnseen = useStore((s) => s.clearUnseen)
   const openLatestAlert = useStore((s) => s.openLatestAlert)
@@ -65,13 +67,36 @@ export default function App() {
   useEffect(() => { void loadAuction() }, [loadAuction])
   useEffect(() => { void loadFills() }, [loadFills])
 
-  // 实时告警：SSE /api/v2/stream（15s 心跳；EventSource 自带断线重连）
+  // 实时告警 + 数据脉冲：SSE /api/v2/stream（15s 心跳；EventSource 自带断线重连）
+  // 后台脉冲（竞价 20s / 开盘 30s / 盘中 45s）完成后推 type=pulse，
+  // 前端收到再拉 REST 缓存 —— 数据自动更新由后端单点驱动，避免多定时器重复取数。
+  const lastPulseRefresh = useRef(0)
   useEffect(() => {
     const es = new EventSource('/api/v2/stream')
     es.onmessage = (ev) => {
       try {
-        const msg = JSON.parse(ev.data) as { type?: string; alert?: unknown }
-        if (msg.type === 'alert' && msg.alert) pushLiveAlert(msg.alert as never)
+        const msg = JSON.parse(ev.data) as {
+          type?: string; alert?: unknown; message?: unknown; phase?: string
+        }
+        if (msg.type === 'alert' && msg.alert) {
+          pushLiveAlert(msg.alert as never)
+          return
+        }
+        if (msg.type === 'message' && msg.message) {
+          appendLiveMessage(msg.message as never)
+          return
+        }
+        if (msg.type === 'pulse') {
+          const now = Date.now()
+          if (now - lastPulseRefresh.current < 8000) return // 节流：≥8s 才跟刷
+          lastPulseRefresh.current = now
+          const st = useStore.getState()
+          // 行情（指数/宽度/量能/观察池）跟着脉冲刷新——这是此前漏掉的一环
+          void st.refreshMarket()
+          void st.refreshJudgements()
+          void st.loadAction()
+          if (msg.phase === 'AUCTION') void st.loadAuction()
+        }
       } catch {
         /* 忽略心跳/坏消息 */
       }
@@ -91,12 +116,30 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [openSettings])
 
-  // 判断轮询：置信度「及时跟变」（25s；失败静默，不打断阅读）
+  // 轮询兜底：交易时段行情 15s / 判断卡 30s，盘后 60s/180s。
+  // SSE pulse 正常时这是保险丝（断线/后端重启时仍然有更新）。
+  const phaseName = data?.phase.name ?? ''
   useEffect(() => {
     if (!hasData) return
-    const t = window.setInterval(() => { void refreshJudgements() }, 25000)
-    return () => window.clearInterval(t)
-  }, [hasData, refreshJudgements])
+    const trading = ['AUCTION', 'OPEN_VERIFY', 'INTRADAY_MONITOR', 'T_WINDOW'].includes(phaseName)
+    const marketTimer = window.setInterval(
+      () => { void refreshMarket() }, trading ? 15000 : 60000)
+    const cardTimer = window.setInterval(
+      () => { void refreshJudgements() }, trading ? 30000 : 180000)
+    return () => { window.clearInterval(marketTimer); window.clearInterval(cardTimer) }
+  }, [hasData, phaseName, refreshMarket, refreshJudgements])
+
+  // 切回标签页立刻补一帧（浏览器会节流后台定时器）
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return
+      const st = useStore.getState()
+      void st.refreshMarket()
+      void st.refreshJudgements()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [])
 
   // 关注弹窗：首屏自动弹出最高优先级的一条（每会话一次）
   // 注意：不要在 effect 里用 ref 锁（StrictMode 双调用会先清定时器再命中锁），

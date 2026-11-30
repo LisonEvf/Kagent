@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+
 from kagent.live.service import next_trading_day
 
 ROLE_KEY = {
@@ -42,7 +44,19 @@ def _m(seq: int, date: str, agent: str, role: str, time: str, text: str, **kw) -
     }
 
 
-def build_discussion(snap: dict, cards: list[dict]) -> list[dict]:
+def _times(now: datetime | None = None) -> list[str]:
+    """讨论时间：盘中用「现在往前推」，收盘后用 15:05–15:40 的复盘节奏。"""
+    now = now or datetime.now()
+    if now.hour >= 15 or now.hour < 9:
+        base = now.replace(hour=15, minute=40, second=0, microsecond=0)
+        step = 5
+    else:
+        base = now
+        step = 6
+    return [(base - timedelta(minutes=step * (7 - i))).strftime("%H:%M") for i in range(8)]
+
+
+def build_discussion(snap: dict, cards: list[dict], now: datetime | None = None) -> list[dict]:
     date = snap.get("as_of", "")
     b = snap["breadth"]
     liq = snap["liquidity"]
@@ -64,8 +78,9 @@ def build_discussion(snap: dict, cards: list[dict]) -> list[dict]:
     j3 = cards[2] if len(cards) > 2 else {}
     j4 = cards[3] if len(cards) > 3 else {}
 
+    t = _times(now)
     msgs: list[dict] = [
-        _m(1, date, "ReviewAgent", "复盘", "15:02",
+        _m(1, date, "ReviewAgent", "复盘", t[0],
            f"四维复盘完成。全A 上涨 {b['up']} / 下跌 {b['down']}，涨停 {b['limit_up']} 家"
            f"（占 {b['limit_up_ratio']:.1%}），中位数 {b['median']:+.2f}%。"
            f"规则引擎判定：{snap['structure']['type']}，理由是 {'；'.join(snap['structure']['reasons'])}。"
@@ -75,7 +90,7 @@ def build_discussion(snap: dict, cards: list[dict]) -> list[dict]:
                  {"label": "上涨占比", "value": f"{b['up_ratio']:.1%}", "field": "breadth.up_ratio"},
                  {"label": "科创50", "value": f"{kc['chg']:+.2f}%", "field": "indexes.科创50.chg"}],
            card_id=j1.get("id"), tag="结构判定"),
-        _m(2, date, "FlowAgent", "资金", "15:06",
+        _m(2, date, "FlowAgent", "资金", t[1],
            f"资金口径交叉：两市成交 {liq['amount_yi']:,.0f} 亿（{ratio:.2f}x 五日均），"
            f"主力净流入合计 {liq['main_net_yi']:+.1f} 亿。这是增量不是存量搬家，"
            f"所以我把「流动性」判断挂起为 {j3.get('title', '')}，置信度 {j3.get('confidence', 0):.2f}。"
@@ -83,20 +98,20 @@ def build_discussion(snap: dict, cards: list[dict]) -> list[dict]:
            refs=[{"label": "两市成交", "value": f"{liq['amount_yi']:,.0f} 亿", "field": "liquidity.amount_yi"},
                  {"label": "量能倍数", "value": f"{ratio:.2f}x", "field": "liquidity.ratio"}],
            card_id=j3.get("id"), tag="仅标注"),
-        _m(3, date, "IntradaySentinel", "监控", "15:10",
+        _m(3, date, "IntradaySentinel", "监控", t[2],
            f"风格维度：中证1000 {zz['chg']:+.2f}% vs 上证50 {s50['chg']:+.2f}%，价差 {spread:+.2f}pct；"
            f"科创50 {kc['chg']:+.2f}%。资金买弹性不买确定性。按 §6.2，风格判断要双维度 + 持续 30 分钟，"
            f"现在只有结构维度，我先给「{j4.get('title', '')}」挂起，置信度 {j4.get('confidence', 0):.2f}。",
            refs=[{"label": "价差", "value": f"{spread:+.2f}pct", "field": "size_bias.spread"}],
            card_id=j4.get("id"), tag="双维度待满足"),
-        _m(4, date, "RiskAgent", "风控", "15:18",
+        _m(4, date, "RiskAgent", "风控", t[3],
            f"风控提醒：涨停 {b['limit_up']} 家 + 上涨占比 {b['up_ratio']:.0%} + 量能 {ratio:.2f}x，"
            f"这是情绪高潮的宽度，不是起点。我把「{j2.get('title', '')}」挂起，置信度 "
            f"{j2.get('confidence', 0):.2f}。仓位上限 60%，不允许满仓过夜。",
            refs=[{"label": "中位涨幅", "value": f"{b['median']:+.2f}%", "field": "breadth.median"},
                  {"label": "规则", "value": "R_RISK_03 仓位上限", "field": "rules.R_RISK_03"}],
            card_id=j2.get("id"), tone="warn", tag="仓位上限"),
-        _m(5, date, "PlanAgent", "预案", "15:26",
+        _m(5, date, "PlanAgent", "预案", t[4],
            f"@ReviewAgent 采纳你的抱团假设，但不完全采纳风控的降档。预案分三档："
            f"竞价 {concept} 高开 ≥50% 且 {lead['name']} 溢价 ≥2% → 持股不动、只加观察池核心；"
            f"高开 40–50% → 严格按池子执行、不扩池；<40% → 放弃开仓。"
@@ -104,18 +119,18 @@ def build_discussion(snap: dict, cards: list[dict]) -> list[dict]:
            refs=[{"label": "预案", "value": "三档 · 观察池 6 只", "field": "plan.scenarios"},
                  {"label": "龙头", "value": f"{lead['name']} {lead['chg']:+.2f}%", "field": "leaders[0]"}],
            at=["ReviewAgent", "RiskAgent"], card_id=j1.get("id"), tag="预案待确认"),
-        _m(6, date, "RiskAgent", "风控", "15:28",
+        _m(6, date, "RiskAgent", "风控", t[5],
            f"@PlanAgent 可以，但降档条件不是观点是规则：{nxt} 10:00 炸板率 >25% 就触发 R8，"
            f"届时不管竞价多好都必须降档。你现在的预案里没有写这条，补上。",
            refs=[{"label": "规则", "value": "R8 假设证伪禁止新开仓", "field": "rules.R8"}],
            at=["PlanAgent"], tone="block", tag="责任链"),
-        _m(7, date, "PlanAgent", "预案", "15:31",
+        _m(7, date, "PlanAgent", "预案", t[6],
            f"@RiskAgent 已补：三档都加了「炸板率 >25% → 仓位降至 40%」。"
            f"另外 {concept2} 有 {hot[1]['count'] if len(hot) > 1 else 0} 只龙头共现，"
            f"作为备选主线进观察池，但只观察不开仓。",
            refs=[{"label": "备选", "value": concept2, "field": "hot_concepts[1]"}],
            at=["RiskAgent"], tag="已修订"),
-        _m(8, date, "JournalAgent", "日志", "15:40",
+        _m(8, date, "JournalAgent", "日志", t[7],
            f"今日挂起 {len(cards)} 条判断，全部带 when/why/how 证据与证伪条件；"
            f"下一验证节点 {nxt} 09:15 竞价。偏差库今日 0 条（无持仓、无执行）。",
            refs=[{"label": "挂起", "value": f"{len(cards)} 条", "field": "judgements"},

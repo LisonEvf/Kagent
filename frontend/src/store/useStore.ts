@@ -5,10 +5,11 @@
 import { create } from 'zustand'
 import { api } from '../api'
 import type { LlmConfig, LlmConfigPayload, LlmPreset, LlmTestResponse } from '../api'
-import type { ActionPayload, AuctionPayload, FillsAnalysis, FillsResponse } from '../types'
+import type { ActionPayload, AuctionPayload, FillsAnalysis, FillsResponse, MarketSlice, PulseState } from '../types'
 import type {
   Alert,
   Bootstrap,
+  DiscussionMessage,
   DecisionAction,
   EvidenceTab,
   Judgement,
@@ -32,6 +33,9 @@ interface UiState {
   error: string | null
   lastSync: number
   refreshing: boolean
+  pulse: PulseState | null
+  refreshMarket: () => Promise<void>
+  appendLiveMessage: (msg: DiscussionMessage) => void
 
   // 核验面板
   verify: VerifyTarget | null
@@ -69,7 +73,7 @@ interface UiState {
   previewFills: (csv: string) => Promise<void>
   importFills: (csv: string) => Promise<boolean>
   clearFills: () => Promise<void>
-  addHolding: (p: { code: string; cost: number; shares: number; name?: string }) => Promise<void>
+  addHolding: (p: { code: string; cost: number; shares: number; name?: string; bought_at?: string }) => Promise<void>
   removeHolding: (code: string) => Promise<void>
 
   // LLM 模型接入（设置弹窗）
@@ -116,6 +120,7 @@ export const useStore = create<UiState>((set, get) => ({
   error: null,
   lastSync: 0,
   refreshing: false,
+  pulse: null,
 
   verify: null,
   stock: null,
@@ -174,6 +179,34 @@ export const useStore = create<UiState>((set, get) => ({
         error: err instanceof Error ? err.message : String(err),
       })
     }
+  },
+
+  async refreshMarket() {
+    try {
+      const m: MarketSlice = await api.market()
+      const data = get().data
+      if (!data) return
+      set({
+        data: {
+          ...data,
+          meta: { ...data.meta, ...m.meta },
+          phase: m.phase,
+          market: m.market,
+          watchlist: m.watchlist,
+          risk: m.risk,
+        },
+        pulse: m.pulse,
+        lastSync: Date.now(),
+      })
+    } catch {
+      /* 行情切片失败静默：保留上一帧 */
+    }
+  },
+  appendLiveMessage(msg) {
+    const data = get().data
+    if (!data) return
+    if (data.discussion.some((m) => m.id === msg.id)) return
+    set({ data: { ...data, discussion: [...data.discussion, msg] } })
   },
 
   async refreshJudgements() {

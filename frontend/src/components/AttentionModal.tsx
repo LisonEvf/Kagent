@@ -82,6 +82,20 @@ export function AttentionModal({
                 </ul>
               </div>
 
+              {alert.t1 && (
+                <div className={`m-block t1-gate ${alert.t1.state}`}>
+                  <h5>
+                    T+1 校验 · {alert.t1.headline}
+                    {alert.t1.sellable === false && <span className="t1-lock">今日不可卖</span>}
+                    {alert.t1.sellable === true && <span className="t1-ok">今日可卖</span>}
+                  </h5>
+                  <ul className="m-why">
+                    {alert.t1.advice.map((a) => <li key={a}>{a}</li>)}
+                  </ul>
+                  {alert.t1.note && <div className="faint" style={{ fontSize: 10 }}>{alert.t1.note}</div>}
+                </div>
+              )}
+
               {judgement && (
                 <div className="agent-think">
                   <div className="row">

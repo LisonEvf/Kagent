@@ -17,7 +17,9 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
 import time
+from datetime import date
 from typing import Any
 
 from kagent.config import settings
@@ -151,13 +153,62 @@ def check_numbers(texts: list[str], allowed: set[str]) -> tuple[bool, list[str]]
 
 
 class JudgementNarrator:
-    """判断卡叙述器：给模板卡补充 LLM 文本；失败即回退。"""
+    """判断卡叙述器：给模板卡补充 LLM 文本；失败即回退。
+
+    频率控制（D7-15，三层防线的第一层——调用侧限流）：
+    - **最小间隔**：任意两次真实调用之间 ≥ ``llm_narrator_min_interval_s``（默认 60s）；
+    - **日预算**：每个自然日最多 ``llm_narrator_daily_budget`` 次（默认 40）；
+    - 被限流的请求不触网，直接返回 ``ok=False, reason=rate_limited:…``，
+      上层（api._schedule_enrich）按失败退避处理。
+    第二层是 api 的「每交易日一次 + 指数退避」，第三层是 prompt 哈希缓存。
+    """
 
     def __init__(self, provider: LLMProvider | None = None, cfg=None) -> None:
         # cfg：LLM 相关配置（环境变量 + UI 运行时覆盖），用于 build_provider / 采样参数
         self.cfg = cfg or settings_store.effective()
         self.provider = provider or build_provider(self.cfg)
         self._cache: dict[str, tuple[float, dict]] = {}
+        # ---- 调用限流状态 ----
+        self._lim_lock = threading.Lock()
+        self._last_call_ts: float = 0.0
+        self._call_day: str = ""
+        self._calls_today: int = 0
+
+    # ---- 限流 ----
+    def _reserve_call(self) -> tuple[bool, str]:
+        """尝试占用一次调用额度；返回 (是否放行, 拒绝原因)。"""
+        min_interval = float(getattr(settings, "llm_narrator_min_interval_s", 60))
+        budget = int(getattr(settings, "llm_narrator_daily_budget", 40))
+        today = date.today().isoformat()
+        now = time.time()
+        with self._lim_lock:
+            if self._call_day != today:
+                self._call_day = today
+                self._calls_today = 0
+            if self._calls_today >= budget:
+                return False, f"daily_budget_exhausted({self._calls_today}/{budget})"
+            wait = self._last_call_ts + min_interval - now
+            if wait > 0:
+                return False, f"min_interval(wait {wait:.0f}s)"
+            self._last_call_ts = now
+            self._calls_today += 1
+            return True, ""
+
+    def llm_state(self) -> dict:
+        """限流器状态（/api/v2/narrative 暴露，白盒）。"""
+        min_interval = float(getattr(settings, "llm_narrator_min_interval_s", 60))
+        budget = int(getattr(settings, "llm_narrator_daily_budget", 40))
+        today = date.today().isoformat()
+        with self._lim_lock:
+            calls = self._calls_today if self._call_day == today else 0
+            next_in = max(0.0, self._last_call_ts + min_interval - time.time())
+            return {
+                "calls_today": calls,
+                "daily_budget": budget,
+                "min_interval_s": min_interval,
+                "next_allowed_in_s": round(next_in, 1),
+                "cache_entries": len(self._cache),
+            }
 
     # ---- 对外 ----
     def enabled(self) -> bool:
@@ -197,6 +248,12 @@ class JudgementNarrator:
         if hit and time.time() - hit[0] < settings.llm_cache_ttl_seconds:
             meta["cached"] = True
             return {**hit[1], "meta": {**hit[1]["meta"], **meta, "cached": True}}
+
+        # 限流：不满足最小间隔/日预算时不触网（D7-15）
+        allowed, deny = self._reserve_call()
+        if not allowed:
+            meta["reason"] = f"rate_limited: {deny}"
+            return {"ok": False, "cards": {}, "meta": meta}
 
         try:
             res = self.provider.complete(
