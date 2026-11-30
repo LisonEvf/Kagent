@@ -23,6 +23,9 @@ class SignalEvent(BaseModel):
     target: str = Field(default="", description="目标标的/板块名")
     scenario_judgement: str = Field(default="", description="情景判定，如 诱多嫌疑")
     confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    # Area 7：置信度三档标签 + 自然语言详情
+    confidence_label: str = Field(default="MEDIUM", description="HIGH/MEDIUM/LOW")
+    confidence_detail: str = Field(default="", description="自然语言置信度详情")
     suggested_action: str = Field(default="", description="动作建议")
     falsify_condition: str = Field(default="", description="证伪条件")
     need_human_confirm: bool = Field(default=False, description="是否需要人工确认")

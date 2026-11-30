@@ -39,7 +39,12 @@ class IntradayAlert(BaseModel):
     kind: str = Field(..., description=STYLE_SHIFT + "/" + STRUCTURE_ALERT + "/…")
     conclusion: str = Field(..., description="style_shift | structure_alert | flow_alert | bull_trap | bear_trap | accelerate | retreat")
     confidence: float = 0.0
+    # Area 7：置信度三档标签 + 自然语言详情（供 UI 展示）
+    confidence_label: str = Field(default="MEDIUM", description="HIGH/MEDIUM/LOW")
+    confidence_detail: str = Field(default="", description="自然语言置信度详情")
     evidence: list[str] = Field(default_factory=list, description="引用字段名（每条一个）")
+    # Area 7：证据自然语言渲染（保留原始 evidence 供审计）
+    evidence_readable: str = Field(default="", description="证据自然语言版本")
     flow_crosscheck: list[str] = Field(default_factory=list,
         description="资金流交叉验证，标『仅疑问』，不进入触发条件")
     suggested_action: str = Field(default="", max_length=300,

@@ -13,11 +13,28 @@ from pydantic import BaseModel, Field, model_validator
 from .base import UnifiedEnvelope
 
 
+class ScenarioAction(BaseModel):
+    """Area 7 §7.3.4：结构化动作指令（替代自由文本 action）。
+
+    向后兼容：旧字符串格式自动包装为 ScenarioAction(description=old_str)。
+    """
+
+    description: str = Field(default="", max_length=300, description="原自由文本（保留兼容）")
+    action_type: str = Field(default="WAIT", description="ADD/REDUCE/HOLD/CLOSE/WAIT")
+    target_codes: list[str] = Field(default_factory=list, description="标的列表")
+    size_ratio: float | None = Field(default=None, ge=0.0, le=1.0, description="目标仓位比例")
+    stop_loss: float | None = Field(default=None, description="止损价")
+    take_profit: float | None = Field(default=None, description="止盈价")
+    falsify: str = Field(default="", max_length=300, description="证伪条件")
+
+
 class Scenario(BaseModel):
     """单档预案：如果{条件}就{动作}，含证伪条件。"""
 
     condition: str = Field(..., max_length=300, description="如果…（可观察条件）")
     action: str = Field(..., max_length=300, description="就…（非指令性动作描述）")
+    # Area 7：结构化动作指令（可选，向后兼容）
+    structured_action: ScenarioAction | None = Field(default=None, description="结构化动作指令")
     falsify: list[str] = Field(..., min_length=1, description="该档的证伪条件（至少一条）")
 
 

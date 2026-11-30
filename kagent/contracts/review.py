@@ -30,6 +30,9 @@ class StructureHypothesis(BaseModel):
     structure_confidence: float = Field(default=0.0, ge=0.0, le=1.0, description="结构置信度（经 Area 3 校准器，样本不足时=原始值）")
     # Area 3：校准器输入（pre-calibration）——供影子运行事后记录样本、量化 ECE before/after。
     raw_structure_confidence: float = Field(default=0.0, ge=0.0, le=1.0, description="结构置信度原始值（校准前）")
+    # Area 7：置信度三档标签 + 自然语言详情（供 UI 展示）
+    confidence_label: str = Field(default="MEDIUM", description="HIGH/MEDIUM/LOW")
+    confidence_detail: str = Field(default="", description="自然语言置信度详情")
     evidence: dict = Field(default_factory=dict, description="证据：涨停/炸板/涨跌家数/集中度")
     size_bias: dict = Field(default_factory=dict, description="大小盘偏向")
     sector_flow: dict = Field(default_factory=dict, description="板块资金流向（outflow/inflow/switch）")

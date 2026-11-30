@@ -41,7 +41,24 @@ from kagent.live.auction import intraday_t
 from kagent.live.service import session_phase
 from kagent.live.t1 import TODAY, position_state, sell_gate
 
-DEDUP_S = 30 * 60
+# Area 7 §7.3.5：告警去重动态窗口（按类型调整）
+DEDUP_WINDOWS: dict[str, int] = {
+    "HOLDING_STOP": 1 * 60,       # 持仓止损需即时响应
+    "T1_TRAP": 1 * 60,            # T+1 被骗紧急处置
+    "BREADTH_COLLAPSE": 5 * 60,   # 全市场风险预警
+    "T_OVERHEAT": 5 * 60,         # 做T过热
+    "T_OVERSOLD": 5 * 60,         # 做T超卖
+    "bull_trap": 5 * 60,          # 诱多窗口短
+    "bear_trap": 5 * 60,          # 诱空窗口短
+    "CHASE_OFF": 5 * 60,          # 追高拦截
+    "STOP": 5 * 60,               # 计划失效
+    "structure_alert": 15 * 60,   # 结构异动中等频率
+    "flow_alert": 15 * 60,        # 资金背离中等频率
+    "accelerate": 10 * 60,        # 加速趋势判断
+    "retreat": 10 * 60,           # 退潮趋势判断
+    "style_shift": 30 * 60,       # 风格切换宏观判断
+}
+DEDUP_DEFAULT_S = 15 * 60  # 未注册类型的默认窗口
 
 
 def _mk(kind: str, level: str, code: str, name: str, title: str, subtitle: str,
@@ -327,7 +344,9 @@ class AlertHub:
         with self._lock:
             for a in alerts:
                 key = f"{a['kind']}:{a.get('code') or 'MKT'}"
-                if now - self._seen.get(key, 0) < DEDUP_S:
+                # Area 7：按告警类型动态去重窗口
+                window = DEDUP_WINDOWS.get(a["kind"], DEDUP_DEFAULT_S)
+                if now - self._seen.get(key, 0) < window:
                     continue
                 self._seen[key] = now
                 self._seq += 1
