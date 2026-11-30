@@ -25,6 +25,21 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 }
 
+export interface LlmModelInfo {
+  id: string
+  owned_by: string
+}
+
+export interface LlmModelsResponse {
+  ok: boolean
+  provider?: string
+  models: LlmModelInfo[]
+  count?: number
+  latency_ms?: number
+  endpoint?: string
+  error?: string
+}
+
 export interface LlmPreset {
   id: string
   name: string
@@ -108,6 +123,12 @@ export const api = {
   },
 
   // ── LLM 模型接入（UI 换模型）──
+  llmModels(body: Record<string, unknown>): Promise<LlmModelsResponse> {
+    return request('/api/v2/llm/models', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+  },
   llmConfig(): Promise<LlmConfigResponse> {
     return request('/api/v2/llm/config')
   },

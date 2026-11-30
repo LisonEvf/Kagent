@@ -86,6 +86,54 @@ class OpenAICompatibleProvider:
             return self.base_url
         return f"{self.base_url}/chat/completions"
 
+    def _models_endpoint(self) -> str:
+        base = self.base_url
+        if base.endswith("/chat/completions"):
+            base = base[: -len("/chat/completions")]
+        return f"{base}/models"
+
+    def list_models(self) -> list[dict]:
+        """GET /models（OpenAI 兼容）：返回可用模型 id 列表。
+
+        llama.cpp / vLLM / Ollama / DeepSeek / SiliconFlow 都实现了这个端点；
+        个别网关没有该接口时抛 ``ProviderError``，由调用方提示手动填写。
+        """
+        import httpx
+
+        headers = {}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        try:
+            with httpx.Client(timeout=min(self.timeout, 15.0)) as client:
+                resp = client.get(self._models_endpoint(), headers=headers)
+                resp.raise_for_status()
+                body = resp.json()
+        except httpx.HTTPStatusError as exc:
+            raise ProviderError(
+                f"{self.name} GET /models HTTP {exc.response.status_code}: {exc.response.text[:160]}"
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise ProviderError(f"{self.name} GET /models 网络错误: {exc}") from exc
+        except ValueError as exc:
+            raise ProviderError(f"{self.name} GET /models 返回非 JSON") from exc
+
+        items = body.get("data") if isinstance(body, dict) else None
+        if items is None and isinstance(body, dict):
+            items = body.get("models")
+        out: list[dict] = []
+        for m in items or []:
+            if isinstance(m, str):
+                mid, owner = m, ""
+            elif isinstance(m, dict):
+                mid = m.get("id") or m.get("name") or m.get("model")
+                owner = m.get("owned_by") or m.get("owner") or ""
+            else:
+                continue
+            if mid:
+                out.append({"id": str(mid), "owned_by": str(owner)})
+        out.sort(key=lambda x: x["id"])
+        return out
+
     def complete(
         self,
         messages: list[dict],
@@ -181,6 +229,10 @@ class GatewayProvider:
         )
 
 
+    def list_models(self) -> list[dict]:
+        raise ProviderError("gateway 暂不支持模型列表，请手动填写模型名")
+
+
 class OfflineProvider:
     """离线：明确失败，让调用方走规则模板（不伪造 LLM 输出）。"""
 
@@ -191,6 +243,9 @@ class OfflineProvider:
 
     def complete(self, *args: Any, **kwargs: Any) -> ProviderResult:  # noqa: D401
         raise ProviderError("LLM_PROVIDER=offline：未配置模型，使用规则模板")
+
+    def list_models(self) -> list[dict]:
+        return []
 
 
 def build_provider(cfg=None) -> LLMProvider:

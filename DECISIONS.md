@@ -460,3 +460,42 @@ Phase 0 工程基建期间的关键决策与踩坑记录。遵循 `docs/plan.md`
   - 一开始用 `setVisibleLogicalRange(0..240)`，价格图总被量图的联动回调覆盖回自动范围（量图接受了、价格图没接受）→ 改为**分时不联动**（缩放已禁用，本来不需要），并用 whitespace 补格；
   - Windows 下 Vite fs watcher 会静默失效（改了代码页面不更新，但 `hmr update` 日志正常）→ `server.watch.usePolling: true, interval: 400`。
 - **验证**：截图 `ui-shots/26-intraday-fixed.png`（120 点只占左半，轴到 15:00）、`27-intraday-mini.png`；471 tests、构建与冒烟均通过。
+p='docs/llm-switch.md'
+s=open(p,encoding='utf-8').read()
+s += '''
+
+---
+
+## 7. 获取可用模型（UI 一键拉取）
+
+- **UI**：模型接入 → 「模型」输入框右侧 **获取可用模型** 按钮，调用 `POST /api/v2/llm/models`，
+  按当前表单里的 `provider / base_url / api_key` 请求 `GET {base_url}/models`；
+  返回结果以 chip 展示（`共 N 个可用模型，点击填入`），点一下即写入模型名。
+- **API**：
+  ```http
+  POST /api/v2/llm/models
+  {"provider":"openai","base_url":"http://127.0.0.1:11232/v1","api_key":""}
+  → {"ok":true,"models":[{"id":"ornith","owned_by":"llamacpp"}],"count":1,"latency_ms":246,
+     "endpoint":"http://127.0.0.1:11232/v1/models"}
+  ```
+  失败时 `{"ok":false,"models":[],"error":"..."}`（HTTP 仍为 200，前端原地显示错误）。
+- **兼容性**：同时支持 OpenAI 的 `data[].id` 与 llama.cpp 的 `models[].name`；`gateway` 不提供该接口，
+  返回「暂不支持，请手动填写」；`offline` 返回未配置提示。
+- **细节**：`api_key` 留空时复用已保存的 key；拉列表**不要求先填 model**（`merge_payload(require_model=False)`）。
+- **实测**：本地 llama.cpp（`http://127.0.0.1:11232/v1`）返回 `ornith`，耗时 246ms。
+'''
+open(p,'w',encoding='utf-8').write(s)
+
+@'
+## D7-21 模型接入支持「获取可用模型」
+
+- **需求**：接模型时不想手输模型名，要能从服务端拉取可选列表。
+- **实现**：
+  1. `providers.OpenAICompatibleProvider.list_models()`：`GET {base_url}/models`，兼容 OpenAI `data[].id` 与
+     llama.cpp `models[].name`，统一成 `[{id, owned_by}]` 并排序；HTTP/网络/JSON 错误统一抛 `ProviderError`；
+     `GatewayProvider` 明确「不支持」，`OfflineProvider` 返回空；
+  2. `POST /api/v2/llm/models`：按表单（未保存的 provider/base_url/api_key）构建临时 provider，
+     `merge_payload(require_model=False)` 允许尚未选模型；返回 `models/count/latency_ms/endpoint`，失败返回 `ok:false+error`；
+  3. UI：`LlmSettings` 模型行加「获取可用模型」按钮，结果以 chip 列表展示，点击填入；错误原地显示。
+- **验证**：`tests/test_llm_models.py` 8 例（两种返回格式、排序、401、非 JSON、require_model、API 成功/失败/offline）；
+  全量 **479 passed**；实测本地 llama.cpp 返回 `ornith`；截图 `ui-shots/28-llm-models.png`。

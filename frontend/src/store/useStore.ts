@@ -6,6 +6,7 @@ import { create } from 'zustand'
 import { api } from '../api'
 import type { LlmConfig, LlmConfigPayload, LlmPreset, LlmTestResponse } from '../api'
 import type { ActionPayload, AnalysisState, AuctionPayload, FillsAnalysis, FillsResponse, MarketSlice, PhaseAnalysis, PulseState, TickPayload } from '../types'
+import type { LlmModelInfo } from '../api'
 import type {
   Alert,
   Bootstrap,
@@ -87,10 +88,14 @@ interface UiState {
   llmConfig: LlmConfig | null
   llmPresets: LlmPreset[]
   llmBusy: boolean
+  llmModels: LlmModelInfo[]
+  llmModelsBusy: boolean
+  llmModelsError: string | null
   llmTest: LlmTestResponse | null
   openSettings: () => Promise<void>
   closeSettings: () => void
   saveLlm: (payload: LlmConfigPayload) => Promise<boolean>
+  fetchLlmModels: (payload: LlmConfigPayload) => Promise<void>
   testLlm: (payload: LlmConfigPayload) => Promise<void>
   resetLlm: () => Promise<void>
 
@@ -156,6 +161,9 @@ export const useStore = create<UiState>((set, get) => ({
   llmConfig: null,
   llmPresets: [],
   llmBusy: false,
+  llmModels: [],
+  llmModelsBusy: false,
+  llmModelsError: null,
   llmTest: null,
 
   toast: null,
@@ -516,6 +524,24 @@ export const useStore = create<UiState>((set, get) => ({
       set({ llmBusy: false })
       get().notify(`保存失败：${err instanceof Error ? err.message : err}`)
       return false
+    }
+  },
+  async fetchLlmModels(payload) {
+    set({ llmModelsBusy: true, llmModelsError: null })
+    try {
+      const r = await api.llmModels({
+        provider: payload.provider, base_url: payload.base_url,
+        api_key: payload.api_key, model: payload.model,
+      })
+      if (r.ok) {
+        set({ llmModels: r.models ?? [], llmModelsBusy: false, llmModelsError: null })
+        get().notify(`已获取 ${r.models?.length ?? 0} 个可用模型`)
+      } else {
+        set({ llmModels: [], llmModelsBusy: false, llmModelsError: r.error || '获取失败' })
+      }
+    } catch (err) {
+      set({ llmModels: [], llmModelsBusy: false,
+            llmModelsError: err instanceof Error ? err.message : String(err) })
     }
   },
   async testLlm(payload) {

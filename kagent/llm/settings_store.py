@@ -99,11 +99,12 @@ def _env_has_llm() -> bool:
     return any(os.getenv(k.upper()) for k in ("llm_provider", "llm_base_url", "llm_api_key"))
 
 
-def merge_payload(payload: dict) -> dict:
-    """校验并合并 UI 提交的配置（不落盘，供「测试连接」用）。
+def merge_payload(payload: dict, require_model: bool = True) -> dict:
+    """校验并合并 UI 提交的配置（不落盘，供「测试连接 / 拉模型列表」用）。
 
     - ``api_key`` 为空字符串 → 保持原有 key（避免前端拿不到明文就覆盖成空）
     - ``clear_api_key=True`` → 显式清空
+    - ``require_model=False``：调用 ``/models`` 时还没选模型，允许 model 为空
     """
     eff = effective()
     provider = (payload.get("provider") or eff.llm_provider or "offline").lower()
@@ -118,7 +119,7 @@ def merge_payload(payload: dict) -> dict:
         raise ValueError("base_url 必须以 http:// 或 https:// 开头")
     if provider == "openai" and not base_url:
         raise ValueError("provider=openai 需要 base_url")
-    if provider == "openai" and not model:
+    if provider == "openai" and not model and require_model:
         raise ValueError("provider=openai 需要 model")
     if provider == "gateway" and not gateway_url:
         raise ValueError("provider=gateway 需要 gateway_url")

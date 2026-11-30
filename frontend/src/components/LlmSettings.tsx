@@ -36,6 +36,10 @@ export function LlmSettings() {
   const close = useStore((s) => s.closeSettings)
   const save = useStore((s) => s.saveLlm)
   const testConn = useStore((s) => s.testLlm)
+  const models = useStore((s) => s.llmModels)
+  const modelsBusy = useStore((s) => s.llmModelsBusy)
+  const modelsError = useStore((s) => s.llmModelsError)
+  const fetchModels = useStore((s) => s.fetchLlmModels)
   const reset = useStore((s) => s.resetLlm)
 
   const [form, setForm] = useState<Form>(EMPTY)
@@ -180,15 +184,37 @@ export function LlmSettings() {
                 {form.clearKey && <span className="warnline">保存后将清空 key</span>}
               </label>
 
-              <label className="fld">
+              <div className="fld">
                 <span>模型</span>
-                <input className="inp" value={form.model} disabled={isOffline}
-                  list="llm-models" placeholder={preset?.model || 'deepseek-chat'}
-                  onChange={(e) => setForm({ ...form, model: e.target.value })} />
+                <div className="modelrow">
+                  <input className="inp" value={form.model} disabled={isOffline}
+                    list="llm-models" placeholder={preset?.model || 'deepseek-chat'}
+                    onChange={(e) => setForm({ ...form, model: e.target.value })} />
+                  <button className="ghost" disabled={isOffline || busy || modelsBusy}
+                    onClick={() => void fetchModels(payload())}
+                    title="调用 /models 拉取服务端可用模型">
+                    {modelsBusy ? '获取中…' : '获取可用模型'}
+                  </button>
+                </div>
                 <datalist id="llm-models">
                   {(preset?.models ?? []).map((m) => <option key={m} value={m} />)}
                 </datalist>
-              </label>
+                {models.length > 0 && (
+                  <div className="modelpick">
+                    <div className="mp-hint">共 {models.length} 个可用模型（点击填入）</div>
+                    <div className="mp-list">
+                      {models.map((m) => (
+                        <button key={m.id}
+                          className={`mp-chip ${form.model === m.id ? 'on' : ''}`}
+                          onClick={() => setForm({ ...form, model: m.id, preset: 'custom' })}>
+                          {m.id}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {modelsError && <div className="warnline">获取失败：{modelsError}</div>}
+              </div>
 
               <button className="link" onClick={() => setAdvanced((v) => !v)}>
                 {advanced ? '收起高级参数' : '高级参数（温度 / 超时 / 输出上限）'}

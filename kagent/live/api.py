@@ -367,6 +367,52 @@ def llm_set_config(body: LlmConfigBody) -> dict:
     }
 
 
+class LlmModelsBody(BaseModel):
+    provider: str | None = None
+    base_url: str | None = None
+    api_key: str | None = None
+    model: str | None = None
+
+
+@router.post("/llm/models")
+def llm_models(body: LlmModelsBody) -> dict:
+    """按当前（或表单里未保存的）配置拉取可用模型列表（OpenAI 兼容 GET /models）。"""
+    from kagent.llm.providers import ProviderError, build_provider
+
+    payload = {
+        "provider": body.provider or "",
+        "base_url": body.base_url or "",
+        "api_key": body.api_key or "",
+        "model": body.model or "",
+    }
+    try:
+        merged = settings_store.merge_payload(payload, require_model=False)
+    except ValueError as exc:
+        return {"ok": False, "models": [], "error": str(exc)}
+
+    provider = build_provider(SimpleNamespace(**merged))
+    if provider.name == "offline":
+        return {"ok": False, "models": [], "error": "当前是 offline，未配置模型", "provider": "offline"}
+    t0 = time.time()
+    try:
+        models = provider.list_models()
+    except ProviderError as exc:
+        return {"ok": False, "models": [], "provider": provider.name,
+                "error": str(exc), "latency_ms": int((time.time() - t0) * 1000)}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "models": [], "provider": provider.name,
+                "error": f"{type(exc).__name__}: {exc}",
+                "latency_ms": int((time.time() - t0) * 1000)}
+    return {
+        "ok": True,
+        "provider": provider.name,
+        "models": models,
+        "count": len(models),
+        "latency_ms": int((time.time() - t0) * 1000),
+        "endpoint": getattr(provider, "_models_endpoint", lambda: "")(),
+    }
+
+
 @router.post("/llm/test")
 def llm_test(body: LlmConfigBody) -> dict:
     """用当前表单（未保存）试连通：发一条 16 token 的极短请求。"""
