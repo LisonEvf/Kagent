@@ -566,7 +566,21 @@ class LiveMarketService:
         size_state = "SMALL_HOT" if spread >= 1.0 else ("LARGE_HOT" if spread <= -1.0 else "BALANCED")
 
         # 结构判定（规则引擎，plan §6.1）
-        structure, structure_reasons = classify_structure(breadth, liq_ratio, spread)
+        # A2（D7-23）：补科技强度与昨日涨停家数，才能命名「高潮退潮 / 高位杀跌」
+        tech_chg = None
+        _kc = next((x for x in indexes if x["code"] == "000688"), None)
+        _cyb = next((x for x in indexes if x["code"] == "399006"), None)
+        if _kc is not None and _cyb is not None:
+            tech_chg = _round(0.6 * _kc["chg"] + 0.4 * _cyb["chg"], 2)
+        _prev_lu: int | None = None
+        try:
+            _pd, _prows = pool_store.prev_limit_up(trade_date)
+            if _pd and _prows:
+                _prev_lu = len(_prows)
+        except Exception:  # noqa: BLE001 - 涨停池不可用时不判「退潮」，退回旧口径
+            _prev_lu = None
+        structure, structure_reasons = classify_structure(
+            breadth, liq_ratio, spread, tech_chg=tech_chg, prev_limit_up=_prev_lu)
 
         return {
             "as_of": daily[-1]["d"] if daily else datetime.now().strftime("%Y-%m-%d"),
@@ -779,8 +793,24 @@ def stat_median(xs: list[float]) -> float:
     return s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2
 
 
-def classify_structure(breadth: dict, liq_ratio: float, spread: float) -> tuple[str, list[str]]:
-    """规则引擎结构判定（plan §6.1，纯规则，LLM 不参与）。"""
+def classify_structure(breadth: dict, liq_ratio: float, spread: float,
+                       tech_chg: float | None = None,
+                       prev_limit_up: int | None = None) -> tuple[str, list[str]]:
+    """规则引擎结构判定（plan §6.1，纯规则，LLM 不参与）。
+
+    A2（D7-23）：原实现只有「情绪高潮 / 普涨 / 撤退 / 混沌」四档，全部是
+    **宽度口径**（涨停家数、上涨占比），无法命名「高潮次日退潮」这种
+    今天指数杀跌、昨天还是涨停潮的形态——它会落进「混沌」这个兜底桶。
+    新增两档，且都排在「撤退」之前（它们比单纯弱势更具指向性）：
+
+    - ``高潮退潮``：昨日涨停够多（≥150）+ 今日跌停抬头（≥10）+ 科技杀跌（≤−2%）
+      ——典型「高位接力资金被套、获利盘兑现」；
+    - ``高位杀跌``：科技跌幅大（≤−3%）且跌停显著（≥20）——杀跌更急的那一档。
+
+    :param tech_chg: 科技强度（0.6×科创50 + 0.4×创业板）当日涨跌幅（%），
+        ``None`` 时退化为不看科技维度的旧口径。
+    :param prev_limit_up: 上一交易日涨停家数，``None`` 时无法判「退潮」。
+    """
     up = breadth["up"]
     limit_up = breadth["limit_up"]
     limit_down = breadth["limit_down"]
@@ -797,6 +827,19 @@ def classify_structure(breadth: dict, liq_ratio: float, spread: float) -> tuple[
         reasons.append(f"上涨 {up} 家 ≥3500")
         reasons.append(f"涨停 {limit_up} 家、跌停 {limit_down} 家")
         return "普涨", reasons
+    # ---- A2 新增：高潮次日退潮 / 高位杀跌 ----
+    if (tech_chg is not None and prev_limit_up is not None
+            and prev_limit_up >= 150 and limit_down >= 10 and tech_chg <= -2.0):
+        reasons.append(f"昨日涨停 {prev_limit_up} 家 ≥150（高位筹码集中）")
+        reasons.append(f"今日跌停 {limit_down} 家 ≥10")
+        reasons.append(f"科技强度 {tech_chg:+.2f}% ≤−2%（获利盘兑现）")
+        if liq_ratio <= 0.85:
+            reasons.append(f"量能 {liq_ratio:.2f}x ≤0.85（缩量回踩）")
+        return "高潮退潮", reasons
+    if tech_chg is not None and tech_chg <= -3.0 and limit_down >= 20:
+        reasons.append(f"科技强度 {tech_chg:+.2f}% ≤−3%")
+        reasons.append(f"跌停 {limit_down} 家 ≥20")
+        return "高位杀跌", reasons
     if up_ratio < 0.35 and limit_up < 40:
         reasons.append(f"上涨占比 {up_ratio:.0%} <35%")
         reasons.append(f"涨停仅 {limit_up} 家")

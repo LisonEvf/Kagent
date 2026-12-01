@@ -161,6 +161,69 @@ def test_judgements_are_suspended_with_bounded_confidence():
         assert c["fallback_used"] is True
 
 
+def test_signed_normalisation_keeps_direction():
+    """A1（D7-23）：有符号归一必须区分「不动」与「暴跌」。
+
+    旧 ``_n(x, 0, 12)`` 对 −3.8% 与 0% 都返回 0，导致科技暴跌日毫无反应。
+    """
+    from kagent.live.judgements import _n, _signed
+
+    # 旧口径：暴跌与不动无从区分
+    assert _n(-3.8, 0.0, 12.0) == _n(0.0, 0.0, 12.0) == 0.0
+    # 新口径：负值保留方向
+    assert _signed(-3.8, 0.0, 12.0) < 0
+    assert _signed(0.0, 0.0, 12.0) == 0.0
+    assert _signed(12.0, 0.0, 12.0) == 1.0
+    assert _signed(-24.0, 0.0, 12.0) == -1.0  # 截断到 −1
+    # 量能：低于中性点 1.0x 即为负
+    assert _signed(0.59, 1.0, 0.7) < 0
+    assert _signed(1.7, 1.0, 0.7) > 0
+
+
+def test_stance_follows_direction_not_constant():
+    """A1：立场由方向分推导，不再写死 ATTACK。"""
+    from kagent.live.judgements import _stance_of
+
+    assert _stance_of(-0.5) == "DEFEND"           # 暴跌 → 防守
+    assert _stance_of(-0.8, 0.55) == "DEFEND"
+    assert _stance_of(0.5, 0.80) == "ATTACK"      # 强势且确定 → 进攻
+    assert _stance_of(0.5, 0.50) == "OBSERVE"     # 方向对但不确定 → 观察
+    assert _stance_of(0.0) == "OBSERVE"
+
+
+def test_confidence_measures_certainty_not_bullishness():
+    """A1：置信度衡量确定性——暴跌同样可以高置信（只是方向相反）。"""
+    from kagent.live.judgements import _card_confidence
+
+    strong_down = _card_confidence([(0.55, -0.9), (0.25, -0.8), (0.20, -0.7)])
+    flat = _card_confidence([(0.55, 0.0), (0.25, 0.0), (0.20, 0.0)])
+    assert 0.30 <= flat < strong_down <= 0.90
+    assert strong_down > 0.80                       # 证据充分，不该被压成 0.30
+    assert flat == pytest.approx(0.30, abs=1e-6)    # 无方向 → 落到下限
+
+
+def test_judgement_follows_selloff_direction():
+    """A1 集成：科技杀跌 + 缩量的快照，J1 必须是「转弱/防守」，不能是「抱团 ATTACK」。"""
+    snap = make_snapshot()
+    idx = {x["code"]: x for x in snap["indexes"]}
+    idx["000688"]["chg"] = -4.17
+    idx["399006"]["chg"] = -3.16
+    idx["000852"]["chg"] = -2.40
+    idx["000016"]["chg"] = 0.30
+    snap["size_bias"].update({"spread": -2.40, "small": -2.40, "large": 0.30})
+    snap["liquidity"].update({"ratio": 0.59, "state": "CONTRACTING"})
+    snap["daily"][-1].update({"tech_strength": -3.77, "amt_ratio": 0.59,
+                              "kc_chg": -4.17, "cyb_chg": -3.16, "spread": -2.40})
+
+    cards = build_judgements(snap)
+    j1 = cards[0]
+    assert j1["stance"] == "DEFEND"
+    assert "抱团" not in j1["title"]
+    assert any(k in j1["title"] for k in ("转弱", "方向不明"))
+    # 打分项必须带负号（有符号归一）
+    assert any(x["score"] < 0 for x in j1["breakdown"])
+
+
 def test_when_why_how_present_and_data_backed():
     cards = build_judgements(make_snapshot())
     for c in cards:
@@ -300,6 +363,45 @@ def test_classify_structure_rules():
     broad = {"up": 3600, "down": 1500, "flat": 200, "n": 5300, "limit_up": 70,
              "limit_down": 3, "up_ratio": 0.679}
     assert classify_structure(broad, 1.0, 0.5)[0] == "普涨"
+
+
+def test_classify_ebb_after_euphoria():
+    """A2（D7-23）：高潮次日退潮能被正确命名，不再落进「混沌」。
+
+    2026-12-01 实测形态：昨日涨停 534 家、今日跌停 25 家、科技强度 -3.77%、量能 0.59x。
+    旧口径（不传新参）判「混沌」，新口径判「高潮退潮」。
+    """
+    b = {"up": 1500, "down": 3800, "flat": 200, "n": 5500, "limit_up": 60,
+         "limit_down": 25, "up_ratio": 0.273, "median": -1.8}
+    # 旧口径保持向后兼容
+    assert classify_structure(b, 0.59, -2.4)[0] == "混沌"
+    # 新口径：识别退潮，并给出可追溯理由
+    t, reasons = classify_structure(b, 0.59, -2.4, tech_chg=-3.77, prev_limit_up=534)
+    assert t == "高潮退潮"
+    assert any("534" in r for r in reasons)
+    assert any("25" in r for r in reasons)
+
+
+def test_classify_high_level_selloff():
+    """A2：科技急杀 + 跌停显著 → 高位杀跌。"""
+    b = {"up": 1200, "down": 4100, "flat": 200, "n": 5500, "limit_up": 45,
+         "limit_down": 30, "up_ratio": 0.218}
+    assert classify_structure(b, 1.1, -2.0, tech_chg=-4.5, prev_limit_up=40)[0] == "高位杀跌"
+
+
+def test_classify_ebb_requires_real_pullback():
+    """A2 反例：昨日涨停多，但今日只小跌 → 不得误判退潮。"""
+    b = {"up": 2600, "down": 2700, "flat": 200, "n": 5500, "limit_up": 60,
+         "limit_down": 6, "up_ratio": 0.473}
+    t, _ = classify_structure(b, 0.95, -0.5, tech_chg=-1.0, prev_limit_up=534)
+    assert t not in ("高潮退潮", "高位杀跌")
+
+
+def test_classify_euphoria_unaffected_by_new_params():
+    """A2：新增两档不得抢走「情绪高潮」的判定优先级。"""
+    b = {"up": 5310, "down": 150, "flat": 40, "n": 5500, "limit_up": 534,
+         "limit_down": 3, "up_ratio": 0.965, "median": 6.91}
+    assert classify_structure(b, 1.36, 4.9, tech_chg=13.76, prev_limit_up=60)[0] == "情绪高潮"
 
 
 def test_next_trading_day_skips_weekend():
