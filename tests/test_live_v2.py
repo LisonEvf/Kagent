@@ -275,6 +275,28 @@ def test_rotation_card_absent_when_unavailable():
     assert all(c["seq"] != 5 for c in cards)
 
 
+def test_counterpart_never_self_references():
+    """A5 回归：中立档（OBSERVE）的对立面不得与主卡同标题。
+
+    实测曾经出现 J3「量能持平」的对立面也叫「量能持平」——因为中性分支
+    直接取了 titles[2]，而它就是中性措辞本身。对立面必须指向**另一端**。
+    """
+    from kagent.live.judgements import _counterpart_title
+
+    cases = [
+        (3, "量能持平（1.09x），存量博弈"),
+        (3, "流动性收缩，降低进攻预期"),
+        (3, "两市放量 1.4x，增量资金确认"),
+        (4, "大小盘风格均衡，无明确偏向"),
+        (4, "权重抗跌 > 小盘，资金转向确定性"),
+        (5, "板块轮动：芯片 ← 资金，机器视觉 → 失血"),
+        (5, "板块分化：昨日首板 强于 化学制品"),
+    ]
+    for seq, title in cases:
+        _, cp_title = _counterpart_title(seq, title, ["芯片"])
+        assert cp_title != title, f"J{seq} 对立面自指：{title}"
+
+
 def test_every_card_has_counterpart():
     """A5（D7-25）：每张判断卡都挂对立面，系统不会只有单边观点。"""
     for c in build_judgements(make_snapshot()):
@@ -314,11 +336,13 @@ def test_build_rotation_aggregates_sector_limits_and_flow():
 
     rows = [
         {"code": "300308", "name": "中际旭创", "chg": -7.36, "is_limit_up": False,
-         "is_limit_down": False, "main_net": -24.5e8},
+         "is_limit_down": False, "main_net": -24.5e8, "amount": 1e10},
         {"code": "300502", "name": "新易盛", "chg": -7.96, "is_limit_up": False,
-         "is_limit_down": False, "main_net": -22.3e8},
+         "is_limit_down": False, "main_net": -22.3e8, "amount": 9e9},
         {"code": "000002", "name": "万科A", "chg": 10.14, "is_limit_up": True,
-         "is_limit_down": False, "main_net": 3.14e8},
+         "is_limit_down": False, "main_net": 3.14e8, "amount": 8e9},
+        {"code": "600048", "name": "保利发展", "chg": 2.75, "is_limit_up": False,
+         "is_limit_down": False, "main_net": 0.53e8, "amount": 7e9},
     ]
     board_map = {
         "300308": [{"board_symbol_name": "CPO概念", "board_type": "4",
@@ -326,6 +350,8 @@ def test_build_rotation_aggregates_sector_limits_and_flow():
         "300502": [{"board_symbol_name": "CPO概念", "board_type": "4",
                     "board_symbol": "880656", "涨停数": 1, "跌停数": 2}],
         "000002": [{"board_symbol_name": "房地产开发", "board_type": "12",
+                    "board_symbol": "881418", "涨停数": 3, "跌停数": 0}],
+        "600048": [{"board_symbol_name": "房地产开发", "board_type": "12",
                     "board_symbol": "881418", "涨停数": 3, "跌停数": 0}],
     }
 
@@ -348,6 +374,75 @@ def test_build_rotation_aggregates_sector_limits_and_flow():
     # 探针口径必须白盒标注，不能冒充官方板块指数
     assert cpo["chg_basis"] == "probe_mean"
     assert cpo["probe_n"] == 2
+
+
+def test_rotation_excludes_pseudo_boards():
+    """A3 回归：排除 board_type=5（通达信选股条件标签），只留 4 概念 / 12 行业。"""
+    from kagent.live.service import _build_rotation
+
+    rows = [
+        {"code": "002281", "name": "光迅科技", "chg": 10.0, "is_limit_up": True,
+         "is_limit_down": False, "main_net": 3.9e8, "amount": 4.8e9},
+        {"code": "600487", "name": "亨通光电", "chg": 5.2, "is_limit_up": False,
+         "is_limit_down": False, "main_net": 1.1e8, "amount": 6.4e9},
+    ]
+    boards = [
+        {"board_symbol_name": "5G概念", "board_type": "4", "涨停数": 5, "跌停数": 4},
+        {"board_symbol_name": "昨日首板", "board_type": "5", "涨停数": 5, "跌停数": 0},
+        {"board_symbol_name": "基金独门", "board_type": "5", "涨停数": 3, "跌停数": 0},
+        {"board_symbol_name": "化学制品", "board_type": "12", "涨停数": 2, "跌停数": 0},
+        {"board_symbol_name": "湖北板块", "board_type": "3", "涨停数": 3, "跌停数": 1},
+    ]
+
+    class FakeClient:
+        def stock_belong_board(self, market, code):
+            return boards
+
+    class FakeSvc:
+        _retry = staticmethod(lambda fn, tries=1, delay=0, validate=None: fn())
+
+    rot = _build_rotation(rows, rows, FakeSvc(), FakeClient())
+    names = {s["name"] for s in rot["strong"] + rot["weak"]}
+    # 真实板块保留
+    assert "5G概念" in names and "化学制品" in names
+    # 伪板块（选股标签）与地域板块被剔除
+    assert "昨日首板" not in names
+    assert "基金独门" not in names
+    assert "湖北板块" not in names
+
+
+def test_rotation_requires_min_probe_coverage():
+    """A3 回归：单探针板块（n=1）不得代表整个板块，避免一只涨停股冒充"最强板块"。"""
+    from kagent.live.service import _build_rotation
+
+    rows = [
+        {"code": "300001", "name": "独苗股", "chg": 20.0, "is_limit_up": True,
+         "is_limit_down": False, "main_net": 0.4e8, "amount": 1e9},
+        {"code": "300002", "name": "板块A1", "chg": 1.0, "is_limit_up": False,
+         "is_limit_down": False, "main_net": 0.1e8, "amount": 9e9},
+        {"code": "300003", "name": "板块A2", "chg": -1.0, "is_limit_up": False,
+         "is_limit_down": False, "main_net": -0.1e8, "amount": 8e9},
+    ]
+    board_map = {
+        "300001": [{"board_symbol_name": "独苗概念", "board_type": "4",
+                    "涨停数": 5, "跌停数": 0}],
+        "300002": [{"board_symbol_name": "稳定板块", "board_type": "4",
+                    "涨停数": 1, "跌停数": 0}],
+        "300003": [{"board_symbol_name": "稳定板块", "board_type": "4",
+                    "涨停数": 1, "跌停数": 0}],
+    }
+
+    class FakeClient:
+        def stock_belong_board(self, market, code):
+            return board_map.get(code, [])
+
+    class FakeSvc:
+        _retry = staticmethod(lambda fn, tries=1, delay=0, validate=None: fn())
+
+    rot = _build_rotation(rows, rows, FakeSvc(), FakeClient())
+    names = {s["name"] for s in rot["strong"] + rot["weak"]}
+    assert "独苗概念" not in names      # n=1 → 剔除
+    assert "稳定板块" in names          # n=2 → 保留
 
 
 def test_build_rotation_returns_unavailable_on_no_data():

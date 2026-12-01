@@ -830,8 +830,22 @@ def _build_rotation(rows: list[dict], candidates: list[dict],
         return {"available": False, "strong": [], "weak": [], "spread": 0.0,
                 "switching": False, "flow_basis": "sector_sum", "note": "无全A数据"}
 
-    # 只对「有代表性」的票查板块归属（涨停/接近涨停/大成交），避免 5500 次请求
-    probe = [r for r in candidates][:24]
+    # 探针池：**不能只取涨停股**。只取涨停股会让探针高度同质（今天涨停的
+    # 全在少数几个题材），板块统计必然失真——实测曾出现「昨日首板」这类
+    # 选股标签冒充「最强板块」。改为「成交额最大的活跃股」+「涨跌幅两端」，
+    # 覆盖全市场风格，才谈得上「板块轮动」。
+    probe_pool = [r for r in rows if not r.get("is_bj") and not r.get("is_st")]
+    by_amt = sorted(probe_pool, key=lambda r: r["amount"], reverse=True)[:24]
+    by_rise = sorted(probe_pool, key=lambda r: r["chg"], reverse=True)[:6]
+    by_fall = sorted(probe_pool, key=lambda r: r["chg"])[:6]
+    seen: set[str] = set()
+    probe: list[dict] = []
+    for r in [*by_amt, *by_rise, *by_fall]:
+        if r["code"] in seen:
+            continue
+        seen.add(r["code"])
+        probe.append(r)
+    probe = probe[:36]
     sector: dict[str, dict] = {}
     for r in probe:
         try:
@@ -844,7 +858,12 @@ def _build_rotation(rows: list[dict], candidates: list[dict],
         for b in boards:
             bname = str(b.get("board_symbol_name") or "")
             btype = str(b.get("board_type") or "")
-            if not bname or btype == "3":   # 3=地域板块，不参与轮动
+            # 只保留**真实板块**：4=概念题材、12=行业分类。
+            # 排除 3=地域板块，以及 5=通达信「选股条件标签」（新进指标股 /
+            # 非周期股 / 基金重仓 / 最近多板 / 专精特新 / 昨日首板 …）。
+            # 这些标签是选股筛选器产物，不是产业板块；放进来会让「昨日首板」
+            # 「基金独门」「壳资源」冒充「最强板块」，轮动结论完全失真。
+            if not bname or btype not in ("4", "12"):
                 continue
             slot = sector.setdefault(bname, {
                 "name": bname, "code": str(b.get("board_symbol") or ""),
@@ -875,20 +894,29 @@ def _build_rotation(rows: list[dict], candidates: list[dict],
     def finish(s: dict) -> dict:
         members = max(1, s["members"])
         leads = sorted(s["leads"], key=lambda x: x["chg"], reverse=True)[:3]
+        # **主判据是涨跌停家数差**（板块自带计数，覆盖全板块成员），
+        # 探针均涨幅只做参考。实测教训：若用探针均值排序，极端行情下
+        # 稀土永磁 3 只探针全在 +17%~+20%，被算成「板块 +18.88%」，
+        # 而全市场中位数只有 -1.10% —— 严重失真。
+        net_limit = s["limit_up"] - s["limit_down"]
         return {
             "name": s["name"], "code": s["code"], "kind": s["kind"],
-            # 口径：探针成分股（涨停/准涨停/大成交）的均涨幅，**不是**官方板块指数；
-            # 它衡量「该板块的强势股今天怎么走」，方向上与板块指数一致，绝对幅度会偏大。
             "chg": _round(s["chg_sum"] / members, 2),
-            "chg_basis": "probe_mean",
+            "chg_basis": "probe_mean",       # 探针均涨幅，非官方板块指数
             "probe_n": members,
             "limit_up": s["limit_up"], "limit_down": s["limit_down"],
+            "net_limit": net_limit,          # 涨停 − 跌停（强弱主判据）
             "main_net_yi": _round(s["main_net_yi"], 2),
             "leads": leads,
         }
 
     profiled = [finish(s) for s in sector.values()]
-    profiled.sort(key=lambda x: x["chg"], reverse=True)
+    # 只保留**有代表性**的板块：探针股 ≥2 只。
+    # 单探针板块（n=1）的"均涨幅"就是那一只票的涨幅，用它代表整个板块
+    # 会得出荒谬结论（实测曾把某只涨停股所在的标签算成「最强板块 +19.99%」）。
+    profiled = [x for x in profiled if x["probe_n"] >= 2]
+    # 排序：先比「涨停−跌停」，同分再比探针均涨幅
+    profiled.sort(key=lambda x: (x["net_limit"], x["chg"]), reverse=True)
 
     # 强弱两极**不重叠**：板块够多时取头尾各 3 个互不相交的板块
     n = len(profiled)
@@ -900,17 +928,25 @@ def _build_rotation(rows: list[dict], candidates: list[dict],
     else:
         strong, weak = profiled, profiled
 
+    # 价差用**探针均涨幅差**衡量（保留原有意义与阈值），同时单独给出
+    # 「净涨跌停家数差」作为更稳的强弱口径——两者都对外暴露，UI 可选择展示。
     spread = _round(strong[0]["chg"] - weak[0]["chg"], 2) if strong and weak else 0.0
+    net_spread = (strong[0]["net_limit"] - weak[0]["net_limit"]) if strong and weak else 0
+    # 轮动成立需要：价差够大 + 板块样本足够 + 两极的**涨跌停方向相反**（核心判据）
     switching = bool(
         spread >= ROTATION_MIN_SPREAD
+        and net_spread >= 2
         and len(profiled) >= ROTATION_MIN_SECTORS
-        and (strong[0]["limit_up"] > strong[0]["limit_down"])
-        and (weak[0]["limit_down"] >= weak[0]["limit_up"])
+        and strong[0]["net_limit"] > 0
+        and weak[0]["net_limit"] <= 0
     )
     note = (
-        f"最强 {strong[0]['name']} {strong[0]['chg']:+.2f}%（涨停 {strong[0]['limit_up']}/"
-        f"跌停 {strong[0]['limit_down']}）vs 最弱 {weak[0]['name']} {weak[0]['chg']:+.2f}%"
-        f"（涨停 {weak[0]['limit_up']}/跌停 {weak[0]['limit_down']}），价差 {spread:+.2f}pct"
+        f"最强 {strong[0]['name']}（涨停 {strong[0]['limit_up']}/跌停 "
+        f"{strong[0]['limit_down']}，净 {strong[0]['net_limit']:+d}，"
+        f"探针均涨 {strong[0]['chg']:+.2f}%）vs 最弱 {weak[0]['name']}"
+        f"（涨停 {weak[0]['limit_up']}/跌停 {weak[0]['limit_down']}，"
+        f"净 {weak[0]['net_limit']:+d}，探针均涨 {weak[0]['chg']:+.2f}%），"
+        f"净涨跌停差 {net_spread:+d}"
         if strong and weak else "板块样本不足"
     )
     return {
@@ -918,6 +954,7 @@ def _build_rotation(rows: list[dict], candidates: list[dict],
         "strong": strong,
         "weak": weak,
         "spread": spread,
+        "net_spread": net_spread,       # 涨停−跌停 的两极差（更稳的强弱口径）
         "switching": switching,
         "flow_basis": "sector_sum",     # 板块级求和，非单票
         "note": note,

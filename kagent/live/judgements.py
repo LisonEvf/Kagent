@@ -522,9 +522,12 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
     contracting = liq.get("state") == "CONTRACTING"
 
     def j3_fn(row: dict) -> float:
+        # 量能比是**唯一的流动方向信号**，占绝对权重；
+        # 绝对成交额只作「市场体量」背景，低权且中性点定在长期中枢——
+        # 它单独说明不了"放量"，它大只代表市场大（实测 19,175 亿曾被误判成 +0.77 高位）。
         return _card_confidence([
-            (0.60, _signed(row.get("amt_ratio", 1.0), 1.0, 0.7)),
-            (0.40, _signed(row.get("amt_total_yi", 0.0), 13000, 8000)),
+            (0.85, _signed(row.get("amt_ratio", 1.0), 1.0, 0.5)),
+            (0.15, _signed(row.get("amt_total_yi", 0.0), 15000, 8000)),
         ])
 
     j3_conf = j3_fn(daily[-1]) if daily else 0.5
@@ -594,10 +597,10 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
             {"id": "R_FLOW_01", "ok": None, "detail": "资金流标注项，不参与触发"},
         ],
         "breakdown": [
-            {"label": "量能倍数", "score": round(_signed(ratio, 1.0, 0.7), 2), "weight": 0.60,
-             "note": f"{ratio:.2f}x"},
-            {"label": "绝对成交", "score": round(_signed(liq["amount_yi"], 13000, 8000), 2), "weight": 0.40,
-             "note": _yi(liq["amount_yi"])},
+            {"label": "量能倍数", "score": round(_signed(ratio, 1.0, 0.5), 2), "weight": 0.85,
+             "note": f"{ratio:.2f}x（流动方向主信号）"},
+            {"label": "绝对成交", "score": round(_signed(liq["amount_yi"], 15000, 8000), 2),
+             "weight": 0.15, "note": f"{_yi(liq['amount_yi'])}（体量背景，不作方向）"},
         ],
         "confidence_history": _history(
             daily, j3_fn,
@@ -968,17 +971,22 @@ def _counterpart_title(seq: int, title: str, concepts: list[str]) -> tuple[str, 
         return "DEFEND", fmt(titles[0])
 
     if seq == 5:
-        # 轮动：成立 ↔ 证伪
-        if "轮动：" in title or "轮动成立" in title:
-            return "OBSERVE", fmt(titles[1])
-        return "OBSERVE", fmt(titles[0])
+        # 轮动：成立（「… ← 资金」/「轮动成立」）↔ 证伪 ↔ 仅分化
+        if "证伪" in title:
+            return "OBSERVE", fmt(titles[0])
+        if "分化" in title:
+            return "OBSERVE", fmt(titles[0])
+        return "OBSERVE", fmt(titles[1])   # 轮动成立 → 对立面是「证伪」
 
-    # 通用：按立场取反
+    # 通用：按当前措辞落在哪一端，取**另一端**（绝不自指）
     if "抱团" in title or "小盘/科技弹性 >" in title or "放量" in title:
         return "DEFEND", fmt(titles[1])
-    if "转弱" in title or "权重抗跌" in title or "收缩" in title:
+    if "转弱" in title or "权重抗跌" in title or "收缩" in title or "退潮" in title:
         return "ATTACK", fmt(titles[0])
-    return "OBSERVE", fmt(titles[2])
+    if "高潮" in title:
+        return "DEFEND", fmt(titles[1])
+    # 中性档：对立面取**两个极端中更强的一端**，避免自指（主卡就是中性措辞）
+    return "ATTACK", fmt(titles[0])
 
 
 def _attach_counterparts(cards: list[dict]) -> list[dict]:
