@@ -211,6 +211,8 @@ class PhaseAnalyst:
             evidence = common
 
         conf = {"情绪高潮": 0.7, "普涨": 0.65, "抱团": 0.6, "撤退": 0.7,
+                # A2 新增两档：高潮次日退潮 / 高位杀跌，属于高确定性形态
+                "高潮退潮": 0.72, "高位杀跌": 0.74,
                 "混沌": 0.45}.get(structure, _FALLBACK_CONF)
         return {
             "headline": headline,

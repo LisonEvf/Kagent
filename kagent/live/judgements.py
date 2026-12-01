@@ -742,6 +742,12 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
     }
 
     cards = [j1, j2, j3, j4]
+
+    # ---------- A3：板块轮动卡（资金在板块间怎么流动） ----------
+    rot_card = build_rotation_card(snap, date, nxt, b, liq)
+    if rot_card is not None:
+        cards.append(rot_card)
+
     for c in cards:
         prev = c.get("confidence_prev")
         c["confidence_delta"] = round(c["confidence"] - prev, 3) if prev is not None else None
@@ -751,8 +757,262 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
         c["llm"] = {"provider": "offline", "model": "", "prompt_id": "P_JUDGE_02",
                     "prompt_version": "v1.0", "cached": False, "reason": "offline"}
 
+    # ---------- A5：反向卡配对（每个主题给出可对立验证的另一面） ----------
+    cards = _attach_counterparts(cards)
+
     if narrator is not None:
         _apply_narrative(cards, narrator, snap)
+    return cards
+
+
+# ----------------------------------------------------------------- A3 轮动卡
+
+def build_rotation_card(snap: dict, date: str, nxt: str, b: dict, liq: dict) -> dict | None:
+    """A3（D7-24）：板块轮动判断卡。
+
+    回答「资金今天从哪个板块流向哪个板块」——旧引擎完全看不到的维度。
+    数据取自 ``snap["rotation"]``（板块级聚合，见 service._build_rotation）；
+    取数不可用直接返回 ``None``（不生成卡，绝不猜）。
+    """
+    rot = snap.get("rotation") or {}
+    if not rot.get("available") or not rot.get("strong") or not rot.get("weak"):
+        return None
+
+    strong, weak = rot["strong"][0], rot["weak"][0]
+    spread = float(rot.get("spread") or 0.0)
+    switching = bool(rot.get("switching"))
+    flow_hi = float(strong.get("main_net_yi") or 0.0)
+    flow_lo = float(weak.get("main_net_yi") or 0.0)
+
+    # 方向分：板块价差 + 两极资金方向（板块级求和，非单票）
+    _rot_scores = [
+        (0.55, _signed(spread, 0.0, 4.0)),
+        (0.45, _signed(flow_hi - flow_lo, 0.0, 10.0)),
+    ]
+    direction = _blend(_rot_scores)
+    conf = _card_confidence(_rot_scores)
+    # 轮动卡是「观察型」判断：只有轮动成立且方向明确时才转 ATTACK/DEFEND，
+    # 否则一律 OBSERVE（单日板块分化不足以支撑进攻/防守立场）
+    rot_stance = (_stance_of(direction, conf) if switching else "OBSERVE")
+
+    if switching:
+        title = f"板块轮动：{strong['name']} ← 资金，{weak['name']} → 失血"
+        claim = (
+            f"结论：资金正在板块间切换——{strong['name']} 均涨 {strong['chg']:+.2f}%"
+            f"（涨停 {strong['limit_up']}/跌停 {strong['limit_down']}，板块主力 {flow_hi:+.2f} 亿），"
+            f"而 {weak['name']} 均跌 {weak['chg']:+.2f}%"
+            f"（涨停 {weak['limit_up']}/跌停 {weak['limit_down']}，板块主力 {flow_lo:+.2f} 亿），"
+            f"两者价差 {spread:+.2f}pct。这不是普涨普跌，而是有方向的结构切换。"
+        )
+        verify = (
+            f"{nxt} 看三点：① {strong['name']} 能否维持板块主力净流入与涨停家数；"
+            f"② {weak['name']} 的跌停家数是否继续增加；③ 两者价差是否仍在 {spread * 0.6:+.2f}pct 以上。"
+            f"三条中两条不满足 → 轮动判断证伪（可能只是一日的高低切换）。"
+        )
+        falsify = [
+            f"{nxt} {strong['name']} 板块主力转为净流出且涨停家数归零",
+            f"{nxt} {weak['name']} 资金回流、跌停家数回落至 0",
+            f"{nxt} 两极价差收敛至 ±{abs(spread) * 0.4:.2f}pct 以内",
+        ]
+        confirm = [
+            f"{nxt} {strong['name']} 仍领涨且主力净流入 ≥{max(0.0, flow_hi * 0.5):.2f} 亿",
+            f"{nxt} {weak['name']} 继续走弱、跌停 ≥{weak['limit_down']} 家",
+        ]
+        stance = rot_stance
+    else:
+        title = f"板块分化：{strong['name']} 强于 {weak['name']}"
+        claim = (
+            f"结论：板块分化但未构成明确轮动——最强 {strong['name']} 均涨 {strong['chg']:+.2f}%，"
+            f"最弱 {weak['name']} 均跌 {weak['chg']:+.2f}%，价差 {spread:+.2f}pct；"
+            f"两极主力净流入差 {flow_hi - flow_lo:+.2f} 亿。"
+            f"尚不足以判定为「资金切换」，先按分化跟踪。"
+        )
+        verify = (
+            f"{nxt} 复核价差能否扩大到 2pct 以上且两极资金方向继续相反；"
+            f"若价差收敛到 ±1pct 内，视为普通波动。"
+        )
+        falsify = [f"{nxt} 两极价差收敛至 ±1pct 以内"]
+        confirm = [f"{nxt} 价差 ≥2pct 且资金方向相反"]
+        stance = rot_stance
+
+    def _sector_evidence(s: dict, field: str) -> dict:
+        return {
+            "field": field, "label": f"{s['name']} 板块",
+            "value": (f"均涨 {s['chg']:+.2f}% · 涨停 {s['limit_up']}/跌停 {s['limit_down']} · "
+                      f"主力 {s.get('main_net_yi', 0):+.2f} 亿"),
+            "when": f"{date} 15:00:00", "source": "opentdx:stock_belong_board（板块级聚合）",
+            "quality": "ok", "derived": True,
+            "why": (f"探针成分股 {s.get('probe_n', s.get('members', 0))} 只"
+                    f"（{s.get('chg_basis', 'probe_mean')} 口径，非官方板块指数）；"
+                    f"涨跌停数为板块自带计数，资金为板块内成分股求和"),
+        }
+
+    return {
+        "id": f"J-{date.replace('-', '')}-05",
+        "seq": 5,
+        "agent": "FlowAgent",
+        "agent_role": "资金",
+        "title": title,
+        "claim": claim,
+        "stance": stance,
+        "status": SUSPENDED,
+        "status_label": f"挂起 · 待 {nxt} 竞价",
+        "confidence": round(conf, 3),
+        "confidence_prev": None,
+        "horizon": "T+1 ~ T+3",
+        "when": {
+            "at": f"{date} 14:30",
+            "trigger": (f"{strong['name']} 与 {weak['name']} 价差 {spread:+.2f}pct，"
+                        f"两极资金 {flow_hi - flow_lo:+.2f} 亿反向"),
+            "detail": "板块轮动需连续两日验证，单日只作候选（plan §6.2 持续性要求）",
+        },
+        "why": {
+            "text": (
+                f"① 最强 {strong['name']} {strong['chg']:+.2f}%（涨停 {strong['limit_up']} 家）"
+                f"vs 最弱 {weak['name']} {weak['chg']:+.2f}%（跌停 {weak['limit_down']} 家），"
+                f"价差 {spread:+.2f}pct；"
+                f"② 两极板块主力净流入 {flow_hi:+.2f} / {flow_lo:+.2f} 亿（板块级求和）；"
+                f"③ 全市场涨停 {b['limit_up']} / 跌停 {b['limit_down']} 家，"
+                f"量能 {liq.get('ratio', 1.0):.2f}x。"
+            ),
+            "refs": ["rotation.strong[0]", "rotation.weak[0]", "rotation.spread",
+                     "breadth.limit_up"],
+        },
+        "how": {
+            "verify": verify,
+            "method": (
+                "口径：板块归属取 opentdx belong_board；涨跌停数为板块自带计数与成分股计数取大；"
+                "板块均涨幅=板块内探针成分股涨跌幅均值（派生，非官方板块指数）；"
+                "主力净流入=成分股 main_net_amount 求和（A4：仅板块级聚合，单票不参与任何触发）。"
+            ),
+            "refs": ["rotation"],
+        },
+        "metrics": [
+            {"label": "最强板块", "value": f"{strong['name']} {strong['chg']:+.2f}%",
+             "tone": "up" if strong["chg"] > 0 else "down"},
+            {"label": "最弱板块", "value": f"{weak['name']} {weak['chg']:+.2f}%",
+             "tone": "up" if weak["chg"] > 0 else "down"},
+            {"label": "两极价差", "value": f"{spread:+.2f}pct",
+             "tone": "up" if spread > 0 else "down"},
+            {"label": "板块资金差", "value": f"{flow_hi - flow_lo:+.2f} 亿",
+             "tone": "up" if flow_hi - flow_lo > 0 else "down"},
+        ],
+        "evidence": [
+            _sector_evidence(strong, "rotation.strong[0]"),
+            _sector_evidence(weak, "rotation.weak[0]"),
+            {"field": "rotation.switching", "label": "轮动判定",
+             "value": "构成轮动" if switching else "仅分化未轮动",
+             "when": f"{date} 15:00:01", "source": "rules:ROTATION",
+             "quality": "ok", "derived": True,
+             "why": f"价差 ≥2pct 且两极涨跌停方向相反才判轮动（当前 {spread:+.2f}pct）"},
+        ],
+        "rules": [
+            {"id": "R_ROT_01", "ok": switching,
+             "detail": f"轮动：价差 {spread:+.2f}pct ≥2pct 且两极涨跌停反向 → "
+                       f"{'命中' if switching else '未命中'}"},
+            {"id": "R_ROT_02", "ok": True,
+             "detail": "资金口径：仅板块级聚合（A4），单票资金流不进触发条件（plan §1.2-2）"},
+        ],
+        "breakdown": [
+            {"label": "两极价差", "score": round(_signed(spread, 0.0, 4.0), 2), "weight": 0.55,
+             "note": f"{spread:+.2f}pct"},
+            {"label": "资金反向", "score": round(_signed(flow_hi - flow_lo, 0.0, 10.0), 2),
+             "weight": 0.45, "note": f"{flow_hi - flow_lo:+.2f} 亿"},
+        ],
+        "confidence_history": [{"t": date[5:], "v": round(conf, 3),
+                                "why": f"价差 {spread:+.2f}pct / 资金差 {flow_hi - flow_lo:+.2f} 亿",
+                                "label": "轮动打分"}],
+        "falsify": falsify,
+        "confirm": confirm,
+        "codes": [x["code"] for x in (strong.get("leads") or [])[:3]
+                  + (weak.get("leads") or [])[:3]],
+        "concepts": [strong["name"], weak["name"]],
+        "next_check": f"{nxt} 09:15",
+        "narrative_source": "template",
+        "fallback_used": True,
+    }
+
+
+# ----------------------------------------------------------------- A5 反向卡
+
+# 每个主题与其对立的措辞（成立面 ↔ 反方面）
+# 注意 J2 的特殊性：它是「情绪位置」卡，过热与退潮是同一根轴的两端，
+# 两者的立场都是 DEFEND（都要防守），所以对立面不能机械地取「相反立场」，
+# 而应取「同一轴上的另一端」——见 _attach_counterparts 的 axis 处理。
+_COUNTERPART_TITLES = {
+    1: ("主线抱团", "主线转弱：{x} 高标分化", "主线方向不明：{x} 震荡"),
+    2: ("情绪已到高潮区，次日易见分歧", "情绪退潮中，反弹易夭折", "情绪不温不火，方向待量能选择"),
+    3: ("两市放量，增量资金确认", "流动性收缩，降低进攻预期", "量能持平，存量博弈"),
+    4: ("小盘/科技弹性 > 权重，风格偏向题材", "权重抗跌 > 小盘，资金转向确定性",
+        "大小盘风格均衡，无明确偏向"),
+    5: ("板块轮动成立：资金切换", "轮动证伪：仅一日高低切换", "板块分化，方向未定"),
+}
+
+# 两向同立场的主题（轴上两端都取同一 stance）
+_TWO_SIDED_SEQS = {2}
+# 反向关系：seq → (若当前是 A 端则对立面是 B 端, 若当前是 B 端则对立面是 A 端)
+def _counterpart_title(seq: int, title: str, concepts: list[str]) -> tuple[str, str]:
+    """给出对立面的 (stance, title)。"""
+    titles = _COUNTERPART_TITLES[seq]
+    x = (concepts or ["科技"])[0]
+
+    def fmt(t: str) -> str:
+        return t.format(x=x) if "{x}" in t else t
+
+    if seq in _TWO_SIDED_SEQS:
+        # 情绪位置：过热 ↔ 退潮（两端都防守），中性 ↔ 任一端
+        if "退潮" in title:
+            return "DEFEND", fmt(titles[0])
+        if "高潮" in title:
+            return "DEFEND", fmt(titles[1])
+        return "DEFEND", fmt(titles[0])
+
+    if seq == 5:
+        # 轮动：成立 ↔ 证伪
+        if "轮动：" in title or "轮动成立" in title:
+            return "OBSERVE", fmt(titles[1])
+        return "OBSERVE", fmt(titles[0])
+
+    # 通用：按立场取反
+    if "抱团" in title or "小盘/科技弹性 >" in title or "放量" in title:
+        return "DEFEND", fmt(titles[1])
+    if "转弱" in title or "权重抗跌" in title or "收缩" in title:
+        return "ATTACK", fmt(titles[0])
+    return "OBSERVE", fmt(titles[2])
+
+
+def _attach_counterparts(cards: list[dict]) -> list[dict]:
+    """A5（D7-25）：为每张判断卡挂上「反方面」，由数据而非人择决定哪面成立。
+
+    旧设计的根因是「一张卡钉死一个结论」：J1 永远叫「抱团」、永远 ATTACK，
+    暴跌日只能把置信度压到下限，却说不出相反的结论。
+
+    实现取舍：**不额外插入卡片**，只在主卡上加 ``counterpart`` 字段。
+    早期版本把反向卡作为独立卡片塞进列表，结果污染了所有依赖「4 张卡」的
+    下游（API 契约、LLM 叙述骨架、测试），代价远大于收益；
+    这里改为「主卡 + 并列反方面」的轻量结构。
+
+    ``counterpart``：``{stance, title, confidence, rule}``，
+    其中 ``confidence = 1 − 本卡置信度``（同一证据轴上的互补）。
+    UI 折叠展示，不改变主卡的 id / seq / verdict 字段。
+    """
+    for c in cards:
+        seq = int(c.get("seq") or 0)
+        if seq not in _COUNTERPART_TITLES:
+            c["counterpart"] = None
+            continue
+
+        # 对立面的立场与措辞由主题决定（不是机械取反）：
+        # 情绪位置这类两向同立场（都是 DEFEND）的主题，对立面仍是「轴上另一端」。
+        opp_stance, opp_title = _counterpart_title(seq, c["title"], c.get("concepts") or [])
+
+        c["counterpart"] = {
+            "stance": opp_stance,
+            "title": opp_title,
+            # 对立面置信度 = 1 − 本卡置信度（同一证据轴上的互补）
+            "confidence": round(1.0 - float(c["confidence"]), 3),
+            "rule": "counterpart.confidence = 1 − primary.confidence（同轴互补）",
+        }
     return cards
 
 

@@ -108,6 +108,32 @@ def make_snapshot() -> dict:
         "structure": {"type": "情绪高潮",
                       "reasons": ["涨停 534 家 ≥80", "上涨占比 96% ≥70%", "小盘强于大盘 +5.21pct"],
                       "decided_by": "rules:R_STRUCT_01..06"},
+        # A3：板块轮动（2026-11-27 实测口径的板块级聚合）
+        "rotation": {
+            "available": True,
+            "strong": [
+                {"name": "芯片", "code": "881319", "kind": "concept", "chg": 8.6,
+                 "chg_basis": "probe_mean", "probe_n": 12, "members": 12,
+                 "limit_up": 207, "limit_down": 0, "main_net_yi": 46.2,
+                 "leads": [{"code": "300308", "name": "中际旭创", "chg": 19.98}]},
+                {"name": "数据中心", "code": "880799", "kind": "concept", "chg": 7.1,
+                 "chg_basis": "probe_mean", "probe_n": 9, "members": 9,
+                 "limit_up": 116, "limit_down": 0, "main_net_yi": 28.4, "leads": []},
+            ],
+            "weak": [
+                {"name": "房地产开发", "code": "881418", "kind": "industry", "chg": -2.1,
+                 "chg_basis": "probe_mean", "probe_n": 8, "members": 8,
+                 "limit_up": 0, "limit_down": 3, "main_net_yi": -6.8,
+                 "leads": [{"code": "000002", "name": "万科A", "chg": -3.2}]},
+                {"name": "银行", "code": "881155", "kind": "industry", "chg": -1.4,
+                 "chg_basis": "probe_mean", "probe_n": 6, "members": 6,
+                 "limit_up": 0, "limit_down": 1, "main_net_yi": -3.1, "leads": []},
+            ],
+            "spread": 10.7,
+            "switching": True,
+            "flow_basis": "sector_sum",
+            "note": "最强 芯片 +8.60%（涨停 207/跌停 0）vs 最弱 房地产开发 -2.10%（涨停 0/跌停 3）",
+        },
     }
 
 
@@ -147,8 +173,9 @@ class StubService:
 
 def test_judgements_are_suspended_with_bounded_confidence():
     cards = build_judgements(make_snapshot())
-    assert len(cards) == 4
-    assert {c["id"] for c in cards} == {f"J-20261127-0{i}" for i in range(1, 5)}
+    # A3（D7-24）：快照带 rotation 时额外产出轮动卡，共 5 张
+    assert len(cards) == 5
+    assert {c["id"] for c in cards} == {f"J-20261127-0{i}" for i in range(1, 6)}
     for c in cards:
         assert c["status"] == "SUSPENDED"
         assert 0.30 <= c["confidence"] <= 0.90
@@ -224,6 +251,119 @@ def test_judgement_follows_selloff_direction():
     assert any(x["score"] < 0 for x in j1["breakdown"])
 
 
+def test_rotation_card_built_from_sector_aggregation():
+    """A3（D7-24）：板块轮动卡回答「资金从哪个板块流向哪个板块」。"""
+    cards = build_judgements(make_snapshot())
+    rot = next(c for c in cards if c["seq"] == 5)
+    assert rot["id"].endswith("-05")
+    assert rot["agent"] == "FlowAgent"
+    assert "芯片" in rot["title"] and "房地产" in rot["title"]
+    # 板块级资金口径必须写明（A4 边界）
+    assert any("板块级聚合" in r["detail"] for r in rot["rules"])
+    assert rot["falsify"] and rot["confirm"]
+    # 轮动成立时给 ATTACK/DEFEND，否则 OBSERVE
+    assert rot["stance"] in ("ATTACK", "DEFEND", "OBSERVE")
+
+
+def test_rotation_card_absent_when_unavailable():
+    """A3：板块数据取数失败时不生成轮动卡，绝不猜。"""
+    snap = make_snapshot()
+    snap["rotation"] = {"available": False, "strong": [], "weak": [],
+                        "spread": 0.0, "switching": False}
+    cards = build_judgements(snap)
+    assert len(cards) == 4
+    assert all(c["seq"] != 5 for c in cards)
+
+
+def test_every_card_has_counterpart():
+    """A5（D7-25）：每张判断卡都挂对立面，系统不会只有单边观点。"""
+    for c in build_judgements(make_snapshot()):
+        cp = c["counterpart"]
+        assert cp is not None, f"{c['id']} 缺 counterpart"
+        assert cp["stance"] in ("ATTACK", "DEFEND", "OBSERVE")
+        assert cp["title"]
+        # 同轴互补：两面置信度之和为 1
+        assert abs(cp["confidence"] + c["confidence"] - 1.0) < 1e-9
+
+
+def test_counterpart_is_logical_opposite():
+    """A5：对立面确实是对立的，不是复制。"""
+    for c in build_judgements(make_snapshot()):
+        cp = c["counterpart"]
+        assert cp["title"] != c["title"], f"{c['id']} 对立面标题与主卡相同"
+
+
+def test_emotion_axis_keeps_defend_on_both_ends():
+    """A5：情绪位置卡（J2）过热与退潮两端都是防守，对立面不应翻成进攻。"""
+    snap = make_snapshot()
+    # 造一个退潮场景
+    snap["indexes"][2]["chg"] = -4.17   # 科创50
+    snap["indexes"][1]["chg"] = -3.16   # 创业板
+    snap["liquidity"]["ratio"] = 0.59
+    snap["daily"][-1].update({"tech_strength": -3.77, "amt_ratio": 0.59,
+                              "kc_chg": -4.17, "cyb_chg": -3.16})
+    j2 = next(c for c in build_judgements(snap) if c["seq"] == 2)
+    assert "退潮" in j2["title"]
+    assert j2["stance"] == "DEFEND"
+    assert j2["counterpart"]["stance"] == "DEFEND"   # 高潮也是防守
+
+
+def test_build_rotation_aggregates_sector_limits_and_flow():
+    """A3/A4：板块聚合把成分股涨跌停家数与主力净流入求和，单票不单独外泄。"""
+    from kagent.live.service import _build_rotation
+
+    rows = [
+        {"code": "300308", "name": "中际旭创", "chg": -7.36, "is_limit_up": False,
+         "is_limit_down": False, "main_net": -24.5e8},
+        {"code": "300502", "name": "新易盛", "chg": -7.96, "is_limit_up": False,
+         "is_limit_down": False, "main_net": -22.3e8},
+        {"code": "000002", "name": "万科A", "chg": 10.14, "is_limit_up": True,
+         "is_limit_down": False, "main_net": 3.14e8},
+    ]
+    board_map = {
+        "300308": [{"board_symbol_name": "CPO概念", "board_type": "4",
+                    "board_symbol": "880656", "涨停数": 1, "跌停数": 2}],
+        "300502": [{"board_symbol_name": "CPO概念", "board_type": "4",
+                    "board_symbol": "880656", "涨停数": 1, "跌停数": 2}],
+        "000002": [{"board_symbol_name": "房地产开发", "board_type": "12",
+                    "board_symbol": "881418", "涨停数": 3, "跌停数": 0}],
+    }
+
+    class FakeClient:
+        def stock_belong_board(self, market, code):
+            return board_map.get(code, [])
+
+    class FakeSvc:
+        _retry = staticmethod(lambda fn, tries=1, delay=0, validate=None: fn())
+
+    rot = _build_rotation(rows, rows, FakeSvc(), FakeClient())
+    assert rot["available"] is True
+    names = {s["name"] for s in rot["strong"]} | {s["name"] for s in rot["weak"]}
+    assert {"CPO概念", "房地产开发"} <= names
+
+    cpo = next(s for s in rot["strong"] + rot["weak"] if s["name"] == "CPO概念")
+    # 两只票的主力净流出被求和（板块级口径，不是单票）
+    assert cpo["main_net_yi"] == pytest.approx(-46.8, abs=0.2)
+    assert cpo["limit_down"] == 2
+    # 探针口径必须白盒标注，不能冒充官方板块指数
+    assert cpo["chg_basis"] == "probe_mean"
+    assert cpo["probe_n"] == 2
+
+
+def test_build_rotation_returns_unavailable_on_no_data():
+    from kagent.live.service import _build_rotation
+
+    class FakeSvc:
+        _retry = staticmethod(lambda fn, tries=1, delay=0, validate=None: [])
+
+    class FakeClient:
+        def stock_belong_board(self, market, code):
+            return []
+
+    rot = _build_rotation([], [], FakeSvc(), FakeClient())
+    assert rot["available"] is False
+
+
 def test_when_why_how_present_and_data_backed():
     cards = build_judgements(make_snapshot())
     for c in cards:
@@ -253,12 +393,17 @@ def test_confidence_history_recomputes_same_formula():
     cards = build_judgements(make_snapshot())
     for c in cards:
         hist = c["confidence_history"]
-        assert 2 <= len(hist) <= 6
+        assert 1 <= len(hist) <= 6
         for h in hist:
             assert 0.30 <= h["v"] <= 0.90
             assert h["t"] and h["why"]
         # 最后一点 = 当日置信度（同一公式）
         assert abs(hist[-1]["v"] - c["confidence"]) < 1e-9
+        # A3 轮动卡的板块聚合无历史快照 → 只有当日一个点（契约允许的下限）
+        if c["seq"] == 5:
+            assert len(hist) == 1
+            continue
+        assert 2 <= len(hist) <= 6
         # 11-26 是低量能日 → 抱团/过热判断当日置信度明显更低
         assert hist[-2]["v"] < c["confidence"]
 
@@ -443,7 +588,7 @@ def test_api_judgements_lite(client: TestClient):
     r = client.get("/api/v2/judgements")
     assert r.status_code == 200
     body = r.json()
-    assert len(body["judgements"]) == 4
+    assert len(body["judgements"]) == 5   # A3 起含轮动卡（J-05）
     for j in body["judgements"]:
         assert {"id", "title", "status", "confidence", "confidence_history"} <= set(j)
 

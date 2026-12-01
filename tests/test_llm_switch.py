@@ -202,7 +202,7 @@ def test_narrator_applies_valid_output():
     narrator = JudgementNarrator(FakeProvider(valid_payload(cards)))
     res = narrator.enrich(snap, cards)
     assert res["ok"] is True
-    assert len(res["cards"]) == 4
+    assert len(res["cards"]) == 5   # A3 起含轮动卡（J-05），随 cards 数量走
     assert res["meta"]["provider"] == "fake"
     # 只改文本，不改判定相关字段
     assert cards[0]["status"] == "SUSPENDED"

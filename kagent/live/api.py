@@ -163,7 +163,8 @@ def _bootstrap(snap: dict, cards: list[dict] | None = None) -> dict:
             "date": snap["as_of"],
             "structure": snap["structure"],
             "tone": ("ATTACK" if snap["structure"]["type"] in ("情绪高潮", "普涨", "抱团") else
-                     "DEFEND" if snap["structure"]["type"] == "撤退" else "OBSERVE"),
+                     "DEFEND" if snap["structure"]["type"] in
+                     ("撤退", "高潮退潮", "高位杀跌") else "OBSERVE"),
             "indexes": snap["indexes"],
             "breadth": snap["breadth"],
             "liquidity": snap["liquidity"],
@@ -175,8 +176,12 @@ def _bootstrap(snap: dict, cards: list[dict] | None = None) -> dict:
             "top_list": snap["top_list"],
             "bottom_list": snap["bottom_list"],
             "daily": snap["daily"],
+            # A3：板块轮动（板块级聚合；不可用时 available=False）
+            "rotation": snap.get("rotation") or {"available": False},
         },
         "judgements": cards,
+        # B：LLM 的「矛盾发现」观察（不进入判断卡，不改变规则结论）
+        "observations": _observations(snap, cards),
         "watchlist": build_watchlist(snap, cards, holdings_store.list_holdings(),
                                        get_service().stock),
         "alerts": build_alerts(snap, cards),
@@ -184,7 +189,8 @@ def _bootstrap(snap: dict, cards: list[dict] | None = None) -> dict:
         "verification": build_verification(snap, cards),
         "timeline": _timeline(snap),
         "risk": {
-            "tone": "WARN" if snap["structure"]["type"] in ("情绪高潮", "撤退") else "OK",
+            "tone": ("WARN" if snap["structure"]["type"] in
+                     ("情绪高潮", "撤退", "高潮退潮", "高位杀跌") else "OK"),
             "position_cap": 0.6,
             "position_pct": 0.0,
             "blocks": [],
@@ -195,6 +201,34 @@ def _bootstrap(snap: dict, cards: list[dict] | None = None) -> dict:
             ],
         },
     }
+
+
+def _observations(snap: dict, cards: list[dict]) -> dict:
+    """B（D7-26）：RotationAnalyst 的矛盾发现结果（不进入判断卡）。
+
+    规则引擎无覆盖时（如「AI 硬件杀跌 + 地产链抢筹」），这里给出可追溯、
+    可证伪的**观察条目**；LLM 不可用时退回 ``ok=False``，前端折叠显示原因。
+    注意：本函数永不抛异常、永不阻塞主流程。
+    """
+    try:
+        from kagent.live.rotation import get_rotation_analyst
+
+        analyst = get_rotation_analyst()
+        if not analyst.enabled():
+            return {"ok": False, "items": [], "reason": "offline",
+                    "note": "未配置 LLM，矛盾发现不可用（判断卡不受影响）"}
+        res = analyst.analyze(snap, cards)
+        return {
+            "ok": bool(res.get("ok")),
+            "items": res.get("observations") or [],
+            "reason": res.get("meta", {}).get("reason", ""),
+            "provider": res.get("meta", {}).get("provider", ""),
+            "model": res.get("meta", {}).get("model", ""),
+            "cached": res.get("meta", {}).get("cached", False),
+        }
+    except Exception as exc:  # noqa: BLE001 - 观察层失败绝不影响主流程
+        return {"ok": False, "items": [], "reason": f"error: {type(exc).__name__}",
+                "note": "矛盾发现异常，已忽略"}
 
 
 def _schedule_enrich(snap: dict, cards: list[dict]) -> None:
@@ -941,7 +975,8 @@ def _market_block(snap: dict) -> dict:
             "date": snap["as_of"],
             "structure": snap["structure"],
             "tone": ("ATTACK" if snap["structure"]["type"] in ("情绪高潮", "普涨", "抱团") else
-                     "DEFEND" if snap["structure"]["type"] == "撤退" else "OBSERVE"),
+                     "DEFEND" if snap["structure"]["type"] in
+                     ("撤退", "高潮退潮", "高位杀跌") else "OBSERVE"),
             "indexes": snap["indexes"],
             "breadth": snap["breadth"],
             "liquidity": snap["liquidity"],
@@ -957,7 +992,8 @@ def _market_block(snap: dict) -> dict:
         "watchlist": build_watchlist(snap, [], holdings_store.list_holdings(),
                                      get_service().stock),
         "risk": {
-            "tone": "WARN" if snap["structure"]["type"] in ("情绪高潮", "撤退") else "OK",
+            "tone": ("WARN" if snap["structure"]["type"] in
+                     ("情绪高潮", "撤退", "高潮退潮", "高位杀跌") else "OK"),
             "position_cap": 0.6,
             "position_pct": 0.0,
             "blocks": [],

@@ -83,6 +83,18 @@ export function JudgementCard({
           </span>
         </div>
 
+        {j.counterpart && (
+          <div className="jcounter"
+            title={`A5 反向卡：同一证据轴上的对立面。${j.counterpart.rule}`}>
+            <span className="lb">对立面</span>
+            <span className={`cp-stance cp-${j.counterpart.stance}`}>
+              {STANCE_LABEL[j.counterpart.stance] ?? j.counterpart.stance}
+            </span>
+            <span className="cp-title">{j.counterpart.title}</span>
+            <span className="cp-conf">置信 {j.counterpart.confidence.toFixed(2)}</span>
+          </div>
+        )}
+
         <div className="w3">
           <div>
             <div className="k"><i>⏱</i>WHEN 何时</div>

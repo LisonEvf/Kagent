@@ -38,11 +38,41 @@ def test_poll_interval_slows_at_lunch():
     assert pulse.poll_interval("IDLE", datetime(2026, 11, 30, 20, 0)) == 600
 
 
-def test_trading_phases_and_market_ttl():
+def test_trading_phases_and_market_ttl(monkeypatch):
+    """快照 TTL 分时段（D7-15），且**与跑测试的时刻无关**。
+
+    原实现直接用 ``datetime.now()`` 判时段，导致盘后跑 CI 必然失败
+    （返回 300s 而断言 ≤120）。这里把 ``session_phase`` 固定到指定时刻，
+    覆盖全部四档。
+    """
+    from kagent.live import service as service_mod
     from kagent.live.service import LiveMarketService
 
     svc = LiveMarketService()
-    assert 20 <= svc._snap_ttl() <= 120
+
+    def ttl_at(now: datetime) -> int:
+        """把 session_phase 固定为 now 对应的真实时段，再取 TTL。"""
+        phase = session_phase(now)          # 用真实实现算出该时刻的时段
+        monkeypatch.setattr(service_mod, "session_phase", lambda: phase)
+        return svc._snap_ttl()
+
+    cases = [
+        (datetime(2026, 11, 30, 9, 20), 30),    # 集合竞价
+        (datetime(2026, 11, 30, 9, 45), 30),    # 开盘验证
+        (datetime(2026, 11, 30, 10, 30), 30),   # 盘中
+        (datetime(2026, 11, 30, 14, 30), 30),   # 做 T 窗口
+        (datetime(2026, 11, 30, 15, 10), 120),  # 收盘日志
+        (datetime(2026, 11, 30, 20, 0), None),  # 盘后 → max(ttl_s, 300)
+        (datetime(2026, 11, 28, 10, 0), None),  # 周六 → 同上
+    ]
+    for now, expected in cases:
+        ttl = ttl_at(now)
+        if expected is None:
+            assert ttl == max(svc.ttl_s, 300), f"{now} -> {ttl}"
+        else:
+            assert ttl == expected, f"{now} -> {ttl}"
+
+    monkeypatch.undo()
 
 
 # --------------------------------------------------------------- 新增告警规则

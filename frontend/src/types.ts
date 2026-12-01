@@ -142,6 +142,52 @@ export interface Market {
   top_list: Array<{ code: string; name: string; chg: number; close: number; amount_yi: number }>
   bottom_list: Array<{ code: string; name: string; chg: number; close: number; amount_yi: number }>
   daily: DailyCtx[]
+  /** A3（D7-24）：板块轮动（板块级聚合）。取数失败时 available=false。 */
+  rotation?: RotationBlock
+}
+
+export interface RotationSector {
+  name: string
+  code: string
+  kind: 'concept' | 'industry' | string
+  chg: number
+  /** 口径：探针成分股均涨幅，非官方板块指数 */
+  chg_basis?: string
+  probe_n?: number
+  members?: number
+  limit_up: number
+  limit_down: number
+  main_net_yi: number
+  leads?: Array<{ code: string; name: string; chg: number }>
+}
+
+export interface RotationBlock {
+  available: boolean
+  strong: RotationSector[]
+  weak: RotationSector[]
+  spread: number
+  switching: boolean
+  flow_basis?: string
+  note?: string
+}
+
+/** B（D7-26）：RotationAnalyst 的矛盾发现条目（不进入判断卡）。 */
+export interface Observation {
+  pattern: 'ROTATION' | 'STYLE_SHIFT' | 'DIVERGENCE' | 'CONTRADICTION' | 'NONE'
+  text: string
+  evidence_refs: string[]
+  falsify: string
+  confidence: number
+}
+
+export interface ObservationsBlock {
+  ok: boolean
+  items: Observation[]
+  reason?: string
+  note?: string
+  provider?: string
+  model?: string
+  cached?: boolean
 }
 
 export interface EvidenceRow {
@@ -210,6 +256,13 @@ export interface Judgement {
   horizon: string
   narrative_source: 'template' | 'llm'
   fallback_used: boolean
+  /** A5（D7-25）：同轴对立面。confidence = 1 − 主卡置信度。 */
+  counterpart?: {
+    stance: Stance
+    title: string
+    confidence: number
+    rule: string
+  } | null
   llm?: {
     provider?: string
     model?: string
@@ -348,6 +401,8 @@ export interface Bootstrap {
   phase: PhaseBlock
   market: Market
   judgements: Judgement[]
+  /** B（D7-26）：LLM 矛盾发现（不进入判断卡，不改变规则结论）。 */
+  observations?: ObservationsBlock
   watchlist: Watchlist
   alerts: Alert[]
   discussion: DiscussionMessage[]

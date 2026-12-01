@@ -65,8 +65,10 @@ v1 的九态演示 UI 已被 v2 取代：删掉 `demoData` / `demoSse` / `contra
 | 领域 | 交付物 |
 |---|---|
 | 数据服务 | `kagent/live/service.py`：全 A 快照（5,580 只）/ 指数 40 日 / 397 板块 / 龙头概念归属 / 个股 K 线·分时·资金·筹码；45s TTL + 磁盘缓存降级 |
-| 判断引擎 | `kagent/live/judgements.py`：4 条**挂起判断**（主线抱团 / 情绪过热 / 流动性扩张 / 小盘风格），置信度可复算 + 6 日演化 + WHEN·WHY·HOW + 证伪条件 |
+| 判断引擎 | `kagent/live/judgements.py`：5 条**挂起判断**（主线方向 / 情绪位置 / 流动性 / 大小盘风格 / **板块轮动**），**方向敏感打分**（有符号归一，暴跌会真扣分）+ 立场由方向推导 + 置信度衡量确定性 + 每卡挂**对立面** `counterpart` |
 | 团队讨论 | `kagent/live/discussion.py`：8 条带 `event_id` / `@责任链` / 证据 chip 的消息，含 PlanAgent ↔ RiskAgent 分歧线程 |
+| 板块轮动 | `kagent/live/service.py` 的 `_build_rotation`：按 `belong_board` 聚合板块涨跌停家数与**板块级**主力资金（A4：单票资金仍不进触发条件），输出强弱两极 + 轮动判定 |
+| 矛盾发现 | `kagent/live/rotation.py`：`RotationAnalyst` 让 LLM 指出规则未覆盖的矛盾，但 `pattern` 只能取枚举、`evidence_refs` 必须命中真实字段路径、数字过白名单（三道防线），**不产出结论** |
 | 筹码分布 | `kagent/live/chips.py`：换手衰减 + 三角核，派生口径白盒（`derived=true` + `method`） |
 | API | `kagent/live/api.py`：`/api/v2/bootstrap`、`/judgements`、`/stock/{code}`、`/decision`（人工留痕）、`/decisions`、`/pulse`（脉冲状态）、`/stream`（SSE：告警 + 脉冲通知） |
 | UI | **行动台**（时段清单 / 标的计划：买点·止损·目标·仓位·盈亏比 / 持仓卖出侧）· 判断挂起台（2×2）· 市场脉冲 · 验证清单 · 团队讨论 · 证据抽屉四 TAB · **关注弹窗** · 核验面板（分时 / 日 K / 筹码分布） |
@@ -191,7 +193,7 @@ pip install -e ".[dev]"     # + pytest / pytest-asyncio
 
 ```bash
 python -m pytest tests/ -q
-# 340 passed（含 tests/test_phase6.py 36 例 + tests/test_live_v2.py 18 例）
+# 795 passed（含 tests/test_live_v2.py 33 例 + tests/test_rotation.py 17 例）
 ```
 
 测试**完全离线**：数据层走 fixture 回放，LLM 走离线 fallback provider，不依赖实时服务器。

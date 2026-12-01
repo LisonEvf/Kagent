@@ -487,6 +487,36 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
 }
 .jfalsify .fl { color: var(--faint); }
 .jfalsify .fl::before { content: '· '; color: #3d4a5e; }
+
+/* A5 反向卡（对立面）：同一证据轴上的另一面，折叠式单行 */
+.jcounter {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 9px;
+  padding: 4px 6px;
+  font-size: 10.5px;
+  border-left: 2px solid #3d4a5e;
+  background: rgba(120, 140, 170, 0.05);
+}
+.jcounter .lb {
+  color: var(--faint);
+  letter-spacing: 0.5px;
+  font-size: 9.5px;
+  flex-shrink: 0;
+}
+.jcounter .cp-stance {
+  border-radius: 3px;
+  padding: 0 5px;
+  font-size: 9.5px;
+  flex-shrink: 0;
+}
+.jcounter .cp-ATTACK { color: #ff8a5c; background: rgba(255, 138, 92, 0.1); }
+.jcounter .cp-DEFEND { color: #5cc9ff; background: rgba(92, 201, 255, 0.1); }
+.jcounter .cp-OBSERVE { color: var(--faint); background: rgba(140, 160, 190, 0.1); }
+.jcounter .cp-title { color: var(--faint); }
+.jcounter .cp-conf { margin-left: auto; color: #3d4a5e; white-space: nowrap; }
 .jlink {
   margin-left: auto;
   border: none;

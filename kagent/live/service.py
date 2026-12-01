@@ -470,6 +470,13 @@ class LiveMarketService:
             key=lambda r: r["amount"], reverse=True,
         )[:26]
 
+        # ---- A3：板块轮动聚合（D7-24）----
+        # 复用 belong_board 自带的「涨停数/跌停数」，按板块累加成分股的
+        # 涨跌停计数与主力净流入，得到「哪个板块在吸金、哪个在失血」。
+        # 这是今天最重要、而旧引擎完全看不见的维度：资金从 AI 硬件切向地产链。
+        # 取数失败返回 available=False，绝不猜。
+        rotation = _build_rotation(rows, candidates, self, c)
+
         # 用「所属板块」反查抱团概念（真实 board 归属，不是关键词硬编码）
         concept_hits: dict[str, dict] = {}
         for r in candidates[:22]:
@@ -592,6 +599,7 @@ class LiveMarketService:
             "daily": daily,
             "concepts": concepts[:14],
             "industries": industries[:10],
+            "rotation": rotation,
             "hot_concepts": hot_concepts,
             "leaders": leaders,
             "top_list": top,
@@ -791,6 +799,129 @@ def stat_median(xs: list[float]) -> float:
     s = sorted(xs)
     n = len(s)
     return s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2
+
+
+# ---------------------------------------------------------------------------
+# A3：板块轮动聚合（D7-24）
+# ---------------------------------------------------------------------------
+
+# 轮动判定阈值（纯规则，可被语义记忆覆盖；改动仍需人工确认）
+ROTATION_MIN_SPREAD = 2.0      # 最强板块 − 最弱板块 ≥2pct 才算「有轮动」
+ROTATION_MIN_SECTORS = 3       # 至少 3 个板块参与才算「有结构」
+ROTATION_FLOW_YI = 3.0         # 板块主力净流入 ≥3 亿才算「明显吸金」
+
+
+def _build_rotation(rows: list[dict], candidates: list[dict],
+                    svc, client) -> dict:
+    """按板块聚合涨跌停家数与主力资金，输出「强弱两极 + 轮动判定」。
+
+    数据来源全部是 opentdx 既有字段：
+    - ``belong_board`` 返回的 ``涨停数`` / ``跌停数``（板块自带计数）；
+    - 成分股的 ``is_limit_up`` / ``is_limit_down`` / ``main_net``（本模块累加）。
+
+    设计取舍（A4 边界）：
+    - **只做板块级聚合**，单票资金流依旧不进入任何 SignalEvent（plan §1.2-2）；
+      板块内正负相抵后噪音显著下降，才允许作为「轮动」的证据；
+    - 取数失败一律返回 ``available=False``，绝不猜。
+
+    :return: ``{available, strong, weak, spread, switching, flow_basis, note}``
+    """
+    if not rows:
+        return {"available": False, "strong": [], "weak": [], "spread": 0.0,
+                "switching": False, "flow_basis": "sector_sum", "note": "无全A数据"}
+
+    # 只对「有代表性」的票查板块归属（涨停/接近涨停/大成交），避免 5500 次请求
+    probe = [r for r in candidates][:24]
+    sector: dict[str, dict] = {}
+    for r in probe:
+        try:
+            boards = svc._retry(
+                lambda r=r: client.stock_belong_board(
+                    market_of(r["code"]), bare_code(r["code"])),
+                tries=2, delay=0.35, validate=lambda b: bool(b)) or []
+        except Exception:  # noqa: BLE001 - 单票查不到就跳过，不影响整体
+            continue
+        for b in boards:
+            bname = str(b.get("board_symbol_name") or "")
+            btype = str(b.get("board_type") or "")
+            if not bname or btype == "3":   # 3=地域板块，不参与轮动
+                continue
+            slot = sector.setdefault(bname, {
+                "name": bname, "code": str(b.get("board_symbol") or ""),
+                "kind": "concept" if btype == "4" else "industry",
+                "members": 0, "limit_up": 0, "limit_down": 0,
+                "main_net_yi": 0.0, "chg_sum": 0.0, "leads": [],
+            })
+            slot["members"] += 1
+            slot["limit_up"] += 1 if r["is_limit_up"] else 0
+            slot["limit_down"] += 1 if r["is_limit_down"] else 0
+            slot["main_net_yi"] += r["main_net"] / 1e8
+            slot["chg_sum"] += r["chg"]
+            slot["leads"].append({"code": r["code"], "name": r["name"], "chg": r["chg"]})
+            # 板块自带的涨停/跌停计数取最大（同一板块多次返回同一数）
+            try:
+                slot["limit_up"] = max(slot["limit_up"], int(b.get("涨停数") or 0))
+            except (TypeError, ValueError):
+                pass
+            try:
+                slot["limit_down"] = max(slot["limit_down"], int(b.get("跌停数") or 0))
+            except (TypeError, ValueError):
+                pass
+
+    if not sector:
+        return {"available": False, "strong": [], "weak": [], "spread": 0.0,
+                "switching": False, "flow_basis": "sector_sum", "note": "板块归属取数失败"}
+
+    def finish(s: dict) -> dict:
+        members = max(1, s["members"])
+        leads = sorted(s["leads"], key=lambda x: x["chg"], reverse=True)[:3]
+        return {
+            "name": s["name"], "code": s["code"], "kind": s["kind"],
+            # 口径：探针成分股（涨停/准涨停/大成交）的均涨幅，**不是**官方板块指数；
+            # 它衡量「该板块的强势股今天怎么走」，方向上与板块指数一致，绝对幅度会偏大。
+            "chg": _round(s["chg_sum"] / members, 2),
+            "chg_basis": "probe_mean",
+            "probe_n": members,
+            "limit_up": s["limit_up"], "limit_down": s["limit_down"],
+            "main_net_yi": _round(s["main_net_yi"], 2),
+            "leads": leads,
+        }
+
+    profiled = [finish(s) for s in sector.values()]
+    profiled.sort(key=lambda x: x["chg"], reverse=True)
+
+    # 强弱两极**不重叠**：板块够多时取头尾各 3 个互不相交的板块
+    n = len(profiled)
+    if n >= 6:
+        strong, weak = profiled[:3], profiled[-3:][::-1]
+    elif n >= 2:
+        half = max(1, n // 2)
+        strong, weak = profiled[:half], profiled[-half:][::-1]
+    else:
+        strong, weak = profiled, profiled
+
+    spread = _round(strong[0]["chg"] - weak[0]["chg"], 2) if strong and weak else 0.0
+    switching = bool(
+        spread >= ROTATION_MIN_SPREAD
+        and len(profiled) >= ROTATION_MIN_SECTORS
+        and (strong[0]["limit_up"] > strong[0]["limit_down"])
+        and (weak[0]["limit_down"] >= weak[0]["limit_up"])
+    )
+    note = (
+        f"最强 {strong[0]['name']} {strong[0]['chg']:+.2f}%（涨停 {strong[0]['limit_up']}/"
+        f"跌停 {strong[0]['limit_down']}）vs 最弱 {weak[0]['name']} {weak[0]['chg']:+.2f}%"
+        f"（涨停 {weak[0]['limit_up']}/跌停 {weak[0]['limit_down']}），价差 {spread:+.2f}pct"
+        if strong and weak else "板块样本不足"
+    )
+    return {
+        "available": True,
+        "strong": strong,
+        "weak": weak,
+        "spread": spread,
+        "switching": switching,
+        "flow_basis": "sector_sum",     # 板块级求和，非单票
+        "note": note,
+    }
 
 
 def classify_structure(breadth: dict, liq_ratio: float, spread: float,
