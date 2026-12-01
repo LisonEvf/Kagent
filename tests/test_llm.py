@@ -106,3 +106,82 @@ def test_invoke_fallback_on_forbidden(monkeypatch):
     )
     assert rec.fallback_used is True
     assert "降级" in rec.raw_response
+
+
+# ---------------- Area 6：严格 schema 校验 + 一致性接线 ----------------
+
+def _valid_review_output() -> str:
+    return json.dumps({
+        "guess": "若放量突破前高则趋势延续，否则震荡",
+        "reasoning_chain": [
+            {"step": 1, "input_field": "limit_up", "rule": "R_STRUCT_01", "conclusion": "x"},
+        ],
+    })
+
+
+def test_strict_schema_passes_valid(monkeypatch):
+    """输出符合注册 schema → schema_valid=True，不降级。"""
+    client = LLMClient(gateway_url="")
+    monkeypatch.setattr(client._provider, "complete", lambda *a, **k: _valid_review_output())
+    rec = client.invoke(prompt_id="P_REVIEW_01", prompt_version="v1.0",
+                        context=[{"role": "user", "content": "复盘"}])
+    assert rec.validation.schema_valid is True
+    assert rec.fallback_used is False
+
+
+def test_strict_schema_missing_field_falls_back(monkeypatch):
+    """缺必填字段 guess → schema_valid=False → fallback。"""
+    client = LLMClient(gateway_url="")
+    monkeypatch.setattr(
+        client._provider, "complete",
+        lambda *a, **k: json.dumps({"reasoning_chain": []}),
+    )
+    rec = client.invoke(prompt_id="P_REVIEW_01", prompt_version="v1.0",
+                        context=[{"role": "user", "content": "复盘"}])
+    assert rec.fallback_used is True
+    assert any("缺必填字段" in e for e in rec.validation.errors)
+
+
+def test_strict_schema_type_mismatch_falls_back(monkeypatch):
+    """字段类型不符（step 应为 int 却给字符串）→ fallback。"""
+    client = LLMClient(gateway_url="")
+    monkeypatch.setattr(
+        client._provider, "complete",
+        lambda *a, **k: json.dumps({
+            "guess": "若放量则延续，否则震荡",
+            "reasoning_chain": [{"step": "1", "input_field": "limit_up",
+                                  "rule": "R", "conclusion": "x"}],
+        }),
+    )
+    rec = client.invoke(prompt_id="P_REVIEW_01", prompt_version="v1.0",
+                        context=[{"role": "user", "content": "复盘"}])
+    assert rec.fallback_used is True
+    assert any("类型" in e for e in rec.validation.errors)
+
+
+def test_structure_conflict_marks_consistency(monkeypatch):
+    """LLM 输出结构类型与规则判定冲突 → consistency 失败 → fallback。"""
+    client = LLMClient(gateway_url="")
+    monkeypatch.setattr(
+        client._provider, "complete",
+        lambda *a, **k: json.dumps({
+            "guess": "若放量则延续，否则转向混沌",
+            "reasoning_chain": [],
+            "structure_type": "chaos",  # 规则实判普涨
+        }),
+    )
+    rec = client.invoke(prompt_id="P_REVIEW_01", prompt_version="v1.0",
+                        context=[{"role": "user", "content": "复盘"}],
+                        expected_structure="puzhang")
+    assert rec.validation.consistency is False
+    assert rec.fallback_used is True
+
+
+def test_field_refs_extracted_from_chain():
+    """field_refs 正确提取 reasoning_chain 的 input_field（原实现提取整条 dict）。"""
+    from kagent.llm.validation import check_field_refs
+    # 客户端已把 dict 列表压成 input_field 字符串列表再传入
+    ok, _ = check_field_refs(["limit_up", "fail_limit"], ["limit_up", "fail_limit"])
+    assert ok is True
+    bad, _ = check_field_refs(["limit_up", "fail_limit"], ["limit_up"])
+    assert bad is False

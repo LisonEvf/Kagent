@@ -32,6 +32,8 @@ from kagent.contracts.intraday import (
     IntradayAlerts,
 )
 from kagent.contracts.market import FlowDivergence, KeyLevels, SectorAnomaly
+from kagent.config import settings
+from kagent.metrics.calibration import CalibrationStore
 
 
 class IntradaySentinel:
@@ -40,11 +42,17 @@ class IntradaySentinel:
     # 阈值（plan §6.2 派生；语义记忆可覆盖）
     SECTOR_ANOMALY_MIN = 3     # 单板块同时异动 ≥3 只 → 结构维度
     DIVERGENCE_MIN_MINUTES = 30  # 大小盘背离持续 ≥30 分钟 → 资金维度（纯行情）
+    # Area 3：诱多/诱空的校准器输入（pre-calibration 原始置信度）。
+    # calibrate("intraday", TRAP_RAW_CONFIDENCE) 的入参；影子运行据此记录原始样本。
+    TRAP_RAW_CONFIDENCE = 0.7
 
     def __init__(self, *, sector_anomaly_min: int = SECTOR_ANOMALY_MIN,
-                 divergence_min_minutes: int = DIVERGENCE_MIN_MINUTES) -> None:
+                 divergence_min_minutes: int = DIVERGENCE_MIN_MINUTES,
+                 calibrators: CalibrationStore | None = None) -> None:
         self.SECTOR_ANOMALY_MIN = sector_anomaly_min
         self.DIVERGENCE_MIN_MINUTES = divergence_min_minutes
+        # Area 3：诱多/诱空置信度经校准器（样本不足时原样返回）
+        self.calibrators = calibrators or CalibrationStore(settings.calibration_store_path)
 
     def run(
         self,
@@ -292,8 +300,8 @@ class IntradaySentinel:
             return kl.prev_high
         return breakout_ref
 
-    @staticmethod
     def _check_trap(
+        self,
         code: str, recent: list[dict], ref: float,
         limit_stats: dict | None = None,
     ) -> IntradayAlert | None:
@@ -319,7 +327,7 @@ class IntradaySentinel:
                     return IntradayAlert(
                         code=code,
                         kind=BULL_TRAP, conclusion=BULL_TRAP,
-                        confidence=0.7,
+                        confidence=self.calibrators.calibrate("intraday", self.TRAP_RAW_CONFIDENCE),
                         evidence=[f"price={price}>ref={ref:.2f}",
                                   f"upper_shadow={(high - price) / price:.1%}",
                                   f"vol_ratio={vol / prev_vol:.2f}"],
@@ -333,7 +341,7 @@ class IntradaySentinel:
                 return IntradayAlert(
                     code=code,
                     kind=BULL_TRAP, conclusion=BULL_TRAP,
-                    confidence=0.7,
+                    confidence=self.calibrators.calibrate("intraday", self.TRAP_RAW_CONFIDENCE),
                     evidence=[f"price={price}>ref={ref:.2f}",
                               f"sector_limit_up_delta={limit_stats.get('limit_up_delta')}",
                               f"fail_rate={limit_stats.get('fail_rate')}"],
@@ -345,7 +353,7 @@ class IntradaySentinel:
                 return IntradayAlert(
                     code=code,
                     kind=BEAR_TRAP, conclusion=BEAR_TRAP,
-                    confidence=0.7,
+                    confidence=self.calibrators.calibrate("intraday", self.TRAP_RAW_CONFIDENCE),
                     evidence=[f"low={low}<ref={ref:.2f}",
                               f"recovered price={price}>ref",
                               f"vol_ratio={vol / prev_vol:.2f}"],

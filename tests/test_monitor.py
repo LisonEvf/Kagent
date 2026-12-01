@@ -55,7 +55,8 @@ def test_holding_stop_breach_is_danger():
 
 
 def test_holding_below_ma20_is_warn():
-    stock = make_stock(close=500.0)
+    # 非涨停日：chg=1.5% 避免被 Fix #2 的「已涨停→降级 info」逻辑吞掉
+    stock = make_stock(close=500.0, chg=1.5)
     bars = stock["kline"]
     # 前 15 天 530、后 5 天 500 → MA20≈522，现价 500 低于 MA20 但高于止损
     for i, b in enumerate(bars[-20:]):
@@ -69,15 +70,17 @@ def test_holding_below_ma20_is_warn():
 
 def test_t_overheat_and_oversold():
     # 300308 是创业板：偏离阈值 ±7%（D7-16 分板），7.5/-7.5 触发
+    # 非涨停日（chg=1.5%）：涨停时做 T 会降级为静默，测不到「反 T」建议
+    t_stock = lambda c: make_stock(close=516.15, chg=1.5)
     hot = {"300308": {"deviation_pct": 7.5, "vol_ratio": 0.7, "avg": 480.0}}
-    alerts = evaluate(snap_with(), [], [HOLDING], stock_fn, auction_t=hot)
+    alerts = evaluate(snap_with(), [], [HOLDING], t_stock, auction_t=hot)
     assert "T_OVERHEAT" in kinds(alerts)
     a = next(x for x in alerts if x["kind"] == "T_OVERHEAT")
     assert "反 T" in " ".join(a["why"])
     assert "创业板阈值 ±7%" in " ".join(a["why"])
 
     cold = {"300308": {"deviation_pct": -7.2, "vol_ratio": 0.6, "avg": 500.0}}
-    alerts = evaluate(snap_with(), [], [HOLDING], stock_fn, auction_t=cold)
+    alerts = evaluate(snap_with(), [], [HOLDING], t_stock, auction_t=cold)
     assert "T_OVERSOLD" in kinds(alerts)
 
 
@@ -188,13 +191,32 @@ def test_plan_today_fill_stop_breach_is_trap():
 
 
 def test_plan_healthy_no_alert():
-    """计划标的在买点区间内、未破止损 → 不告警。"""
+    """计划标的在买点区间内、未破止损 → 不告警。
+
+    计划未给 entry.zone 时无「到买点」依据，不发 PLAN_ENTRY（2026-12-01 收敛）。
+    """
     plan = {"code": "300502", "name": "新易盛", "chase_max": 8.0,
             "stop": {"price": 200.0}}
     stock = make_stock(close=226.0)
     stock["quote"].update({"pre_close": 220.0, "open": 223.0, "close": 226.0})
     alerts = evaluate(_snap_as_of(), [], [], lambda c: stock, plans=[plan], as_of=AS_OF)
     assert alerts == []
+
+
+def test_plan_entry_only_inside_zone():
+    """回归（2026-12-01）：PLAN_ENTRY 只在价格落入 entry.zone 时发，区间外不发。"""
+    plan = {"code": "300502", "name": "新易盛", "chase_max": 8.0,
+            "stop": {"price": 200.0}, "entry": {"zone": [205.0, 215.0]},
+            "size": {"pct": 0.3}}
+
+    def at(price: float):
+        s = make_stock(close=price, pre_close=216.0)
+        s["quote"].update({"open": 216.0, "close": price})
+        return evaluate(_snap_as_of(), [], [], lambda c: s, plans=[plan], as_of=AS_OF)
+
+    assert "PLAN_ENTRY" in kinds(at(210.0))     # 区间内 → 提示
+    assert "PLAN_ENTRY" not in kinds(at(226.0))  # 已过买点（仅未破止损）→ 不提示
+    assert "PLAN_ENTRY" not in kinds(at(198.0))  # 已破止损 → 走 PLAN_STOP 而非建仓
 
 
 def test_plan_for_held_code_not_duplicated():

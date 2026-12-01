@@ -5,8 +5,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-
 import pytest
 
 from kagent.live import holdings_store
@@ -37,15 +35,23 @@ def make_bars(n: int = 40, start: float = 400.0) -> list[dict]:
     return bars
 
 
-def make_stock(close: float = 516.15, chg: float = 19.98) -> dict:
+def make_stock(close: float = 516.15, chg: float = 19.98, pre_close: float | None = None) -> dict:
+    """构造行情夹具。
+
+    ``pre_close`` 缺省按 ``close / (1 + chg%)`` 反推，保证 ``chg`` 与价格自洽。
+    需要「非涨停」形态时显式传 ``chg``（如 1.5）或直接给 ``pre_close``，
+    否则默认的 ``chg=19.98`` 在创业板会被 ``is_limit_up`` 判为涨停。
+    """
     bars = make_bars(40, start=close / 1.2)
     bars[-1]["c"] = close
     bars[-1]["h"] = close
+    pc = pre_close if pre_close is not None else round(close / (1 + chg / 100), 2)
+    real_chg = round((close / pc - 1) * 100, 2) if pc else chg
     return {
         "code": "300308", "name": "中际旭创",
-        "quote": {"close": close, "pre_close": round(close / (1 + chg / 100), 2),
+        "quote": {"close": close, "pre_close": pc,
                   "open": close * 0.98, "high": close, "low": close * 0.95,
-                  "chg": chg, "amount_yi": 333.97, "turnover": 6.38, "vol_ratio": 1.44,
+                  "chg": real_chg, "amount_yi": 333.97, "turnover": 6.38, "vol_ratio": 1.44,
                   "main_net_yi": 39.63, "main_net_5d_yi": 51.28},
         "kline": bars,
         "chip": {"peak": close * 0.82, "profit_ratio": 0.55,

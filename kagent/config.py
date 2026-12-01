@@ -65,5 +65,8 @@ class Settings(BaseSettings):
     advance_decline_warn: float = -0.4
     sector_inflow_warn: float = 1e8
 
+    # ---- 度量层（Area 3 校准器持久化路径）----
+    calibration_store_path: str = "data/calibration.json"
+
 
 settings = Settings()

@@ -21,7 +21,11 @@ from datetime import datetime
 from kagent.config import settings
 from kagent.contracts.llm import LLMCallRecord, LLMValidation
 from kagent.llm.gateway import FallbackLLMProvider, StreamProxyClient, build_provider
-from kagent.llm.validation import validate
+from kagent.llm.validation import (
+    validate,
+    validate_schema,
+    structure_conflict,
+)
 
 
 class LLMClient:
@@ -92,8 +96,14 @@ class LLMClient:
         allowed_inputs: list[str] | None = None,
         guess: str | None = None,
         consistency: bool = True,
+        expected_structure: str | None = None,
     ) -> LLMCallRecord:
-        """调用 LLM，返回白盒记录。校验失败重试一次，再失败走 fallback。"""
+        """调用 LLM，返回白盒记录。校验失败重试一次，再失败走 fallback。
+
+        :param expected_structure: 规则引擎判定的结构类型（Area 6 一致性接线）。
+            传入后，若 LLM 输出显式给出不同的 ``structure_type`` → 判一致性失败
+            （落实 §16.1 硬边界：LLM 不得自行判定结构类型）。
+        """
         temperature = temperature if temperature is not None else self.temperature
         max_tokens = max_tokens or self.max_tokens
         model = self.default_model
@@ -112,17 +122,27 @@ class LLMClient:
         latency_ms = int((time.time() - start) * 1000)
 
         parsed = self._parse(raw)
-        schema_valid = self._check_schema(parsed)
+        schema_valid, schema_error = self._check_schema(prompt_id, parsed)
+
+        # Area 6：field_refs 正确提取 reasoning_chain 中的 input_field 字符串
+        rc = parsed.get("reasoning_chain")
+        input_fields = (
+            [d.get("input_field") for d in rc if isinstance(d, dict) and d.get("input_field")]
+            if isinstance(rc, list) else []
+        )
+        # Area 6：一致性——LLM 输出结构类型与规则引擎冲突则降级
+        consistency_ok = consistency and not structure_conflict(parsed, expected_structure)
 
         validation = validate(
             raw_response=raw,
             parsed_output=parsed,
             schema_valid=schema_valid,
-            input_fields=list(parsed.get("reasoning_chain", [])) if isinstance(parsed.get("reasoning_chain"), list) else [],
+            input_fields=input_fields,
             allowed_inputs=allowed_inputs,
             guess=guess,
-            consistency=consistency,
+            consistency=consistency_ok,
             max_output_tokens=max_tokens,
+            schema_error=schema_error,
         )
 
         fallback_used = not validation.passed
@@ -130,10 +150,12 @@ class LLMClient:
             raw = self._fallback_raw(prompt_version, context)
             parsed = self._parse(raw)
             latency_ms = int((time.time() - start) * 1000)
+            # Area 6：保留原始失败原因与一致性信号（不再用原始 consistency 参数覆盖）
             validation = LLMValidation(
                 schema_valid=True, field_refs=True, forbidden_words=True,
-                format_ok=True, consistency=consistency, length_ok=True,
-                errors=["fallback_used: 校验失败，降级为规则模板"],
+                format_ok=True, consistency=consistency_ok, length_ok=True,
+                errors=[f"fallback_used: {e}" for e in validation.errors]
+                       + ["降级为规则模板"],
             )
 
         rec = LLMCallRecord(
@@ -180,9 +202,19 @@ class LLMClient:
             return {"raw": raw, "parse_error": "non-JSON response"}
 
     @staticmethod
-    def _check_schema(parsed: dict) -> bool:
-        """粗校验：输出为 dict 即视为 schema_valid（严格校验由调用方 Schema 兜底）。"""
-        return isinstance(parsed, dict)
+    def _check_schema(prompt_id: str, parsed: dict) -> tuple[bool, str]:
+        """严格 schema 校验（Area 6）：按该 prompt 注册的输出 schema 校验必填+类型。
+
+        有 schema → 严格校验（替代原“只判 dict”的过松校验）；无 schema → 退化为
+        结构校验（至少是对象），保证向后兼容。返回 ``(ok, 具体原因)``。
+        """
+        from kagent.prompts import get_registry
+
+        prompt = get_registry().get(prompt_id)
+        schema = getattr(prompt, "schema", None) if prompt else None
+        if schema:
+            return validate_schema(parsed, schema)
+        return (isinstance(parsed, dict), "")
 
     def _fallback_raw(self, prompt_version: str, context: list[dict]) -> str:
         """规则模板降级输出（plan §16.12 fallback）。"""

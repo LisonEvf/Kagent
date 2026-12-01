@@ -332,13 +332,20 @@ class LlmConfigBody(BaseModel):
 
 
 def _reset_llm_runtime() -> None:
-    """热切换：重建 narrator + 清空叙述缓存与 bootstrap 缓存。"""
+    """热切换：重建 narrator + PhaseAnalyst provider + 清空叙述缓存与 bootstrap 缓存。"""
     from kagent.live.narrator import reset_narrator
 
     reset_narrator()
     _narrative.clear()
     _narrative_fail.clear()
     _cache.pop("bootstrap", None)
+    # Fix #4: LLM 配置变更后重建 PhaseAnalyst 的 provider，否则仍走模板
+    global _analyst
+    if _analyst is not None:
+        try:
+            _analyst.reload_provider()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 @router.get("/llm/config")
@@ -456,6 +463,13 @@ def llm_reset() -> dict:
 @router.post("/llm/regenerate")
 def llm_regenerate() -> dict:
     """立即用新配置重算今天的叙述（后台跑，不阻塞）。"""
+    # Fix #4: regenerate 时也重建 analyst provider（可能由 saveLlm 触发但未经 _reset_llm_runtime）
+    global _analyst
+    if _analyst is not None:
+        try:
+            _analyst.reload_provider()
+        except Exception:  # noqa: BLE001
+            pass
     snap = get_service().market_snapshot()
     _narrative.clear()
     _narrative_fail.clear()

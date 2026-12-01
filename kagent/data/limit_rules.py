@@ -33,6 +33,11 @@ LIMIT_PCT = {"MAIN": 0.098, "ST": 0.048, "GEM": 0.198, "STAR": 0.198, "BJ": 0.29
 # 涨停价判定容差（元）
 _PRICE_TOL = 0.005
 
+# 一致性护栏：价格口径说涨停、但涨幅比涨停阈值低超过这么多（百分点），
+# 判为 pre_close 与 close 不同源（跨日/合成数据），以涨幅为准。
+# 取 1 个百分点：足以拦住「昨日涨停、今日回落」，又不影响 9.7% 落在涨停价这类正常四舍五入差。
+_PCT_GUARD = 1.0
+
 
 def board_of(code: str) -> str:
     """按代码前缀判板块：60/00→MAIN、30→GEM、68→STAR、8/4/92→BJ，未知默认 MAIN。"""
@@ -68,22 +73,39 @@ def is_limit_up(code: str, name: str, change_pct: float,
        ``round(pre_close * (1 + pct), 2)``，容差 ``_PRICE_TOL``；
     ② 否则用涨跌幅阈值（``change_pct >= pct * 100``）；
     ③ ST 优先：名称含 ST 取 ST 阈值（即使代码为主板）。
+
+    一致性护栏：``change_pct`` 与 ``pre_close``/``close`` 必须互相印证。
+    实盘中二者同源（都来自同一笔快照），但回放/合成/跨日缓存时
+    ``pre_close`` 可能属于上一交易日，直接用价格算涨停价会把
+    「昨日涨停、今日回落」误判为「今日涨停」。因此当**涨幅明显未达阈值**
+    （低于阈值 ``_PCT_GUARD`` 个百分点以上）而价格口径说涨停时，以涨幅为准。
+    小差异（如 9.7% vs 9.8% 但成交价正好在涨停价上）仍以价格为真值——
+    涨跌幅是按四舍五入的 pre_close 反推的，价格才是交易所的真实成交。
     """
     pct = _pct_for(code, name)
+    by_pct = change_pct >= pct * 100 - 1e-6
     if pre_close and close is not None:
         limit_price = round(pre_close * (1 + pct), 2)
-        return round(float(close), 2) >= limit_price - _PRICE_TOL
-    return change_pct >= pct * 100 - 1e-6
+        by_price = round(float(close), 2) >= limit_price - _PRICE_TOL
+        if by_price and change_pct < pct * 100 - _PCT_GUARD:
+            # 涨幅明显没到涨停却显示涨停价 → pre_close 与 close 不同源，判未涨停
+            return False
+        return by_price
+    return by_pct
 
 
 def is_limit_down(code: str, name: str, change_pct: float,
                   pre_close: float | None = None, close: float | None = None) -> bool:
-    """判定跌停（与 ``is_limit_up`` 对称）。"""
+    """判定跌停（与 ``is_limit_up`` 对称，含同一一致性护栏）。"""
     pct = _pct_for(code, name)
+    by_pct = change_pct <= -pct * 100 + 1e-6
     if pre_close and close is not None:
         limit_price = round(pre_close * (1 - pct), 2)
-        return round(float(close), 2) <= limit_price + _PRICE_TOL
-    return change_pct <= -pct * 100 + 1e-6
+        by_price = round(float(close), 2) <= limit_price + _PRICE_TOL
+        if by_price and change_pct > -pct * 100 + _PCT_GUARD:
+            return False
+        return by_price
+    return by_pct
 
 
 # ---------------------------------------------------------------------------

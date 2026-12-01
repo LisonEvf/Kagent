@@ -19,7 +19,11 @@ from kagent.contracts.review import ReviewCard, StructureHypothesis
 from kagent.contracts.market import MarketSnapshot
 from kagent.contracts.verification import VerifyPoint
 from kagent.llm.client import LLMClient
+from kagent.metrics.calibration import CalibrationStore
 from kagent.rules.engine import RuleEngine
+
+# Area 3：结构判定校准器（持久化到 data/calibration.json）
+_calibrators = CalibrationStore(settings.calibration_store_path)
 
 
 class ReviewAgent:
@@ -30,10 +34,12 @@ class ReviewAgent:
         engine: RuleEngine | None = None,
         llm: LLMClient | None = None,
         flow: FlowAgent | None = None,
+        calibrators: CalibrationStore | None = None,
     ) -> None:
         self.engine = engine or RuleEngine()
         self.llm = llm or LLMClient()
         self.flow = flow or FlowAgent()
+        self.calibrators = calibrators or _calibrators
         self._last_result: Any = None
 
     # ---------- 主入口 ----------
@@ -65,9 +71,15 @@ class ReviewAgent:
         # 2. 生成可证伪 guess（LLM 或规则模板）+ 推理链
         guess, reasoning_chain = self._generate_guess(result, snapshot, structure_type)
 
+        # Area 3：结构置信度经校准器（样本不足时原样返回，UI 标"校准不足"）
+        structure_confidence = self.calibrators.calibrate("structure", result.confidence)
+
         # 3. 组装 StructureHypothesis
         hyp = StructureHypothesis(
             guess=guess,
+            structure_confidence=structure_confidence,
+            # Area 3：校准器输入（pre-calibration），供影子运行事后记录样本
+            raw_structure_confidence=result.confidence,
             structure_type=structure_type,
             fallback_structure=self._fallback_structure(structure_type),
             verify_points=self._default_verify_points(structure_type),
@@ -148,6 +160,7 @@ class ReviewAgent:
             context=context,
             allowed_inputs=["limit_up", "limit_down", "fail_limit", "advance_count",
                             "decline_count", "large_small_diff", "limit_up_ratio"],
+            expected_structure=structure_type,  # Area 6：LLM 输出结构类型冲突时一致性降级
         )
         parsed = rec.parsed_output
         guess = (parsed.get("guess") if isinstance(parsed, dict) else "") or ""
@@ -246,12 +259,8 @@ class ReviewAgent:
 
     @staticmethod
     def _max_boards(snapshot: MarketSnapshot) -> int:
-        # MVP：从 top_sectors 取最高连板（A8 改从 LimitUpStore.max_boards(date) 取）
-        best = 0
-        for sec in snapshot.top_sectors:
-            if sec.boards > best:
-                best = sec.boards
-        return best
+        # 从 sector_stats 取最高连板（SectorMember 无 boards 属性；连板高度来自板块级统计）
+        return max((s.max_boards for s in snapshot.sector_stats), default=0)
 
     @staticmethod
     def _top_sector_limit_up(snapshot: MarketSnapshot) -> int:

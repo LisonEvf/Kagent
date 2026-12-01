@@ -365,7 +365,10 @@ export const useStore = create<UiState>((set, get) => ({
       liveAlerts: [...s.liveAlerts.slice(-19), a],
       unseenAlerts: s.unseenAlerts + 1,
     }))
-    if (a.level === 'danger') {
+    // Fix #1: 如果当前已有弹窗打开，不自动弹出新告警（避免覆盖用户正在查看的内容）
+    // 仅当没有弹窗时才自动弹出 danger 级告警
+    const currentAlert = get().alert
+    if (a.level === 'danger' && !currentAlert) {
       get().openAlert(a)
       if (a.code) void get().loadStock(a.code)
     } else {

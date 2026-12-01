@@ -61,9 +61,46 @@
 
 ---
 
+## RSI Phase 0：递归自我改进 · 反馈数据基础
+
+RSI 是覆盖在 Kagent 交易体系之上的「元学习」层（不参与盘中判定）：把每次市场分析 / 交易假设当作一次「可证伪的预测」，记录 → 事后回填结果 → 统计归因，反哺 Agent 的分析框架与规则。本阶段交付反馈闭环的数据基础。
+
+### DEC-R0.1 RSI 独立于盘中异步流，采用同步存储接口
+- **背景**：Kagent 盘中流走 LangGraph 异步（`MemoryStore` 为 async），但 RSI 的反馈回填 / 复盘归因是「盘后批处理」语义，且需被同步的定时任务与复盘 Agent 直接调用。
+- **决定**：`kagent/rsi/store.py` 的 `FeedbackStore` 采用**同步**接口；`InMemoryFeedbackStore`（测试/本地）+ `JSONFileFeedbackStore`（落盘、可 Git 管理回滚）。P1 再接入异步记忆层 / PostgreSQL。
+- **依据**：RSI 批处理语义 + 与盘中流解耦。
+
+### DEC-R0.2 `targets` 落在 `AnalysisOutcome.targets`，非 `AnalysisRecord` 顶层字段
+- **背景**：初版 writer 把 `targets=list(...)` 直接传给 `AnalysisRecord(...)`，但 `AnalysisRecord` 无 `targets` 字段（`targets` 属于嵌套的 `AnalysisOutcome`）。pydantic 默认忽略多余字段，导致 targets 被**静默丢弃**（反馈闭环空转）。
+- **决定**：writer 以 `outcome=AnalysisOutcome(targets=list(targets or []))` 写入；契约层 `AnalysisOutcome.targets: list[TargetPrediction]`。
+- **教训**：嵌套聚合体的数据必须经正确的子模型写入，避免静默丢数据。
+
+### DEC-R0.3 `FeedbackStore` 只追加语义：状态不可回退、目标按 code upsert
+- **背景**：plan §0 协议「只追加不修改」；反馈记录的事后回填不得覆盖历史。
+- **决定**：`status` 仅 `pending → verified`（`finalize_record` 对已 verified 记录回退请求强制按 verified 处理）；`update_target` 按 `code` **原地 upsert**（保持原始顺序，便于人类读）；`create_record` 同 id 幂等。
+- **硬边界**：`outcome` 只回填不整体覆盖，与原契约「徽章只由验证 Agent 写入」一致。
+
+### DEC-R0.4 OutcomeTracker 按 `expected_horizon_days` 选取验证偏移，数据判定方向
+- **背景**：默认偏移 (1,3,5) 交易日；不同假设的预期周期不同，需在「到达验证时点」一次性回填并验证。
+- **决定**：`run_checks()` 为每条 pending 记录选「第一个 >= `expected_horizon_days` 的偏移」、缺省取末偏移，向 `QuoteProvider` 拉取区间收益，`_classify()` 用硬编码死区（±0.3%）判定方向对错（**纯数据，LLM 不介入**）；无目标记录仅生成逻辑解释（`direction_accuracy=None`）。幂等：已验证记录被 `verified` 过滤排除。
+- **依据**：plan「事后回填」；方向判定须客观可复现。
+
+### DEC-R0.5 `QuoteProvider` 抽象 + JSON 存储 `mode="json"` 序列化
+- **背景**：行情源需可替换（生产封装 DataAdapter / opentdx；测试返回合成收益）；`model_dump()` 默认产出 datetime 对象，`json.dump` 报 `not JSON serializable`。
+- **决定**：`outcome_tracker.py` 定义 `QuoteProvider` Protocol（`get_target_return(code, from_date, to_date) -> TargetReturn`）；`JSONFileFeedbackStore` 的 `create_record` / `update_target` 用 `model_dump(mode="json")`。
+- **依据**：依赖倒置（测试注入 StaticQuoteProvider）+ JSON 可序列化。
+
+### DEC-R0.6 反馈记录 id 与 LLM 调用 id 前缀区分
+- **背景**：`next_feedback_id` 需唯一且具可读性；与既有 `EVT-` / `H-` 前缀区分以便检索。
+- **决定**：`RSI-{YYYYMMDD}-{seq:03d}`；入参日期支持 `YYYY-MM-DD`（自动去连字符）；`_counters` 按 clean-date 自增，`reset_counters()` 供测试隔离。
+- **依据**：plan §7 可追溯 id 规范。
+
+---
+
 ## 验收状态
 
 | 阶段 | DoD | 测试 | 状态 |
 |---|---|---|---|
 | Phase 2 | 全部通过 | `test_phase2.py` 10 项 + 全量 72 项 | ✅ 通过 |
 | Phase 3 | 竞价/开盘/风控/去重/徽章 | `test_phase3.py` 28 项 + 全量 100 项 | ✅ 通过 |
+| RSI Phase 0 | 反馈契约 + 只追加存储 + 结果回填幂等 + 全链路 | `tests/test_rsi_feedback.py` 17 项 | ✅ 通过 |

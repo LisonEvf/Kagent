@@ -25,6 +25,8 @@ Thumbs.db
 
 # Local scratch
 _inspect.ps1
+.commit_msg.txt
+**/.commit_msg.txt
 
 data/cache/
 

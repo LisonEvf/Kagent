@@ -529,3 +529,29 @@ open(p,'w',encoding='utf-8').write(s)
   唯一失败 `tests/test_freshness.py::test_trading_phases_and_market_ttl` 为既有、与本次无关（盘后 `_snap_ttl` 返回 300）。
 - **日期**：2026-11-30
 
+
+## D7-22 提交前修复：涨停误判护栏 + PLAN_ENTRY 语义收敛
+
+- **背景**：`fix/p0-a-data` 分支未提交的 Fix #1/#2/#3/#4/#5 引入 3 例回归
+  （`tests/test_monitor.py` 在 HEAD 上 20 passed，在工作区 17 passed / 3 failed）。
+  打 tag 前必须让基线回绿，否则 tag 会把已知缺陷一起固化。
+- **两个真实代码缺陷（非测试问题）**：
+  1. **涨停误判（跨日 pre_close）**：`is_limit_up/is_limit_down` 只要拿到
+     `pre_close`+`close` 就纯按价格判涨停。当两者不同源（回放/合成/跨日缓存，
+     典型是 pre_close 停留在更早的低价）时，「昨日涨停、今日回落」会被算成今日涨停，
+     进而让 `Fix #2` 的「已涨停→告警降级静默」把正常的 MA20/做 T 告警吞掉。
+     - **修复**：加一致性护栏 `_PCT_GUARD = 1.0`——价格口径说涨停、但涨幅比涨停阈值
+       **低超过 1 个百分点**时判未涨停（以涨幅为准）。取 1 个百分点是为不误伤
+       「涨幅 9.7% 但成交价正好落在涨停价 10.98」这类正常四舍五入差，该场景仍以价格为真值。
+  2. **PLAN_ENTRY 误报**：`Fix #3` 把建仓提示放宽成「未建仓 + 未触发卖出信号 + 价格在止损之上」，
+       导致「已过买点、价格贴着止损」也推建仓提示，与计划执行口径不符。
+     - **修复（按用户 2026-12-01 决策）**：收敛为**只在价格落入 `entry.zone` 内**才发；
+       计划未给区间时无「到买点」依据，一律不发。
+- **测试夹具修正**：`tests/test_action.py::make_stock` 的 `chg` 默认 19.98 且不随 `close` 变化，
+  任何 `close` 都会被夹具算成创业板涨停，掩盖了上述真实缺陷。改为 `chg` 由
+  `close/pre_close` 反推自洽，并允许显式传 `pre_close`；需要「非涨停」形态的用例
+  显式传 `chg=1.5`。
+- **新增回归测试（+4）**：`test_stale_pre_close_not_limit_up` / `test_stale_pre_close_not_limit_down`
+  / `test_small_pct_gap_still_trusts_price` / `test_plan_entry_only_inside_zone`。
+- **影响**：全量 **763 passed**（0 failed，修复前 756 passed + 3 failed）；前端 `tsc -b && vite build` 全绿。
+- **日期**：2026-12-01

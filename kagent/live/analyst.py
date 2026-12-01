@@ -68,6 +68,12 @@ class PhaseAnalyst:
         self._calls = 0
         self._day = datetime.now().strftime("%Y-%m-%d")
 
+    # ---- 热更新（Fix #4：UI 保存 LLM 配置后重建 provider）----
+    def reload_provider(self) -> None:
+        """从运行时覆盖文件重新构建 provider（不丢失已有状态/计数）。"""
+        from kagent.llm.settings_store import effective
+        self.provider = build_provider(effective())
+
     # ---- 频率 ----
     def enabled(self) -> bool:
         return self.provider.name != "offline"

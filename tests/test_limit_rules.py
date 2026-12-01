@@ -43,7 +43,7 @@ def test_mainboard_limit_price():
 
 def test_st_threshold_priority():
     """ST 股 ±4.8%：4.79→False、4.80→True；ST 优先于代码分板。"""
-    from kagent.data.limit_rules import is_limit_up, is_limit_down
+    from kagent.data.limit_rules import is_limit_down, is_limit_up
     assert is_limit_up("000001", "ST测试", 4.79) is False
     assert is_limit_up("000001", "ST测试", 4.80) is True
     assert is_limit_down("000001", "ST测试", -4.80) is True
@@ -85,3 +85,29 @@ def test_limit_down_mainboard():
     assert is_limit_down("600519", "贵州茅台", -11.0) is True
     assert is_limit_down("600519", "贵州茅台", -9.5) is False
     assert is_limit_down("600519", "贵州茅台", -9.80) is True
+
+
+def test_stale_pre_close_not_limit_up():
+    """回归（2026-12-01）：pre_close 与 close 不同源时不得误判涨停。
+
+    「昨日涨停收 500、今日回落」若 pre_close 仍停留在更早的低价（384），
+    价格口径会算出「现价远高于涨停价」而误报涨停。涨幅才是当日真值。
+    """
+    from kagent.data.limit_rules import is_limit_up
+    # 创业板涨停线 19.8%；chg=-1% 明显未达 → 即便 close(495) 高于按 stale pre_close 算的涨停价
+    assert is_limit_up("300308", "中际旭创", -1.0, pre_close=384.0, close=495.0) is False
+    # 同日真实涨停（chg=20%）仍然成立
+    assert is_limit_up("300308", "中际旭创", 20.0, pre_close=500.0, close=600.0) is True
+
+
+def test_stale_pre_close_not_limit_down():
+    """回归（2026-12-01）：跌停侧同一护栏。"""
+    from kagent.data.limit_rules import is_limit_down
+    assert is_limit_down("300308", "中际旭创", 1.0, pre_close=500.0, close=310.0) is False
+    assert is_limit_down("300308", "中际旭创", -20.0, pre_close=500.0, close=400.0) is True
+
+
+def test_small_pct_gap_still_trusts_price():
+    """护栏不得误伤正常四舍五入差：成交价恰在涨停价上、涨幅 9.7% 仍判涨停。"""
+    from kagent.data.limit_rules import is_limit_up
+    assert is_limit_up("600519", "贵州茅台", 9.7, pre_close=10.0, close=10.98) is True

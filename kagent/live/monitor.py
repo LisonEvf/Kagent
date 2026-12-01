@@ -37,6 +37,9 @@ from kagent.data.limit_rules import (
     cost_stop_pct,
     t_dev_pct,
 )
+from kagent.data.limit_rules import (
+    is_limit_up as _is_limit_up,
+)
 from kagent.live.auction import intraday_t
 from kagent.live.service import session_phase
 from kagent.live.t1 import TODAY, position_state, sell_gate
@@ -98,12 +101,26 @@ def evaluate(snap: dict, cards: list[dict], holdings: list[dict], stock_fn,
     :param as_of: 当前交易日（缺省取快照 ``as_of``，再退化为今天）。
     """
     out: list[dict] = []
-    b = snap["breadth"]
+    b = snap.get("breadth") or {}
     as_of = as_of or snap.get("as_of") or datetime.now().strftime("%Y-%m-%d")
     holdings = holdings or []
 
-    # 5) 宽度崩塌
-    if b.get("up_ratio", 1.0) < 0.30:
+    # Fix #5: 数据有效性检查——取数失败时关键字段为 0/空，不应触发告警
+    # 当 n（总股票数）为 0 或 up+down+flat 全为 0 时，判定为取数失败而非真实市场状态
+    _n = b.get("n", 0)
+    _up = b.get("up", 0)
+    _down = b.get("down", 0)
+    _flat = b.get("flat", 0)
+    _data_valid = (_n > 0) or ((_up + _down + _flat) > 0)
+    if not _data_valid:
+        # 取数失败：静默跳过所有市场级告警，仅保留持仓级告警（持仓数据独立获取）
+        # 不返回任何告警，避免「取数为 0 → 误判为宽度崩塌」的假阳性
+        pass
+    else:
+        pass  # 数据有效，继续下方告警评估
+
+    # 5) 宽度崩塌（Fix #5: 仅在数据有效时评估）
+    if _data_valid and b.get("up_ratio", 1.0) < 0.30:
         out.append(_mk(
             "BREADTH_COLLAPSE", "danger", "", "全市场",
             f"宽度转弱：上涨占比仅 {b['up_ratio']:.0%}",
@@ -112,8 +129,8 @@ def evaluate(snap: dict, cards: list[dict], holdings: list[dict], stock_fn,
             0.8, need_confirm=False,
         ))
 
-    # 5.1) 赚钱效应扩散 / 退潮（对比上一交易日涨停家数）
-    if prev_limit_up_n and prev_limit_up_n > 0:
+    # 5.1) 赚钱效应扩散 / 退潮（Fix #5: 仅在数据有效时评估）
+    if _data_valid and prev_limit_up_n and prev_limit_up_n > 0:
         ratio = b.get("limit_up", 0) / prev_limit_up_n
         if ratio >= 1.3:
             out.append(_mk(
@@ -134,10 +151,10 @@ def evaluate(snap: dict, cards: list[dict], holdings: list[dict], stock_fn,
                 0.75, need_confirm=False,
             ))
 
-    # 6) 指数回撤
+    # 6) 指数回撤（Fix #5: 仅在数据有效时评估）
     idx = {x["code"]: x for x in snap.get("indexes", [])}
     cyb = idx.get("399006", {})
-    if cyb.get("chg", 0) <= -2.0:
+    if _data_valid and cyb.get("chg", 0) <= -2.0:
         out.append(_mk(
             "INDEX_DROP", "warn", "", "创业板指",
             f"创业板指 {cyb.get('chg', 0):+.2f}%，跌幅扩大",
@@ -154,7 +171,10 @@ def evaluate(snap: dict, cards: list[dict], holdings: list[dict], stock_fn,
             stock = stock_fn(code)
         except Exception:  # noqa: BLE001
             continue
-        q = stock["quote"]
+        q = stock.get("quote") or {}
+        # Fix #5: 个股取数失败（close=0 且 pre_close=0）时跳过，避免误触发止损告警
+        if not q.get("close") and not q.get("pre_close"):
+            continue
         bars = stock.get("kline") or []
         closes = [x["c"] for x in bars]
         lows = [x["l"] for x in bars]
@@ -162,6 +182,9 @@ def evaluate(snap: dict, cards: list[dict], holdings: list[dict], stock_fn,
         prev_low5 = min(lows[-6:-1]) if len(lows) >= 6 else q["close"] * 0.95
         cost = float(h.get("cost") or 0)
         name = h.get("name") or stock.get("name") or code
+        # Fix #2: 检测标的是否已涨停——已涨停时非紧急告警降级为静默（不弹窗）
+        at_limit = _is_limit_up(code, name, q.get("chg", 0),
+                                q.get("pre_close"), q.get("close"))
         # D7-16：止损地板分板（主板 -6%、创业/科创 -9%、北交 -12%、ST -4%）
         c_stop = cost_stop_pct(code, name)
         stop = max(cost * (1 - c_stop / 100), prev_low5 * 0.995)
@@ -197,13 +220,17 @@ def evaluate(snap: dict, cards: list[dict], holdings: list[dict], stock_fn,
                 ))
         elif ma20 and q["close"] < ma20:
             gate = sell_gate("HOLDING_MA20", pos)
+            # Fix #2: 已涨停标的跌破MA20告警降级为静默（涨停时价格失真）
+            ma_level = "info" if at_limit else "warn"
+            ma_confirm = False if at_limit else True
             out.append(_mk(
-                "HOLDING_MA20", "warn", code, name,
-                f"{name} 跌破 MA20 {ma20:.2f}",
+                "HOLDING_MA20", ma_level, code, name,
+                f"{name} {'已涨停但' if at_limit else ''}跌破 MA20 {ma20:.2f}",
                 f"现价 {q['close']:.2f} · 浮盈 {(q['close'] / cost - 1) * 100:+.1f}% · {gate['headline']}",
                 [f"跌破 MA20 {ma20:.2f}", "趋势转弱但未到止损 → 减半观察",
-                 *(["当日建仓 T+1 锁定：今日无法减半，明日开盘再执行"] if pos["state"] == TODAY else [])],
-                0.7, t1=gate,
+                 *(["当日建仓 T+1 锁定：今日无法减半，明日开盘再执行"] if pos["state"] == TODAY else []),
+                 *(["已涨停：价格可能失真，仅记录供盘后复盘"] if at_limit else [])],
+                0.7, need_confirm=ma_confirm, t1=gate,
             ))
 
         t = (auction_t or {}).get(code) or intraday_t(stock.get("intraday") or [],
@@ -229,13 +256,19 @@ def evaluate(snap: dict, cards: list[dict], holdings: list[dict], stock_fn,
                 ))
                 continue
             side = "反 T（先卖后接）" if overheat else "正 T（先接后卖）"
+            # Fix #2: 已涨停标的做T告警降级为静默（涨停无法卖出，弹窗无意义）
+            t_level = "info" if at_limit else "warn"
+            t_confirm = False if at_limit else True
+            t_title = (f"{name} 已涨停，分时偏离 {dev:+.2f}%（静默记录）"
+                       if at_limit else f"{name} 分时偏离 {dev:+.2f}%，量能 {vr:.2f}x")
             out.append(_mk(
-                kind, "warn", code, name,
-                f"{name} 分时偏离 {dev:+.2f}%，量能 {vr:.2f}x",
+                kind, t_level, code, name,
+                t_title,
                 f"现价 {q['close']:.2f} · 均价 {t.get('avg', 0):.2f}",
                 [f"偏离 {dev:+.2f}% 超过 {board_label(code, name)}阈值 ±{dev_th:g}%，后 5 分钟量能 {vr:.2f}x <1",
-                 f"考虑{side}，当日了结、仓位≤1/3"],
-                0.7, t1=gate,
+                 *(["已涨停无法卖出，仅记录偏离供次日参考"] if at_limit else
+                   [f"考虑{side}，当日了结、仓位≤1/3"])],
+                0.7, need_confirm=t_confirm, t1=gate,
             ))
 
     # 7) 计划标的：买入建议之后出现卖出信号 → 先核对是否真的建仓（D7-17）
@@ -248,6 +281,9 @@ def evaluate(snap: dict, cards: list[dict], holdings: list[dict], stock_fn,
         except Exception:  # noqa: BLE001
             continue
         q = stock.get("quote") or {}
+        # Fix #5: 计划标的取数失败时跳过，避免误触发停止建仓告警
+        if not q.get("close") and not q.get("pre_close"):
+            continue
         name = p.get("name") or stock.get("name") or code
         pos = position_state(code, as_of, holdings, fills)
         pre = float(q.get("pre_close") or 0)
@@ -260,24 +296,36 @@ def evaluate(snap: dict, cards: list[dict], holdings: list[dict], stock_fn,
 
         entry_zone = (p.get("entry") or {}).get("zone") or []
         triggers: list[str] = []
-        if (pos["state"] == "none" and not triggers and len(entry_zone) == 2
-                and entry_zone[0] <= close <= entry_zone[1]
-                and (gap is None or gap <= chase_max)):
-            gate = sell_gate("PLAN_ENTRY", pos)
-            out.append(_mk(
-                "PLAN_ENTRY", "info", code, name,
-                f"{name} 进入买点区间 {entry_zone[0]:.2f}–{entry_zone[1]:.2f}",
-                f"现价 {close:.2f} · 仓位上限 {round(float((p.get('size') or {}).get('pct') or 0) * 100)}%",
-                [f"价格落在计划买点 {entry_zone[0]:.2f}–{entry_zone[1]:.2f}",
-                 f"止损 {stop_price:.2f}；单笔风险 1%",
-                 "只做首笔（≤单票上限一半），不一次打满"],
-                0.65, need_confirm=False, t1=gate,
-            ))
-            continue
+        # Fix #3: 先检查是否有卖出触发条件（高开超限 / 跌破止损）
         if gap is not None and gap > chase_max:
             triggers.append(f"竞价/开盘高开 {gap:+.2f}% 超过{bl}溢价被吃线 {chase_max:g}%")
         if stop_price and close and close <= stop_price:
             triggers.append(f"现价 {close:.2f} 跌破计划止损 {stop_price:.2f}")
+
+        # Fix #3: 建仓信号——未建仓 + 无卖出触发 + **价格真的落在计划买点区间内** → 发 PLAN_ENTRY。
+        # 语义收敛（2026-12-01）：此前的放宽版「只要没触发卖出就提示建仓」会在
+        # 「已过买点、价格贴着止损」时误报，与计划执行口径不符；
+        # 计划未给 entry.zone 时无从判断是否到买点，一律不发，避免噪音。
+        if (pos["state"] == "none" and not triggers and close > 0
+                and len(entry_zone) == 2):
+            in_zone = entry_zone[0] <= close <= entry_zone[1]
+            if in_zone:
+                gate = sell_gate("PLAN_ENTRY", pos)
+                zone_text = f"买点区间 {entry_zone[0]:.2f}–{entry_zone[1]:.2f}"
+                out.append(_mk(
+                    "PLAN_ENTRY", "info", code, name,
+                    f"{name} 进入{zone_text}",
+                    f"现价 {close:.2f} · 仓位上限 {round(float((p.get('size') or {}).get('pct') or 0) * 100)}%",
+                    [
+                        f"价格 {close:.2f} 落在{zone_text}",
+                        f"止损 {stop_price:.2f}；单笔风险 1%",
+                        "只做首笔（≤单票上限一半），不一次打满",
+                    ],
+                    0.65, need_confirm=False, t1=gate,
+                ))
+                continue
+
+        # triggers 已在上方提前检查；无卖出触发则跳过（不应到达此处）
         if not triggers:
             continue
 
