@@ -42,9 +42,23 @@ const tabs = await page.locator('.drawer .tab').count()
 await page.locator('.drawer .dr-close').click()
 await page.waitForTimeout(300)
 
-// 核验面板（K 线 / 分时 / 筹码）
-await page.locator('.wp-item', { hasText: '中际旭创' }).first().click()
-await page.waitForSelector('.drawer.wide .vp-head', { timeout: 30000 })
+// 核验面板（K 线 / 分时 / 筹码）：点第一只「非指数」标的（持仓/龙头会变，不写死名字）
+const items = page.locator('.wp-item')
+const indexNames = ['上证指数', '深证成指', '创业板指', '科创50', '中证1000', '上证50']
+let opened = false
+for (let i = 0; i < Math.min(await items.count(), 24); i++) {
+  const text = (await items.nth(i).innerText()).replace(/\s+/g, ' ')
+  if (indexNames.some((n) => text.includes(n))) continue
+  await items.nth(i).click()
+  try {
+    await page.waitForSelector('.drawer.wide .vp-head', { timeout: 4000 })
+    opened = true
+    break
+  } catch {
+    await page.keyboard.press('Escape')
+  }
+}
+if (!opened) throw new Error('无法打开核验面板：观察池里没有可点击的个股')
 const hasCanvas = await page.locator('.drawer.wide canvas').count()
 const tabsCount = await page.locator('.drawer.wide .tab').count()
 await page.locator('.drawer .tab', { hasText: '筹码分布' }).click()
@@ -88,7 +102,8 @@ const report = {
   actionGaps,
   errors,
   ok:
-    cards === 4 && suspended === 4 && timelineNodes === 8 && messages >= 8 &&
+    // 判断卡数量由规则引擎按当日数据生成（4~6 张），不写死 4
+    cards >= 3 && suspended === cards && timelineNodes === 8 && messages >= 8 &&
     evidenceRows >= 3 && tabs === 4 && tabsCount === 3 && hasCanvas > 0 &&
     chipSvg > 0 && presets >= 8 && hasTestBtn === 1 && hasSaveBtn === 1 &&
     actionWindows === 5 && actionPlans >= 1 && actionGaps >= 1 &&
