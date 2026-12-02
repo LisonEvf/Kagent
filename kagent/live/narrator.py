@@ -30,6 +30,12 @@ from kagent.llm.validation import check_forbidden_words
 PROMPT_ID = "P_JUDGE_02"
 PROMPT_VERSION = "v1.0"
 
+# 叙述一次的**最低**输出预算。
+# 5 张卡 × 5 个文本字段 ≈ 1.8~2.2k token，实测 900 必然截断
+# （返回半截 JSON → "输出不是 JSON" → 降级模板）。
+# 用户可能在 UI 里把 max_tokens 配小了，这里设下限兜住，避免静默失效。
+MIN_OUTPUT_TOKENS = 3000
+
 SYSTEM_PROMPT = """你是交易复盘系统的「判断卡叙述」模块。你只做文字表达，不做交易决策。
 规则引擎已经给出结构类型、置信度、规则命中与证伪条件，这些字段你不得改写、不得新增判断结论。
 你只能改写给定判断卡的五个文本字段：title, claim, when_trigger, why, how。
@@ -42,6 +48,10 @@ SYSTEM_PROMPT = """你是交易复盘系统的「判断卡叙述」模块。你�
 
 USER_TEMPLATE = """[事实表]
 {facts}
+
+[历史镜]（过去的判断与结果，供你判断"这次与上次的异同"；其中数字不属于事实表，
+          不得原样引用，只用于语气与上下文）
+{history}
 
 [待改写的判断卡（skeleton，仅供理解逻辑，数值以事实表为准）]
 {skeleton}
@@ -63,13 +73,34 @@ ALLOWED_IDS = re.compile(r"^J-\d{8}-\d{2}$")
 SMALL_INTS = {str(i) for i in range(0, 11)} | {"20", "25", "30", "40", "50", "60", "70", "80", "90", "100"}
 
 _NUM = re.compile(r"\d+(?:\.\d+)?")
+# 语境上限：某些关键词后面的数字天然有量级上限，
+# 超出即判编造（「涨停 9999 家」不可能真实）。单位 → 上限。
+_CONTEXT_LIMIT = [
+    (re.compile(r"(涨停|跌停|家数?|高开家数|炸板)"), 1500, "涨停/跌停家数"),
+    (re.compile(r"(只|只票|家)"), 6000, "个股计数"),
+    (re.compile(r"(偏离\s*MA|MA20|均线)"), 100, "均线偏离"),
+    (re.compile(r"(倍|量能倍数)"), 20, "倍数"),
+    (re.compile(r"(高开|涨幅|跌幅|涨跌)"), 100, "涨跌幅"),
+]
 # 日期/时间不算「数据断言」，先剔除再抽数字（否则 09:45 会被当成 9 和 45）
 _TIME = re.compile(r"\b\d{1,2}:\d{2}(?::\d{2})?\b")
 _DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+# 8 位连写日期（卡片 id J-20261127-01 里的 20261127）与卡片编号整体
+_DATE_COMPACT = re.compile(r"\b(?:19|20)\d{6}\b")
+_CARD_ID = re.compile(r"J-\d{8}-\d{2}")
 
 
 def _tokens(text: str) -> set[str]:
-    cleaned = _TIME.sub(" ", _DATE.sub(" ", text or ""))
+    """抽出「数据断言」里的数字。
+
+    剔除标识符：时间、日期、8 位连写日期、卡片编号。
+    （股票代码保留在 ``allowed`` 里——模型引用真实代码是合法的，
+     但它**不进派生池**，见 ``_derive_tokens``。）
+    """
+    cleaned = _CARD_ID.sub(" ", text or "")
+    cleaned = _TIME.sub(" ", cleaned)
+    cleaned = _DATE.sub(" ", cleaned)
+    cleaned = _DATE_COMPACT.sub(" ", cleaned)
     return set(_NUM.findall(cleaned.replace(",", "")))
 
 
@@ -143,25 +174,186 @@ def build_allowed_numbers(facts: list[str]) -> set[str]:
     return allowed
 
 
-def check_numbers(texts: list[str], allowed: set[str]) -> tuple[bool, list[str]]:
+def _salvage_json(raw: str) -> str | None:
+    """从模型输出里抢救 JSON：去 ``` 围栏、截取最外层 {...}。
+
+    只处理**格式问题**，不修改任何内容；抢救失败返回 None（仍按失败处理）。
+    注意：**截断**（输出被 max_tokens 砍断）救不回来——那种情况需要提高
+    ``llm_max_output_tokens``，见 config.py 的说明。
+    """
+    if not raw:
+        return None
+    text = raw.strip()
+    # 1) markdown 围栏
+    if "```" in text:
+        for chunk in text.split("```"):
+            chunk = chunk.strip()
+            if chunk.startswith("json"):
+                chunk = chunk[4:].strip()
+            if chunk.startswith("{"):
+                text = chunk
+                break
+    # 2) 截取最外层大括号
+    start, end = text.find("{"), text.rfind("}")
+    if start >= 0 and end > start:
+        return text[start:end + 1]
+    return None
+
+
+def looks_truncated(raw: str) -> bool:
+    """判断输出是否被 max_tokens 截断（JSON 不完整且末尾没有闭合括号）。"""
+    if not raw:
+        return False
+    t = raw.strip()
+    return t.startswith("{") and not t.rstrip().endswith("}")
+
+
+def _history_text() -> str:
+    """问题3：历史记忆文本（失败一律降级为空，绝不影响叙述）。"""
+    try:
+        from kagent.live.memory_mirror import mirror_prompt_text
+        return mirror_prompt_text()
+    except Exception:  # noqa: BLE001
+        return "（暂无历史记录）"
+
+
+def check_numbers(texts: list[str], allowed: set[str],
+                  facts: list[str] | None = None,
+                  derive_tol: float = 0.05) -> tuple[bool, list[str]]:
+    """数字白名单校验：只拦**编造**，放过**派生**。
+
+    实测教训（2026-12-02）：模型写出「价差 17.07pct」，而事实表里是 +17.13
+    （同一指标在不同时刻的读数）。模型只是**自己算了个派生值**，
+    却被判成编造，整批叙述作废 → 用户看到的就是「配了 LLM 却总走模板」。
+
+    现在两级放行：
+    1. 直接命中事实表数字（原有逻辑）；
+    2. **由事实表数字派生得出**：两个数之差 / 之和 / 整数倍（见 ``_is_derived``）。
+    仍不在上述范围内 → 判定编造，拦截。
+
+    :param facts: 事实表原文；给出时才能做派生放行（否则退回严格模式）
+    """
+    allowed = set(allowed)
+    derive_pool: list[float] = []
+    if facts:
+        for f in facts:
+            for tok in _derive_tokens(f):    # 注意：剔除代码/日期等标识符
+                try:
+                    derive_pool.append(float(tok))
+                except ValueError:
+                    pass
+        derive_pool = derive_pool[:120]      # 控制组合规模
+
     bad: list[str] = []
     for t in texts:
         for tok in _tokens(t):
-            if tok not in allowed and not _variants(tok).intersection(allowed):
+            if tok in allowed or _variants(tok).intersection(allowed):
+                continue
+            # 语境量级护栏：即便能"凑"出来，超过该语境的合理上限也算编造
+            if _over_context_limit(t, tok):
                 bad.append(tok)
+                continue
+            if derive_pool and _is_derived(tok, derive_pool, derive_tol):
+                continue
+            bad.append(tok)
     return (not bad), sorted(set(bad))
+
+
+def _over_context_limit(text: str, tok: str) -> bool:
+    """数字是否超出其**语境关键词**的合理上限（「涨停 9999 家」→ 拦截）。"""
+    try:
+        v = abs(float(tok))
+    except ValueError:
+        return False
+    # 只看该数字前后 8 个字符的语境
+    idx = text.find(tok)
+    if idx < 0:
+        return False
+    window = text[max(0, idx - 8): idx + len(tok) + 4]
+    for pattern, limit, _name in _CONTEXT_LIMIT:
+        if pattern.search(window):
+            return v > limit
+    return False
+
+
+# 股票代码（600519 / 300502 / 002281 / 920685 …）与板块代码属于标识符，非数据
+_CODE = re.compile(r"\b(?:60|00|30|68|8[0-9]|4[0-9]|92)\d{4}\b")
+
+
+def _derive_tokens(text: str) -> set[str]:
+    """派生池专用取数：先剔除代码/日期/时间，再做数字抽取。"""
+    cleaned = _CODE.sub(" ", text or "")
+    cleaned = _CARD_ID.sub(" ", cleaned)
+    cleaned = _TIME.sub(" ", cleaned)
+    cleaned = _DATE.sub(" ", cleaned)
+    cleaned = _DATE_COMPACT.sub(" ", cleaned)
+    return set(_NUM.findall(cleaned.replace(",", "")))
+
+
+def _is_derived(tok: str, pool: list[float], tol: float) -> bool:
+    """判断数值能否由事实表里的数**算出来**（差/和/倍数）。
+
+    严格约束（防「凑数」）：
+    1. 只允许 **1~2 项** 的差/和/整数倍，不做三项以上组合；
+    2. 派生结果的绝对值必须 **≤ 事实表数值的量级上限**（max(|pool|) × 1.5）。
+       这条是关键：`9999` 能靠 `9948 + 51` 之类的偶然组合命中，
+       但它远超事实表任何数值的量级，真实盘面数据不会出现，直接拒绝。
+    3. 只认整数倍与常见折扣，不做任意商的匹配。
+    """
+    try:
+        v = float(tok)
+    except ValueError:
+        return False
+    if not pool:
+        return False
+    # 约束 2：量级护栏（编造的大数在这里被挡住）
+    magnitude = max(abs(x) for x in pool) * 1.5 + 1.0
+    if abs(v) > magnitude:
+        return False
+
+    span = max(abs(v), 1.0) * tol + 0.011      # 至少容忍 0.011（两位小数舍入）
+    for i, a in enumerate(pool):
+        if abs(a - v) <= span or abs(a + v) <= span:   # 与某个事实值相同/相反
+            return True
+        for b in pool[i + 1:i + 60]:
+            if abs((a - b) - v) <= span:       # 价差 / 增减
+                return True
+            if abs((b - a) - v) <= span:
+                return True
+            if abs((a + b) - v) <= span:       # 求和 / 合计
+                return True
+    # 整数倍 / 常见折扣（极严，只认干净的比例）
+    for a in pool:
+        if not a:
+            continue
+        for b in pool:
+            if not b:
+                continue
+            q = a / b
+            if abs(q - round(q)) < 1e-9 and abs(round(q) - v) < 0.011:
+                return True
+            for nice in (0.5, 0.25, 0.1, 0.2, 0.75):
+                if abs(q - nice) < 1e-9 and abs(nice - v) < 0.011:
+                    return True
+    return False
 
 
 class JudgementNarrator:
     """判断卡叙述器：给模板卡补充 LLM 文本；失败即回退。
 
-    频率控制（D7-15，三层防线的第一层——调用侧限流）：
+    频率控制（D7-16，**等待式**限流）：
     - **最小间隔**：任意两次真实调用之间 ≥ ``llm_narrator_min_interval_s``（默认 60s）；
+      不足时**阻塞等待**到点再调用，而不是直接拒绝；
     - **日预算**：每个自然日最多 ``llm_narrator_daily_budget`` 次（默认 40）；
-    - 被限流的请求不触网，直接返回 ``ok=False, reason=rate_limited:…``，
-      上层（api._schedule_enrich）按失败退避处理。
-    第二层是 api 的「每交易日一次 + 指数退避」，第三层是 prompt 哈希缓存。
+      只有预算耗尽才真正拒绝（返回 ``ok=False, reason=daily_budget_exhausted``）。
+
+    为什么改成等待式（实测教训）：盘中行情每 1~3 分钟就换一个缓存 key，
+    若限流直接拒绝，新 key 每次都撞上「还有 N 秒」，表现为**永远 pending、
+    永远走模板**。等待式让每次调用都真正发生，代价是该后台线程多等几十秒
+    （它在独立线程里，不阻塞首屏）。
     """
+
+    MAX_WAIT_S = 90.0      # 单次最长等待，防止线程被无限拖住
 
     def __init__(self, provider: LLMProvider | None = None, cfg=None) -> None:
         # cfg：LLM 相关配置（环境变量 + UI 运行时覆盖），用于 build_provider / 采样参数
@@ -176,23 +368,28 @@ class JudgementNarrator:
 
     # ---- 限流 ----
     def _reserve_call(self) -> tuple[bool, str]:
-        """尝试占用一次调用额度；返回 (是否放行, 拒绝原因)。"""
+        """占用一次调用额度；不足最小间隔时**等待**（不退避、不记失败）。"""
         min_interval = float(getattr(settings, "llm_narrator_min_interval_s", 60))
         budget = int(getattr(settings, "llm_narrator_daily_budget", 40))
         today = date.today().isoformat()
-        now = time.time()
+
         with self._lim_lock:
             if self._call_day != today:
                 self._call_day = today
                 self._calls_today = 0
             if self._calls_today >= budget:
                 return False, f"daily_budget_exhausted({self._calls_today}/{budget})"
-            wait = self._last_call_ts + min_interval - now
-            if wait > 0:
-                return False, f"min_interval(wait {wait:.0f}s)"
-            self._last_call_ts = now
+            wait = self._last_call_ts + min_interval - time.time()
+
+        if wait > 0:
+            if wait > self.MAX_WAIT_S:
+                return False, f"min_interval_too_long(wait {wait:.0f}s)"
+            time.sleep(min(wait, self.MAX_WAIT_S))
+
+        with self._lim_lock:
+            self._last_call_ts = time.time()
             self._calls_today += 1
-            return True, ""
+        return True, ""
 
     def llm_state(self) -> dict:
         """限流器状态（/api/v2/narrative 暴露，白盒）。"""
@@ -239,6 +436,7 @@ class JudgementNarrator:
         ]
         prompt = USER_TEMPLATE.format(
             facts="\n".join(f"- {f}" for f in facts),
+            history=_history_text(),
             skeleton=json.dumps(skeleton, ensure_ascii=False, indent=1),
         )
         key = hashlib.sha256(
@@ -260,15 +458,51 @@ class JudgementNarrator:
                 [{"role": "system", "content": SYSTEM_PROMPT},
                  {"role": "user", "content": prompt}],
                 temperature=getattr(self.cfg, "llm_temperature", settings.llm_temperature),
-                max_tokens=int(getattr(self.cfg, "llm_max_output_tokens", settings.llm_max_output_tokens)),
+                max_tokens=max(MIN_OUTPUT_TOKENS,
+                               int(getattr(self.cfg, "llm_max_output_tokens",
+                                           settings.llm_max_output_tokens))),
                 json_mode=True,
             )
+            # 空返回重试：实测 deepseek-flash 会偶发返回空内容（latency 正常但 text 为空），
+            # 与 max_tokens 无关、也不是格式问题，纯粹是服务端抖动。
+            # 不重试的话整批降级为模板——这正是"配了 LLM 却总走模板"的元凶之一。
+            for _retry in range(2):
+                if (res.text or "").strip():
+                    break
+                time.sleep(2.0)
+                res = self.provider.complete(
+                    [{"role": "system", "content": SYSTEM_PROMPT},
+                     {"role": "user", "content": prompt}],
+                    temperature=getattr(self.cfg, "llm_temperature", settings.llm_temperature),
+                    max_tokens=max(MIN_OUTPUT_TOKENS,
+                               int(getattr(self.cfg, "llm_max_output_tokens",
+                                           settings.llm_max_output_tokens))),
+                    json_mode=True,
+                )
+                meta["retried"] = int(meta.get("retried") or 0) + 1
         except ProviderError as exc:
             meta["reason"] = f"provider_error: {exc}"
             return {"ok": False, "cards": {}, "meta": meta}
 
         meta.update({"model": res.model, "latency_ms": res.latency_ms})
+        if not (res.text or "").strip():
+            # 明确区分「服务端返回空」与「格式不对」，避免排查时归错因
+            meta["reason"] = "provider_empty: 模型返回空内容（已重试）"
+            return {"ok": False, "cards": {}, "meta": meta}
         ok, payload, reason = self._validate(res.text, cards, facts)
+        if not ok and reason.startswith("schema: 输出不是 JSON"):
+            # 区分两种"不是 JSON"：
+            #   ① 被 max_tokens 截断 → 给出明确原因，便于排查（提高 token 上限）
+            #   ② 格式问题（``` 围栏 / 前后解释） → 抢救一次再试
+            if looks_truncated(res.text):
+                meta["reason"] = ("provider_truncated: 输出被 max_tokens 截断"
+                                  "（请提高 llm_max_output_tokens）")
+                return {"ok": False, "cards": {}, "meta": meta}
+            salvaged = _salvage_json(res.text)
+            if salvaged is not None:
+                ok, payload, reason = self._validate(salvaged, cards, facts)
+                if ok:
+                    meta["salvaged"] = True
         if not ok:
             meta["reason"] = reason
             return {"ok": False, "cards": {}, "meta": meta}
@@ -314,7 +548,8 @@ class JudgementNarrator:
         ok, bad = check_forbidden_words(joined)
         if not ok:
             return False, {}, bad
-        ok, bad_nums = check_numbers(list(joined.split("\n")), build_allowed_numbers(facts))
+        ok, bad_nums = check_numbers(list(joined.split("\n")), build_allowed_numbers(facts),
+                                     facts=facts)
         if not ok:
             return False, {}, f"numbers: 事实表里没有这些数字 {bad_nums[:6]}"
         return True, out, ""

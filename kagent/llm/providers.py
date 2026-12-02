@@ -160,7 +160,12 @@ class OpenAICompatibleProvider:
 
         start = time.time()
         try:
-            with httpx.Client(timeout=self.timeout) as client:
+            # 生成大量 JSON（判断卡叙述 5 张卡 ≈ 2k token）在部分服务商上要 15s+，
+            # 用户把 timeout 配小了会静默超时并降级模板。读超时至少给 90s，
+            # 连接超时仍然短（10s），不会让"服务不可达"拖很久。
+            read_timeout = max(float(self.timeout or 20.0), 90.0)
+            timeout_cfg = httpx.Timeout(read_timeout, connect=10.0)
+            with httpx.Client(timeout=timeout_cfg) as client:
                 resp = client.post(self._endpoint(), json=payload, headers=headers)
                 # 部分兼容实现不支持 response_format → 去掉后重试一次
                 if resp.status_code == 400 and json_mode and "response_format" in resp.text:

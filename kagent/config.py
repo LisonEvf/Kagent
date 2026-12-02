@@ -42,7 +42,10 @@ class Settings(BaseSettings):
     llm_api_key: str = ""                        # 例：sk-xxx（勿提交仓库）
     llm_model: str = "deepseek-chat"
     llm_request_timeout_s: float = 20.0
-    llm_max_output_tokens: int = 900
+    # 输出预算：叙述一次要写 5 张卡 × 5 个文本字段，实测约需 1.8~2.2k token。
+    # 原值 900 必然截断（返回半截 JSON → "输出不是 JSON" → 降级模板），
+    # 这是「配了 LLM 却总走模板」的最终根因（D7-16）。
+    llm_max_output_tokens: int = 4000
 
     # 兼容旧配置（pi-ai 网关）
     llm_gateway_url: str = "http://localhost:8000"

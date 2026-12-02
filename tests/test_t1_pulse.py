@@ -158,18 +158,43 @@ def _snap_cards():
     return snap, build_judgements(snap)
 
 
-def test_narrator_min_interval_blocks_second_call():
+def test_narrator_min_interval_waits_instead_of_blocking(monkeypatch):
+    """D7-16：最小间隔改为**等待式**——不足间隔时排队等待后真正调用。
+
+    旧行为是直接拒绝（reason=rate_limited），但盘中行情每几分钟换个缓存 key，
+    新 key 每次都撞上「还有 N 秒」，表现为永远 pending、永远走模板。
+    现在改为等待：间隔到时真的发出调用（这里把间隔压到 0.1s 以免真等）。
+    """
+    from kagent.config import settings
+
+    monkeypatch.setattr(settings, "llm_narrator_min_interval_s", 0.1, raising=False)
     provider = FakeProvider(fail=True)
     n = _narrator(provider)
     snap, cards = _snap_cards()
     r1 = n.enrich(snap, cards)          # 第一次：放行（provider 报错 → ok=False）
     assert r1["ok"] is False and provider.calls == 1
     assert "provider_error" in r1["meta"]["reason"]
-    # 立即第二次：同一 as_of 的 prompt 不同（换个交易日）也会被最小间隔挡住
+
+    # 第二次：等够间隔后**真正调用**（calls 增加到 2），而不是被拒绝
     snap2 = {**snap, "as_of": "2026-11-28"}
     r2 = n.enrich(snap2, cards)
-    assert r2["ok"] is False and provider.calls == 1
-    assert r2["meta"]["reason"].startswith("rate_limited")
+    assert provider.calls == 2
+    assert not str(r2["meta"].get("reason", "")).startswith("rate_limited")
+
+
+def test_narrator_daily_budget_still_hard_blocks(monkeypatch):
+    """日预算是硬上限：耗尽后必须拒绝（这是唯一真正的限流拒绝）。"""
+    from kagent.config import settings
+
+    monkeypatch.setattr(settings, "llm_narrator_daily_budget", 1, raising=False)
+    monkeypatch.setattr(settings, "llm_narrator_min_interval_s", 0, raising=False)
+    provider = FakeProvider(fail=True)
+    n = _narrator(provider)
+    snap, cards = _snap_cards()
+    n.enrich(snap, cards)
+    r2 = n.enrich({**snap, "as_of": "2026-11-28"}, cards)
+    assert r2["ok"] is False
+    assert "daily_budget" in r2["meta"]["reason"]
 
 
 def test_narrator_daily_budget(monkeypatch):

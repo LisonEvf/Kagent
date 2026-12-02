@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import threading
 import time
@@ -23,6 +24,7 @@ from kagent.live.deviation import analyze as analyze_fills
 from kagent.live.fast import FastTicker
 from kagent.live.fills import parse_fills
 from kagent.live.monitor import AlertHub, alert_to_message, evaluate
+from kagent.live.verify import VerificationEngine
 from kagent.live.action import build_action
 from kagent.live.auction import auction_verdict, intraday_t, summarize_auction, summarize_board_open
 from kagent.config import settings
@@ -46,9 +48,12 @@ _service_lock = threading.Lock()
 _cache: dict[str, tuple[float, dict]] = {}
 _decisions: list[dict] = []
 _decisions_lock = threading.Lock()
-# 叙述缓存：as_of -> (fields, meta)。LLM 文本与行情解耦（D7-15）：
-# 行情按脉冲分时段刷新（20~45s），叙述每个交易日只算一次（模型/提示词变化才重算），
-# 失败按指数退避冷却（300s→600s→1800s），连续 MAX_NARRATIVE_FAILS 次后当天不再自动重试。
+# 叙述缓存：key -> (fields, meta)。
+# key = f"{as_of}#{指纹}"，指纹来自**关键行情数值**（见 _narrative_key）。
+# 旧实现只用 as_of（交易日）做 key，导致「一天只算一次」：盘中 09:45 生成的
+# 叙述会一直沿用到 14:00，即使涨停从 43 家变到 200 家——这是「盘中缺少逻辑性」
+# 的直接原因（问题 2 的第二层）。
+# 现在行情关键数值一变就重新生成，但同一数值组合只算一次（成本可控）。
 _narrative: dict[str, tuple[dict, dict]] = {}
 _narrative_fail: dict[str, tuple[float, dict, int]] = {}
 _enriching: set[str] = set()
@@ -57,6 +62,9 @@ BOOTSTRAP_TTL_TRADING = 30  # 交易时段（与快照脉冲对齐）
 
 # 实时告警环（SSE 推送 + 后台轮询，交易时段才跑）
 _alerts = AlertHub()
+
+# 盘中实时验证引擎（问题1）：按脉冲对判断卡的证伪/确认点求值，写徽章
+_verifier = VerificationEngine()
 
 # 1s 逐笔层 + 分阶段分析器（阶段分析按 profile 限频，LLM 不可用则模板）
 _fast: FastTicker | None = None
@@ -127,11 +135,28 @@ def _timeline(snap: dict) -> list[dict]:
 
 def _bootstrap(snap: dict, cards: list[dict] | None = None) -> dict:
     cards = cards or build_judgements(snap)
+    # 问题1（D7-27）：盘中实时验证——按当前快照求值，把徽章与逐条结果写回卡片。
+    # 纯规则、不调 LLM、不阻塞；验证不通过也绝不抛异常影响首屏。
+    try:
+        _verifier.run(snap, cards)
+        cards = _verifier.apply(cards)
+        cards = _attach_corrections(cards, snap)
+    except Exception:  # noqa: BLE001 - 验证层失败绝不影响判断卡
+        pass
+    # 问题3（D7-29）：历史记忆落盘 + 生成「历史镜」（供分析与 LLM 参考）
+    mirror: dict = {}
+    try:
+        from kagent.live import memory_mirror
+        memory_mirror.record(cards, snap.get("as_of", ""))
+        mirror = memory_mirror.build_mirror()
+    except Exception:  # noqa: BLE001 - 记忆层失败绝不影响判断卡
+        mirror = {"accuracy": {}, "recent": [], "notes": [], "calibrated": False, "samples": 0}
     phase, phase_note = session_phase()
     narrator = get_narrator()
     as_of = snap["as_of"]
-    success = _narrative.get(as_of)
-    failure = _narrative_fail.get(as_of)
+    key = _narrative_key(snap)
+    success = _narrative.get(key)
+    failure = _narrative_fail.get(key)
     if success:
         apply_narrative_fields(cards, success[0], success[1])
         source, nmeta = "llm", success[1]
@@ -182,6 +207,8 @@ def _bootstrap(snap: dict, cards: list[dict] | None = None) -> dict:
         "judgements": cards,
         # B：LLM 的「矛盾发现」观察（不进入判断卡，不改变规则结论）
         "observations": _observations(snap, cards),
+        # 问题3：历史镜——过去几天的结论与准确率（当前分析的参考）
+        "memory": mirror,
         "watchlist": build_watchlist(snap, cards, holdings_store.list_holdings(),
                                        get_service().stock),
         "alerts": build_alerts(snap, cards),
@@ -231,6 +258,101 @@ def _observations(snap: dict, cards: list[dict]) -> dict:
                 "note": "矛盾发现异常，已忽略"}
 
 
+def _narrative_key(snap: dict) -> str:
+    """叙述缓存键：交易日 + **关键行情的指纹（分桶量化）**。
+
+    只把真正会改变叙述内容、且**变化足够显著**的数值进指纹：
+    涨停/跌停家数按 10 家一档、量能按 0.1 一档、指数涨跌按 0.5pct 一档。
+
+    为什么必须分桶（实测教训）：涨停家数盘中每分钟都在 +1/-1 抖动，
+    若按原值做指纹，键每秒都在变，而叙述限流是 60s/次 → 新键永远排不上，
+    表现为「一直 pending、一直走模板」。分桶后，行情要发生**可见的**
+    变化才会触发重算，既跟得上盘面，又不至于空转。
+    """
+    b = snap.get("breadth") or {}
+    liq = snap.get("liquidity") or {}
+    idx = {x.get("code"): x for x in (snap.get("indexes") or [])}
+    rot = snap.get("rotation") or {}
+
+    def bucket(v, step: float) -> int | None:
+        try:
+            return int(float(v) // step)
+        except (TypeError, ValueError):
+            return None
+
+    sig = [
+        bucket(b.get("limit_up"), 10),          # 每 10 家一档
+        bucket(b.get("limit_down"), 3),         # 每 3 家一档
+        bucket(float(b.get("up_ratio") or 0) * 100, 10),   # 每 10pct 一档
+        bucket(liq.get("ratio"), 0.1),          # 每 0.1x 一档
+        bucket((idx.get("000688") or {}).get("chg"), 0.5),
+        bucket((idx.get("399006") or {}).get("chg"), 0.5),
+        (rot.get("strong") or [{}])[0].get("name") if rot.get("available") else None,
+        (rot.get("weak") or [{}])[0].get("name") if rot.get("available") else None,
+        snap.get("structure", {}).get("type"),
+    ]
+    digest = hashlib.sha1(repr(sig).encode()).hexdigest()[:10]
+    return f"{snap.get('as_of')}#{digest}"
+
+
+def _attach_corrections(cards: list[dict], snap: dict) -> list[dict]:
+    """问题1（D7-28）：证伪的卡附上「原 → 因 → 新」三段对比。
+
+    「新」不是简单地把 build_judgements 再跑一遍（那样标题往往不变，
+    等于什么都没修正），而是**把证伪事实作为约束**重算：
+    已证伪卡的对立面（counterpart）就是数据支持的另一面，用它作为修正方向，
+    再配上当前快照下的真实数值，构成"事实变了之后应该怎么看"。
+    """
+    falsified = [c for c in cards if c.get("status") == "FALSIFIED"]
+    if not falsified:
+        return cards
+
+    from kagent.live.verify import build_correction
+
+    out = []
+    for c in cards:
+        if c.get("status") != "FALSIFIED":
+            out.append(c)
+            continue
+        c = dict(c)
+        revised = _revise_from_falsification(c, snap)
+        c["correction"] = build_correction(
+            c, c.get("verify_points") or [], revised,
+            c.get("status_since") or datetime.now().isoformat(timespec="seconds"))
+        out.append(c)
+    return out
+
+
+def _revise_from_falsification(card: dict, snap: dict) -> dict | None:
+    """用「证伪依据 + 当前快照」生成修正后的判断（而非原样重跑）。
+
+    1. 修正方向取该卡的 ``counterpart``（同轴对立面）——它代表"如果原判错，
+       数据支持的另一面是什么"；
+    2. 置信度直接取 ``1 − 原置信度``（同轴互补，与 A5 的定义一致）；
+    3. claim 里带入**证伪时点的真实数值**，保证新结论也是可追溯的。
+    """
+    cp = card.get("counterpart") or {}
+    hits = [p for p in (card.get("verify_points") or [])
+            if p.get("kind") == "falsify" and p.get("result") == "hit"]
+    if not hits:
+        return None
+    evidence = "；".join(f"{h['text']}（{h['detail']}）" for h in hits[:2])
+    b = snap.get("breadth") or {}
+    liq = snap.get("liquidity") or {}
+    return {
+        "title": cp.get("title") or f"修正：{card.get('title')}",
+        "claim": (
+            f"结论修正：原判断「{card.get('title')}」被盘中数据证伪——{evidence}。"
+            f"当前涨停 {b.get('limit_up', 0)} 家、跌停 {b.get('limit_down', 0)} 家、"
+            f"量能 {float(liq.get('ratio') or 0):.2f}x，"
+            f"按最新事实改判为「{cp.get('title') or '方向待定'}」。"
+        ),
+        "stance": cp.get("stance") or "OBSERVE",
+        "confidence": round(1.0 - float(card.get("confidence") or 0.5), 3),
+        "source": "recomputed_from_falsification",
+    }
+
+
 def _schedule_enrich(snap: dict, cards: list[dict]) -> None:
     """后台生成 LLM 叙述（不阻塞首屏）。
 
@@ -241,10 +363,10 @@ def _schedule_enrich(snap: dict, cards: list[dict]) -> None:
     narrator = get_narrator()
     if not narrator.enabled():
         return
-    as_of = snap["as_of"]
-    if as_of in _narrative or as_of in _enriching:
+    key = _narrative_key(snap)
+    if key in _narrative or key in _enriching:
         return
-    failure = _narrative_fail.get(as_of)
+    failure = _narrative_fail.get(key)
     if failure:
         attempts = failure[2]
         if attempts >= MAX_NARRATIVE_FAILS:
@@ -252,26 +374,34 @@ def _schedule_enrich(snap: dict, cards: list[dict]) -> None:
         if time.time() - failure[0] < _narrative_backoff(attempts):
             return
 
-    _enriching.add(as_of)
+    _enriching.add(key)
 
     def run() -> None:
         try:
             res = narrator.enrich(snap, cards)
+            meta = res.get("meta", {})
+            reason = str(meta.get("reason") or "")
             if res.get("ok"):
-                _narrative[as_of] = (res["cards"], res["meta"])
-                _narrative_fail.pop(as_of, None)
+                _narrative[key] = (res["cards"], meta)
+                _narrative_fail.pop(key, None)
                 _cache.pop("bootstrap", None)  # 让下一次轮询拿到 LLM 文本
+            elif reason.startswith("rate_limited"):
+                # 限流**不是失败**：只是"还没轮到"。若记成失败，会触发指数退避，
+                # 而盘中行情每几分钟就换一个 key → 每个新 key 都背着一笔"失败"，
+                # 表现为永远 pending、永远走模板（实测 6 条失败里 4 条是限流）。
+                # 这里只清掉在途标记，等下一个脉冲自然重试。
+                pass
             else:
-                prev = _narrative_fail.get(as_of)
+                prev = _narrative_fail.get(key)
                 attempts = (prev[2] if prev else 0) + 1
-                _narrative_fail[as_of] = (time.time(), res.get("meta", {}), attempts)
+                _narrative_fail[key] = (time.time(), res.get("meta", {}), attempts)
                 _cache.pop("bootstrap", None)  # 让 UI 立刻看到失败原因（fallback 可见）
         except Exception as exc:  # noqa: BLE001 - 叙述失败不影响判断卡
-            prev = _narrative_fail.get(as_of)
+            prev = _narrative_fail.get(key)
             attempts = (prev[2] if prev else 0) + 1
-            _narrative_fail[as_of] = (time.time(), {"reason": f"narrator_error: {exc}"}, attempts)
+            _narrative_fail[key] = (time.time(), {"reason": f"narrator_error: {exc}"}, attempts)
         finally:
-            _enriching.discard(as_of)
+            _enriching.discard(key)
 
     threading.Thread(target=run, name="narrative", daemon=True).start()
 
@@ -298,8 +428,10 @@ def narrative_info() -> dict:
     return {
         "provider": narrator.describe(),
         "enabled": narrator.enabled(),
-        "cache": {k: {"source": "llm", "model": v[1].get("model")} for k, v in _narrative.items()},
-        "failures": {k: {"meta": v[1], "attempts": v[2],
+        # key 形如 "2026-12-02#a1b2c3"：交易日 + 行情指纹（数据变了才重算）
+        "cache": {k: {"source": "llm", "model": v[1].get("model"),
+                      "trade_date": k.split("#")[0]} for k, v in _narrative.items()},
+        "failures": {k: {"meta": v[1], "attempts": v[2], "trade_date": k.split("#")[0],
                          "retry_in_s": max(0, round(v[0] + _narrative_backoff(v[2]) - time.time()))}
                      for k, v in _narrative_fail.items()},
         "rate_limiter": narrator.llm_state(),

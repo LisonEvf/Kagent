@@ -31,3 +31,6 @@ _inspect.ps1
 data/cache/
 
 data/settings/
+
+# 运行时历史记忆（每个交易日追加，属本地状态，不入库）
+data/memory/

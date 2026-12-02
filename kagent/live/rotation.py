@@ -56,6 +56,10 @@ SYSTEM_PROMPT = """你是交易复盘系统的「板块轮动观察」模块。�
 USER_TEMPLATE = """[事实表]（只能引用这里的字段路径与数字）
 {facts}
 
+[历史镜]（过去几天的判断与结果；用于识别"这次和上次像不像"，不是本次事实，
+         其中的数字**不属于**事实表，不得原样引用）
+{history}
+
 [规则引擎已有结论]（你不得改写，仅用于发现矛盾）
 {verdicts}
 
@@ -213,9 +217,17 @@ class RotationAnalyst:
         verdicts = [{"id": c.get("id"), "title": c.get("title"),
                      "stance": c.get("stance"), "confidence": c.get("confidence")}
                     for c in (cards or [])[:5]]
+        # 问题3（D7-29）：把历史记忆作为参考注入——让模型知道
+        # 「上次类似形态后来怎么走的」「这个主题我们的判定准不准」。
+        try:
+            from kagent.live.memory_mirror import mirror_prompt_text
+            history = mirror_prompt_text()
+        except Exception:  # noqa: BLE001 - 记忆缺失不影响分析
+            history = "（历史不可用）"
         prompt = USER_TEMPLATE.format(
             facts="\n".join(f"- {f}" for f in facts),
             verdicts=json.dumps(verdicts, ensure_ascii=False, indent=1),
+            history=history,
         )
         key = hashlib.sha256(
             f"{PROMPT_ID}@{PROMPT_VERSION}:{snap.get('as_of')}:"
@@ -237,8 +249,35 @@ class RotationAnalyst:
             meta["reason"] = f"provider_error: {exc}"
             return {"ok": False, "observations": [], "meta": meta}
 
+        # 空返回重试（deepseek-flash 偶发，与 max_tokens 无关）
+        for _retry in range(2):
+            if (res.text or "").strip():
+                break
+            time.sleep(2.0)
+            try:
+                res = self.provider.complete(
+                    [{"role": "system", "content": SYSTEM_PROMPT},
+                     {"role": "user", "content": prompt}],
+                    temperature=getattr(self.cfg, "llm_temperature", 0.2),
+                    max_tokens=int(getattr(self.cfg, "llm_max_output_tokens", 800)),
+                    json_mode=True,
+                )
+            except ProviderError as exc:
+                meta["reason"] = f"provider_error: {exc}"
+                return {"ok": False, "observations": [], "meta": meta}
+            meta["retried"] = int(meta.get("retried") or 0) + 1
+
         meta.update({"model": res.model, "latency_ms": res.latency_ms})
+        if not (res.text or "").strip():
+            meta["reason"] = "provider_empty: 模型返回空内容（已重试）"
+            return {"ok": False, "observations": [], "meta": meta}
         ok, obs, reason = self._validate(res.text, allowed_paths, facts)
+        if not ok and reason.startswith("schema: 输出不是 JSON"):
+            # 偶发格式问题（``` 围栏 / 前后解释文字）：抢救一次再判
+            from kagent.live.narrator import _salvage_json
+            salvaged = _salvage_json(res.text)
+            if salvaged is not None:
+                ok, obs, reason = self._validate(salvaged, allowed_paths, facts)
         if not ok:
             meta["reason"] = reason
             return {"ok": False, "observations": [], "meta": meta}
