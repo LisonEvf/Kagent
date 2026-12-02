@@ -219,6 +219,75 @@ def test_plan_entry_only_inside_zone():
     assert "PLAN_ENTRY" not in kinds(at(198.0))  # 已破止损 → 走 PLAN_STOP 而非建仓
 
 
+def test_plan_entry_is_actionable_level():
+    """D7-31：建仓信号必须是 warn 级（与"停止建仓"对称），可直接行动。
+
+    旧实现发 info 级，在通知流里一闪而过，用户实际"看不到建仓信号"，
+    而停止建仓是 warn 级很明显——这就是"只有停止建仓、没有建仓"的观感来源。
+    """
+    plan = {"code": "300502", "name": "新易盛", "chase_max": 8.0,
+            "stop": {"price": 200.0}, "entry": {"zone": [205.0, 215.0]},
+            "size": {"pct": 0.3}}
+    s = make_stock(close=210.0, pre_close=216.0)
+    s["quote"].update({"open": 216.0, "close": 210.0})
+    alerts = evaluate(_snap_as_of(), [], [], lambda c: s, plans=[plan], as_of=AS_OF)
+    entry = next(a for a in alerts if a["kind"] == "PLAN_ENTRY")
+    assert entry["level"] == "warn"
+    assert "可建仓" in entry["title"]
+    # 可执行信息齐全：首笔仓位 + 止损
+    assert "止损" in entry["subtitle"]
+    assert "首笔" in entry["subtitle"]
+    # 给定区间内位置提示（越靠下沿越安全）
+    assert any("下沿" in w or "中部" in w or "上沿" in w for w in entry["why"])
+
+
+def test_plan_entry_allows_pullback_after_gap_up():
+    """D7-31：开盘高开超限、但价格已回落到买点区间 → 应允许建仓。
+
+    旧实现只要 gap > chase_max 就整条跳过建仓（"溢价被吃"），
+    把"回踩到买点"也一并禁掉了。现在只有**价格仍高于区间上沿**才否决。
+    """
+    plan = {"code": "002261", "name": "拓维信息", "chase_max": 5.0,
+            "stop": {"price": 28.6}, "entry": {"zone": [30.55, 31.62]},
+            "size": {"pct": 0.24}}
+    # 高开 +5.7%（超 5% 线），但现价 30.70 已回落到区间内
+    s = make_stock(close=30.70, pre_close=29.05)
+    s["quote"].update({"open": 30.70, "close": 30.70})
+    alerts = evaluate(_snap_as_of(), [], [], lambda c: s, plans=[plan], as_of=AS_OF)
+    ks = kinds(alerts)
+    assert "PLAN_ENTRY" in ks
+    assert "PLAN_CHASE_OFF" not in ks      # 回落后不应再喊停止建仓
+    entry = next(a for a in alerts if a["kind"] == "PLAN_ENTRY")
+    assert any("溢价已消化" in w for w in entry["why"])
+
+
+def test_plan_chase_off_still_blocks_when_above_zone():
+    """D7-31 反例：高开超限且价格仍高于区间上沿 → 仍要停止建仓（不追高）。"""
+    plan = {"code": "002261", "name": "拓维信息", "chase_max": 5.0,
+            "stop": {"price": 28.6}, "entry": {"zone": [30.55, 31.62]},
+            "size": {"pct": 0.24}}
+    s = make_stock(close=32.50, pre_close=29.05)   # 仍高于上沿 31.62
+    s["quote"].update({"open": 30.73, "close": 32.50})
+    alerts = evaluate(_snap_as_of(), [], [], lambda c: s, plans=[plan], as_of=AS_OF)
+    assert "PLAN_ENTRY" not in kinds(alerts)
+    assert "PLAN_CHASE_OFF" in kinds(alerts)
+
+
+def test_plan_wait_pullback_when_above_zone():
+    """D7-31：价格高于区间上沿且未触发停止条件 → 给出"等回踩"提示（不再沉默）。"""
+    plan = {"code": "002436", "name": "兴森科技", "chase_max": 8.0,
+            "stop": {"price": 31.28}, "entry": {"zone": [33.41, 34.59]},
+            "size": {"pct": 0.24}}
+    s = make_stock(close=36.00, pre_close=35.50)
+    s["quote"].update({"open": 35.60, "close": 36.00})
+    alerts = evaluate(_snap_as_of(), [], [], lambda c: s, plans=[plan], as_of=AS_OF)
+    wait = next((a for a in alerts if a["kind"] == "PLAN_WAIT_PULLBACK"), None)
+    assert wait is not None
+    assert wait["level"] == "info"
+    assert "等回踩" in wait["title"]
+    assert "PLAN_ENTRY" not in kinds(alerts)
+
+
 def test_plan_for_held_code_not_duplicated():
     """持仓代码同时出现在计划里 → 只走持仓卖出侧，不重复出计划告警。"""
     holding = {**HOLDING, "bought_at": "2026-11-27"}

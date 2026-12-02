@@ -236,32 +236,66 @@ def _bootstrap(snap: dict, cards: list[dict] | None = None) -> dict:
     }
 
 
+# 矛盾发现的异步结果缓存：key(交易日+指纹) -> (ts, payload)
+_obs_cache: dict[str, tuple[float, dict]] = {}
+_obs_inflight: set[str] = set()
+_obs_lock = threading.Lock()
+
+
 def _observations(snap: dict, cards: list[dict]) -> dict:
     """B（D7-26）：RotationAnalyst 的矛盾发现结果（不进入判断卡）。
 
-    规则引擎无覆盖时（如「AI 硬件杀跌 + 地产链抢筹」），这里给出可追溯、
-    可证伪的**观察条目**；LLM 不可用时退回 ``ok=False``，前端折叠显示原因。
-    注意：本函数永不抛异常、永不阻塞主流程。
+    **必须异步**：这是唯一在 ``/bootstrap`` 路径上的 LLM 同步调用。
+    实测它超时可达 90s，会把首屏与 ``/monitor/check`` 一起拖死
+    （曾经让一个测试跑了 180 秒）。因此改为：
+    - 命中缓存 → 直接返回；
+    - 未命中 → 起后台线程去算，本次立即返回 ``pending``（前端折叠显示）；
+    - 算完写缓存，下一个脉冲就能读到。
     """
-    try:
-        from kagent.live.rotation import get_rotation_analyst
+    from kagent.live.rotation import get_rotation_analyst
 
-        analyst = get_rotation_analyst()
-        if not analyst.enabled():
-            return {"ok": False, "items": [], "reason": "offline",
-                    "note": "未配置 LLM，矛盾发现不可用（判断卡不受影响）"}
-        res = analyst.analyze(snap, cards)
-        return {
-            "ok": bool(res.get("ok")),
-            "items": res.get("observations") or [],
-            "reason": res.get("meta", {}).get("reason", ""),
-            "provider": res.get("meta", {}).get("provider", ""),
-            "model": res.get("meta", {}).get("model", ""),
-            "cached": res.get("meta", {}).get("cached", False),
-        }
-    except Exception as exc:  # noqa: BLE001 - 观察层失败绝不影响主流程
-        return {"ok": False, "items": [], "reason": f"error: {type(exc).__name__}",
-                "note": "矛盾发现异常，已忽略"}
+    analyst = get_rotation_analyst()
+    if not analyst.enabled():
+        return {"ok": False, "items": [], "reason": "offline",
+                "note": "未配置 LLM，矛盾发现不可用（判断卡不受影响）"}
+
+    key = _narrative_key(snap)
+    hit = _obs_cache.get(key)
+    if hit:
+        return {**hit[1], "cached": True}
+
+    with _obs_lock:
+        if key not in _obs_inflight:
+            _obs_inflight.add(key)
+
+            def run() -> None:
+                try:
+                    res = analyst.analyze(snap, cards)
+                    payload = {
+                        "ok": bool(res.get("ok")),
+                        "items": res.get("observations") or [],
+                        "reason": res.get("meta", {}).get("reason", ""),
+                        "provider": res.get("meta", {}).get("provider", ""),
+                        "model": res.get("meta", {}).get("model", ""),
+                        "cached": False,
+                    }
+                except Exception as exc:  # noqa: BLE001 - 观察层失败不影响主流程
+                    payload = {"ok": False, "items": [],
+                               "reason": f"error: {type(exc).__name__}"}
+                with _obs_lock:
+                    _obs_cache[key] = (time.time(), payload)
+                    # 只保留最近 40 条（每个行情指纹一条，防止无限增长）
+                    if len(_obs_cache) > 40:
+                        oldest = sorted(_obs_cache.items(), key=lambda kv: kv[1][0])
+                        for k, _v in oldest[: len(_obs_cache) - 40]:
+                            _obs_cache.pop(k, None)
+                    _obs_inflight.discard(key)
+                _cache.pop("bootstrap", None)   # 让下一次轮询带上结果
+
+            threading.Thread(target=run, name="observations", daemon=True).start()
+
+    return {"ok": False, "items": [], "reason": "pending",
+            "note": "矛盾发现正在后台生成，稍后自动刷新"}
 
 
 def _narrative_key(snap: dict) -> str:

@@ -55,6 +55,11 @@ DEDUP_WINDOWS: dict[str, int] = {
     "bear_trap": 5 * 60,          # 诱空窗口短
     "CHASE_OFF": 5 * 60,          # 追高拦截
     "STOP": 5 * 60,               # 计划失效
+    # 建仓信号：买点机会需及时但不刷屏。10 分钟足够覆盖一轮回踩确认，
+    # 又不会在区间内反复震荡时每次脉冲都推一条。
+    "PLAN_ENTRY": 10 * 60,
+    # 等回踩提示：更长的静默期，避免"高于区间"时每轮都提醒
+    "PLAN_WAIT_PULLBACK": 30 * 60,
     "structure_alert": 15 * 60,   # 结构异动中等频率
     "flow_alert": 15 * 60,        # 资金背离中等频率
     "accelerate": 10 * 60,        # 加速趋势判断
@@ -295,35 +300,65 @@ def evaluate(snap: dict, cards: list[dict], holdings: list[dict], stock_fn,
         bl = board_label(code, name)
 
         entry_zone = (p.get("entry") or {}).get("zone") or []
+        has_zone = len(entry_zone) == 2
+        in_zone = has_zone and entry_zone[0] <= close <= entry_zone[1]
         triggers: list[str] = []
         # Fix #3: 先检查是否有卖出触发条件（高开超限 / 跌破止损）
-        if gap is not None and gap > chase_max:
+        chase_trigger = gap is not None and gap > chase_max
+        stop_trigger = bool(stop_price and close and close <= stop_price)
+        if chase_trigger:
             triggers.append(f"竞价/开盘高开 {gap:+.2f}% 超过{bl}溢价被吃线 {chase_max:g}%")
-        if stop_price and close and close <= stop_price:
+        if stop_trigger:
             triggers.append(f"现价 {close:.2f} 跌破计划止损 {stop_price:.2f}")
 
-        # Fix #3: 建仓信号——未建仓 + 无卖出触发 + **价格真的落在计划买点区间内** → 发 PLAN_ENTRY。
-        # 语义收敛（2026-12-01）：此前的放宽版「只要没触发卖出就提示建仓」会在
-        # 「已过买点、价格贴着止损」时误报，与计划执行口径不符；
-        # 计划未给 entry.zone 时无从判断是否到买点，一律不发，避免噪音。
-        if (pos["state"] == "none" and not triggers and close > 0
-                and len(entry_zone) == 2):
-            in_zone = entry_zone[0] <= close <= entry_zone[1]
-            if in_zone:
-                gate = sell_gate("PLAN_ENTRY", pos)
-                zone_text = f"买点区间 {entry_zone[0]:.2f}–{entry_zone[1]:.2f}"
-                out.append(_mk(
-                    "PLAN_ENTRY", "info", code, name,
-                    f"{name} 进入{zone_text}",
-                    f"现价 {close:.2f} · 仓位上限 {round(float((p.get('size') or {}).get('pct') or 0) * 100)}%",
-                    [
-                        f"价格 {close:.2f} 落在{zone_text}",
-                        f"止损 {stop_price:.2f}；单笔风险 1%",
-                        "只做首笔（≤单票上限一半），不一次打满",
-                    ],
-                    0.65, need_confirm=False, t1=gate,
-                ))
-                continue
+        # ---- 建仓信号（D7-31：与"停止建仓"对称，不再被高开一条否决） ----
+        # 规则：未建仓 + 未破止损 + 价格落在买点区间 → PLAN_ENTRY。
+        # 「高开被吃」只有在价格**仍高于区间上沿**时才否决建仓（那时追高确实不该买）；
+        # 若价格已**回落到区间内**，说明溢价被消化，正是计划等待的买点——
+        # 旧实现只要高开超限就整条跳过，等于把"回踩到买点"也一并禁掉。
+        if pos["state"] == "none" and close > 0 and in_zone and not stop_trigger:
+            gate = sell_gate("PLAN_ENTRY", pos)
+            zone_text = f"买点区间 {entry_zone[0]:.2f}–{entry_zone[1]:.2f}"
+            size_pct = round(float((p.get('size') or {}).get('pct') or 0) * 100)
+            # 位置：区间内相对位置（0=贴着下沿，1=贴着上沿）——越靠下沿越安全
+            pos_in_zone = (close - entry_zone[0]) / max(entry_zone[1] - entry_zone[0], 1e-6)
+            buy_note = ("靠近区间下沿，性价比较好" if pos_in_zone <= 0.35
+                        else "靠近区间上沿，注意回落风险" if pos_in_zone >= 0.75
+                        else "位于区间中部")
+            chase_note = (f"开盘曾高开 {gap:+.2f}% 被吃线，现已回落到买点区间（溢价已消化）"
+                          if chase_trigger else "")
+            out.append(_mk(
+                # 级别与 PLAN_CHASE_OFF 对齐：建仓是可执行动作，不该只是 info
+                "PLAN_ENTRY", "warn", code, name,
+                f"可建仓：{name} 进入{zone_text}",
+                f"现价 {close:.2f} · 建议首笔 {max(1, size_pct // 2)}% 仓 · 止损 {stop_price:.2f}",
+                [
+                    f"价格 {close:.2f} 落在{zone_text}（{buy_note}）",
+                    f"止损 {stop_price:.2f}；单笔风险 1%；盈亏比见计划",
+                    "只做首笔（≤单票上限一半），不一次打满",
+                    *([chase_note] if chase_note else []),
+                ],
+                0.75, need_confirm=False, t1=gate,
+            ))
+            continue
+
+        # 价格已过买点但仍在止损之上、且**未触发追高拦截** → 明确"等回踩"，而不是沉默。
+        # 注意顺序：追高拦截（PLAN_CHASE_OFF）优先——既然今天已经"溢价被吃"，
+        # 就不该再给一条温和的"等回踩"，否则两条信息互相打架。
+        if (pos["state"] == "none" and has_zone and not in_zone
+                and not stop_trigger and not chase_trigger and close > entry_zone[1]):
+            out.append(_mk(
+                "PLAN_WAIT_PULLBACK", "info", code, name,
+                f"{name} 高于买点区间上沿，等回踩",
+                f"现价 {close:.2f} · 区间 {entry_zone[0]:.2f}–{entry_zone[1]:.2f}",
+                [
+                    f"现价高于区间上沿 {entry_zone[1]:.2f}（超出 {(close / entry_zone[1] - 1) * 100:+.2f}%）",
+                    "不追高：回落到区间内再按计划建首笔",
+                    "若直接冲高不回，视为错过，宁可不开",
+                ],
+                0.5, need_confirm=False,
+            ))
+            continue
 
         # triggers 已在上方提前检查；无卖出触发则跳过（不应到达此处）
         if not triggers:
@@ -480,7 +515,9 @@ _AGENT_OF_KIND = {
     "HOLDING_MA20": ("RiskAgent", "风控", "risk", "warn"),
     "PLAN_STOP": ("PlanAgent", "预案", "plan", "warn"),
     "PLAN_CHASE_OFF": ("PlanAgent", "预案", "plan", "warn"),
-    "PLAN_ENTRY": ("PlanAgent", "预案", "plan", "normal"),
+    "PLAN_ENTRY": ("PlanAgent", "预案", "plan", "warn"),
+    # 高于买点区间上沿：不追高，等回踩（中性提示，不弹窗）
+    "PLAN_WAIT_PULLBACK": ("PlanAgent", "预案", "plan", "normal"),
     "T_OVERHEAT": ("TTradingAgent", "做T", "ttrade", "warn"),
     "T_OVERSOLD": ("TTradingAgent", "做T", "ttrade", "warn"),
     "BREADTH_COLLAPSE": ("ReviewAgent", "复盘", "review", "warn"),

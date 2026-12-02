@@ -238,8 +238,14 @@ def test_api_exposes_rotation_and_observations(client):
     assert len(body["judgements"]) == 5
 
 
-def test_api_observations_isolated_from_judgements(monkeypatch):
-    """观察层抛异常时，bootstrap 仍必须正常返回且判断卡不受影响。"""
+def test_api_observations_are_async_and_isolated(monkeypatch):
+    """观察层抛异常时：bootstrap 立刻返回（pending），判断卡完好。
+
+    D7-27 修复：矛盾发现曾同步跑在 /bootstrap 路径上，LLM 超时会把请求挂 90s。
+    现在必须**立即返回 pending**，异常只在后台线程里被吞掉。
+    """
+    import time
+
     from fastapi.testclient import TestClient
 
     from kagent.api.app import create_app
@@ -261,14 +267,32 @@ def test_api_observations_isolated_from_judgements(monkeypatch):
             return True
 
         def analyze(self, *a, **k):
+            time.sleep(0.05)          # 模拟慢调用
             raise RuntimeError("llm timeout")
 
     monkeypatch.setattr(live_api, "_service", Stub())
     monkeypatch.setattr(rotation_mod, "get_rotation_analyst", lambda: Boom())
     live_api._cache.clear()
     live_api._narrative.clear()
+    live_api._obs_cache.clear()
+    live_api._obs_inflight.clear()
     c = TestClient(create_app(InMemoryMemoryStore(), EventBus()))
+
+    t = time.time()
     body = c.get("/api/v2/bootstrap").json()
-    assert body["observations"]["ok"] is False
-    assert "RuntimeError" in body["observations"]["reason"]
+    elapsed = time.time() - t
+    # 关键：即使底层要等，首屏也必须立刻返回
+    assert elapsed < 3.0
+    assert body["observations"]["reason"] == "pending"
     assert len(body["judgements"]) == 5      # 主流程完好
+
+    # 后台算完后（异常被吞），下一次请求拿到结果而不是崩。
+    # 注意用 force=True：bootstrap 自身有 45s 缓存，而前端是靠 SSE 脉冲
+    # 驱动的（脉冲到来时 _cache 已被清），这里直接强制刷新更贴近真实。
+    for _ in range(60):
+        time.sleep(0.05)
+        body2 = c.get("/api/v2/bootstrap?force=true").json()
+        if body2["observations"]["reason"] != "pending":
+            break
+    assert body2["observations"]["ok"] is False
+    assert "RuntimeError" in body2["observations"]["reason"]
