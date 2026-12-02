@@ -1518,6 +1518,9 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
 
 /* ── 状态条：自动刷新脉冲指示（D7-15） ── */
 .sb-chip.auto-refresh { color: var(--confirmed); border-color: rgba(34,201,160,.3); background: rgba(34,201,160,.06); }
+/* D7-30 午休：降频且停 LLM，用灰色表态（不再是"实时"的绿色） */
+.sb-chip.auto-refresh.lunch { color: var(--faint); border-color: rgba(140,160,190,.25); background: rgba(140,160,190,.06); }
+.sb-chip.auto-refresh.lunch .dot.live { animation: none; box-shadow: none; background: var(--faint) !important; }
 .dot.live { animation: pulse-dot 1.6s ease-in-out infinite; }
 @keyframes pulse-dot {
   0%, 100% { opacity: 1; box-shadow: 0 0 6px rgba(34,201,160,.8); }

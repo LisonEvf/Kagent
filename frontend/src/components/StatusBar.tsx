@@ -124,10 +124,14 @@ export function StatusBar({
       </span>
 
       {['AUCTION', 'OPEN_VERIFY', 'INTRADAY_MONITOR', 'T_WINDOW'].includes(phase.name) && (
-        <span className="sb-chip auto-refresh"
-          title="后台数据脉冲自动刷新：竞价 20s / 开盘 30s / 盘中 45s（纯规则评估，不触发 LLM）；前端跟随 SSE pulse 拉取">
+        <span className={`sb-chip auto-refresh${pulse?.lunch_break ? ' lunch' : ''}`}
+          title={
+            pulse?.lunch_break
+              ? `午间休市降频：脉冲 ${pulse?.interval_s ?? 300}s/次（盘中 30s），且暂停 LLM 调用（阶段分析/叙述重算），13:00 自动恢复`
+              : `后台数据脉冲自动刷新：竞价 20s / 开盘 30s / 盘中 30s（纯规则评估）；LLM 叙述按行情指纹重算，午休停用`
+          }>
           <span className="dot live" />
-          自动刷新
+          {pulse?.lunch_break ? `午休 ${pulse?.interval_s ?? 300}s` : '自动刷新'}
         </span>
       )}
 

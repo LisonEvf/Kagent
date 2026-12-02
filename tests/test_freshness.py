@@ -32,8 +32,26 @@ def test_lunch_is_not_market_open():
 
 
 def test_poll_interval_slows_at_lunch():
+    """午休（11:30–13:00）降频到 LUNCH_POLL_S（D7-30），且同时停用 LLM。"""
+    from kagent.live.pulse import LUNCH_POLL_S, llm_allowed
+
     assert pulse.poll_interval("INTRADAY_MONITOR", datetime(2026, 11, 30, 10, 0)) == 30
-    assert pulse.poll_interval("INTRADAY_MONITOR", datetime(2026, 11, 30, 12, 0)) == 180
+    # 午休：比盘中慢一个量级
+    assert pulse.poll_interval("INTRADAY_MONITOR", datetime(2026, 11, 30, 12, 0)) == LUNCH_POLL_S
+    assert LUNCH_POLL_S >= 180
+    # 边界：11:29 仍在盘中节奏，11:30 起降频，12:59 仍休市，13:00 恢复
+    assert pulse.poll_interval("INTRADAY_MONITOR", datetime(2026, 11, 30, 11, 29)) == 30
+    assert pulse.poll_interval("INTRADAY_MONITOR", datetime(2026, 11, 30, 11, 30)) == LUNCH_POLL_S
+    assert pulse.poll_interval("INTRADAY_MONITOR", datetime(2026, 11, 30, 12, 59)) == LUNCH_POLL_S
+    assert pulse.poll_interval("INTRADAY_MONITOR", datetime(2026, 11, 30, 13, 0)) == 30
+
+    # 午休停 LLM（脉冲驱动的阶段分析/叙述重算），非午休放行
+    assert llm_allowed(datetime(2026, 11, 30, 12, 0)) is False
+    assert llm_allowed(datetime(2026, 11, 30, 10, 0)) is True
+    assert llm_allowed(datetime(2026, 11, 30, 13, 5)) is True
+    # 周末不是「午休」，即使时间落在 11:30–13:00
+    assert llm_allowed(datetime(2026, 11, 28, 12, 0)) is True
+
     assert pulse.poll_interval("AUCTION", datetime(2026, 11, 30, 9, 20)) == 20
     assert pulse.poll_interval("IDLE", datetime(2026, 11, 30, 20, 0)) == 600
 

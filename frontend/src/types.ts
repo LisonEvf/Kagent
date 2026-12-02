@@ -711,6 +711,9 @@ export interface PulseState {
   duration_ms?: number
   interval_s: number
   trading: boolean
+  /** D7-30：午间休市（11:30–13:00）——脉冲降频且暂停 LLM 调用 */
+  lunch_break?: boolean
+  llm_allowed?: boolean
 }
 
 export interface MarketSlice {

@@ -38,8 +38,14 @@ from kagent.live.judgements import (
     build_watchlist,
 )
 from kagent.live.narrator import get_narrator
-from kagent.live.pulse import TRADING_PHASES, poll_interval
-from kagent.live.service import LiveMarketService, market_open_now, next_trading_day, session_phase
+from kagent.live.pulse import TRADING_PHASES, llm_allowed, poll_interval
+from kagent.live.service import (
+    LiveMarketService,
+    is_lunch_break,
+    market_open_now,
+    next_trading_day,
+    session_phase,
+)
 
 router = APIRouter(prefix="/api/v2", tags=["ui-v2"])
 
@@ -353,13 +359,18 @@ def _revise_from_falsification(card: dict, snap: dict) -> dict | None:
     }
 
 
-def _schedule_enrich(snap: dict, cards: list[dict]) -> None:
+def _schedule_enrich(snap: dict, cards: list[dict], force: bool = False) -> None:
     """后台生成 LLM 叙述（不阻塞首屏）。
 
-    频率控制（D7-15）：每个 ``as_of`` 成功后不再调用；失败按指数退避
-    （300s→600s→1800s），连续 ``MAX_NARRATIVE_FAILS`` 次后当天停止自动重试，
-    只有人工 ``/llm/regenerate`` 或下一个交易日才会再触发。
+    频率控制（D7-15/D7-16/D7-29）：
+    - 缓存键 = 交易日 + 行情指纹（分桶），行情有可见变化才重算；
+    - 失败按指数退避（300s→600s→1800s），连续 ``MAX_NARRATIVE_FAILS`` 次后
+      当天停止自动重试，只有人工 ``/llm/regenerate`` 或下一交易日再触发；
+    - **午休（11:30–13:00）不触发**（D7-30）：休市无新成交，重算只会得到
+      与上午重复的文本。``force=True`` 供用户手动 regenerate 时绕过。
     """
+    if not force and not llm_allowed():
+        return
     narrator = get_narrator()
     if not narrator.enabled():
         return
@@ -641,7 +652,8 @@ def llm_regenerate() -> dict:
     _narrative_fail.clear()
     _cache.pop("bootstrap", None)
     payload = _bootstrap(snap)
-    _schedule_enrich(snap, payload["judgements"])
+    # 用户显式要求 → 绕过午休降频（force=True）
+    _schedule_enrich(snap, payload["judgements"], force=True)
     return {"ok": True, "scheduled": get_narrator().enabled()}
 
 
@@ -854,7 +866,13 @@ def _prev_limit_up_n(as_of: str) -> int | None:
 
 
 def _maybe_analyze(phase: str, snap: dict) -> dict | None:
-    """按阶段 profile 限频执行一次阶段分析；结果进讨论流并推 SSE。"""
+    """按阶段 profile 限频执行一次阶段分析；结果进讨论流并推 SSE。
+
+    午休（11:30–13:00）直接跳过：休市期间盘面无变化，阶段分析会产出
+    与上午重复的内容，纯属浪费 LLM 预算（D7-30）。
+    """
+    if not llm_allowed():
+        return None
     if _analyst is None or not _analyst.due(phase):
         return None
     extra: dict = {}
@@ -947,8 +965,10 @@ def pulse_state() -> dict:
         st = dict(_pulse_state)
     phase = session_phase()[0]
     return {**st, "current_phase": phase, "interval_s": poll_interval(phase),
-            # 真实连续竞价（午休 false，但 pulse 仍按 180s 维持缓存）
-            "trading": market_open_now()}
+            # 真实连续竞价（午休 false，且此时脉冲已降频到 LUNCH_POLL_S 并停调 LLM）
+            "trading": market_open_now(),
+            "lunch_break": is_lunch_break(),
+            "llm_allowed": llm_allowed()}
 
 
 @router.get("/alerts/live")
@@ -1135,7 +1155,8 @@ def _market_block(snap: dict) -> dict:
                 "无持仓：T 窗口不激活，做 T 建议为空",
             ],
         },
-        "pulse": {**_pulse_state, "interval_s": poll_interval(phase)},
+        "pulse": {**_pulse_state, "interval_s": poll_interval(phase),
+                  "lunch_break": is_lunch_break(), "llm_allowed": llm_allowed()},
     }
 
 

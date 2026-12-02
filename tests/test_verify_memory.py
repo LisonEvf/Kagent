@@ -259,6 +259,60 @@ def test_mirror_prompt_text_nonempty(temp_history):
     assert isinstance(text, str) and text
 
 
+# --------------------------------------------------------------- 午休降频（D7-30）
+
+def test_lunch_break_suppresses_llm_scheduling(monkeypatch):
+    """午休时脉冲驱动的 LLM 叙述必须被跳过（不消耗 token）。"""
+    from kagent.live import api as live_api
+    from tests.test_live_v2 import make_snapshot
+
+    monkeypatch.setattr(live_api, "llm_allowed", lambda *a, **k: False)
+    called = []
+    monkeypatch.setattr(live_api, "get_narrator",
+                        lambda: type("N", (), {"enabled": lambda s: True,
+                                               "enrich": lambda s, *a: called.append(1)})())
+    live_api._schedule_enrich(make_snapshot(), [], force=False)
+    assert called == []          # 午休：一次都不调
+
+    live_api._schedule_enrich(make_snapshot(), [], force=True)
+    # force=True（用户手动 regenerate）绕过午休限制
+    assert len(called) >= 1
+
+
+def test_lunch_break_suppresses_phase_analyze(monkeypatch):
+    """午休时阶段分析不跑（否则每 180s 一次 LLM）。"""
+    from kagent.live import api as live_api
+    from tests.test_live_v2 import make_snapshot
+
+    ran = []
+
+    class FakeAnalyst:
+        def due(self, phase):
+            return True
+
+        def analyze(self, *a, **k):
+            ran.append(1)
+            return {"id": "x"}
+
+    monkeypatch.setattr(live_api, "_analyst", FakeAnalyst())
+    monkeypatch.setattr(live_api, "llm_allowed", lambda *a, **k: False)
+    assert live_api._maybe_analyze("INTRADAY_MONITOR", make_snapshot()) is None
+    assert ran == []
+
+
+def test_lunch_follows_real_clock():
+    """午休判定边界（11:30–13:00），周末不算午休。"""
+    from datetime import datetime
+
+    from kagent.live.service import is_lunch_break
+
+    assert is_lunch_break(datetime(2026, 12, 2, 11, 29)) is False
+    assert is_lunch_break(datetime(2026, 12, 2, 11, 30)) is True
+    assert is_lunch_break(datetime(2026, 12, 2, 12, 59)) is True
+    assert is_lunch_break(datetime(2026, 12, 2, 13, 0)) is False
+    assert is_lunch_break(datetime(2026, 12, 5, 12, 0)) is False   # 周六
+
+
 def test_memory_failure_does_not_break_bootstrap(monkeypatch, temp_history):
     """记忆层抛异常时判断卡必须完好（隔离性）。"""
     from fastapi.testclient import TestClient

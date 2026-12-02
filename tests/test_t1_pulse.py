@@ -113,14 +113,19 @@ def test_gate_unknown_asks_for_date():
 def test_poll_interval_by_phase():
     from datetime import datetime
 
-    from kagent.live.pulse import PHASE_POLL_S, poll_interval
+    from kagent.live.pulse import LUNCH_POLL_S, PHASE_POLL_S, poll_interval
 
     morning = datetime(2026, 11, 30, 10, 0)   # 显式非午休时间，避免依赖运行时刻
     assert poll_interval("AUCTION", morning) == 20
     assert poll_interval("OPEN_VERIFY", morning) == 30
     assert poll_interval("INTRADAY_MONITOR", morning) == 30
     assert poll_interval("IDLE", morning) == 600
-    assert poll_interval("NO_SUCH_PHASE") == 60  # 未知时段回退
+    assert poll_interval("NO_SUCH_PHASE", morning) == 60  # 未知时段回退
+    # 午休降频（D7-30）：时刻优先于阶段，任何 phase 都按 LUNCH_POLL_S
+    noon = datetime(2026, 11, 30, 12, 0)
+    assert poll_interval("INTRADAY_MONITOR", noon) == LUNCH_POLL_S
+    assert poll_interval("NO_SUCH_PHASE", noon) == LUNCH_POLL_S
+    assert len(PHASE_POLL_S) >= 5
     # 竞价/开盘验证必须比盘中更快（实时监控的核心窗口）
     assert PHASE_POLL_S["AUCTION"] < PHASE_POLL_S["INTRADAY_MONITOR"]
     assert PHASE_POLL_S["IDLE"] > PHASE_POLL_S["T_WINDOW"]

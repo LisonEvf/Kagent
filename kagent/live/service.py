@@ -1033,6 +1033,20 @@ def market_open_now(now: datetime | None = None) -> bool:
     return (555 <= hm < 690) or (780 <= hm < 900)
 
 
+def is_lunch_break(now: datetime | None = None) -> bool:
+    """是否处于午间休市（11:30–13:00）。
+
+    午休没有新的成交，行情基本静止，但系统仍在轮询——若不降频，会持续
+    消耗 opentdx 取数配额与 **LLM 调用**（阶段分析 / 叙述重算都按脉冲触发）。
+    所有"该不该刷新/调模型"的判断统一走这里，避免各处时点写错。
+    """
+    now = now or datetime.now()
+    if now.weekday() >= 5:
+        return False
+    hm = now.hour * 60 + now.minute
+    return 690 <= hm < 780
+
+
 def session_phase(now: datetime | None = None) -> tuple[str, str]:
     """返回 (phase, 说明)。盘后/周末 → IDLE。"""
     now = now or datetime.now()
