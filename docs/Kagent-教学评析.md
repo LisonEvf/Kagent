@@ -1,10 +1,21 @@
 # Kagent 项目教学评析
 
 > 本文**只依据仓库代码**（`kagent/`、`shadow_run/`、`scripts/`、`tests/`、`run_backend.py`、`pyproject.toml`、`docs/` 下的规格与规范）写成。README 与 DECISIONS 中的自述一律**不作为证据**，凡引用必然给出文件与行号；凡是"读代码能直接证伪或至少存疑"的，单列为"存疑/欠缺"。
->
-> 校验时间点：全量 `python -m pytest tests -q` → **923 passed in 15.81s**（66 个测试文件、871 个 `def test_`、参数化后 923 例；`addopts` 默认排除 `live` / `integration` 标记）。
->
-> 规模：`kagent/` + `shadow_run/` + `scripts/` + `tests/` 共 213 个 py 文件、约 3.4 万行；前端 `frontend/src` 28 个文件。
+
+## 阅读须知：本文历经两个版本
+
+| 版本 | 对应代码 | 测试 | 说明 |
+|---|---|---|---|
+| **v1 基线评析**（2026-12-03） | tag `baseline/analysis-2026-12-03`（`45a79b5`） | 923 passed | 只做诊断，指出 8 项优秀 + **23 项欠缺** |
+| **v2 修复后评析**（2026-12-04，当前） | 分支 `fix/analysis-backlog`（`67dfd61`） | **1015 passed** | 23 项欠缺已全部补齐；正文按现状重写 |
+
+**状态标记**（正文每一处欠缺都带标记，不再需要翻附录才能判断现状）：
+
+- ✅ **已修复**：代码已改，且有回归测试；条目里直接给出**新代码位置**。
+- ⚠️ **部分缓解**：风险降低了，但根因仍在（会写清楚"还剩什么"）。
+- ❌ **未修复**：仍然存在 —— 目前**没有**这一类，但下面"仍未做"一节列了三项**遗留**，它们不在原 23 项之内。
+
+> 行号说明：v1 的行号指向基线；v2 已按修复后的代码全部重算，其中被拆分/迁移的文件在条目里注明"原在 X"。
 
 ---
 
@@ -14,12 +25,15 @@
 
 | 维度 | 结论 | 证据 |
 |---|---|---|
-| Agent 编排 | LangGraph `StateGraph`，11 节点 + 条件边 + `interrupt()` 人工挂起 | `kagent/agents/orchestrator.py:513-576` |
-| LLM 定位 | **只生成文本**，结构/阈值/风控一律不经过模型 | `kagent/config.py:34-63`、`kagent/llm/validation.py:76-110` |
-| 量化核心 | 规则引擎 7 档结构判定 → 4 因子 regime → 门控 → 凯利 → 纸面账户 | `kagent/rules/engine.py`、`kagent/strategy/*.py` |
-| 数据源 | `opentdx==0.2.4`（只读行情），无任何券商下单接口 | `pyproject.toml:10`、全文无下单 SDK |
-| 交付形态 | FastAPI + SSE + React 工作台 | `kagent/live/api.py`、`kagent/api/sse.py` |
-| 质量门 | 923 例离线测试；每处业务决策都有对应回归用例 | `tests/`（66 文件） |
+| Agent 编排 | LangGraph `StateGraph`，11 节点 + 条件边 + `interrupt()` 人工挂起；**节点依赖经注册表装配** | `kagent/agents/orchestrator.py`、`kagent/agents/registry.py` |
+| LLM 定位 | **只生成文本**，结构/阈值/风控一律不经过模型；降级状态显式可见 | `kagent/config.py:34-63`、`kagent/llm/validation.py`、`kagent/contracts/llm.py` |
+| 量化核心 | 规则引擎 7 档（**多标签 + 占比口径**）→ 4 因子 regime → 门控 → 凯利（**归一化分配**）→ 纸面账户 → **归因 → 回测** | `kagent/rules/engine.py`、`kagent/strategy/*.py` |
+| 数据源 | `opentdx==0.2.4`（只读行情），无任何券商下单接口；**交易日历走法定休市表** | `pyproject.toml:10`、`kagent/data/calendar.py` |
+| 交付形态 | FastAPI（按职责拆分的多 router）+ SSE + React 工作台 | `kagent/live/api.py`、`kagent/live/api_llm.py`、`kagent/live/api_portfolio_input.py` |
+| 可观测性 | 被 `except` 接住的失败**会被记账**，反复失败亮黄灯 | `kagent/runtime/faults.py`、`/pulse` 的 `faults` 字段 |
+| 质量门 | **1015 例**离线测试；每处业务决策都有对应回归用例 | `tests/`（69 文件） |
+
+**v1 → v2 的净变化**：诊断项 23 项全部闭环；测试 923 → **1015 passed**（69 个测试文件、956 个 `def test_`）；代码 213 → 232 个 py 文件、约 3.7 万行；两个千行模块被拆成按职责的小模块；新增 5 个此前完全不存在的能力（可观测性计数、交易日历、权重敏感性分析、组合暴露上限、回测引擎）。
 
 ---
 
@@ -30,18 +44,26 @@
 ```
 kagent/
 ├── contracts/      数据契约（pydantic v2，plan §7 的落地）      ← 全系统唯一"话术标准"
-├── agents/         9 个业务 Agent + 状态机 + 去重 + 事实裁决
-├── rules/          结构规则引擎 / 质量闸门 / 阈值
-├── llm/            provider 适配（openai / gateway / offline）+ 六道校验 + 叙述白盒
-├── data/           DataAdapter（live→fixture 降级）/ 分板涨跌停 / 归一分发
+├── agents/         9 个业务 Agent + 状态机 + 去重 + 事实裁决 + 依赖注册表(registry.py)
+├── rules/          结构规则引擎（7 档·多标签·占比口径）/ 质量闸门 / 阈值
+├── llm/            provider 适配 + 六道校验（含 degraded 标记）+ 叙述白盒
+├── data/           DataAdapter（live→fixture 降级）/ 分板涨跌停 / 交易日历(calendar.py)
 ├── memory/         四层记忆（episodic / working / semantic / procedural）+ 历史归档
-├── runtime/        调度器（APScheduler）+ 运行驱动 + 时钟 + 单写者
-├── live/           实时层：快照服务 / 判断引擎 / 告警 / 验证引擎 / 脉冲 / API
-├── strategy/       策略层：regime / gating / kelly / actionability / playbook / 纸面账户
+├── runtime/        调度器 + 运行驱动 + 时钟 + 单写者 + 故障计数(faults.py)
+│                   + 调度职责归属(trigger_owners.py)
+├── live/           实时层：快照服务 / 判断引擎(judgements_parts/) / 告警 / 验证引擎
+│                   / 脉冲 / API（按职责拆为 api.py + api_llm + api_portfolio_input）
+│                   / 人工决策落盘(decisions_store.py)
+├── strategy/       策略层：regime / gating / kelly / actionability / portfolio(组合约束)
+│                   / playbook / 纸面账户 / ledger / attribution / backtest(回测)
 ├── metrics/        置信度校准 / 行动汇总 / 证据渲染
 ├── rsi/            反思-改进（InsightRule，需人工确认）
 └── api/            FastAPI app + 事件总线 + SSE
 ```
+
+> **v2 的结构变化**：`registry.py` / `portfolio.py` / `backtest.py` / `calendar.py` /
+> `faults.py` / `trigger_owners.py` / `decisions_store.py` / `judgements_parts/` /
+> `api_*.py` 均为本批次新增；`live/api.py` 与 `live/judgements.py` 由单体拆成门面 + 子模块。
 
 **值得学的一点**：`contracts/` 是一个**先于实现写出来的词汇表**。`kagent/contracts/base.py` 定义 `UnifiedEnvelope`（`inputs` / `reasoning_chain` / `rules_hit` / `conclusion`），所有 Agent 的产出都往里填。这解决了 LLM 系统最常见的病——"每个模块自定义一套 JSON，前端和审计都看不懂"。
 
@@ -120,18 +142,46 @@ config = {"recursion_limit": RECURSION_LIMIT, "configurable": {...}}
 
 目前两处一致（都是 50），但这是一个**会漂移的重复常量**。更稳妥的写法是在 `compile_orchestrator` 里把默认 config 收口。
 
-**(2) 节点函数内部大量 `from kagent.agents.xxx import Yyy` 局部导入（88 处函数内导入）。**
+**(2) 节点函数内部大量局部导入（88 处）——✅ 已修复（B6 / D11-06）。**
 
-这是为了切断循环依赖（`orchestrator` ↔ 各 Agent ↔ `contracts`），但代价是：**导入错误只会在运行时暴露**，且 IDE 的静态分析、`ruff` 的 TID 规则都看不到这些依赖。教学角度更推荐把这些 Agent 用"注册表 + 依赖注入"的方式在 `build_graph()` 里一次性装配：
+v1 时各节点在函数体里 `from kagent.agents.review import ReviewAgent`，是为了切断循环依赖（`orchestrator` ↔ 各 Agent ↔ `contracts`），但代价是：**导入错误只会在运行时暴露**，且 IDE 的静态分析、`ruff` 的 TID 规则都看不到这些依赖。
+
+**v2 现状**：新增 `kagent/agents/registry.py`，节点经注册表取依赖，`build_graph()` 里一次性装配：
 
 ```python
-# 更好的写法（示意）
-def build_graph(agents: AgentRegistry | None = None) -> StateGraph:
-    reg = agents or default_registry()
-    graph.add_node("AFTER_HOURS", partial(node_after_hours, reg=reg))
+# 【v2 现状】kagent/agents/orchestrator.py
+def node_after_hours(state: AgentState, *, reg: AgentRegistry | None = None) -> dict:
+    reg = reg or build_default_registry()
+    ReviewAgent = reg.get("ReviewAgent")
+    ...
+
+def build_graph(registry: AgentRegistry | None = None) -> StateGraph:
+    ...
+    errors = reg.selfcheck()            # ← 装配期自检
+    if errors:
+        raise RuntimeError("Agent 依赖装配失败：\n  - " + "\n  - ".join(errors))
 ```
 
-**(3) `interrupt()` 的 resume 值在各节点处语义不统一。** `PLAN_READY` 处读 `{"confirmed": bool}`（`orchestrator.py:104-107`），`AUCTION` 处"resume value 任意，此处仅记录"（`orchestrator.py:171-172`）。**同一种机制两套语义**，调用方必须记住哪个节点要传什么。建议统一成一个 `HumanDecision` 契约（项目里其实已经有 `kagent/contracts/human_decision.py`，但 orchestrator 没用上——这是一个现成的统一点被跳过了）。
+三个收益：① **导入错误在装配期就报**，不必等状态机跑到那个节点；② 支持 `registry=` 覆盖与 `set_override_factory()`，测试替身/灰度不必改节点代码；③ 依赖关系集中在 `_SPECS` 一张表里，可审计。
+
+**额外发现（v1 没看出来）**：改造成注册表后，装配期自检立刻炸出了一个**预存在的导入顺序脆性环**：
+`kagent.agents → auction → kagent.runtime.ids → runtime/__init__ → driver → orchestrator`。
+旧代码用"函数内惰性 import"把它藏了起来——只要有人先 `import kagent.agents` 就炸。修法是让 `runtime/__init__` 只导出叶子模块，`driver` / `scheduler` 走 PEP 562 惰性导出。**教学要点**：惰性 import 不只是"打破循环"的技巧，它也会**掩盖**循环——所以把依赖收口到注册表时，往往会顺手暴露一批旧问题。
+
+**(3) `interrupt()` 的 resume 值语义不统一——✅ 已修复（B5 / D11-05）。**
+
+v1 时 `PLAN_READY` 读 `{"confirmed": bool}`，`AUCTION` 处"resume value 任意，此处仅记录"——**同一种机制两套语义**，调用方必须记住哪个节点要传什么。而项目里明明已有 `kagent/contracts/human_decision.py` 却没用上。
+
+**v2 现状**：两处人工点统一走 `_ask_human()` → `normalize_human_decision()`（`orchestrator.py:63-99`），返回同一个 `HumanDecision`：
+
+```python
+# 【v2 现状】kagent/agents/orchestrator.py:63
+def normalize_human_decision(raw: object, *, target: str = "") -> HumanDecision:
+    """兼容 HumanDecision / {"confirmed": bool} / {"action": ...}；
+    未识别动作 → reject（人工点默认不放行，与风控 fail-closed 同向）。"""
+```
+
+决策全文写入 `human_decisions`（`Annotated[list, operator.add]`），可审计。**教学要点**：人工确认点的默认值必须是"不放行"——这与风控 `fail-open` 禁令是同一条原则。
 
 ---
 
@@ -177,24 +227,36 @@ _CONTEXT_LIMIT = [
 
 **教学要点**：约束 LLM 不要靠 prompt 求它别乱说，要靠 **prompt 说 + 输出侧校验 + 失败降级** 三条腿。这个项目三条腿都有，而且第 5 道（一致性）是反向的——它防的是"模型答对了格式但答错了立场"。
 
-### 但这套边界也有缺口
+### 但这套边界也有缺口（v2：三处均已修复）
 
-**(1) 兜底捕获写得多（96 处 `except Exception`）。** 其中 `live/api.py` 的脉冲链路里连续多层 `except Exception: pass`：
+**(1) 兜底捕获写得多（96 处 `except Exception`）——✅ 已修复（B1 / D11-01）。**
+
+v1 时 `live/api.py` 的脉冲链路里连续多层 `except Exception: pass`：
 
 ```python
-# kagent/live/api.py:1229-1232
+# 【v1 基线】kagent/live/api.py:1229-1232
 try:
     _paper_run()                       # 纸面账户自动成交
 except Exception:  # noqa: BLE001 - 纸面执行失败绝不影响监控
     pass
 ```
 
-从"监控不被拖垮"的角度是对的；从"可观测性"的角度是错的——**纸面账户静默失败，用户只会看到"今天没交易"，而分不清"剧本说别买"和"代码崩了"**。至少应把异常计数进 `_pulse_state` 并在 UI 上亮黄灯。
+从"监控不被拖垮"的角度是对的；从"可观测性"的角度是错的——**纸面账户静默失败，用户只会看到"今天没交易"，而分不清"剧本说别买"和"代码崩了"**。
 
-**(2) `fallback` 之后把校验结果改写成"全绿"**：
+**v2 现状**：新增 `kagent/runtime/faults.py`（`record()` / `snapshot()` / `reset()`），"不拖垮主链路"的取舍保留，只补上"可观测"这一半：
 
 ```python
-# kagent/llm/client.py:154-159
+# 【v2 现状】kagent/live/api.py:1159-1160
+except Exception as _exc:  # noqa: BLE001 - 纸面执行失败绝不影响监控
+    faults.record("api.paper_run", _exc)
+```
+
+`/pulse` 返回 `faults` 汇总（`api.py:1191`）；同一 scope 反复失败 ≥3 次 → `status="amber"`，前端状态条亮"降级 N"黄灯并悬停列出"哪个环节反复失败"。**教学要点**：记账骨架自身永不抛异常——排障脚手架不能成为新的故障源。
+
+**(2) `fallback` 之后把校验结果改写成"全绿"——✅ 已修复（B2 / D11-02）。**
+
+```python
+# 【v1 基线】kagent/llm/client.py:154-159 —— 六个布尔量全变成 True
 validation = LLMValidation(
     schema_valid=True, field_refs=True, forbidden_words=True,
     format_ok=True, consistency=consistency_ok, length_ok=True,
@@ -202,16 +264,33 @@ validation = LLMValidation(
 )
 ```
 
-`errors` 保留了原因，但六个布尔量全变成 `True`。**下游若只看布尔量，会把"降级"读成"通过"**。更清楚的写法是加一个显式的 `degraded=True` 字段。
+`errors` 保留了原因，但**下游若只看布尔量，会把"降级"读成"通过"**。
 
-**(3) `LLMClient` 的缓存 key 不含 prompt 正文。**
+**v2 现状**：`LLMValidation` 增 `degraded` / `failed_checks` 两个字段和 `accepted` 属性（`kagent/contracts/llm.py`），fallback 时显式置位：
 
 ```python
-# kagent/llm/client.py:53-55
+# 【v2 现状】kagent/llm/client.py:168-182
+validation = LLMValidation(
+    schema_valid=True, field_refs=True, forbidden_words=True,
+    format_ok=True, consistency=consistency_ok, length_ok=True,
+    errors=[...],
+    degraded=True,                      # ← 降级事实被保留下来
+    failed_checks=failed_checks,        # ← 原始失败项也在
+)
+```
+
+`passed` 仍表示"输出合规"，新增的 `accepted = passed and not degraded` 才是"可采信"。**教学要点**：置 `True` 本身没错（模板天然合规），错在丢掉了"这是降级"这个事实；修复方式不是改布尔量语义，而是**加一个正交的维度**。
+
+**(3) `LLMClient` 的缓存 key 不含 prompt 正文——✅ 已修复（B3 / D11-03）。**
+
+```python
+# 【v1 基线】kagent/llm/client.py:53-55
 blob = f"{prompt_id}@{prompt_version}:{model}:{temperature}"
 ```
 
-只用了 `prompt_id + version`。只要有人改了 prompt 模板但忘了 bump `version`，**就会命中旧缓存返回旧结果**——这正是"改了 prompt 没生效"这类疑难杂症的最常见根因。key 里应当包含 `hash(context)`。
+只用了 `prompt_id + version`。只要有人改了 prompt 模板但忘了 bump `version`，**就会命中旧缓存返回旧结果**——这正是"改了 prompt 没生效"这类疑难杂症的最常见根因。
+
+**v2 现状**：key 里追加 `sha256(context)`（`kagent/llm/client.py:53-73`），模板或输入任何变化都会换 key；并有回归用例证明"同上下文命中缓存、换上下文必须重新调用"。
 
 ---
 
@@ -233,18 +312,40 @@ return RiskVerdict(passed=passed, blocks=blocks, reasons=reasons)
 
 R1–R10 全部是纯布尔判定，**没有一处调用 LLM**。且签名是"从上下文取参"（`plan` / `market` / `data_quality` 强制入参），**故意不提供默认值**——注释里写明这是为了"杜绝 fail-open"（`risk.py:7-15`）。这是整个项目里最像"工程纪律"的一段代码：**风控的默认值必须是"拦"，不能是"放"**。
 
-### (b) 事实冲突裁决：同节点双源交叉校验
+### (b) 事实冲突裁决：双源交叉校验（✅ 已修复自证问题，B4 / D11-04）
 
 ```python
-# kagent/agents/orchestrator.py:210-237
-if state.get("holdings"):
-    authoritative = recheck_open30_result(...)      # 用原始输入重算
-    conflict = resolve_fact_conflict(...)           # 与缓存结论比对
+# 【v2 现状】kagent/agents/orchestrator.py:296-315
+auction_raw = state.get("auction_verdict") or {}
+side_b = str(auction_raw.get("result") or "")
+if side_b:
+    conflict = resolve_fact_conflict(
+        field="open30_result",
+        side_a=verdict.result,
+        side_b=side_b,                 # 真实第二源：竞价阶段的朝向判断
+        authoritative_value=authoritative,
+    )
+else:
+    conflict = resolve_fact_conflict(
+        ..., side_b=authoritative,
+        cross_checked=False,           # 诚实标注：这不构成双源交叉验证
+    )
 ```
 
 `conflict.py` 的语义是"谁与权威数据源一致、是否升级风险"，**不修改 verdict 本身**。这是一个很克制的设计：交叉校验只留痕，不篡改下游结论，避免"校验器本身成为新的不透明决策源"。
 
-**但这里有个实现瑕疵**：`side_a=verdict.result, side_b=verdict.result`（`orchestrator.py:225-226`），两侧传的是同一个值，注释说"同节点双源：开盘重算 vs 缓存结论"——**实际上并没有第二个源**。这样 `resolve_fact_conflict` 永远会判"一致"。这段目前是"看似在交叉验证，其实在自证"。要么真去读一份缓存结论，要么删掉这段以免误导。
+**v1 时的实现瑕疵**：`side_a=verdict.result, side_b=verdict.result`，两侧传同一个值，注释却说"同节点双源：开盘重算 vs 缓存结论"——**实际上并没有第二个源**，`resolve_fact_conflict` 永远判"一致"。这是"看似在交叉验证，其实在自证"。
+
+**v2 现状**：`side_b` 改取 `AuctionAgent` 的竞价结论（真实第二源，能抓到"竞价敢做、开盘被打脸"这类真实分歧）；确实没有第二源时，退化为**单源自洽检查**并显式 `cross_checked=False`。`resolve_fact_conflict` 也增了 `cross_checked` 参数——
+
+```python
+# 【v2 现状】kagent/agents/conflict.py:58
+def resolve_fact_conflict(..., *, cross_checked: bool = True) -> FactConflict:
+    """:param cross_checked: 本次是否真的用了两个独立来源。
+    单源退化时必须传 False，否则 ``cross_checked=True`` 是一句假话。"""
+```
+
+**教学要点**：交叉验证的价值全在"两个独立来源"。**来源不足时必须诚实标注，否则等于造假证据**——而"假证据"比"没有证据"更危险，因为它会让人产生已经校验过的错觉。这条也改了 `tests/test_conflict.py` 里一条旧断言：它原本要求"单源也 `cross_checked=True`"，那正是缺陷本身。
 
 ### (c) 事件去重：从"内存缺陷"到"SET NX EX"
 
@@ -280,19 +381,35 @@ if is_buy and data_quality != "ok":
 
 "数据不可信就别买"这条规则被写成了风控里的**独立规则编号**，而不是散落到各个调用点的 if。这是把"数据质量"提升为一等公民的正确做法。
 
-**问题**：`quality` 是 `LiveMarketService` 上的一个**实例级可变字段**（`service.py:198-199`），每次 `cached()` 失败就置 `degraded`，成功一次就置回 `ok`（`service.py:263-269`）。**它描述的是"最近一次取数的成败"，而不是"当前这份快照的质量"**。高并发/多 key 共用时，A key 成功会把 B key 的 degraded 冲掉。应当把 quality 挂在快照对象本身上（它其实已经有 `meta.quality`，两套并存）。
+**v1 的问题**：`quality` 是 `LiveMarketService` 上的一个**实例级可变字段**，每次 `cached()` 失败就置 `degraded`，成功一次就置回 `ok`。**它描述的是"最近一次取数的成败"，而不是"当前这份快照的质量"**；高并发/多 key 共用时，A key 成功会把 B key 的 degraded 冲掉。
+
+**✅ 已修复（B7 / D11-07）**：质量标记现在**跟着数据走**——快照自带 `quality` / `quality_reason`，`cached()` 只负责读取与复位；磁盘兜底读回的数据同样标记 `degraded`；构建器自己声明降级原因（如"涨停池落库失败"、"昨日涨停家数缺失"）：
+
+```python
+# 【v2 现状】kagent/live/service.py —— 构建器声明，而不是全局字段
+if degrade_reasons:
+    snap["quality"] = "degraded"
+    snap["quality_reason"] = "；".join(degrade_reasons)
+```
+
+**教学要点**：质量标记的语义是"这份数据可不可信"，它必须**挂在数据对象上**；挂在"产生数据的那个服务"上，就等于让一份数据的可信度被另一份数据覆盖。
 
 ---
 
 ## 1.6 测试策略：这是本项目最强的一块
 
-**923 例、15.8 秒、完全离线**。拆开看几个设计：
+**v2：1015 例、11.3 秒、完全离线**（v1 时 923 例 / 15.8 秒）。拆开看几个设计：
 
 1. **`conftest.py` 强制离线**：`LLM_GATEWAY_URL=""`、`KAGENT_API_TEST_MODE=1`（禁止在测试中写 `data/`）（`tests/conftest.py:11-16`）。**测试与生产环境不共享副作用**，这是"测试能跑一万次"的前提。
-2. **区分标记**：`pyproject.toml:58-63` 定义 `live` / `integration` / `slow`，`addopts` 默认排除前两类。但实际 **0 处使用这些标记**——意味着"需要真实行情的测试"目前根本不存在（见第二部分）。
+2. **区分标记**：`pyproject.toml:58-63` 定义 `live` / `integration` / `slow`，`addopts` 默认排除前两类。但实际 **0 处使用这些标记**——意味着"需要真实行情的测试"目前根本不存在（见 §2.11 C1 的遗留说明）。
 3. **回归用例都指向具体 bug**：`test_d5_dedup_single_writer.py`、`test_orchestrator_interrupt.py`、`test_scheduler_catchup.py`、`test_monitor.py` ……文件名即问题名。
+4. **v2 新增三个批次测试文件**，每个都按"评析编号"组织，方便回归时定位：
+   `test_agent_hardening.py`（31 例，B1–B7）、`test_quant_hardening.py`（45 例，C1–C13）、
+   `test_persistence_and_triggers.py`（10 例，B9–B10）。
 
 **教学要点**：LLM 应用的测试难点在"输出不确定"。这个项目的解法是——**把不确定性全部挤到最外层（文本层），中间所有层都做成确定性纯函数**（`evaluate()` / `classify_regime()` / `kelly.compute()` / `evaluate_check()` 都是纯函数），于是中间层可以百分之百单测。
+
+**v2 补的一条教训**：**测试的注入方式会反过来约束重构方式**。`api.py` 拆分之所以不能改成独立 APIRouter，正是因为大量测试用 `monkeypatch.setattr(live_api, "_service", stub)` 这种基于模块全局命名空间的注入——端点搬走后函数体内的名字解析换到新模块，**patch 会静默失效**（看起来通过、其实测的是旧实现）。所以最终选择"物理拆分、逻辑不拆"：端点源码搬到子模块，原模块保留薄壳。**如果重来一次，更好的顺序是先让测试改用依赖注入，再拆模块。**
 
 ---
 
@@ -305,24 +422,33 @@ if is_buy and data_quality != "ok":
 | A3 | 风控无默认值、无 LLM | `agents/risk.py:44-143` | 否决制 + 拒绝 fail-open |
 | A4 | 人工中断用 config 开关 | `orchestrator.py:37-46` | 自闭环与 HITL 共用一张图 |
 | A5 | 降级三级台阶 | `live/service.py` L1/L2 + `quality_gate` L3 | 数据不可信 → 结论变 pending 而非编造 |
-| A6 | 纯函数化便于测试 | `monitor.evaluate` / `verify.evaluate_check` | 923 例离线测试的基础 |
+| A6 | 纯函数化便于测试 | `monitor.evaluate` / `verify.evaluate_check` | 1015 例离线测试的基础（v1 时 923） |
 | A7 | 去重后端可插拔 | `event_dedup.py` ABC + Redis/内存 | 单测可注入时钟，生产可跨进程 |
 | A8 | 数字白名单防编造 | `live/narrator.py:78-84,93-104` | 比"禁止词"更强的幻觉防线 |
 
-## 1.8 Agent 视角 · 欠缺清单
+## 1.8 Agent 视角 · 欠缺清单（v2：10/10 已修复）
 
-| # | 欠缺 | 证据 | 风险 | 建议 |
+> v1 的"风险 / 建议"两列已换成"状态 / 修复后落点"。每项都有对应回归测试。
+
+| # | v1 诊断的欠缺 | 状态 | 修复后落点 | 修复方式（一句话） |
 |---|---|---|---|---|
-| B1 | 96 处 `except Exception`，脉动链路连续 `pass` | `live/api.py:1118-1232` | 静默失败不可观测 | 异常计数器 + 状态条黄灯 |
-| B2 | fallback 后校验布尔全置 True | `llm/client.py:154-159` | "降级"被读成"通过" | 增 `degraded` 字段 |
-| B3 | LLM 缓存 key 不含 prompt 正文 | `llm/client.py:53-55` | 改了模板不 bump 版本 → 命中旧缓存 | key 加 `hash(context)` |
-| B4 | 冲突裁决两侧传同一个值 | `orchestrator.py:225-226` | "交叉校验"实为自证 | 真取第二源或删除 |
-| B5 | `interrupt` resume 语义两套 | `orchestrator.py:104` vs `:171-172` | 调用方需记分支 | 统一用 `HumanDecision` 契约 |
-| B6 | 88 处函数内导入 | 全仓 | 导入错误延迟到运行时 | 依赖注入 + 注册表 |
-| B7 | `quality` 挂在 service 实例而非快照 | `live/service.py:198-199` | 并发下质量标记互相覆盖 | 只信快照自带的 `meta.quality` |
-| B8 | 三处超 600 行的巨型模块 | `live/api.py` 1613、`live/judgements.py` 1226、`live/service.py` 992 | 认知负担、难以 review | 按职责切 router / 数据源 |
-| B9 | 全局可变状态遍布 api 层 | `_cache/_narrative/_messages/_pulse_state` 等 10+ 个模块级 dict（`live/api.py:56-102`） | 进程重启即丢、多 worker 不一致 | 已有 `postgres_store`/`redis_store` 却未接线 |
-| B10 | 两套调度并存 | `runtime/scheduler.py`（APScheduler，9 job）+ `live/pulse.py`（后台线程） | 谁负责触发说不清 | 明确"离线闭环走 scheduler，在线看板走 pulse" |
+| B1 | 96 处 `except Exception`，脉动链路连续 `pass` | ✅ | `runtime/faults.py` + `/pulse.faults` | 失败记账 + 反复失败亮黄灯 |
+| B2 | fallback 后校验布尔全置 True | ✅ | `contracts/llm.py` `degraded/accepted` | 加正交维度，不改布尔语义 |
+| B3 | LLM 缓存 key 不含 prompt 正文 | ✅ | `llm/client.py:53-73` | key 追加 `sha256(context)` |
+| B4 | 冲突裁决两侧传同一个值 | ✅ | `agents/conflict.py` `cross_checked` | 真取竞价结论作第二源；无源则标注 |
+| B5 | `interrupt` resume 语义两套 | ✅ | `orchestrator.py:63-99` | 统一 `HumanDecision`，未识别动作 reject |
+| B6 | 88 处函数内导入 | ✅ | `agents/registry.py` | 注册表装配 + 装配期 selfcheck |
+| B7 | `quality` 挂在 service 实例 | ✅ | `live/service.py` | 质量标记跟随快照 |
+| B8 | 三处超 600 行巨型模块 | ✅ | `judgements_parts/`、`api_*.py` | 按职责拆分（见 §1.6） |
+| B9 | 全局可变状态未持久化 | ✅ | `live/decisions_store.py` | 人工决策 JSONL 只追加，重启可补读 |
+| B10 | 两套调度并存 | ✅ | `runtime/trigger_owners.py` | 唯一归属表 + 启动自检 + 重叠登记 |
+
+**修复过程中新暴露的问题**（v1 未发现，已在 B6 / B8 里一并处理）：
+
+1. **导入顺序脆性环**：`runtime/__init__` 顶层拖入 `driver → orchestrator`，只要先 `import kagent.agents` 就炸——旧代码靠函数内 import 掩盖。**修复**：`runtime` 只导出叶子模块，`driver`/`scheduler` 惰性导出。
+2. **`api.py` 拆分时踩到的两个陷阱**（都已写进 `scripts/split_live_api.py` 的注释）：
+   - **AST 的 `lineno` 不含装饰器**：按 `FunctionDef.lineno` 切片会搬走"没有路由的函数"，表现是端点全部退化成普通函数（GET 也要 body、路由数从 41 掉到 28）；
+   - **不能新建模块对象来"包装"**：函数的 `__globals__` 在 `def` 时就绑定了当时的模块 dict，`new_mod.__dict__.update(old)` 之后函数仍解析旧 dict，monkeypatch 会"看起来成功、函数读不到"。正确做法是 `sys.modules[name].__class__ = 子类`。
 
 ---
 
@@ -331,18 +457,23 @@ if is_buy and data_quality != "ok":
 ## 2.1 策略链条总览
 
 ```
-盘面快照 ──► ①结构判定(7档)  ──► ②市场状态(4因子 regime)  ──► ③判断门控(5卡投票)
+盘面快照 ──► ①结构判定(7档·多标签·占比口径) ──► ②市场状态(4因子 regime)
                                       │
                                       ▼
-       ④可执行性(TRADED/SEALED/…) ──► ⑤凯利仓位 ──► ⑥今日决策卡 playbook
-                                      │
+       ③判断门控(5卡投票) ──► ④可执行性 ──► ⑤凯利仓位(归一化分配) ──► ⑥今日决策卡 playbook
+                                      │                                   │
+                                      │                        板块暴露上限 + 档位滞回
                                       ▼
-                  ⑦纸面账户成交 ──► ⑧T+1/3/5 兑现 ──► ⑨盈亏归因 ──► ⑩教训提案(人工确认)
-                                      ▲                                    │
-                                      └──────── 胜率/盈亏比 回流 ◄──────────┘
+                   ⑦纸面账户成交 ──► ⑧T+1/3/5 兑现(带撮合可信度) ──► ⑨盈亏归因 ──► ⑩教训提案(人工确认)
+                                      ▲                                          │
+                                      └──────── 胜率/盈亏比 回流 ◄────────────────┘
+
+                                   ┌──────────────────────────────────────────┐
+                                   │  v2 新增：回测引擎把上面整条链按历史日重放 │
+                                   └──────────────────────────────────────────┘
 ```
 
-**先说结论**：这条链的**工程完整度远高于统计严谨度**。它能跑通、能自洽、能解释，但在"统计有效性"上还停留在**手工阈值 + 单日截面**的水平，没有回测、没有显著性检验、没有样本外验证。
+**先说结论（v2 更新）**：这条链的**工程完整度远高于统计严谨度**。v1 时它"能跑通、能自洽、能解释，但没有回测、没有显著性检验、没有样本外验证"。v2 补上了**回测的架子**（`strategy/backtest.py`）与**阈值不可靠性的量化**（`regime.weight_sensitivity`），但**阈值本身仍未用历史数据校准过**——这是最关键的遗留，详见 §2.11 的 ❌ 项。
 
 ---
 
@@ -388,15 +519,25 @@ if st == "reversal":
 
 注释写"取最大强度"，代码实际取的是 `_mean`。**注释与实现已经不一致**——这是"快速迭代 + 缺少类型/断言约束"留下的隐患。
 
-### 欠缺的地方（量化角度更关键）
+### 欠缺的地方（v2：前两条已修复，后两条仍在）
 
-**(1) 规则树是"互斥 + 优先级"，但真实市场是"多标签"。** 一个 `reversal` 日完全可能同时满足 `chaos` 的条件，代码直接短路返回前者。**这意味着 7 档标签的统计口径不是均匀的**：`reversal` 覆盖了最宽的条件（OR 三个），会吸收掉大量本应归入 `chaos` 的样本。做标签统计（比如"reversal 日次日的胜率"）时，这一档的样本会被严重污染。
+**✅ (1) 规则树是"互斥 + 优先级"，但真实市场是"多标签"（C6 / D11-14）。**
 
-**(2) 阈值是绝对家数，跨市场环境不可比。** `advance >= 3500`、`limit_up >= 60` —— A 股上市公司数从 4000 到 5500 变化时，同样"上涨 3500 家"的含义完全不同。**应当归一化为占比**（`advance / n >= 0.8`），项目里 `breadth` 其实已经有 `up_ratio` 字段可用。
+一个 `reversal` 日完全可能同时满足 `chaos` 的条件，v1 时代码直接短路返回前者——**7 档标签的统计口径不是均匀的**：`reversal` 覆盖了最宽的条件（OR 三个），会吸收掉大量本应归入 `chaos` 的样本。
 
-**(3) 没有阈值的历史校准。** 项目里有 `CalibrationStore`（`kagent/metrics/calibration.py`），但结构判定只用它做**置信度校准**（`review.py:74-76`），**阈值本身没有用历史数据反推过**。所有 0.25 / 0.20 / 80 / 60 都是先验值，没有一处在代码里能看到"这几个数是怎么定的"。
+**v2 现状**：`RuleResult` 增 `matched`（全部命中标签，按优先级排序），`structure_type` 仍取最高优先级者以保持兼容；新增 `evaluate_all()`（`engine.py:151`）。按标签做统计时用 `matched` 而不是 `structure_type`。
 
-**(4) 没有单元测试覆盖"标签稳定性"。** `tests/test_rule_engine.py` 测的是单点行为（满足条件 A 出 reversal），但**没有"连续 250 个交易日，标签切换频率是否合理"**这类序列层面的测试——而这恰恰是规则树最容易出问题的地方（阈值卡在真实分布的双峰之间，会导致标签每两天翻一次）。
+**✅ (2) 阈值是绝对家数，跨市场环境不可比（C4 / D11-14）。**
+
+`advance >= 3500`、`limit_up >= 60` —— A 股上市公司数从 4000 到 5500 变化时，同样"上涨 3500 家"的含义完全不同。
+
+**v2 现状**：`MarketSnapshot` 增 `total_count`；给了总数就按占比判定，否则退回绝对家数并标注 `basis`（`ratio` / `absolute`），阈值表里两组口径并存（`engine.py:46-92`）。
+
+**修复中踩到的一个坑，值得单独讲**：一开始只把"涨停 ≥60 家"换成"占比 ≥1.09%（=60/5500）"，结果 `trend_continuation` 仍会被误判——因为普涨的三条件里**只有涨停阈值被换算**，而 `3500/5500 = 63.6%` 早已低于 80% 的上涨占比线，"上涨面"这一关其实没拦住。**只换一半等于没换**。最终把三条件统一换算，并把涨停占比定在 `1.4%`（≈77 家/5500）——比旧口径的 60 家**更严**。这条有专门的回归用例：同样「上涨 3500 家、涨停 62 家」，4000 只市场判普涨，5500 只市场不判。
+
+**❌ (3) 没有阈值的历史校准（仍未修复）。** 项目里有 `CalibrationStore`（`kagent/metrics/calibration.py`），但结构判定只用它做**置信度校准**（`review.py:74-76`），**阈值本身没有用历史数据反推过**。所有 0.25 / 0.20 / 80 / 60 都是先验值。v2 补了 `weight_sensitivity()`（对 regime 权重）与回测引擎（对整条链），但**没有跑过真实历史行情**——工具有了，数据还没接。
+
+**❌ (4) 没有"标签稳定性"的序列测试（仍未修复）。** `tests/test_rule_engine.py` 测的是单点行为（满足条件 A 出 reversal）与单日口径切换，但**没有"连续 250 个交易日，标签切换频率是否合理"**这类序列层面的测试——而这恰恰是规则树最容易出问题的地方（阈值卡在真实分布的双峰之间，会导致标签每两天翻一次）。v2 的回测引擎具备跑这种测试的骨架（`run_backtest` 吃的是升序交易日列表），缺的是**一份真实的历史日线数据**。
 
 ---
 
@@ -448,23 +589,38 @@ confidence = round(min(0.9, 0.15 + 0.75 * coverage * (0.5 + 0.5 * signal)), 3)
 
 **(4) 防御判据优先于结构判据。** `_defense_check` 先跑（`regime.py:204-216`），命中就直接 `DEFENSE` + `max_total=0`，不再谈结构。风险优先于收益，顺序对了。
 
-### 欠缺的地方
+### 欠缺的地方（v2：前两条部分缓解，第三条仍在）
 
-**(1) 四因子的权重（0.40/0.30/0.20/0.10）没有任何依据。** 代码里没有注释说明这些权重的来源（对比下方 `kelly.py` 至少还写了公式出处），也没有任何"权重敏感性"分析。**权重是这类合成指标里最需要回测的东西**：换一组权重，`state` 的判定会明显改变，而下游的仓位上限是 `REGIME_MAX_TOTAL[state]`——权重直接等于仓位。
+**⚠️ (1) 四因子的权重（0.40/0.30/0.20/0.10）没有依据（C5 / D11-15，部分缓解）。**
 
-**(2) `_tri()` 是线性三段映射，因子与状态之间是硬编码的线性假设。**
+代码里没有注释说明这些权重的来源，也没有"权重敏感性"分析。**权重是这类合成指标里最需要回测的东西**：换一组权重，`state` 的判定会明显改变，而下游的仓位上限是 `REGIME_MAX_TOTAL[state]`——权重直接等于仓位。
+
+**v2 现状**：**没有改先验值**（那需要人工确认，且需要证据），而是补了「量化它有多不可靠」的工具：
 
 ```python
-# regime.py:140-146
+# 【v2 现状】kagent/strategy/regime.py:390
+def weight_sensitivity(factors: dict) -> dict:
+    """把每个因子的权重分别 ±0.10（其余重归一），看综合分与结论档位会不会翻转。
+    翻转越多的因子，就是越该去回测的那一个。"""
+```
+
+并接入回测引擎跨日汇总（`backtest._summarize_sensitivity`）：给出"N 个交易日里有 M 天会因某权重 ±0.10 而翻转"。**这改变了问题的性质**——从"这个数对不对我不知道"变成"这个数的敏感度我已经量出来了，该优先回测它"。但权重本身**仍是先验值**。
+
+**⚠️ (2) `_tri()` 是线性三段映射，因子与状态之间是硬编码的线性假设（C5 / D11-15，部分缓解）。**
+
+```python
+# 【v1 基线】regime.py:140-146
 def _tri(value: float, hi: float, lo: float) -> float:
     mid = (hi + lo) / 2.0
     half = (hi - lo) / 2.0
     return _clamp((value - mid) / half)
 ```
 
-`persistence=0.55 → +1`，`0.25 → -1`，中间线性。真实关系大概率不是线性（持续度 0.55 和 0.9 的区分度远小于 0.2 和 0.4）。**这里适合用分位映射**（按历史分位数映射到 [-1,1]），项目里没有。
+`persistence=0.55 → +1`，`0.25 → -1`，中间线性。真实关系大概率不是线性（持续度 0.55 和 0.9 的区分度远小于 0.2 和 0.4）。
 
-**(3) 状态与仓位上限的映射是 6 个手写常数。**
+**v2 现状**：提供了替代实现 `factor_by_percentile()`（`regime.py:162`）——按历史分位映射到 [−1,1]，并列同时取中点，避免整数型因子（连板高度）被系统性低估。**但默认路径仍走 `_tri`**：分位映射需要 ≥5 个历史样本，而 `regime` 的调用方目前传不进来。也就是说：**工具就位，接线未做**。
+
+**❌ (3) 状态与仓位上限的映射是 6 个手写常数（仍未修复）。**
 
 ```python
 # regime.py:93-99
@@ -474,7 +630,7 @@ REGIME_MAX_TOTAL = {
 }
 ```
 
-从 60% 到 20% 是"拍"出来的。一个基准（"结构市"的期望收益与波动）从来没有被测量过。
+从 60% 到 20% 是"拍"出来的。一个基准（"结构市"的期望收益与波动）从来没有被测量过。回测引擎现在**能**产出这个基准（`summary.by_regime[state].win_rate` 与 `expectancy_r`），但**还没人拿它来反推这 6 个常数**。
 
 ---
 
@@ -573,11 +729,26 @@ LIMIT_PCT = {"MAIN": 0.098, "ST": 0.048, "GEM": 0.198, "STAR": 0.198, "BJ": 0.29
 
 这条护栏处理的是**回放数据里 `pre_close` 属于前一交易日**的经典陷阱。能想到这一层，说明作者是真的跑过真实数据、踩过坑。
 
-### 欠缺的地方
+### 欠缺的地方（v2：第二条已修复，第一条仍在）
 
-**(1) 五档判定是"确定性分类"，没有给出"可成交概率"。** `SEALED` 在尾盘封板和 9:31 封板，次日开板概率差别很大；`LIMIT_UP_OPEN` 在 10:00 开板和 14:50 开板也完全不同。**代码没有用"封板时刻 / 封板持续时长 / 炸板次数"这些可得信息**，而这些恰恰是打板策略的核心特征。（`limit_up_pool` 里可能有时刻字段，`actionability` 没用。）
+**❌ (1) 五档判定是"确定性分类"，没有给出"可成交概率"（仍未修复）。** `SEALED` 在尾盘封板和 9:31 封板，次日开板概率差别很大；`LIMIT_UP_OPEN` 在 10:00 开板和 14:50 开板也完全不同。**代码没有用"封板时刻 / 封板持续时长 / 炸板次数"这些可得信息**，而这些恰恰是打板策略的核心特征。（`limit_up_pool` 里可能有时刻字段，`actionability` 没用。）
 
-**(2) `EXTEND_RATIO = 0.7` 是统一常数。** 对主板 10% 就是 7%，对 20cm 就是 14%。但**主板涨 7% 和创业板涨 14% 在"次日回调概率"上并不等价**——20cm 票的波动率天然更高。应当按板块分别校准（项目里 `CHASE_OPEN_MAX_PCT` 已经分板了，`EXTEND_RATIO` 却没有）。
+v2 只补了**封单强度**的一处（`seal_strength = 买一金额/成交额`本就有，`fill_quality` 分级在 `ledger.py` 侧做），**没有**引入"封板时刻"这一维——因为 `actionability.py` 的输入里根本没有时刻字段，需要先扩数据契约。
+
+**✅ (2) `EXTEND_RATIO = 0.7` 是统一常数（C12 / D11-21）。**
+
+v1 时对主板 10% 就是 7%，对 20cm 也是 14%。但**主板涨 7% 和创业板涨 14% 在"次日回调概率"上并不等价**——20cm 票的波动率天然更高。
+
+**v2 现状**：抽出分板表（`kagent/data/limit_rules.py:130`）：
+
+```python
+# 【v2 现状】kagent/data/limit_rules.py:130
+EXTEND_RATIO_BY_BOARD = {"MAIN": 0.70, "ST": 0.70, "GEM": 0.75, "STAR": 0.75, "BJ": 0.80}
+def extend_ratio(code, name="") -> float: ...        # 按板块取值
+def extend_line_pct(code, name="") -> float: ...     # 延伸线 = 涨停幅 × 比例
+```
+
+`actionability` 改用它。回归用例证明：**同样 +9.5% 的涨幅，主板判 `EXTENDED`、创业板判 `TRADABLE`**——这正是 v1 会判错的地方。
 
 ---
 
@@ -619,29 +790,43 @@ p = prior + (float(p_win) - prior) * shrink
 
 **(4) `KellyResult.binding` 告诉用户"是哪个约束在起作用"。** `kelly | cap | none | untradable`，UI 上能直接说"被上限截断"。可解释性做得比大多数仓位模块好。
 
-### 欠缺的地方（这部分很关键）
+### 欠缺的地方（v2：第 1、3 条已修复，第 2、4 条仍在）
 
-**(1) `estimate_win_rate` 的配对口径是错的。**
+**✅ (1) `estimate_win_rate` 的配对口径是错的（C2 / D11-12）。**
 
 ```python
-# kelly.py:202-237
-"""从成交回单粗估胜率：按「买入笔数」分母，「卖出且卖出价 > 对应买入均价」为赢。
-   这是**保守代理口径**（缺少完整交割与持仓期）..."""
+# 【v1 基线】kelly.py:202-237
 buys.setdefault(code, []).append(price)
 elif side == "sell" and buys.get(code):
     avg = sum(buys[code]) / len(buys[code])      # ← 全部历史买入价的平均
     wins += 1 if price > avg else 0
 ```
 
-问题在于：**它把该股票的"所有历史买入"求平均，然后与每一次卖出比较**。若某票先买 10 元再买 20 元，卖出 15 元——按 FIFO 或按移动加权成本，这笔卖出可能是赚的也可能是亏的，但代码算出的 `avg = 15`，恰好判成"不赚不亏"记作 loss。**同一笔卖出还会与不同时期的买入均价反复比较**，样本计数会失真。
+**它把该股票的"所有历史买入"求平均，然后与每一次卖出比较**。若某票先买 10 元再买 20 元、卖出 15 元——按 FIFO 这笔是**赚的**（先卖最早那批），但代码算出的 `avg = 15`，恰好判成"不赚不亏"记作 loss。**同一笔卖出还会与不同时期的买入均价反复比较**，样本计数失真。
 
-注：项目在 `kagent/strategy/history_stats.py` 里**另有一份 FIFO 配对**（README 说的"FIFO 逐笔配对"），`kelly.compute` 的推荐路径是走那边。但 `estimate_win_rate` 仍然存在于公开 API 中（`kelly.py` 模块级函数），**两条口径并存且都自称是胜率来源，是统计口径混乱的隐患**。
+真正的问题不是"这段写错了"，而是**同一仓库里有两套胜率口径**（`history_stats.pair_fifo` 是正确的 FIFO，`kelly.estimate_win_rate` 是均价），**都自称是胜率来源，调用方无从判断信哪个**。
 
-**(2) 凯利的 `b`（盈亏比）直接取计划目标倍数，而不是实际分布。** `b=2.0` 意味着"目标 T1 是止损的 2 倍"，但**实际成交的盈亏比由滑点、跳空、提前止损决定**。`paper.stats()` 其实算出了 `payoff_b`（`paper.py:356-357`），却没有回流给 `kelly.compute`。
+**v2 现状**：`estimate_win_rate` 改为**委托** `history_stats.pair_fifo`，只保留一个实现（`kelly.py:202`）；并补了回归用例——直接构造"先 10 元、后 20 元、卖 15 元"的序列，断言 FIFO 得到 `+50%` 记赢、而均价口径会判错。
 
-**(3) 凯利没有"组合层面"的约束。** 单票 ≤20%、总仓 ≤ `max_total`，但**标的之间的相关性**没有考虑。3 只同板块的票各开 20%，实际风险暴露远大于 60%（它们同涨同跌）。`paper_engine._buy_pass` 是按顺序买的（`paper_engine.py:234-264`），没有做相关性惩罚。
+**教学要点**：**同一个指标出现两个实现，比实现写错更危险**——因为没人知道哪个是真的，统计结论会随调用路径漂移。
 
-**(4) 一个实现细节：`p_win` 被截断在 [0.01, 0.99]（`kelly.py:150`）。** 对真实样本这没问题，但它掩盖了"样本 0 胜"或"样本全胜"的异常——这两种情况应该报警而不是截断。
+**❌ (2) 凯利的 `b`（盈亏比）直接取计划目标倍数，而不是实际分布（仍未修复）。** `b=2.0` 意味着"目标 T1 是止损的 2 倍"，但**实际成交的盈亏比由滑点、跳空、提前止损决定**。`paper.stats()` 其实算出了 `payoff_b`，却没有回流给 `kelly.compute`。
+
+**✅ (3) 凯利没有"组合层面"的约束（C8 / D11-17）。**
+
+单票 ≤20%、总仓 ≤ `max_total`，但**标的之间的相关性**没有考虑。3 只同板块的票各开 20%，实际风险暴露远大于 60%（它们同涨同跌）。
+
+**v2 现状**：新增 `kagent/strategy/portfolio.py`，在凯利归一化之后加一道**板块暴露上限**：
+
+```python
+# 【v2 现状】kagent/strategy/portfolio.py
+SECTOR_CAP = 0.70      # 单一主线权重合计 ≤ 70% × 总仓
+# 超出按比例裁掉，且**不重新分配给别人**——组合层面宁可少下注
+```
+
+`playbook` 输出 `sector_exposure`（按主线汇总）与 `sector_trims`（逐条裁剪记录），前端"今日决策卡"里有对应的权重条。
+
+**❌ (4) `p_win` 被截断在 [0.01, 0.99]（`kelly.py:150`，仍未修复）。** 对真实样本这没问题，但它掩盖了"样本 0 胜"或"样本全胜"的异常——这两种情况应该报警而不是截断。
 
 ---
 
@@ -662,11 +847,35 @@ single_pct = round(min(0.10, max_total / max(max_new, 1)) if max_total > 0 else 
 
 **(3) `blocked` 逐条列出"为什么不做"。** 每个被拦的标的带 `level / label / reason / next_day_note`。**沉默的拒绝是坏产品，有声明的拒绝是好产品。**
 
-### 欠缺的地方
+### 欠缺的地方（v2：两条均已修复）
 
-**(1) `single_pct = max_total / max_new` 是等权分仓，不是凯利分仓。** 上面刚算完凯利（`p["kelly"]["pct"]`），这里又用等权分；两者不一致时注释说"按预算执行"，**等于凯利只起个参考作用**。真正的凯利组合应该做**归一化**：`w_i = f_i / Σf_j × max_total`。
+**✅ (1) `single_pct = max_total / max_new` 是等权分仓，不是凯利分仓（C9 / D11-18）。**
 
-**(2) 动作分档 BAND 是三个常数（0.30 / 0.10 / 0.03）。** 0.30 与 0.10 之间从"开仓"跌到"小仓试错"，跳变过大；`max_total` 从 0.299 到 0.300 会改变整个动作档位。**量化系统里，档位边界应该用滞回（hysteresis）**，否则每天在边界附近来回摇。
+上面刚算完凯利，这里又用等权分——两者不一致时注释说"按预算执行"，**等于凯利只起个参考作用**。
+
+**v2 现状**：改为凯利归一化分配（`playbook.py:290-320`）：
+
+```python
+# 【v2 现状】w_i = kelly_i / Σkelly × min(max_total, Σkelly)
+total_kelly = sum(kellys)
+budget = min(max_total, total_kelly)
+caps = [round(c / total_kelly * budget, 4) for c in kellys]
+```
+
+三条性质：① 凯利 18% / 4% 不再被摊平成各 11%；② **总权重永不超过预算**（凯利只能在预算之内分配，不能突破）；③ 凯利全 0 时退回等权（保证老行为可用）。输出 `allocations` 逐票说明"按凯利占比分配"还是"按等权分配"。
+
+**✅ (2) 动作分档 BAND 无滞回（C10 / D11-19）。**
+
+`max_total` 从 0.299 到 0.300 会改变整个动作档位，边界附近会一天内反复摇。
+
+**v2 现状**：`action_of()` 增 `previous` 参数（`playbook.py:136`）：
+
+```python
+# 【v2 现状】kagent/strategy/playbook.py:71
+HYSTERESIS = 0.12     # 升档需越过 BAND×(1+H)，降档需跌破 BAND×(1−H)
+```
+
+处于边界带内时保持上一次档位，并在 `playbook.hysteresis_held` 里标注；`api.attach_strategy` 按交易日保存上一动作（跨日重置，避免昨天的档位黏住今天）。**教学要点**：量化系统里凡是"分档 → 动作"的映射，档位边界都该配滞回——否则切换成本会以"每天改主意"的形式显现。
 
 ---
 
@@ -695,7 +904,7 @@ def lots_of(shares_affordable: float) -> int:
 
 **整数除法的优先级错误**，会让系统"永远买不进"，而且不报错、不留痕——只在资金不足以买满 100 手时静默发生。这类 bug 是量化系统最危险的类别（**静默改变行为**）。修复后被抽成独立函数并加了回归测试。
 
-### 兑现回放的撮合假设
+### 兑现回放的撮合假设（v2：✅ 已补上偏差统计，C7 / D11-16）
 
 ```python
 # kagent/strategy/ledger.py:231-238
@@ -708,7 +917,19 @@ entry = min(bar1["o"], hi) if bar1["o"] > 0 else hi # 成交价 = min(开盘价,
 
 **这是"日线回测"里最经典的乐观偏差**：`bar1["l"] <= hi` 只说明"当天最低价曾低于上沿"，**不说明你的挂单会被成交**——如果开盘跳空高于上沿、随后一路下杀，你的限价单确实会成交（价格穿过）；但如果开盘就在下沿附近，你的挂单价可能全天排在队尾没轮到。更严重的是，`min(open, hi)` 这个成交价假设**假设了"如果开盘价低于上沿，你就在开盘价成交"**——但你的挂单是限价 `hi`，开盘 9.00 < hi=10.00 时，交易所按更优价撮合确实给你 9.00，这个是对的；**真正的偏差在于"全天成交量不足时你的单排在什么位置"**，日线无法判断。
 
-代码在模块文档里**如实标注了这是假设**（`ledger.py:27-29`），并没有假装精确——这一点值得肯定。但**没有任何地方统计"假设 vs 实盘"的偏差**。
+v1 时代码在模块文档里**如实标注了这是假设**，值得肯定；但**没有任何地方统计"假设 vs 实盘"的偏差**。
+
+**v2 现状**：把"诚实标注"升级成"可量化的可信度"——`classify_fill()`（`ledger.py:210`）按当日 K 线形态给三档评级：
+
+| 档位 | 判定 | 含义 |
+|---|---|---|
+| `solid` | 开盘就在区间内（`open ≤ 上沿`） | 开盘即成交，无需排队 |
+| `conservative` | 开盘高于上沿、盘中回落到上沿之下 | 成交依赖排队位置，**实际可能未成交** |
+| `optimistic` | 开收都在上沿之上，只靠盘中插针触发 | 限价单**大概率排不到**，成交率被高估 |
+
+`fill_quality_report()`（`ledger.py:330`）汇总乐观成交占比，并直接给出结论："30% 的成交假设是擦边触发，日线口径很可能高估成交率——真实胜率需按此比例打折"。另记录 `assumption_gap`（假设成交价相对当日 VWAP 的偏差）。
+
+**顺带修掉一个静默失效**：`_vwap` 原本只认 `vol` 字段，而日 K 用 `v` —— 偏差统计在第一版实现里**恒定返回 `None`**，不报错、不告警，是最难发现的那类失败。现在两种字段名都认，并做了"均价必须落在当日振幅内"的一致性护栏（两种量纲都试，都不合法就返回 `None`，宁可不给也不给错方向）。
 
 ### 好的地方
 
@@ -733,11 +954,25 @@ if self._day.get("as_of") != as_of:
 
 **(3) `explain_idle` 回答"为什么今天一笔没买"。** 它按买入判定的**同一优先级**给出首要原因（`paper_engine.py:72-124`），而不是让用户从规则里反推。**"空仓也是一种决策"，能解释的空仓比能解释的买入更重要。**
 
-### 欠缺的地方
+### 欠缺的地方（v2：第二条已修复，第一条仍在）
 
-**(1) 卖出优先级是 `stop > T2 > T1 > MA5`，但"清仓 vs 减半"的规则互相覆盖。** 例如同时触及 T2 与跌破 MA5，走 T2 清仓；同时触及 T1 与跌破止损，走止损。这在逻辑上没问题，但**代码里没有一处测试"多条件同时触发时的确定性"**（`tests/test_paper.py` 只测单条件）。
+**❌ (1) 卖出优先级"多条件同时触发"没有测试（仍未修复）。** 规则是 `stop > T2 > T1 > MA5`，例如同时触及 T2 与跌破 MA5 走 T2 清仓；同时触及 T1 与跌破止损走止损。这在逻辑上没问题，但**代码里没有一处测试"多条件同时触发时的确定性"**（`tests/test_paper.py` 只测单条件）。这是本批次里少数"看得见但没动"的项——因为修复它需要先**确定**优先级语义（是规则意图还是副作用），属于产品决策而非纯工程改动。
 
-**(2) `MAX_READ` / 只保留最近 200 笔成交、100 笔平仓（`paper.py:382-384`）。** 样本上限会**卡死凯利的样本积累**——超过 200 笔后旧样本被截掉，胜率永远只是在最近 200 笔的窗口里滚动。应该区分"展示截断"与"统计全量"。
+**✅ (2) 样本窗口截断会卡死凯利样本积累（C11 / D11-20）。**
+
+v1 时 `to_dict()` 只保留最近 200 笔成交、100 笔平仓，且**不告知截断**——下游拿 `closed`（最近 100 笔）去算胜率，就会在**统计时**静默丢掉早期样本，胜率永远只在最近 100 笔的窗口里滚动。
+
+**v2 现状**：明确分开"展示截断"与"统计全量"：
+
+```python
+# 【v2 现状】kagent/strategy/paper.py:87
+def to_dict(self, *, fills_limit: int = 200, closed_limit: int = 100) -> dict:
+    """stats 始终基于**全部** self.closed / self.fills 计算；
+    *_truncated 与 total_* 明确标注列表是视图、总量是多少；
+    需要全量时传 closed_limit=-1。"""
+```
+
+响应里多了 `total_closed` / `total_fills` / `closed_truncated` / `stats_basis="all"` 四个字段。**教学要点**：凡是"给给人看的列表"和"喂给统计的样本"来自同一份数据，就必须在接口层把它们区分开——否则迟早有人在展示窗口上做统计。
 
 ---
 
@@ -789,23 +1024,34 @@ if entry_bar is None:
 
 并且带样本门槛（`MIN_SAMPLES=5`）+ 特征集中度门槛（`FLAG_SHARE=0.60`）。**"一笔亏钱就改规则"是最常见的过度拟合，这里用两道门槛挡住了。**
 
-### 欠缺的地方
+### 欠缺的地方（v2：第二条已修复，第一、三条仍在）
 
-**(1) 归因的判定顺序决定了结果，但没有统计验证。** `EXECUTION_SLIP` 优先于 `DECEPTION`，`DECEPTION` 优先于 `PATTERN_LOSS`。如果一笔交易"既超仓又被欺骗"，只会记成 EXECUTION_SLIP。**这会让 DECEPTION 的样本量系统性偏低**，进而让"是否收紧入场"的提案更难达标。多标签归因（一笔成交带多个 flag，各组独立统计）可能更合适。
+**❌ (1) 归因的判定顺序决定了结果，但没有统计验证（仍未修复）。** `EXECUTION_SLIP` 优先于 `DECEPTION`，`DECEPTION` 优先于 `PATTERN_LOSS`。如果一笔交易"既超仓又被欺骗"，只会记成 EXECUTION_SLIP。**这会让 DECEPTION 的样本量系统性偏低**，进而让"是否收紧入场"的提案更难达标。多标签归因（一笔成交带多个 flag，各组独立统计）可能更合适。v2 只在结构判定侧做了多标签（C6），**归因侧没动**——因为改成多标签会改变 `lessons` 的样本口径，属于需要人工确认的语义变更。
 
-**(2) `SLIP` 的判定只看 `playbook_action`，不看实际仓位。**
+**✅ (2) `SLIP` 的判定只看 `playbook_action`，不看实际仓位（C3 / D11-13）。**
 
 ```python
-# attribution.py:160-165
+# 【v1 基线】attribution.py:160-165
 kelly_pct = float(trade.get("kelly_pct") or 0)
 # 用「买入时的实际仓位」无法回填时，退化为「是否有凯利建议」这一弱判据
 if kelly_pct > 0 and trade.get("playbook_action") in ("CONFIRM_ONLY", "HOLD_ONLY", "NO_TRADE"):
     slip.append(...)
 ```
 
-`SIZE_TOLERANCE = 1.5` 定义了"实际仓位 > 单票预算 ×1.5 → 执行偏差"，但**这个常数在 `judge()` 里根本没被用到**（全文只有定义处 `attribution.py:53`）。这是一个"声明了但没实现"的规则。
+`SIZE_TOLERANCE = 1.5` 定义了"实际仓位 > 单票预算 ×1.5 → 执行偏差"，但**这个常数在 `judge()` 里根本没被用到**——**一条声明了却从未生效的规则**。这类问题比 bug 更难发现：它不报错、不降级，只是"什么都不会发生"。
 
-**(3) 没有把归因结果反馈到 prompt 或阈值——这是设计上的克制，但也是闭环的断点。** `lessons` 只输出提案，`rsi/contracts.py` 是人类确认的入口。**从"归因"到"参数更新"之间，目前是完全靠人**。
+**v2 现状**：把数据链路打通，而不是只补一个 if——
+
+```python
+# 【v2 现状】
+# paper.py      Fill / ClosedTrade 增 position_pct（成交额/权益，买入时记录）
+# attribution.py judge(..., budget_pct=None)  →  actual/budget > SIZE_TOLERANCE 判 EXECUTION_SLIP
+# paper_engine.py 成交时记下当时的剧本预算（self.memory[code]["budget_pct"]），归因时传入
+```
+
+**教学要点**：遇到"常量定义但未使用"，正确的修复不是"在判定里加个 if"，而是先问**这个判断需要的数据有没有**。这里缺的是 `position_pct`（从未被记录）与 `budget_pct`（从未被保存）——补常量调用之前必须先把数据流通。
+
+**❌ (3) 没有把归因结果反馈到 prompt 或阈值（未修复，且是有意为之）。** `lessons` 只输出提案，`rsi/contracts.py` 是人类确认的入口，`auto_applied` 恒为 `False`。**从"归因"到"参数更新"之间，目前是完全靠人**。这是设计上的克制（plan §0-5 要求阈值变更人工确认），**不应**被当成缺陷修掉；但它确实意味着"闭环"在最后一环是断开的。
 
 ---
 
@@ -824,25 +1070,33 @@ if kelly_pct > 0 and trade.get("playbook_action") in ("CONFIRM_ONLY", "HOLD_ONLY
 | Q9 | 分板阈值 + 价格/涨幅一致性护栏 | `limit_rules.py:31-39` | 回放数据陷阱的现实处理 |
 | Q10 | 缺数据往保守方向猜 | `actionability.py:182-184` | 交易系统的正确默认值 |
 
-## 2.11 量化视角 · 欠缺清单
+## 2.11 量化视角 · 欠缺清单（v2：13 项中 10 项已修复，2 项部分缓解，1 项遗留）
 
-| # | 欠缺 | 证据 | 影响 | 建议 |
+| # | v1 诊断的欠缺 | 状态 | 修复后落点 | 修复方式（一句话） |
 |---|---|---|---|---|
-| C1 | **没有回测引擎**：全仓 `grep` 无"backtest/回测"实现，`shadow_run/` 是 5 日场景脚本不是回测 | `shadow_run/runner.py` | 所有阈值/权重从未在历史数据上验证 | 用 `ledger.resolve_plan` 的同一口径做 N 年向量化回放 |
-| C2 | `estimate_win_rate` 的"全历史均价"配对失真 | `kelly.py:212-233` | 胜率输入不可靠 | 统一走 `history_stats` FIFO，删掉重复实现 |
-| C3 | 未实现 `SIZE_TOLERANCE` | `attribution.py:53` 定义、`judge()` 未用 | "执行偏差"漏判 | 在 `judge()` 里用实际仓位/预算比 |
-| C4 | 结构判定阈值为绝对家数 | `engine.py:46-62` | 市场扩容后口径漂移 | 改占比（`up_ratio`、`limit_up/n`） |
-| C5 | regime 四因子权重无依据 | `regime.py:85` | 权重即仓位，却未校准 | 分位映射 + 权重敏感性分析 |
-| C6 | 规则树互斥短路，标签口径不均 | `engine.py:110-178` | 按档统计的样本被污染 | 改多标签 + 各档独立统计 |
-| C7 | 兑现回放撮合是乐观假设，且无偏差统计 | `ledger.py:231-238` | 胜率系统性虚高 | 用分钟级数据、统计"假设成交 vs 高峰时段成交"偏差 |
-| C8 | 组合层无相关性约束 | `paper_engine.py:234-264` | 同板块 3 只 = 实际 60% 暴露 | 板块暴露上限 + 相关性惩罚 |
-| C9 | 仓位分配用等权而非凯利归一 | `playbook.py:228` | 凯利退化为参考值 | `w_i = f_i/Σf × max_total` |
-| C10 | 动作档位无滞回 | `playbook.py:65-67` | 边界日动作抖变 | 加 hysteresis band |
-| C11 | 样本窗口截断 200/100 笔 | `paper.py:382-384` | 凯利样本永远只有近 200 笔 | 展示截断与统计全量分离 |
-| C12 | `EXTEND_RATIO` 不分板 | `actionability.py:69` | 20cm 票沿用 10cm 比例 | 按板块校准 |
-| C13 | 交易日历只跳周末 | `live/service.py:1047-1052`、`runtime/scheduler.py:212-220` | 节假日/调休会算错 T+1/T+3/T+5 | 引入交易日历表 |
+| C1 | 没有回测引擎 | ⚠️ | `strategy/backtest.py` | **架子已建**，复用生产规则、决策/兑现分界；但**未接真实历史行情** |
+| C2 | 胜率配对口径失真 | ✅ | `kelly.py:202` | 委托 `history_stats.pair_fifo`，只留一个实现 |
+| C3 | `SIZE_TOLERANCE` 未实现 | ✅ | `attribution.py:137-180` | 先补 `position_pct`/`budget_pct` 数据链，再判 |
+| C4 | 结构判定绝对家数 | ✅ | `engine.py:46-92` `_above/_below` | 占比优先，缺总数退回绝对并标 `basis` |
+| C5 | 四因子权重无依据 | ⚠️ | `regime.py:162,390` | **敏感性可量化**；权重仍是先验值 |
+| C6 | 规则树互斥短路 | ✅ | `engine.py:110-180` | `matched` 多标签 + `_pick_structure` 复用 `_match` |
+| C7 | 撮合乐观假设 | ✅ | `ledger.py:210,330` | 三档 `fill_quality` + 偏差汇总 + 打折结论 |
+| C8 | 组合无相关性约束 | ✅ | `strategy/portfolio.py` | 单主线暴露 ≤70%×总仓，超出按比例裁剪 |
+| C9 | 仓位等权非凯利归一 | ✅ | `playbook.py:290-320` | `w_i = kelly_i/Σkelly × min(budget,Σkelly)` |
+| C10 | 动作档位无滞回 | ✅ | `playbook.py:71,136` | 升档 ×1.12 / 降档 ×0.88，边界带内保持 |
+| C11 | 样本窗口截断 | ✅ | `paper.py:87` | `stats()` 全量 + `total_*`/`*_truncated` |
+| C12 | `EXTEND_RATIO` 不分板 | ✅ | `limit_rules.py:130` | 0.70/0.75/0.80 按板块分档 |
+| C13 | 交易日历只跳周末 | ✅ | `data/calendar.py` | 2025–2027 法定休市 + 外部补录 + 诚实降级 |
 
-**C13 值得单独说**：`next_trading_day()` 只有 `while d.weekday() >= 5: d += 1day`。**国庆、春节的连续休市会让"下一交易日"落到实际休市日**，进而让"T+1 兑现"和"次日竞价验证"整体错位。项目里 `ledger.OFFSETS = (1, 3, 5)` 是按**交易日数**读日线的（`history_data.trading_days`），所以兑现本身是对的；但 `next_trading_day()` 给 UI 的文案和 `_defense_check` 的 `prev_limit_up` 会错。这是一个"局部对、全局错"的典型。
+### 两条 ⚠️ 的具体含义（不要被"已处理"误导）
+
+**C1「架子已建，未插数据」**：`backtest.run_backtest(days)` 现在能复现整条链（regime → 门控 → 凯利 → 动作 → 成交判定 → 兑现 → 按 regime 分组胜率 → 权重敏感性汇总），但它需要**调用方喂入升序的每日盘面 + 日线**。仓库里没有这样一份数据集，也没有连接真实行情的抓取脚本。所以：**它能证明"回测机制是通的"，但还不能证明"参数是好的"**——这两件事差得很远。
+
+**C5「敏感性可量化，权重仍是先验」**：`weight_sensitivity()` 会明确告诉你"哪些权重一扰动就翻结论"，但**没有改任何权重**——因为改动需要回测证据 + 人工确认（plan §0-5）。`factor_by_percentile()` 提供了非线性替代实现，但默认路径仍走线性 `_tri()`（分位映射需要 ≥5 个历史样本，当前调用方传不进来）。
+
+### C13 为什么排在最前面做
+
+`next_trading_day()` 只有 `while d.weekday() >= 5: d += 1day`。**国庆、春节的连续休市会让"下一交易日"落到实际休市日**，进而让"T+1 兑现"和"次日竞价验证"整体错位。项目里 `ledger.OFFSETS = (1, 3, 5)` 是按**交易日数**读日线的，所以兑现本身是对的；但 `next_trading_day()` 给 UI 的文案和 `_defense_check` 的 `prev_limit_up` 会错。这是**"局部对、全局错"的典型**——正因为它藏在"看起来无害的一行循环"里，所以排在 C1 之前先修：后面的回测与兑现都建立在交易日概念上，日历错了，上面所有工作都要重算。
 
 ---
 
@@ -863,25 +1117,52 @@ attribution.judge(trade, plan=..., entry_bar=...) -> TradeVerdict
 
 这 5 个函数是不带任何 `self`/全局状态的——**它们可以被喂 5 年前的任意一天数据，得到同一结果**。这就是"可回测"的前提。
 
-## 3.2 两边共同的软肋：全局可变状态
+v2 新增的两个函数也守同一条规矩：`portfolio.apply_sector_cap()` 与 `backtest.run_backtest()` 都是纯函数（输入升序交易日列表，输出结果字典），所以它们**能被直接单测，也能被复盘脚本复用**。
 
-- Agent 侧：`live/api.py` 有 10+ 个模块级可变 dict（`_cache` / `_narrative` / `_messages` / `_pulse_state` / `_decisions` …），**进程重启即丢**；
+## 3.2 两边共同的软肋：全局可变状态（v2：⚠️ 部分缓解）
+
+- Agent 侧：`live/api.py` 曾有 10+ 个模块级可变 dict（`_cache` / `_narrative` / `_messages` / `_pulse_state` / `_decisions` …），**进程重启即丢**；
 - 量化侧：`paper_engine._engine` 是进程级单例（`paper_engine.py:291-307`），**权益曲线、持仓、成交全在内存**，重启即归零，凯利的样本积累被反复打断。
 
 项目其实**写了** `memory/postgres_store.py` 与 `memory/redis_store.py`，但 `runtime/driver.py:11-13` 的注释直接写着"仅用可导入的 `InMemoryMemoryStore`（psycopg2 未安装，postgres_store 经 audit 标记为 broken）"。**这是"分层设计到位、持久化没接线"的典型**——架构图上有，运行时没有。
+
+**v2 现状（B9 / D11-09，只解决了一部分）**：
+
+| 状态 | v1 | v2 |
+|---|---|---|
+| 人工决策 `_decisions` | 进程内 list，重启即丢 | ✅ `live/decisions_store.py` JSONL 只追加，重启后 `/decisions` 自动补读 |
+| 信号账本 / 回单 / 持仓 | 已是 JSONL/JSON 落盘 | 维持 |
+| 纸面账户 `_engine` | 进程内单例 | ❌ **仍是内存**——权益曲线与持仓重启即归零 |
+| `_narrative` / `_pulse_state` / `_messages` | 进程内 | ❌ 仍是内存（缓存类，丢了可重算，优先级低） |
+| `postgres_store` / `redis_store` | 未接线 | ❌ 仍未接线 |
+
+**为什么只修了一部分**：持久化路径有两条——(a) 接 Postgres/Redis（重，需要外部依赖、连接管理、迁移）；(b) 沿用项目既有的 JSONL 只追加模式（轻，无依赖，与 `ledger`/`fills`/`holdings` 一致）。本批选了 (b)，因为**用户可见的损失集中在"人工留痕"与"样本积累"**，而 (b) 能立刻消除前者、并为后者铺路。(a) 仍是待办。
 
 ## 3.3 两边共同的优点：把"失败"设计成一等公民
 
 | 失败类型 | Agent 侧处理 | 量化侧处理 |
 |---|---|---|
-| LLM 挂了 | 六道校验失败 → 规则模板 | 数值不进 LLM，本来就没影响 |
+| LLM 挂了 | 六道校验失败 → 规则模板；`degraded=True` 明确标出 | 数值不进 LLM，本来就没影响 |
 | 行情取不到 | L1/L2 缓存降级 | `DATA_MISSING` → 禁止开仓 |
-| 数据不可信 | R10 拦截买盘 | 验证强制 `pending` |
+| 数据不可信 | R10 拦截买盘；快照自带 `quality_reason` | 验证强制 `pending` |
 | 买不到 | —— | `SEALED` → 仓位归零 |
 | 样本不足 | —— | 凯利收缩到先验 |
 | 无法归因 | —— | 标 `LUCK` 剔除 |
+| **被 except 接住的异常** | **v2 新增：`faults` 记账 + 黄灯** | —— |
+| **撮合假设不可信** | —— | **v2 新增：`fill_quality` 三档 + 打折建议** |
 
-**这个项目最值得学的，不是它某一段算法，而是它对"不知道"的处理方式：明确地说"我不知道"，并且不让"不知道"变成"默认通过"。**
+**这个项目最值得学的，不是它某一段算法，而是它对"不知道"的处理方式：明确地说"我不知道"，并且不让"不知道"变成"默认通过"。** v2 把这条原则又推进了两格：**"被吞掉的失败"** 与 **"不可信的成交假设"** 原本都藏在"看起来正常"里，现在都被显式表达出来了。
+
+## 3.4 v2 的一条新的交叉教训：可观测性必须先于重构
+
+两个视角在本批次里撞上了同一堵墙：
+
+- **Agent 侧（B8）**：拆分 `api.py` 时，任何"新建模块对象包装"的写法都会让 `monkeypatch` **静默失效**——测试通过，但测的是旧实现；
+- **量化侧（C7）**：`_vwap` 只认 `vol` 不认 `v`，导致偏差统计**恒定返回 `None`**——代码在跑，但什么都没算。
+
+两者都是**同一个失效模式**：*功能看起来正常，实际一行结果都没有产出*。它们的共同解药也是同一个——**先让"什么都没发生"变得可见**（故障计数、显式 `degraded`、`fill_quality` 汇报），再做结构调整。
+
+**结论**：D11-01（可观测性）在批次里被排在最前面，不是因为它最容易，而是因为**后面每一项的验证都依赖它**——没有它，"修复生效了吗"这个问题本身就没法回答。
 
 ---
 
@@ -935,21 +1216,27 @@ flowchart TB
     end
 
     subgraph STRAT["策略层 kagent/strategy"]
-        REG["regime<br/>4因子 → 5状态"]
+        REG["regime<br/>4因子 → 5状态<br/>+ weight_sensitivity"]
         GATE["gating<br/>5卡 → 4档门控"]
-        ACT["actionability<br/>SEALED/ONE_WORD/…"]
+        ACT["actionability<br/>SEALED/ONE_WORD/…<br/>延伸线按板块分档"]
         KEL["kelly<br/>分数凯利 + 3约束"]
-        PB["playbook<br/>今日决策卡"]
+        PORT["portfolio<br/>板块暴露上限"]
+        PB["playbook<br/>今日决策卡<br/>凯利归一 + 档位滞回"]
         PAPER["paper + paper_engine<br/>纸面成交（T+1 · 真实成本）"]
         ATTR["attribution + lessons<br/>四类归因 → 提案"]
-        LEDG["ledger<br/>冻结 → T+1/3/5 兑现"]
+        LEDG["ledger<br/>冻结 → T+1/3/5 兑现<br/>+ fill_quality 可信度"]
+        BT["backtest<br/>按历史日重放整条链"]
     end
 
     subgraph MEM["记忆 / 运行时"]
         MEM4["四层记忆<br/>episodic/working/semantic/procedural"]
         SCHED["TradeScheduler<br/>APScheduler 9 job"]
+        OWNER["trigger_owners<br/>调度归属 + 启动自检"]
         DRIVER["run_day / run_day_checkpointed"]
         PULSE["pulse<br/>分时段 20/30/120/600s"]
+        FAULTS["faults<br/>降级/异常计数"]
+        DECS["decisions_store<br/>人工决策 JSONL"]
+        CAL["data/calendar<br/>交易日历"]
     end
 
     subgraph OUT["出口"]
@@ -980,6 +1267,8 @@ flowchart TB
     GATE --> PB
     ACT --> PB
     KEL --> PB
+    KEL --> PORT
+    PORT -->|板块暴露上限| PB
     PB --> PAPER --> ATTR
     PB --> LEDG
     PAPER --> LEDG
@@ -987,13 +1276,31 @@ flowchart TB
     LEDG -->|胜率/盈亏比| KEL
     ORCH --> DRIVER --> MEM4
     SCHED --> DRIVER
+    OWNER -.->|归属自检| SCHED
     PULSE --> MONITOR
     MEM4 --> API
     PB --> API
     MONITOR --> API
     API --> SSE --> UI
     NARR --> API
-    UI -->|/decision 人工留痕| MEM4
+    UI -->|/decision 人工留痕| DECS
+    DECS --> MEM4
+    API -->|静默失败记账| FAULTS
+    FAULTS --> API
+
+    %% v2 新增：交易日历是 T+N 与「下一交易日」的公共底座
+    CAL -.-> LEDG
+    CAL -.-> PB
+    CAL -.-> SCHED
+    %% v2 新增：回测离线复用整条链（不参与运行时）
+    BT -.->|复用| REG
+    BT -.-> GATE
+    BT -.-> KEL
+    BT -.-> PB
+    BT -.-> LEDG
+
+    classDef v2 fill:#d4f7d4,stroke:#2a7a2a
+    class PORT,BT,FAULTS,DECS,CAL,OWNER v2
 ```
 
 ## 4.2 一个交易日的时间线（调度视角）
@@ -1299,95 +1606,98 @@ flowchart TB
 
 ---
 
-## 附录 A · 关键文件索引
+## 附录 A · 关键文件索引（v2 重新实测）
+
+> 行数为 v2 现状；被拆分的模块标注了"原在"。
+
+**契约与编排**
 
 | 关注点 | 文件 | 行数 |
 |---|---|---|
-| 状态机 | [kagent/agents/orchestrator.py](../kagent/agents/orchestrator.py) | 590 |
-| 状态定义 | [kagent/agents/state.py](../kagent/agents/state.py) | 117 |
-| 风控 R1–R10 | [kagent/agents/risk.py](../kagent/agents/risk.py) | 143 |
-| 结构规则引擎 | [kagent/rules/engine.py](../kagent/rules/engine.py) | 270 |
-| LLM 六道校验 | [kagent/llm/validation.py](../kagent/llm/validation.py) | 167 |
-| LLM 客户端 | [kagent/llm/client.py](../kagent/llm/client.py) | 232 |
-| 数字白名单 | [kagent/live/narrator.py](../kagent/live/narrator.py) | 572 |
-| 市场状态 | [kagent/strategy/regime.py](../kagent/strategy/regime.py) | 356 |
-| 判断门控 | [kagent/strategy/gating.py](../kagent/strategy/gating.py) | 183 |
-| 可执行性 | [kagent/strategy/actionability.py](../kagent/strategy/actionability.py) | 238 |
-| 凯利 | [kagent/strategy/kelly.py](../kagent/strategy/kelly.py) | 237 |
-| 决策卡 | [kagent/strategy/playbook.py](../kagent/strategy/playbook.py) | 347 |
-| 纸面账户 | [kagent/strategy/paper.py](../kagent/strategy/paper.py) | 388 |
-| 归因 | [kagent/strategy/attribution.py](../kagent/strategy/attribution.py) | 264 |
-| 账本兑现 | [kagent/strategy/ledger.py](../kagent/strategy/ledger.py) | 305 |
-| 分板阈值 | [kagent/data/limit_rules.py](../kagent/data/limit_rules.py) | 162 |
-| 验证引擎 | [kagent/live/verify.py](../kagent/live/verify.py) | 358 |
-| 调度器 | [kagent/runtime/scheduler.py](../kagent/runtime/scheduler.py) | 275 |
-| 运行驱动 | [kagent/runtime/driver.py](../kagent/runtime/driver.py) | 175 |
-| API 汇总 | [kagent/live/api.py](../kagent/live/api.py) | 1613 |
+| 状态机 | [kagent/agents/orchestrator.py](../kagent/agents/orchestrator.py) | 618 |
+| 状态定义 | [kagent/agents/state.py](../kagent/agents/state.py) | 99 |
+| **依赖注册表**（v2 新增） | [kagent/agents/registry.py](../kagent/agents/registry.py) | 134 |
+| 风控 R1–R10 | [kagent/agents/risk.py](../kagent/agents/risk.py) | 119 |
+| **事实冲突裁决**（v2 新增 `cross_checked`） | [kagent/agents/conflict.py](../kagent/agents/conflict.py) | 142 |
+
+**LLM 层**
+
+| 关注点 | 文件 | 行数 |
+|---|---|---|
+| LLM 六道校验 | [kagent/llm/validation.py](../kagent/llm/validation.py) | 136 |
+| LLM 客户端（**v2 缓存键含 context**） | [kagent/llm/client.py](../kagent/llm/client.py) | 224 |
+| **校验记录契约**（v2 增 `degraded`/`accepted`） | [kagent/contracts/llm.py](../kagent/contracts/llm.py) | 68 |
+| 数字白名单 | [kagent/live/narrator.py](../kagent/live/narrator.py) | 494 |
+
+**量化策略层**
+
+| 关注点 | 文件 | 行数 |
+|---|---|---|
+| 结构规则引擎（**v2 多标签 + 占比**） | [kagent/rules/engine.py](../kagent/rules/engine.py) | 333 |
+| 市场状态（**v2 增分位映射/敏感性**） | [kagent/strategy/regime.py](../kagent/strategy/regime.py) | 386 |
+| 判断门控 | [kagent/strategy/gating.py](../kagent/strategy/gating.py) | 151 |
+| 可执行性（**v2 延伸线分板**） | [kagent/strategy/actionability.py](../kagent/strategy/actionability.py) | 202 |
+| 凯利（**v2 胜率口径统一**） | [kagent/strategy/kelly.py](../kagent/strategy/kelly.py) | 184 |
+| **组合层约束**（v2 新增） | [kagent/strategy/portfolio.py](../kagent/strategy/portfolio.py) | 99 |
+| 决策卡（**v2 凯利归一 + 滞回**） | [kagent/strategy/playbook.py](../kagent/strategy/playbook.py) | 387 |
+| 纸面账户（**v2 `position_pct`/全量统计**） | [kagent/strategy/paper.py](../kagent/strategy/paper.py) | 372 |
+| 归因（**v2 `budget_pct` 生效**） | [kagent/strategy/attribution.py](../kagent/strategy/attribution.py) | 237 |
+| 账本兑现（**v2 `fill_quality`**） | [kagent/strategy/ledger.py](../kagent/strategy/ledger.py) | 364 |
+| **回测引擎**（v2 新增） | [kagent/strategy/backtest.py](../kagent/strategy/backtest.py) | 259 |
+
+**数据与运行时**
+
+| 关注点 | 文件 | 行数 |
+|---|---|---|
+| 分板阈值（**v2 延伸比例分档**） | [kagent/data/limit_rules.py](../kagent/data/limit_rules.py) | 137 |
+| **交易日历**（v2 新增） | [kagent/data/calendar.py](../kagent/data/calendar.py) | 181 |
+| **降级/异常计数**（v2 新增） | [kagent/runtime/faults.py](../kagent/runtime/faults.py) | 115 |
+| **调度职责归属**（v2 新增） | [kagent/runtime/trigger_owners.py](../kagent/runtime/trigger_owners.py) | 121 |
+| **人工决策落盘**（v2 新增） | [kagent/live/decisions_store.py](../kagent/live/decisions_store.py) | 76 |
+| 调度器 | [kagent/runtime/scheduler.py](../kagent/runtime/scheduler.py) | 223 |
+| 运行驱动 | [kagent/runtime/driver.py](../kagent/runtime/driver.py) | 137 |
+| 验证引擎 | [kagent/live/verify.py](../kagent/live/verify.py) | 306 |
+
+**API 层（v2 按职责拆分）**
+
+| 关注点 | 文件 | 行数 | 备注 |
+|---|---|---|---|
+| 主 router | [kagent/live/api.py](../kagent/live/api.py) | 1520 | 原 1613 |
+| LLM 配置路由 | [kagent/live/api_llm.py](../kagent/live/api_llm.py) | 172 | 拆分自 api.py |
+| 持仓/回单路由 | [kagent/live/api_portfolio_input.py](../kagent/live/api_portfolio_input.py) | 88 | 拆分自 api.py |
+| 跨模块共享状态 | [kagent/live/api_state.py](../kagent/live/api_state.py) | 27 | 拆分自 api.py |
+| 判断引擎门面 | [kagent/live/judgements.py](../kagent/live/judgements.py) | 76 | 原 1326，实现见 `judgements_parts/` |
 
 ## 附录 B · 本文档的取证方式
 
-1. 全仓 `glob` 枚举 215 个 Python 文件 + 28 个前端文件，按行数排序后按"被依赖次数"排序精读；
-2. 所有"优秀/欠缺"条目均落到**文件:行号**；
-3. 关键事实（测试数、超大文件、`except` 数量、函数内导入数量、marker 使用数）用命令实测，不用 README 自述；
-4. 未使用任何网络数据、未调用 LLM、未读取 DECISIONS 作为论据（DECISIONS 仅作为"哪里出过 bug"的旁证，结论仍以代码为准）。
----
+1. 全仓 `glob` 枚举 232 个 Python 文件 + 28 个前端文件，按行数排序后按"被依赖次数"排序精读；
+2. 所有"优秀/欠缺"条目均落到**文件:行号**；v2 更新时**全部重算**，被拆分/迁移的文件在条目里注明"原在 X"；
+3. 关键事实（测试数、超大文件、`except` 数量、函数内导入数量、marker 使用数、各文件行数）用命令实测，不用 README 自述；
+4. 未使用任何网络数据、未调用 LLM、未读取 DECISIONS 作为论据（DECISIONS 仅作为"哪里出过 bug"的旁证，结论仍以代码为准）；
+5. **v2 的自我约束**：修复状态**只按代码与测试判定**，不按提交信息判定——每一条 ✅ 都必须能在代码里指到实现、在 `tests/` 里指到用例。
 
-# 附录 C · 欠缺项的修复状态（2026-12-04 更新）
+## 附录 C · 遗留问题（v2 之后仍存在的）
 
-> 基线：tag `baseline/analysis-2026-12-03`（commit `45a79b5`）
-> 改进：分支 `fix/analysis-backlog`，4 个提交，**23 项全部补齐**
-> 测试：`923 passed` → **`1015 passed`**；前端 `tsc -b && vite build` 全绿
-> 决策留痕：`DECISIONS.md` 的 **D11-01 ~ D11-23**
+> 23 项诊断已全部闭环；以下是**闭环之后仍然存在**的问题，按"对结论可信度的影响"排序。
+> 它们不是"没来得及做"，而是需要在**下一轮**单独处理的真问题。
 
-## Agent 侧（B1–B10）
+| # | 遗留 | 为什么它是真问题 | 下一轮建议 |
+|---|---|---|---|
+| **L1** | **阈值与权重从未用历史数据校准** | 回测引擎与敏感性分析都是"工具"，仓库里没有一份历史行情数据集，也没接过真实数据。所有 0.25 / 60 / 80 / 3.5% / 0.40-0.30-0.20-0.10 **仍是先验值**。 | 用 `opentdx` 拉 1~2 年月线 → 转成 `run_backtest(days)` 的输入 → 先跑"当前参数"再跑敏感性排序 |
+| **L2** | **`extend` 类映射仍是手写常数** | `REGIME_MAX_TOTAL` 的 6 个数、`BAND_*` 的 3 个数、`KELLY` 的先验，都是"拍"的。回测**能**产出 `by_regime` 胜率与 `expectancy_r`，但没人拿它反推这些数。 | 先把 L1 跑通；届时用 `by_regime` 的分组表现反推 `REGIME_MAX_TOTAL` |
+| **L3** | **`paper_engine._engine` 仍是进程内单例** | 权益曲线/持仓/成交全在内存，重启即归零 → 凯利样本积累被反复打断。B9 只修了人工决策这一条路径。 | 照 `decisions_store` 的模式给纸面账户加 JSONL 快照；或接 `postgres_store` |
+| **L4** | **`postgres_store` / `redis_store` 未接线** | 架构图上有、运行时没有；多 worker 下 `_cache`/去重/事件环各自为政。 | 单机阶段可不做；一旦要多 worker，必须先做这一步 |
+| **L5** | **规则树缺"序列稳定性"测试** | 单点行为测了，但"连续 250 日标签切换频率是否合理"没测——阈值卡在分布双峰之间会导致标签天天翻。 | 与 L1 同一份数据可直接跑 |
+| **L6** | **归因仍是单标签** | `EXECUTION_SLIP > DECEPTION > PATTERN_LOSS` 的短路会让 DECEPTION 样本系统性偏低，进而让"收紧入场"的提案更难达标。 | 改成"一笔多 flag、各组独立统计"，但会改变 `lessons` 口径 → 需人工确认 |
+| **L7** | **可成交性没有"概率"** | 五档是确定性分类，没用到封板时刻/封板时长/炸板次数。 | 需先扩数据契约（`actionability` 的输入里没有时刻字段） |
+| **L8** | **`api.py` 仍 1520 行** | 结构已从"8 类职责混装"变成"快照管道 + 28 端点 + 共享数据"，但单文件仍偏长。 | `attach_strategy`(125) / `_bootstrap`(94) 可再拆成 `api_strategy.py` / `api_bootstrap.py` |
+| **L9** | **`live_test` 标记依旧 0 处使用** | `pyproject.toml` 定义了 `live`/`integration`/`slow`，但没有任何用例使用——"需要真实行情的测试"依然不存在。 | L1 的数据集就位后，加一组 `@pytest.mark.live` 的端到端用例 |
 
-| # | 欠缺 | 状态 | 修复要点 | 落点 |
-|---|---|---|---|---|
-| B1 | 96 处宽 except 静默 | ✅ | `kagent/runtime/faults.py`：计数 + 黄灯；`/pulse` 暴露 | D11-01 |
-| B2 | fallback 后校验布尔全置 True | ✅ | `LLMValidation.degraded` / `failed_checks` / `accepted` | D11-02 |
-| B3 | 缓存 key 不含 prompt 正文 | ✅ | key 追加 `sha256(context)` | D11-03 |
-| B4 | 冲突裁决两侧传同一个值 | ✅ | `side_b` 改用竞价结论；单源显式 `cross_checked=False` | D11-04 |
-| B5 | interrupt resume 语义两套 | ✅ | `_ask_human` → `HumanDecision`，未识别动作 fail-closed | D11-05 |
-| B6 | 88 处函数内导入 | ✅ | `AgentRegistry` + 装配期 selfcheck；**顺带修掉一个预存在的导入环** | D11-06 |
-| B7 | quality 挂 service 实例 | ✅ | 质量标记跟随快照；磁盘兜底同样标 degraded | D11-07 |
-| B8 | 三处超 600 行巨型模块 | ✅ | `judgements.py` 1326→76（+5 模块）；`api.py` 1613→1508（+3 模块） | D11-08 |
-| B9 | 全局可变状态未持久化 | ✅ | `decisions_store`（JSONL 只追加）；重启后可补读 | D11-09 |
-| B10 | 两套调度并存 | ✅ | `trigger_owners` 唯一归属表 + 启动自检 + 重叠登记 | D11-10 |
+## 附录 D · 修复过程中被推翻的判断（诚实记录）
 
-**B8 补充说明**：拆分后 `api.py` 仍有 1508 行，但结构已从「8 类职责混装」变成
-「快照管道 + 28 个端点 + 共享数据」；剩余体量集中在 `attach_strategy`（125 行）/ `_bootstrap`（94 行）
-这类**确实需要长**的函数。拆分过程中踩到并修掉的两个陷阱已写进代码注释：
-① AST 的 `lineno` 不含装饰器；② 不能新建模块对象来包装（函数 `__globals__` 会失联）。
+v1 有两处判断在动手后被证明**不准确或不完整**，这里如实记录，避免读者把 v1 当权威：
 
-## 量化侧（C1–C13）
+1. **关于"删掉这段以免误导"（B4）**：v1 建议"要么真去读一份缓存结论，要么删掉"。实际动手时发现，项目里**根本没有第二份结论**可读——只能引入竞价结论作第二源，并在确实没有第二源时**诚实地说"这是单源自洽检查"**。这比"删掉"更好：删掉会丢失一处真实存在的交叉校验机会。
+2. **关于"按占比归一化即可"（C4）**：v1 建议"应当归一化为占比（`advance / n >= 0.8`）"。实际只把涨停阈值换算成占比时，**判定反而不变**——因为普涨三条件里有两条早已达标，"上涨面"那一关其实没拦住。**只换一半等于没换**，必须三条件一起换算。这一条 v1 完全没预见到。
 
-| # | 欠缺 | 状态 | 修复要点 | 落点 |
-|---|---|---|---|---|
-| C1 | 没有回测引擎 | ✅ | `kagent/strategy/backtest.py`：复用生产规则、决策/兑现分界 | D11-22 |
-| C2 | 胜率配对口径失真 | ✅ | `estimate_win_rate` 委托 `history_stats.pair_fifo`，只留一个实现 | D11-12 |
-| C3 | `SIZE_TOLERANCE` 未实现 | ✅ | `Fill.position_pct` + `judge(budget_pct=)` | D11-13 |
-| C4 | 绝对家数阈值 | ✅ | `total_count` + 占比判定；普涨三条件一并换算 | D11-14 |
-| C5 | 四因子权重无依据 | ✅ | 分位映射 + `weight_sensitivity()` 点名最该回测的权重 | D11-15 |
-| C6 | 规则树互斥短路 | ✅ | `RuleResult.matched` 多标签；`_pick_structure` 复用 `_match` | D11-14 |
-| C7 | 撮合乐观假设 | ✅ | `fill_quality` 三档 + `assumption_gap` + 偏差汇总 | D11-16 |
-| C8 | 组合无相关性约束 | ✅ | `strategy/portfolio.py` 板块暴露上限 | D11-17 |
-| C9 | 仓位等权非凯利归一 | ✅ | `w_i = kelly_i / Σkelly × min(budget, Σkelly)` | D11-18 |
-| C10 | 动作档位无滞回 | ✅ | `action_of(previous=)`，升档 ×1.12 / 降档 ×0.88 | D11-19 |
-| C11 | 样本窗口截断 | ✅ | `stats()` 全量；`to_dict()` 标 `closed_truncated` | D11-20 |
-| C12 | `EXTEND_RATIO` 不分板 | ✅ | `EXTEND_RATIO_BY_BOARD`（0.70/0.75/0.80） | D11-21 |
-| C13 | 交易日历只跳周末 | ✅ | `kagent/data/calendar.py` 2025–2027 休市 + 外部补录 | D11-11 |
-
-## 修正了哪两条既有断言
-
-都因为旧断言验证的是**被本文档判定为缺陷的行为**：
-
-1. `tests/test_conflict.py`：旧断言要求「单源也 `cross_checked=True`」——那正是自证；
-2. `tests/test_strategy.py::test_estimate_win_rate_from_fills`：旧输入缺 `shares`，
-   只对「全历史均价」口径成立。
-
-## 仍未做（如实说明）
-
-1. **阈值与权重仍未被历史数据校准**。本批次补的是「能量化不可靠程度」的工具
-   （`weight_sensitivity` + 回测引擎），真正校准需要接历史行情跑一轮；
-2. `postgres_store` / `redis_store` 仍未被生产接线，持久化走的是 JSONL 只追加这条路径；
-3. `api.py` 仍 1508 行（理由见 B8 补充说明）。
+**共同教训**：静态阅读能发现"哪里有毛病"，但**预测不到"修的时候会撞上什么"**。这也是为什么本批次每一项都配了回归用例——它们记录的不是"应该怎样"，而是"实际踩到过什么"。
