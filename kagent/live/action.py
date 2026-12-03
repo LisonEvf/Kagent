@@ -348,6 +348,7 @@ def build_action(snap: dict, cards: list[dict], stock_fn, holdings: list[dict],
         except Exception:  # noqa: BLE001 - 单票取数失败不影响整体
             continue
         plan = build_plan(leader, stock, cards)
+        plan["_stock"] = stock  # 供策略层取 pre_close / 买一量等字段，交付前再剥离
         code = plan["code"]
         today_fills = [f for f in fills
                        if str(f.get("code")) == code and (not f.get("date") or f["date"] == as_of)]

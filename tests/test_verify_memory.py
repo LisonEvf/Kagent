@@ -262,9 +262,18 @@ def test_mirror_prompt_text_nonempty(temp_history):
 # --------------------------------------------------------------- 午休降频（D7-30）
 
 def test_lunch_break_suppresses_llm_scheduling(monkeypatch):
-    """午休时脉冲驱动的 LLM 叙述必须被跳过（不消耗 token）。"""
+    """午休时脉冲驱动的 LLM 叙述必须被跳过（不消耗 token）。
+
+    ``_schedule_enrich`` 按「交易日 + 行情指纹」缓存：同一份快照跑第二次会被
+    视为已生成而直接返回。测试必须清掉这两个进程级缓存，否则本用例会因
+    之前跑过的用例留下同名 key 而假失败（与生产逻辑无关）。
+    """
     from kagent.live import api as live_api
     from tests.test_live_v2 import make_snapshot
+
+    live_api._narrative.clear()
+    live_api._narrative_fail.clear()
+    live_api._enriching.clear()
 
     monkeypatch.setattr(live_api, "llm_allowed", lambda *a, **k: False)
     called = []

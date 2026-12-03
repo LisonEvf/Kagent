@@ -533,6 +533,87 @@ export interface TradePlan {
   position?: PositionState
   t1?: string
   t2?: string
+  /** 策略层：今天到底买不买得到（涨停/一字/开板/追高） */
+  actionability?: Actionability
+  /** 策略层：凯利仓位（受单票上限与市场状态预算双重约束） */
+  kelly?: KellyResult
+}
+
+export interface Actionability {
+  level: 'TRADABLE' | 'EXTENDED' | 'LIMIT_UP_OPEN' | 'SEALED' | 'ONE_WORD' | 'UNKNOWN'
+  label: string
+  tradable: boolean
+  reasons: string[]
+  next_day_note: string
+  entry_unreachable: boolean
+  seal_ratio: number | null
+  gap_to_limit_pct: number | null
+}
+
+export interface KellyResult {
+  pct: number
+  kelly_raw: number
+  edge: number
+  p_win: number
+  b: number
+  rr: number
+  fraction: number
+  sample: 'history' | 'insufficient' | 'prior' | 'invalid'
+  cap: number
+  binding: 'kelly' | 'cap' | 'none' | 'untradable'
+  reasons: string[]
+}
+
+/** 市场状态（策略层）：结构市 / 无主线轮动 / 震荡 / 防御 / 证据不足 */
+export interface RegimePayload {
+  state: 'STRUCTURE' | 'ROTATION' | 'TREND' | 'DEFENSE' | 'DATA_MISSING'
+  label: string
+  desc: string
+  score: number
+  confidence: number
+  factors: Record<string, number | string | null>
+  evidence: string[]
+  warnings: string[]
+  fallback: boolean
+  can_open_new: boolean
+  max_total: number
+}
+
+export interface GatePayload {
+  verdict: 'OPEN' | 'CONFIRM_ONLY' | 'HOLD_ONLY' | 'CONFLICT'
+  label: string
+  factor: number
+  reason: string
+  cited: Array<[string, string, string, number]>
+  veto_card: string | null
+}
+
+/** 今日决策卡：回答「今天做什么、开多大、能不能买到」 */
+export interface Playbook {
+  action: 'OPEN' | 'SMALL' | 'CONFIRM_ONLY' | 'HOLD_ONLY' | 'NO_TRADE'
+  action_label: string
+  mode: string
+  mode_label: string
+  can_open_new: boolean
+  max_total: number
+  new_positions: { count: number; single_cap: number; single_pct: number }
+  headline: string
+  why: string[]
+  next_day_plan: string[]
+  checklist: Array<{ phase: string; item: string; value: string; target: string; state: string }>
+  blocked: Array<{ code: string; name: string; level: string; label: string; reason: string; next_day_note: string }>
+  alternatives: {
+    items?: Array<{
+      code: string; name: string; chg: number; close: number; amount_yi: number
+      vol_ratio: number; main_net_yi: number; score: number; reasons: string[]
+    }>
+    rejected_sample?: string[]
+    basis?: string
+    note?: string
+  }
+  regime: RegimePayload
+  gate: GatePayload
+  gaps: string[]
 }
 
 export interface HoldingPlan {
@@ -556,6 +637,270 @@ export interface HoldingPlan {
   t2?: string
 }
 
+/** 历史记忆（/api/v2/history*）：每日档案 + 回放兑现 + 统计 */
+export interface HistoryDaySummary {
+  date: string
+  structure: string | null
+  regime: string | null
+  action: string | null
+  up_ratio: number | null
+  limit_up: number | null
+  amount_yi: number | null
+  judgements_n: number
+  confirmed: number
+  falsified: number
+  plans_n: number
+  filled_n: number
+  wins_n: number
+  trades_n: number
+  market_source: string
+}
+
+export interface HistoryOutcome {
+  kind: 'plan' | 'card'
+  ref_id: string
+  as_of: string
+  status: 'pending' | 'filled' | 'not_filled' | 'skipped' | 'done'
+  entry_price: number | null
+  returns: Record<string, number>
+  win: boolean | null
+  note: string
+}
+
+export interface HistoryJudgementRow {
+  id: string
+  theme: string | null
+  title: string | null
+  stance: string | null
+  confidence: number | null
+  status: string | null
+  source: string
+}
+
+export interface HistoryPlanRow {
+  code: string
+  name: string
+  stance?: string
+  zone: [number, number] | null
+  stop: number | null
+  target1: number | null
+  tradable: boolean
+  exec_level: string | null
+  kelly_pct: number | null
+}
+
+export interface HistoryDayDetail {
+  date: string
+  market: {
+    source: string
+    note?: string
+    indices?: Record<string, { name: string; chg: number | null }>
+    breadth?: {
+      up: number | null; down: number | null; up_ratio: number | null
+      limit_up: number | null; limit_down: number | null
+    }
+    liquidity?: { amount_yi: number | null; ratio: number | null; state: string | null }
+    size_bias?: { spread: number | null; state: string | null }
+    structure?: string | null
+    hot_concepts?: string[]
+  }
+  strategy: {
+    regime?: string
+    gate?: string
+    action?: string
+    max_total?: number
+    blocked_n?: number
+    structure?: string
+  }
+  judgements: HistoryJudgementRow[]
+  plans: HistoryPlanRow[]
+  outcomes: HistoryOutcome[]
+  signals: Record<string, { n: number; names: string[] }>
+  trades: { n?: number; buy_n?: number; sell_n?: number; buy_amount?: number; sell_amount?: number }
+  warnings: string[]
+}
+
+export interface HistoryThemeStat {
+  theme: string
+  total: number
+  decided: number
+  confirmed: number
+  falsified: number
+  confirmed_rate: number | null
+  avg_confidence: number | null
+  calibration: number | null
+  sufficient: boolean
+}
+
+export interface HistoryStats {
+  trade: {
+    paired: number; wins: number; losses: number; win_rate: number | null
+    avg_win_pct: number | null; avg_loss_pct: number | null; payoff_b: number | null
+    open_buys: number; sufficient: boolean; min_paired: number
+  }
+  strategy: {
+    plans_frozen: number; filled: number; wins: number; losses: number; skipped: number
+    win_rate: number | null; avg_win_pct: number | null; avg_loss_pct: number | null
+    payoff_b: number | null; sufficient: boolean; min_paired: number
+  }
+  themes: HistoryThemeStat[]
+  kelly_inputs: {
+    from_fills: { win_rate: number | null; samples: number; b: number }
+    from_ledger: { win_rate: number | null; samples: number; b: number }
+    chosen: 'ledger' | 'fills' | 'prior'
+  }
+  ledger_rows: number
+  generated_at: string
+}
+
+export interface HistoryTimeline {
+  items: HistoryDaySummary[]
+  total_days: number
+  range: [string, string] | null
+  stats: HistoryStats
+}
+
+/** 交易类型研判（/api/v2/trade-types） */
+export interface TradeTypesPayload {
+  as_of: string
+  holdings_n: number
+  allowed: string[]
+  kinds: Record<string, {
+    label: string
+    ok: boolean
+    reasons: string[]
+    params: Record<string, string | number>
+    missing: string[]
+  }>
+}
+
+/** 纸面账户（/api/v2/paper）：自动执行 + 教训 */
+export interface PaperClosed {
+  code: string
+  name: string
+  open_date: string
+  close_date: string
+  open_price: number
+  close_price: number
+  shares: number
+  pnl: number
+  ret_pct: number
+  win: boolean
+  reason_open: string
+  reason_close: string
+  plan_ref: string
+  playbook_action: string
+  regime: string
+  kelly_pct: number
+  bars_held: number
+}
+
+export interface PaperFill {
+  id: string
+  date: string
+  code: string
+  name: string
+  side: 'buy' | 'sell'
+  price: number
+  shares: number
+  amount: number
+  fee: number
+  reason: string
+  plan_ref: string
+  playbook_action: string
+  regime: string
+  signal_kind: string
+  kelly_pct: number
+  equity_before: number
+}
+
+export interface TradeVerdict {
+  code: string
+  name: string
+  close_date: string
+  pnl: number
+  ret_pct: number
+  win: boolean
+  category: 'PATTERN_LOSS' | 'DECEPTION' | 'EXECUTION_SLIP' | 'LUCK'
+  label: string
+  actionable: boolean
+  evidence: string[]
+  flags: string[]
+  note: string
+}
+
+export interface LessonProposal {
+  kind: string
+  label: string
+  statement: string
+  samples: number
+  sufficient: boolean
+  evidence: string[]
+  suggestion: string
+  requires_human_confirm: boolean
+  applies_to: string[]
+}
+
+export interface PaperReview {
+  summary: {
+    total: number
+    headline: string
+    by_category: Record<string, {
+      label: string
+      n: number
+      wins: number
+      win_rate: number | null
+      avg_ret_pct: number | null
+      sum_pnl: number
+      actionable: boolean
+      samples: TradeVerdict[]
+    }>
+  }
+  lessons: {
+    lessons: LessonProposal[]
+    headline: string
+    gates: { min_samples: number; flag_share: number }
+    counts: Record<string, number>
+    auto_applied: boolean
+  }
+}
+
+export interface PaperAccount {
+  name: string
+  created_at: string
+  stats: {
+    initial_cash: number
+    cash: number
+    equity: number
+    market_value: number
+    realized_pnl: number
+    unrealized_pnl: number
+    total_return_pct: number
+    max_drawdown: number
+    fills_n: number
+    closed_n: number
+    win_rate: number | null
+    avg_win_pct: number | null
+    avg_loss_pct: number | null
+    payoff_b: number | null
+    open_positions: Array<{
+      code: string; name: string; shares: number; cost: number
+      opened_at: string; last_price: number; market_value: number; unrealized_pnl: number
+    }>
+  }
+  positions: PaperAccount['stats']['open_positions']
+  fills: PaperFill[]
+  closed: PaperClosed[]
+  equity_curve: Array<{ date: string; equity: number; cash: number; market_value: number; realized_pnl: number }>
+  last_run: string
+  last_action: string
+  runs: number
+  /** 为什么（没）买入：一句话解释，直接来自执行引擎的同一套判定 */
+  why_idle: { code: string; blocked: boolean; text: string; tag?: string }
+  log: Array<{ as_of: string; action: string; buys: number; sells: number; equity: number; at: string }>
+  review: PaperReview
+}
+
 export interface ActionPayload {
   as_of: string
   generated_at: string
@@ -574,6 +919,8 @@ export interface ActionPayload {
   holdings: HoldingPlan[]
   limits: { total_cap: number; single_cap: number; risk_per_trade: number; stop_atr: number; note: string }
   gaps: string[]
+  /** 策略层：今日决策卡（状态 → 打法 → 总仓 → 动作） */
+  playbook?: Playbook
 }
 
 

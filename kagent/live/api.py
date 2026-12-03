@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 
 from kagent.data.limit_rules import chase_open_max, t_dev_pct
 from kagent.llm import settings_store
-from kagent.live import fills_store, holdings_store, pool_store
+from kagent.live import archive, fills_store, holdings_store, pool_store
 from kagent.live.deviation import analyze as analyze_fills
 from kagent.live.fast import FastTicker
 from kagent.live.fills import parse_fills
@@ -46,6 +46,10 @@ from kagent.live.service import (
     next_trading_day,
     session_phase,
 )
+from kagent.strategy import gating, history_stats, kelly, playbook, regime
+from kagent.strategy import selection as strategy_selection
+from kagent.strategy.paper_engine import get_engine as get_paper_engine
+from kagent.strategy.paper_engine import reset_engine as reset_paper_engine
 
 router = APIRouter(prefix="/api/v2", tags=["ui-v2"])
 
@@ -68,6 +72,11 @@ BOOTSTRAP_TTL_TRADING = 30  # 交易时段（与快照脉冲对齐）
 
 # 实时告警环（SSE 推送 + 后台轮询，交易时段才跑）
 _alerts = AlertHub()
+# 历史页首次打开时的「补建市场段」只做一次（进程级）
+_archive_backfilled = False
+# 测试模式（KAGENT_API_TEST_MODE=1）：禁止任何「写仓库 data/」的副作用
+# （每日快照落盘、历史补建）。这些副作用会让测试污染工作区，也让用例依赖机器状态。
+API_TEST_MODE = os.getenv("KAGENT_API_TEST_MODE") == "1"
 
 # 盘中实时验证引擎（问题1）：按脉冲对判断卡的证伪/确认点求值，写徽章
 _verifier = VerificationEngine()
@@ -112,6 +121,214 @@ def warm() -> None:
         get_service().warm()
     except Exception:  # noqa: BLE001
         pass
+
+
+# ---------------------------------------------------------------- 策略层（kagent.strategy）
+# 四件事：①今天的市场状态（结构市 / 无主线轮动）②判断门控（听哪张卡）
+# ③这个标的今天买不买得到 ④凯利仓位。全部纯规则，LLM 不参与。
+
+def strategy_context(snap: dict, svc) -> dict:
+    """取市场状态因子（带缓存）并给出 regime + 可选替代候选。
+
+    取数放在 ``regime_factors.collect_cached``（按交易日缓存），任何一步失败都降级为
+    ``None`` 因子，由 ``classify_regime`` 标注「证据不足」并压低仓位——不猜。
+    """
+    factors: dict = {}
+    try:
+        from kagent.live import regime_factors
+        rows = (snap.get("_rows") or [])
+        client = svc.client() if hasattr(svc, "client") else None
+        if client is not None:
+            factors = regime_factors.collect_cached(snap, rows, client, svc)
+    except Exception:  # noqa: BLE001 - 因子取不到不影响行动台主体
+        factors = {}
+    rg = regime.classify_regime(
+        snap.get("breadth") or {},
+        persist_ratio=factors.get("persist_ratio"),
+        concentration=factors.get("concentration"),
+        streak_max=factors.get("streak_max"),
+        dominance=factors.get("dominance"),
+        prev_limit_up=snap.get("_prev_limit_up"),
+        structure_type=(snap.get("structure") or {}).get("type"),
+        concentration_basis=str(factors.get("concentration_basis") or ""),
+    )
+    return {"regime": rg, "factors": factors, "service": svc, "snap": snap}
+
+
+def _alternatives_for(snap: dict, svc) -> dict:
+    """龙头封死时的替代：前置过滤用快照里的候选池（零额外请求），
+    再用 ``board_members`` 的真实成分构建（失败则由 selection 报告为空）。"""
+    hot = (snap.get("hot_concepts") or [])[:2]
+    members_by_hot: dict[str, list[dict]] = {}
+    if svc is not None:
+        for h in hot:
+            code = h.get("code")
+            if not code:
+                continue
+            try:
+                members_by_hot[code] = svc.board_members(code, count=500) or []
+            except Exception:  # noqa: BLE001
+                continue
+    # 前置：哪些股票在候选池里「没涨停、量价健康」
+    from kagent.strategy.selection import evaluate_member
+
+    pool_codes: set[str] = set()
+    for r in (snap.get("_candidates") or []):
+        cand, _why = evaluate_member(r)
+        if cand is not None:
+            pool_codes.add(str(r.get("code")))
+
+    rows: list[dict] = []
+    for h in hot:
+        for m in members_by_hot.get(h.get("code"), []) or []:
+            code = str(m.get("code") or "")
+            if code not in pool_codes:
+                continue
+            row = dict(m)
+            pre = float(m.get("pre_close") or 0)
+            close = float(m.get("close") or 0)
+            if pre <= 0 or close <= 0:
+                continue
+            row.setdefault("amount_yi", float(m.get("amount") or 0) / 1e8)
+            row.setdefault("main_net_yi", float(m.get("main_net_amount") or 0) / 1e8)
+            row["chg"] = round((close / pre - 1) * 100, 2)
+            # 板块成分接口不返回 5/20 日涨幅：标注缺失（selection 会按中性处理位置分）
+            row.pop("chg_5d", None)
+            rows.append(row)
+
+    if not rows:
+        note = ("没有可用热概念，无法给替代候选" if not hot
+                else "板块成分取数失败或候选池里没有可买的票")
+        return {"items": [], "rejected_n": 0, "rejected_sample": [], "scanned_n": 0,
+                "passed_n": 0, "note": note, "basis": "前置过滤：快照候选池"}
+    out = strategy_selection.build_candidates(
+        rows, sector_limit_ups=int(hot[0].get("limit_ups") or 0))
+    out["basis"] = (f"来源：{' + '.join(h.get('name', '') for h in hot)} 真实成分 · "
+                    f"已用快照候选池前置过滤")
+    return out
+
+
+def attach_strategy(payload: dict, snap: dict, cards: list[dict], ctx: dict) -> dict:
+    """把策略层结果挂到行动台上（就地修改并返回，便于测试）。
+
+    顺序有讲究：先算 regime → 再用它约束凯利预算 → 再判可执行性 →
+    最后合成 playbook，保证「仓位永远不超过状态预算」。
+
+    凯利的胜率/盈亏比来自两处（口径见 ``kagent.strategy.history_stats`` 与
+    ``kagent.strategy.ledger``）：① 成交回单 FIFO 配对；② 信号账本的回放。
+    两边样本都不够时回到先验，并在 ``KellyResult.sample`` 里写明。
+    """
+    rg = ctx["regime"]
+    plans = payload.get("plans") or []
+    holdings = payload.get("holdings") or []
+
+    # ---- 凯利输入：账本样本够用账本，否则用成交回单，再否则先验 ----
+    fills = fills_store.list_fills()
+    kin = history_stats.kelly_inputs(fills)
+    p_win, samples, kelly_b = kin["win_rate"], kin["samples"], kin["b"]
+    try:
+        from kagent.memory import history as memory_history
+        from kagent.strategy import ledger as signal_ledger
+
+        st = memory_history.stats(fills=fills, ledger_rows=signal_ledger.read(),
+                                  client=(ctx.get("service").client()
+                                          if hasattr(ctx.get("service"), "client") else None))
+        chosen = st["kelly_inputs"]["chosen"]
+        if chosen == "ledger":
+            lg = st["kelly_inputs"]["from_ledger"]
+            p_win, samples, kelly_b = lg["win_rate"], lg["samples"], lg["b"]
+    except Exception:  # noqa: BLE001 - 账本不可用就用成交回单口径
+        chosen = "fills" if samples else "prior"
+    payload["kelly_inputs"] = {"win_rate": p_win, "samples": samples, "b": kelly_b,
+                               "source": chosen}
+
+    for p in plans:
+        stock = p.get("_stock") or {}
+        quote = stock.get("quote") or {}
+        entry_zone = None
+        try:
+            entry_zone = (float(p["entry"]["zone"][0]), float(p["entry"]["zone"][1]))
+        except (KeyError, IndexError, TypeError, ValueError):
+            entry_zone = None
+        from kagent.strategy.actionability import classify_execution
+        ex = classify_execution(
+            code=str(p.get("code") or ""), name=str(p.get("name") or ""),
+            close=float(p.get("close") or quote.get("close") or 0),
+            pre_close=float(quote.get("pre_close") or 0),
+            high=quote.get("high"), open_=quote.get("open"), low=quote.get("low"),
+            chg=float(p.get("chg") or 0),
+            bid_volume=quote.get("bid_volume"), bid_price=quote.get("bid_price"),
+            amount=quote.get("amount"), entry_zone=entry_zone,
+            main_net_yi=quote.get("main_net_yi"),
+        )
+        p["actionability"] = ex.to_dict()
+
+        stop_pct = abs(float(p.get("stop", {}).get("pct") or 0)) / 100.0
+        # 止损幅度为 0（异常数据）时退回分板封顶，避免凯利被 1e-4 放大成天文数字
+        if stop_pct <= 0.005:
+            try:
+                from kagent.data.limit_rules import max_stop_pct
+                stop_pct = max_stop_pct(str(p.get("code") or ""), str(p.get("name") or "")) / 100.0
+            except Exception:  # noqa: BLE001
+                stop_pct = 0.08
+        k = kelly.compute(
+            stop_pct=stop_pct,
+            b=kelly_b,
+            p_win=p_win,
+            samples=samples,
+            cap=0.20,
+            regime_budget=rg.max_total,
+            confidence=rg.confidence,
+        )
+        p["kelly"] = k.to_dict()
+        # 可执行性为「买不到」时，仓位归零并在依据里写明——不能出现「建议买 11% 但买不到」
+        if not ex.tradable or ex.entry_unreachable:
+            p["kelly"]["pct"] = 0.0
+            p["kelly"]["binding"] = "untradable"
+            p["kelly"]["reasons"].append("该标的今天买不到 → 建议仓位归零")
+
+    gate_obj = gating.gate(cards)
+    alternatives = _alternatives_for(snap, ctx.get("service"))
+    trading = market_open_now()
+    # 动作被降档的首要原因：一句话回答「为什么没开仓」
+    if not rg.can_open_new:
+        blocked_by = f"市场状态 {rg.label} 不允许开仓"
+    elif gate_obj.factor <= 0:
+        blocked_by = f"判断门控 {gate_obj.label}（{gate_obj.reason}）"
+    elif gate_obj.factor < 1.0:
+        blocked_by = f"判断门控 {gate_obj.label}，仓位系数 ×{gate_obj.factor:.2f}"
+    elif not plans:
+        blocked_by = "今天没有可计划的标的"
+    elif not any((p.get("actionability") or {}).get("tradable") for p in plans):
+        blocked_by = "全部计划标的买不到（封死涨停 / 区间不可达）"
+    else:
+        blocked_by = ""
+    pb = playbook.build_playbook(
+        regime_obj=rg,
+        gate_obj=gate_obj,
+        plans=plans,
+        holdings=holdings,
+        alternatives=alternatives,
+        next_trading_day=payload.get("next_trading_day") or next_trading_day(),
+        phases=payload.get("windows") or [],
+        trading=trading,
+        blocked_by=blocked_by,
+    )
+    payload["playbook"] = pb.to_dict()
+    payload["trading"] = trading
+    # 信号账本：冻结当日计划/判断/信号（只追加、同日幂等）。失败不影响主链路。
+    try:
+        from kagent.strategy import ledger as signal_ledger
+
+        as_of = str(payload.get("as_of") or snap.get("as_of") or "")
+        signal_ledger.freeze(as_of=as_of, cards=cards, plans=plans,
+                             playbook=payload["playbook"], regime=rg.to_dict())
+    except Exception:  # noqa: BLE001
+        pass
+    # 剥离仅供策略层使用的原始行情，避免响应体里出现大段无关数据
+    for p in plans:
+        p.pop("_stock", None)
+    return payload
 
 
 def _timeline(snap: dict) -> list[dict]:
@@ -751,21 +968,41 @@ def holdings_del(code: str) -> dict:
 
 @router.get("/action")
 def action() -> dict:
-    """今日行动台：时段清单 + 标的级计划 + 持仓卖出侧。交易时段 30s 缓存。"""
+    """今日行动台：时段清单 + 标的级计划 + 持仓卖出侧。交易时段 30s 缓存。
+
+    计划里额外带三块**策略层**结果（``kagent.strategy``）：
+    - ``actionability``：这个标的今天到底买不买得到（涨停/一字/开板/追高）；
+    - ``kelly``：按凯利公式给的仓位（受单票上限与市场状态预算双重约束）；
+    - 顶层 ``playbook``：今天该做什么（状态 → 打法 → 总仓 → 动作）。
+    """
     now = time.time()
     ttl = 30 if session_phase()[0] in TRADING_PHASES else 300
     hit = _cache.get("action")
     if hit and now - hit[0] < ttl:
         return hit[1]
     data = bootstrap()
-    snap = get_service().market_snapshot()
+    svc = get_service()
+    snap = svc.market_snapshot()
     # fills 传全量历史（不按日过滤）：当日执行状态由 build_action 内部按 as_of 筛，
     # 而 T+1 建仓状态推断（t1.position_state）需要看到历史买入回单
-    payload = build_action(snap, data["judgements"], get_service().stock,
+    payload = build_action(snap, data["judgements"], svc.stock,
                            holdings_store.list_holdings(),
                            fills_store.list_fills())
+    attach_strategy(payload, snap, data["judgements"], strategy_context(snap, svc))
     _cache["action"] = (now, payload)
     return payload
+
+
+@router.get("/playbook")
+def playbook_card() -> dict:
+    """只看今日决策卡（不返回完整行动台，供首屏/移动端快速取用）。"""
+    full = action()
+    return {
+        "playbook": full.get("playbook"),
+        "limits": full.get("limits"),
+        "as_of": full.get("as_of"),
+        "next_trading_day": full.get("next_trading_day"),
+    }
 
 
 @router.get("/auction")
@@ -980,6 +1217,19 @@ def _run_monitor() -> list[dict]:
                       fills=fills_store.list_fills(), as_of=as_of,
                       prev_limit_up_n=_prev_limit_up_n(as_of))
     _record_messages(alerts)
+    # 信号账本：把当日「建仓/停止建仓/等回踩」计数冻结（只记计数，防刷屏）
+    try:
+        from kagent.strategy import ledger as signal_ledger
+
+        signal_ledger.freeze_alerts(as_of=as_of, alerts=alerts)
+    except Exception:  # noqa: BLE001
+        pass
+    # 纸面账户自动执行：按剧本在本地模拟成交（不下单）。
+    # 放在脉冲里而不是请求里，这样「没人看页面」时样本也在积累。
+    try:
+        _paper_run()
+    except Exception:  # noqa: BLE001 - 纸面执行失败绝不影响监控
+        pass
     _maybe_analyze(phase, snap)
 
     with _pulse_lock:
@@ -1194,6 +1444,11 @@ def _market_block(snap: dict) -> dict:
     }
 
 
+def _public_snap(snap: dict) -> dict:
+    """剥离策略层内部字段（``_rows`` 等），保证不影响既有 API 契约。"""
+    return {k: v for k, v in (snap or {}).items() if not str(k).startswith("_")}
+
+
 @router.get("/market")
 def market_slice() -> dict:
     """轻量行情切片（前端脉冲刷新用）：指数/宽度/量能/板块/观察池 + 脉冲状态。"""
@@ -1207,6 +1462,335 @@ def market_slice() -> dict:
     payload = _market_block(snap)
     _cache["market_slice"] = (now, payload)
     return payload
+
+
+@router.get("/regime")
+def regime_card() -> dict:
+    """市场状态卡：结构市 / 无主线轮动 / 震荡 / 防御，含四因子与证据。
+
+    单独暴露的意义：判断卡（``/judgements``）只讲「市场在发生什么」，
+    这张卡讲「今天是哪一类市场」——后者才决定用哪种打法。
+    """
+    snap = get_service().market_snapshot()
+    ctx = strategy_context(snap, get_service())
+    rg = ctx["regime"]
+    out = rg.to_dict()
+    out["factors_raw"] = {k: v for k, v in (ctx.get("factors") or {}).items() if k != "available"}
+    return out
+
+
+# ---------------------------------------------------------------- 交易类型研判（空仓时做什么）
+# 用户明确要求：「打板接力 / 做 T / 趋势跟随」也要并进同一套剧本。
+# 判断顺序是硬性的：先看有没有持仓（做 T 的前提）→ 再看趋势是否成立 → 最后才谈打板。
+
+TRADE_TYPE_LABEL = {
+    "T": "做 T（先卖后买，当日了结）",
+    "TREND": "趋势跟随（持有为主，回踩买）",
+    "LIMIT_UP": "打板接力（首板确认后次日买）",
+    "CASH": "不做（空仓等待）",
+}
+
+# 打板需要的最小条件（缺一条就不给打板建议）
+LIMIT_UP_MIN_LIMIT_UPS = 50     # 全市场涨停至少这么多（赚钱效应）
+LIMIT_UP_MIN_STREAK = 0         # 至少要有无连板的涨停（禁绝一字时另判）
+LIMIT_UP_MAX_FAIL_RATE = 0.35   # 炸板率上限（超过说明打板环境恶化）
+
+
+@router.get("/trade-types")
+def trade_types() -> dict:
+    """空仓/持仓下，三种交易类型今天各自成不成立（附阈值与理由）。
+
+    只给「今天这类交易能不能做」，不给具体下单指令（下单仍走行动台的标的计划）。
+    """
+    svc = get_service()
+    snap = svc.market_snapshot()
+    ctx = strategy_context(snap, svc)
+    rg = ctx["regime"]
+    b = snap.get("breadth") or {}
+    holdings = holdings_store.list_holdings()
+    fills = fills_store.list_fills()
+    try:
+        from kagent.strategy import regime_factors
+        light = regime_factors.collect_cached(
+            snap, snap.get("_rows") or [],
+            svc.client() if hasattr(svc, "client") else None, svc, light=True)
+    except Exception:  # noqa: BLE001
+        light = {}
+    out: dict = {"as_of": snap.get("as_of"), "regime": rg.to_dict(), "holdings_n": len(holdings)}
+    kinds = {}
+
+    # ---- ① 做 T：必须有可卖的持仓 ----
+    sellable = [h for h in holdings if h.get("bought_at") and h.get("bought_at") < str(snap.get("as_of"))]
+    t_ok = bool(sellable) and rg.state != regime.REGIME_DEFENSE
+    kinds["T"] = {
+        "label": TRADE_TYPE_LABEL["T"], "ok": t_ok,
+        "reasons": ([f"可卖持仓 {len(sellable)} 笔（T-1 及更早建仓）"] if sellable
+                    else ["无 T-1 可卖持仓：当日买入受 T+1 锁定，今天卖不掉"]),
+        "params": {"max_portion": 0.33, "rule": "先卖后买、当日了结；放量突破则 T 飞不追"},
+        "missing": [] if sellable else ["持仓（含建仓日期）"],
+    }
+
+    # ---- ② 趋势跟随：结构市/震荡向上时才做 ----
+    streak = light.get("streak_max")
+    persist = light.get("persist_ratio")
+    trend_ok = (rg.state in (regime.REGIME_STRUCTURE, regime.REGIME_TREND)
+                and rg.can_open_new)
+    trend_reasons = [f"市场状态 {rg.label}（分 {rg.score:+.2f}）"]
+    if persist is not None:
+        trend_reasons.append(f"板块持续度 {persist:.0%}")
+    if not trend_ok:
+        trend_reasons.append("状态不允许开新仓或波动过大，趋势跟随的胜率不够")
+    kinds["TREND"] = {
+        "label": TRADE_TYPE_LABEL["TREND"], "ok": trend_ok, "reasons": trend_reasons,
+        "params": {"entry": "回踩买点区间后再买", "hold_rule": "跌破 MA20 减半", "stop": "1.5×ATR"},
+        "missing": [],
+    }
+
+    # ---- ③ 打板接力：涨停家数 / 连板高度 / 集中度都要够 ----
+    lu = int(b.get("limit_up") or 0)
+    conc = light.get("concentration")
+    lu_ok = (lu >= LIMIT_UP_MIN_LIMIT_UPS
+             and (streak is not None and streak >= LIMIT_UP_MIN_STREAK)
+             and (conc is None or conc >= 0.3)
+             and rg.state != regime.REGIME_DEFENSE)
+    lu_reasons = [f"全市场涨停 {lu} 家（门槛 {LIMIT_UP_MIN_LIMIT_UPS}）"]
+    if streak is not None:
+        lu_reasons.append(f"最高 {streak + 1} 连板" if streak > 0 else "最高无连板（全是首板）")
+    if conc is not None:
+        lu_reasons.append(f"涨停概念集中度 {conc:.0%}")
+    if rg.state == regime.REGIME_ROTATION:
+        lu_reasons.append("轮动市里首板次日溢价不稳定，打板只做最强首板、且≤1 成仓")
+    kinds["LIMIT_UP"] = {
+        "label": TRADE_TYPE_LABEL["LIMIT_UP"], "ok": lu_ok, "reasons": lu_reasons,
+        "params": {"entry": "次日竞价 0~+3%、量比≥1.2", "stop": "当日跌破均价线离场",
+                   "size": "≤10%（轮动市）", "avoid": "一字板、开板回落不接"},
+        "missing": [k for k, v in (("streak_max", streak), ("concentration", conc)) if v is None],
+    }
+
+    # ---- 空仓结论：都不成立就明确说「不做」 ----
+    kinds["CASH"] = {
+        "label": TRADE_TYPE_LABEL["CASH"],
+        "ok": not any(kinds[k]["ok"] for k in ("T", "TREND", "LIMIT_UP")),
+        "reasons": ["三种玩法今天都不成立时，最好的操作是不操作"],
+        "params": {"rule": "空仓也是仓位；等状态切换或主线出现再进场"}, "missing": [],
+    }
+    out["kinds"] = kinds
+    out["allowed"] = [k for k in ("T", "TREND", "LIMIT_UP") if kinds[k]["ok"]]
+    return out
+
+
+# ---------------------------------------------------------------- 纸面账户（自动执行 + 教训）
+# 硬边界：不下单、不接券商；只按剧本在本地模拟簿记，用来产生「真实样本」给凯利与教训。
+# 教训只出**提案**（requires_human_confirm 恒为 True），绝不自动改参数。
+
+def _paper_inputs() -> dict:
+    """取纸面执行需要的当日输入：计划（含可直接开空的替代候选）/剧本/现价/日 K。"""
+    from kagent.strategy import history_data as hd
+
+    svc = get_service()
+    snap = svc.market_snapshot()
+    as_of = str(snap.get("as_of") or "")
+    data = action()          # 复用行动台（含 playbook / plans / actionability / kelly）
+    plans = list(data.get("plans") or [])
+    # 替代候选也能进纸面：它们是「龙头买不到时同主线的可买票」，
+    # 不带 entry/stop 时用当日收盘 ±3% / 3.5% 兜底（与行动台买点公式同源）。
+    for alt in ((data.get("playbook") or {}).get("alternatives") or {}).get("items") or []:
+        code = str(alt.get("code") or "")
+        if not code or any(str(p.get("code")) == code for p in plans):
+            continue
+        close = float(alt.get("close") or 0)
+        if close <= 0:
+            continue
+        plans.append({
+            "code": code, "name": alt.get("name") or code, "close": close,
+            "chg": alt.get("chg") or 0.0,
+            "entry": {"zone": [round(close * 0.995, 2), round(close * 1.03, 2)]},
+            "stop": {"price": round(close * 0.965, 2)},
+            "target": {"t1": round(close * 1.07, 2), "t2": round(close * 1.105, 2)},
+            "actionability": {"tradable": True, "entry_unreachable": False, "level": "TRADABLE"},
+            "kelly": {"pct": float((data.get("playbook") or {}).get("new_positions", {})
+                                   .get("single_pct") or 0.05)},
+            "stance": "同主线候选",
+        })
+
+    codes = {str(p.get("code")) for p in plans} | set(
+        (get_paper_engine().account.positions or {}).keys())
+    prices: dict[str, float] = {}
+    client = svc.client() if hasattr(svc, "client") else None
+    for code in codes:
+        try:
+            prices[code] = float(svc.stock(code)["quote"]["close"])
+        except Exception:  # noqa: BLE001 - 个股取数失败则用计划里的收盘价
+            continue
+    for p in plans:
+        prices.setdefault(str(p.get("code")), float(p.get("close") or 0))
+
+    def bars_fn(code: str) -> list[dict]:
+        return hd.bars(code, client)
+
+    return {"as_of": as_of, "plans": plans, "playbook": data.get("playbook") or {},
+            "prices": prices, "bars_fn": bars_fn}
+
+
+def _paper_run() -> dict:
+    """执行一次纸面交易日（盘后/收盘日线口径；盘中价格变化时同日可多次买）。"""
+    if API_TEST_MODE:
+        return {"ok": False, "reason": "test_mode"}
+    try:
+        ctx = _paper_inputs()
+        if not ctx["as_of"]:
+            return {"ok": False, "reason": "no_as_of"}
+        return get_paper_engine().run_day(
+            as_of=ctx["as_of"], prices=ctx["prices"], plans=ctx["plans"],
+            playbook=ctx["playbook"], bars_fn=ctx["bars_fn"])
+    except Exception as exc:  # noqa: BLE001 - 纸面执行失败不影响主链路
+        return {"ok": False, "reason": f"{type(exc).__name__}: {exc}"}
+
+
+@router.get("/paper")
+def paper_status() -> dict:
+    """纸面账户：权益/持仓/成交/已平仓 + 教训（含归因）。"""
+    eng = get_paper_engine()
+    review = _paper_review(eng)
+    payload = eng.account.to_dict()
+    # 「一次性诊断」：即使还没执行过，也要说清此刻会不会买、为什么
+    why = dict(eng.last_why or {})
+    if not why:
+        try:
+            ctx = _paper_inputs()
+            why = eng.explain_idle(ctx["playbook"], ctx["plans"])
+        except Exception:  # noqa: BLE001
+            why = {"code": "UNKNOWN", "blocked": True, "text": "无法取得当前盘面"}
+    payload.update({
+        "last_run": eng.last_run, "last_action": eng.last_action, "runs": eng.runs,
+        "why_idle": why,
+        "log": eng.log[-30:],
+        "review": review,
+    })
+    return payload
+
+
+@router.post("/paper/run")
+def paper_run_now() -> dict:
+    """手动执行一次纸面交易日（正常情况下由脉冲自动执行）。"""
+    res = _paper_run()
+    res["account"] = get_paper_engine().account.stats()
+    return res
+
+
+@router.post("/paper/reset")
+def paper_reset(initial_cash: float | None = None) -> dict:
+    """重置纸面账户（资金规模可指定）。只清纸面簿记，不动真实数据。"""
+    from kagent.strategy import paper as paper_mod
+
+    reset_paper_engine(initial_cash or paper_mod.INITIAL_CASH)
+    return {"ok": True, "account": get_paper_engine().account.stats()}
+
+
+def _paper_review(eng) -> dict:
+    """对已平仓交易做归因 + 教训提案（计划引用从信号账本取，行情走缓存日 K）。"""
+    from kagent.strategy import history_data as hd
+    from kagent.strategy import ledger as signal_ledger
+
+    plan_rows = {r.get("ref_id"): r for r in signal_ledger.read() if r.get("kind") == "plan"}
+    svc = get_service()
+    client = svc.client() if hasattr(svc, "client") else None
+
+    def bars_fn(code: str) -> list[dict]:
+        return hd.bars(code, client)
+
+    def limit_pct_fn(code: str, name: str) -> float:
+        from kagent.data.limit_rules import LIMIT_PCT, board_of, is_st
+
+        pct = LIMIT_PCT["ST"] if is_st(name) else LIMIT_PCT.get(board_of(code), LIMIT_PCT["MAIN"])
+        return pct * 100
+
+    return eng.review(plans_history=plan_rows, bars_fn=bars_fn,
+                      limit_pct_fn=limit_pct_fn)
+
+
+# ---------------------------------------------------------------- 历史记忆
+# 数据源三处合流：每日快照摘要（live/archive）+ 判断历史（memory_mirror）
+# + 信号账本（strategy/ledger）。回放兑现用日 K，与凯利胜率同一套口径。
+
+def _history_bundle() -> dict:
+    """一次读齐历史页需要的原始数据（不在此处解析，交给 ``memory.history``）。"""
+    from kagent.memory import history as memory_history
+    from kagent.strategy import ledger as signal_ledger
+
+    svc = get_service()
+    snapshots = archive.load_all()
+    cards_by_date: dict[str, list[dict]] = {}
+    for d, s in snapshots.items():
+        cards_by_date[d] = [
+            {**c, "theme": c.get("theme")} for c in (s.get("judgements") or [])
+        ]
+    return {
+        "module": memory_history,
+        "client": svc.client() if hasattr(svc, "client") else None,
+        "snapshots": snapshots,
+        "cards_by_date": cards_by_date,
+        "fills": fills_store.list_fills(),
+        "ledger_rows": signal_ledger.read(),
+        "history": memory_history._read_jsonl(memory_history.JUDGEMENT_PATH),
+    }
+
+
+def _maybe_backfill_archive() -> None:
+    """首次打开历史页时，用指数日 K 补建最近若干交易日的市场段（每天最多一次）。"""
+    global _archive_backfilled
+    if _archive_backfilled or API_TEST_MODE:
+        return
+    _archive_backfilled = True
+    try:
+        snap = get_service().market_snapshot()
+        as_of = str(snap.get("as_of") or "")
+        client = get_service().client() if hasattr(get_service(), "client") else None
+        if as_of:
+            archive.save(as_of, snap)
+        archive.backfill(client, as_of=as_of, days=12)
+    except Exception:  # noqa: BLE001 - 补建失败不影响历史页读取
+        pass
+
+
+@router.get("/history")
+def history_timeline(limit: int = 60) -> dict:
+    """历史记忆：按交易日倒序的时间线（每日一行摘要，供列表页）。"""
+    _maybe_backfill_archive()
+    b = _history_bundle()
+    data = b["module"].timeline(
+        client=b["client"], snapshots=b["snapshots"], cards_by_date=b["cards_by_date"],
+        fills=b["fills"], ledger_rows=b["ledger_rows"], history=b["history"],
+        limit=max(1, min(limit, 120)),
+    )
+    data["stats"] = b["module"].stats(
+        fills=b["fills"], ledger_rows=b["ledger_rows"], client=b["client"],
+        cards_by_date=b["cards_by_date"], history=b["history"])
+    return data
+
+
+@router.get("/history/{date}")
+def history_day(date: str) -> dict:
+    """某一交易日的完整档案：市场 / 策略 / 判断 / 计划 / 兑现 / 交易。"""
+    try:
+        datetime.strptime(date, "%Y-%m-%d")
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="date 必须是合法的 YYYY-MM-DD") from None
+    b = _history_bundle()
+    arc = b["module"].build_archive(
+        date, client=b["client"], snapshots=b["snapshots"],
+        cards_by_date=b["cards_by_date"], fills=b["fills"],
+        ledger_rows=b["ledger_rows"], history=b["history"])
+    return arc.to_dict()
+
+
+@router.get("/history-stats")
+def history_stats_view() -> dict:
+    """历史统计：交易层（成交 FIFO）/ 策略层（计划回放）/ 判断层（主题校准）。"""
+    b = _history_bundle()
+    return b["module"].stats(
+        fills=b["fills"], ledger_rows=b["ledger_rows"], client=b["client"],
+        cards_by_date=b["cards_by_date"], history=b["history"])
 
 
 @router.get("/messages")

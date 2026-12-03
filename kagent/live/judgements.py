@@ -1230,18 +1230,24 @@ def build_alerts(snap: dict, cards: list[dict]) -> list[dict]:
     date = snap.get("as_of", "")
     if leaders:
         s = leaders[0]
+        # 标题曾经是「XX 封板加速，需人工确认是否跟踪」——这句话在邀请用户追涨停，
+        # 与「今日决策卡」的「封死涨停 → 凯利仓位 0、买不到」直接矛盾（实测弹窗与
+        # 决策卡各说一套）。改成两件事：①它涨停了（这是主线强弱的证据）；
+        # ②不看它、看它的同主线可购买候选。是否真的买不到由行动台的 actionability 判定。
         alerts.append({
             "id": f"A-{date.replace('-', '')}-01",
             "level": "warn",
-            "kind": "LEADER_ACCEL",
+            "kind": "LEADER_SEALED",
             "code": s["code"],
             "name": s["name"],
-            "title": f"{s['name']} 封板加速，需人工确认是否跟踪",
+            "title": f"{s['name']} 涨停（主线强度证据），不是买入信号",
             "subtitle": f"{s['chg']:+.2f}% · 主力 {s['main_net_yi']:+.2f} 亿 · 换手 {s['turnover']:.2f}%",
             "why": [
                 f"所属概念：{'、'.join(s.get('concepts', [])[:3]) or '—'}",
                 f"所属板块涨停 {s.get('sector_limit_ups', '—')} 家（opentdx belong_board 口径）",
-                f"主力净流入 {s['main_net_yi']:+.2f} 亿，与价格同向（仅交叉验证）",
+                f"主力净流入 {s['main_net_yi']:+.2f} 亿（仅交叉验证，不进入触发条件）",
+                "封死涨停 = 买不到；在延伸段买入的赔率最差，不挂单、不追一字",
+                "要看的是「同主线可购买候选」——见今日决策卡",
             ],
             "judgement_id": cards[0]["id"] if cards else None,
             "confidence": cards[0]["confidence"] if cards else 0.5,

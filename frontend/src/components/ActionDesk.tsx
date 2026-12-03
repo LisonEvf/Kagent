@@ -331,7 +331,39 @@ function PlanCard({
           <div><span>溢价被吃线</span>
             <b className="mono">高开 &gt;{p.chase_max}%{p.board ? `（${p.board}）` : ''}</b></div>
         )}
+        {p.actionability && (
+          <div><span>今天能不能买</span>
+            <b className={`mono ${p.actionability.tradable ? 'up' : 'down'}`}>
+              {p.actionability.label}
+            </b></div>
+        )}
+        {p.kelly && (
+          <div><span>凯利仓位</span>
+            <b className="mono">
+              {p.kelly.pct > 0 ? `${Math.round(p.kelly.pct * 100)}%` : '0%（不做）'}
+              <span className="faint"> · 全凯利 {Math.round(p.kelly.kelly_raw * 100)}%</span>
+            </b></div>
+        )}
       </div>
+      {/* 可执行性说明：为什么今天买不到 / 为什么这个仓位 */}
+      {(p.actionability || p.kelly) && (
+        <div className="plan-actionability">
+          {p.actionability && (
+            <div className={`pa-line ${p.actionability.tradable ? '' : 'bad'}`}>
+              {p.actionability.reasons.slice(0, 2).join('；')}
+            </div>
+          )}
+          {p.actionability?.next_day_note && (
+            <div className="pa-note">{p.actionability.next_day_note}</div>
+          )}
+          {p.kelly && p.kelly.reasons.length > 0 && (
+            <div className="pa-kelly">
+              仓位：{p.kelly.reasons[p.kelly.reasons.length - 1]}
+              {p.kelly.sample !== 'history' && ' · 无足够历史胜率样本，按先验处理'}
+            </div>
+          )}
+        </div>
+      )}
       <div className="plan-why">{p.stance_reason}</div>
       {(p.t1 || p.t2) && (
         <div className="plan-evo">

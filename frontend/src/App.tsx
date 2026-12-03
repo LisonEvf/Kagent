@@ -5,7 +5,7 @@
  * 交互：标的/板块可点开核验面板（K线/分时/筹码）；关注弹窗支持二次确认留痕。
  */
 
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { StatusBar } from './components/StatusBar'
 import { WatchPool } from './components/WatchPool'
 import { JudgementDeck, deckStats } from './components/JudgementCard'
@@ -18,9 +18,12 @@ import { VerificationPanel } from './components/VerificationPanel'
 import { VerificationPlanCard } from './components/VerificationPlanCard'
 import { LlmSettings } from './components/LlmSettings'
 import { ActionDesk } from './components/ActionDesk'
+import { PlaybookCard } from './components/PlaybookCard'
+import { HistoryPage } from './components/HistoryPage'
 import { useStore } from './store/useStore'
 
 export default function App() {
+  const [showHistory, setShowHistory] = useState(false)
   const data = useStore((s) => s.data)
   const loading = useStore((s) => s.loading)
   const error = useStore((s) => s.error)
@@ -115,13 +118,18 @@ export default function App() {
     return () => es.close()
   }, [pushLiveAlert])
 
-  // Ctrl+, / Cmd+, 打开模型接入（与 DSH 一致的快捷键习惯）
+  // Ctrl+, / Cmd+, 打开模型接入（与 DSH 一致的快捷键习惯）；Ctrl+H 打开历史记忆
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === ',') {
         e.preventDefault()
         void openSettings()
       }
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'h' || e.key === 'H')) {
+        e.preventDefault()
+        setShowHistory(true)
+      }
+      if (e.key === 'Escape') setShowHistory(false)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -259,10 +267,19 @@ export default function App() {
               }}>
                 关注提醒 {data.alerts.length}
               </button>
+              <button className="sb-btn" onClick={() => setShowHistory(true)} title="回顾历史市场与判断（Ctrl+H）">
+                历史记忆
+              </button>
             </div>
           </div>
 
           <DiscussionSummary data={data} />
+
+          {/* 今日决策：先回答「做什么 / 开多大 / 买不买得到」，再往下看计划与判断 */}
+          <PlaybookCard
+            playbook={action?.playbook}
+            onOpenStock={(code, name) => void openVerify(code, name)}
+          />
 
           <ActionDesk
             action={action}
@@ -332,6 +349,8 @@ export default function App() {
       />
 
       <LlmSettings />
+
+      {showHistory && <HistoryPage onClose={() => setShowHistory(false)} />}
 
       {toast && <div className="toast" onClick={clearToast}>{toast}</div>}
     </div>

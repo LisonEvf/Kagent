@@ -1,6 +1,6 @@
 /** 后端 API 客户端（/api/v2，经 Vite proxy 到 FastAPI）。 */
 
-import type { ActionPayload, AnalysisState, AuctionPayload, Bootstrap, DecisionAction, FillsResponse, Judgement, MarketSlice, StockDetail, TickPayload } from './types'
+import type { ActionPayload, AnalysisState, AuctionPayload, Bootstrap, DecisionAction, FillsResponse, HistoryDayDetail, HistoryStats, HistoryTimeline, Judgement, MarketSlice, PaperAccount, StockDetail, TickPayload, TradeTypesPayload } from './types'
 
 const TIMEOUT_MS = 20000
 
@@ -151,6 +151,32 @@ export const api = {
   },
   llmRegenerate(): Promise<{ ok: boolean; scheduled: boolean }> {
     return request('/api/v2/llm/regenerate', { method: 'POST' })
+  },
+
+  // ── 历史记忆（回顾历史市场与判断）──
+  history(limit = 60): Promise<HistoryTimeline> {
+    return request(`/api/v2/history?limit=${limit}`)
+  },
+  historyDay(date: string): Promise<HistoryDayDetail> {
+    return request(`/api/v2/history/${encodeURIComponent(date)}`)
+  },
+  historyStats(): Promise<HistoryStats> {
+    return request('/api/v2/history-stats')
+  },
+  tradeTypes(): Promise<TradeTypesPayload> {
+    return request('/api/v2/trade-types')
+  },
+
+  // ── 纸面账户（自动执行 + 教训）──
+  paper(): Promise<PaperAccount> {
+    return request('/api/v2/paper')
+  },
+  paperRun(): Promise<{ ok: boolean; buys?: unknown[]; sells?: unknown[] }> {
+    return request('/api/v2/paper/run', { method: 'POST' })
+  },
+  paperReset(initialCash?: number): Promise<{ ok: boolean }> {
+    return request(`/api/v2/paper/reset${initialCash ? `?initial_cash=${initialCash}` : ''}`,
+      { method: 'POST' })
   },
 
   // ── 行动台 / 持仓 ──

@@ -589,7 +589,7 @@ class LiveMarketService:
         structure, structure_reasons = classify_structure(
             breadth, liq_ratio, spread, tech_chg=tech_chg, prev_limit_up=_prev_lu)
 
-        return {
+        snap = {
             "as_of": daily[-1]["d"] if daily else datetime.now().strftime("%Y-%m-%d"),
             "collected_at": datetime.now().isoformat(timespec="seconds"),
             "source": "opentdx 0.2.4（与 MCP local server 同源）",
@@ -615,7 +615,28 @@ class LiveMarketService:
             "structure": {"type": structure, "reasons": structure_reasons,
                           "decided_by": "rules:R_STRUCT_01..06"},
             "limit_up_premium": premium,
+            # 策略层（kagent.strategy）取因子用：全 A 行 + 昨日涨停家数。
+            # 以 "_" 开头表示「内部字段」，API 输出前会剥离，不改变对外契约。
+            "_rows": rows,
+            "_prev_limit_up": _prev_lu,
+            # 候选池：结构行的最小子集（不含成交额榜/龙头明细），供「同主线可购买候选」使用
+            "_candidates": [
+                {k: r[k] for k in ("code", "name", "chg", "close", "pre_close", "open",
+                                   "high", "low", "amount", "amount_yi", "vol_ratio",
+                                   "turnover", "main_net") if k in r}
+                for r in pool
+            ],
         }
+
+        # 历史记忆：每日快照摘要落盘（同日幂等）。
+        # 没有它，昨天的判断卡就只剩「标题 + 置信度」——历史页翻回去看不出当时
+        # 的市场宽度、量能、结构。落盘失败绝不影响行情主链路。
+        try:
+            from kagent.live import archive
+            archive.save(snap["as_of"], snap)
+        except Exception:  # noqa: BLE001
+            pass
+        return snap
 
     # ---- 个股
     def stock(self, code: str) -> dict:
@@ -728,6 +749,13 @@ class LiveMarketService:
                 "low": _round(_f(info.get("low")), 2),
                 "chg": _round((close / pre - 1) * 100, 2) if pre else 0.0,
                 "amount_yi": _round(_f(info.get("amount")) / 1e8, 2),
+                # 策略层（可执行性判定）需要「原始元」而不是「亿元」：
+                # 封单强度 = 买一量 × 买一价 ÷ 成交额，单位必须一致。
+                "amount": _f(info.get("amount")),
+                "bid_price": _round(_f(info.get("bid_price")), 2),
+                "bid_volume": _f(info.get("bid_volume")),
+                "ask_price": _round(_f(info.get("ask_price")), 2),
+                "bid_ask_ratio": _round(_f(info.get("bid_ask_ratio")), 2),
                 "turnover": _round(_f(info.get("turnover")), 2),
                 "vol_ratio": _round(_f(info.get("vr")), 2),
                 "main_net_yi": _round(flow_main / 1e8, 2),

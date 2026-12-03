@@ -12,6 +12,8 @@ import pytest
 
 # 强制 LLM 走离线 fallback，避免测试连接真实网关（未设置时默认空 → 离线）。
 os.environ.setdefault("LLM_GATEWAY_URL", "")
+# 测试模式：禁止 API 层「写仓库 data/」的副作用（每日快照落盘、历史补建）。
+os.environ.setdefault("KAGENT_API_TEST_MODE", "1")
 
 FIXTURE_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),

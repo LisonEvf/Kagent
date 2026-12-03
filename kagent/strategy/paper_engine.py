@@ -1,0 +1,313 @@
+"""纸面执行引擎（paper engine）：把「剧本」翻译成纸面成交，并把教训挂回策略层。
+
+## 它做什么 / 不做什么
+
+| 做 | 不做 |
+|---|---|
+| 按剧本动作决定「今天能不能买」 | 不下单、不接券商（plan §0-1） |
+| 用可执行力 + 凯利仓位决定「买哪只、买多少」 | 不因纸面亏损自动改参数（lessons 只出提案） |
+| 用日 K 触发止损/目标/破 MA5 等卖出规则 | 不做盘中逐笔撮合（不需要，日线已够归因） |
+| 记 T+1 门控（当日买入当日不可卖） | 不碰真实账户的任何状态 |
+
+## 买入判定（顺序即优先级）
+
+1. 剧本动作是 ``HOLD_ONLY`` / ``NO_TRADE`` → 一律不买（**这是执行纪律，不是建议**）；
+2. 计划 ``actionability.tradable == False`` 或 ``entry_unreachable`` → 不买（买不到/买到了也没赔率）；
+3. 截至当日已持有该标的 → 不重复建仓（纸面账户每个标的最多一档仓）；
+4. 当日买入数量受剧本预算约束：
+   - ``OPEN``：最多 ``new_positions.count`` 只；
+   - ``SMALL`` / ``CONFIRM_ONLY``：最多 1 只，且单票 ≤ ``single_pct``；
+5. 单票金额 = ``凯利仓位 × 权益``，再被 ``single_pct`` 与现金双重截断；
+6. 成交价用**当日收盘价**（收盘后执行；不假装能拿到盘中价）。
+
+## 卖出判定（每交易日一次，T+1 门控后）
+
+- 现价 ≤ 计划止损 → 清仓（``stop``）；
+- 现价 ≥ T1 目标 → 减半（``target1``），T2 → 清仓；
+- 收盘跌破 MA5 且浮盈 → 减半（``ma5``）；
+- 剧本转为 ``HOLD_ONLY`` → 清仓（剧本说「只处理持仓」，纸面账户就不留新仓）。
+
+## 与历史记录的关系
+
+每次成交/平仓都会由 ``strategy.ledger`` 的快照与 ``memory.history`` 的回放一起参与统计——
+纸面账户是**产生真实样本**的机器，而不是脱离系统独立跑的回测。
+"""
+
+from __future__ import annotations
+
+import threading
+from dataclasses import dataclass, field
+from datetime import datetime
+
+from kagent.strategy import attribution as attr
+from kagent.strategy import lessons as lesson_mod
+from kagent.strategy import paper as paper_mod
+
+_LOCK = threading.RLock()
+
+
+def _ma5(bars: list[dict]) -> float:
+    closes = [float(b.get("c") or 0) for b in bars[-5:]]
+    closes = [c for c in closes if c > 0]
+    return sum(closes) / len(closes) if closes else 0.0
+
+
+@dataclass
+class Engine:
+    """纸面执行引擎（持有账户 + 当日已执行标记）。"""
+
+    account: paper_mod.PaperAccount = field(default_factory=paper_mod.PaperAccount)
+    last_run: str = ""
+    last_action: str = ""
+    # 最近一次执行的「为什么没买 / 买了什么」一句话解释（UI 直接显示）
+    last_why: dict = field(default_factory=dict)
+    runs: int = 0
+    log: list = field(default_factory=list)     # 每次执行的决策摘要（可回查）
+    memory: dict = field(default_factory=dict)   # 每只票的计划引用（止损/目标）
+    # 当前交易日的累加状态：{as_of, action, buys, sells}。
+    # 盘中价格会变，所以**同一天允许多次执行**（幂等的是「每天最多买一只」，
+    # 不是「当天只跑一次」）；跨日后重置。
+    _day: dict = field(default_factory=dict)
+
+    def explain_idle(self, playbook: dict | None, plans: list[dict] | None = None) -> dict:
+        """解释「为什么今天一笔没买」——而不是让用户自己从规则里反推。
+
+        按买入判定的**同一优先级**给出首要原因，便于 UI 直接显示一句话。
+
+        注意措辞要指向明确：**「可买」指剧本允许开仓 + 有可执行标的**，
+        与决策卡里的「计划标的买不到」并不矛盾（后者说的是那几只龙头）。
+        所以这里会点名替代候选，避免用户把「计划标的买不到」读成「今天不能买」。
+        """
+        pb = playbook or {}
+        action = str(pb.get("action") or "")
+        plans = plans or []
+        alts = [a for a in ((pb.get("alternatives") or {}).get("items") or [])
+                if float(a.get("score") or 0) > 0]
+        alt_txt = ""
+        if alts:
+            names = "、".join(str(a.get("name") or a.get("code")) for a in alts[:2])
+            alt_txt = f"同主线有 {len(alts)} 只候选（{names}{'等' if len(alts) > 2 else ''}）"
+
+        if action in ("HOLD_ONLY", "NO_TRADE"):
+            return {"code": "PLAYBOOK_FORBID", "blocked": True,
+                    "text": f"剧本动作「{pb.get('action_label') or action}」明确不开新仓 → 纸面账户一笔不买"}
+        tradable = [p for p in plans if (p.get("actionability") or {}).get("tradable")
+                    and not (p.get("actionability") or {}).get("entry_unreachable")]
+        if not tradable:
+            return {"code": "NOTHING_TRADABLE", "blocked": True,
+                    "text": "没有可执行的标的（全部封死涨停或买点区间不可达）→ 不假装买到"}
+        if all(str(p.get("code")) in self.account.positions for p in tradable):
+            return {"code": "ALREADY_HELD", "blocked": True,
+                    "text": "可执行标的都已持有 → 不重复建仓"}
+        budget = dict(pb.get("new_positions") or {})
+        remaining = int(budget.get("count") or 0) - int(self._day.get("buys") or 0)
+        if remaining <= 0:
+            return {"code": "BUDGET_USED", "blocked": True,
+                    "text": f"今天的开仓预算（{budget.get('count')} 只）已用完"}
+        if float(budget.get("single_pct") or 0) <= 0:
+            return {"code": "ZERO_BUDGET", "blocked": True,
+                    "text": "剧本给的单票预算为 0（市场状态或门控把仓位压到了 0）"}
+
+        # 可买：说清「买什么」——计划标的 vs 替代候选，别让用户以为两边打架
+        blocked_plans = [p.get("name") for p in plans
+                         if not (p.get("actionability") or {}).get("tradable")
+                         or (p.get("actionability") or {}).get("entry_unreachable")]
+        names = "、".join(str(p.get("name")) for p in tradable[:2])
+        if blocked_plans:
+            text = (f"计划标的{'、'.join(str(x) for x in blocked_plans[:2])}买不到；"
+                    f"但{alt_txt or f'{names} 可执行'}"
+                    f" → 下一次执行会按剧本开 1 只")
+            tag = "计划标的买不到，但可买替代"
+        else:
+            text = f"{names} 可执行 → 下一次执行会按剧本开仓"
+            tag = "当前可买"
+        return {"code": "READY", "blocked": False, "text": text, "tag": tag}
+
+    # ---------------------------------------------------------------- 主流程
+    def run_day(self, *, as_of: str, prices: dict[str, float],
+                plans: list[dict], playbook: dict | None, bars_fn,
+                positions_meta: dict | None = None) -> dict:
+        """执行一个交易日（幂等：同日重复调用只记一次）。
+
+        :param prices: ``{code: 现价}``
+        :param plans: 行动台的标的计划（含 actionability / kelly / entry / stop / target）
+        :param playbook: 今日决策卡（action / new_positions / single_pct）
+        :param bars_fn: ``code -> 升序日 K``（含 as_of 当日）
+        """
+        with _LOCK:
+            if self._day.get("as_of") != as_of:
+                self._day = {"as_of": as_of, "buys": 0, "sells": 0}
+            action = str((playbook or {}).get("action") or "")
+            sells = self._sell_pass(as_of=as_of, prices=prices, plans=plans, bars_fn=bars_fn,
+                                    action=action)
+            buys = self._buy_pass(as_of=as_of, prices=prices, plans=plans,
+                                  playbook=playbook or {})
+            self.account.mark(prices)
+            equity = self.account.snapshot_equity(as_of)
+            for p in plans:
+                self.memory[str(p.get("code"))] = {
+                    "stop": (p.get("stop") or {}).get("price"),
+                    "t1": (p.get("target") or {}).get("t1"),
+                    "t2": (p.get("target") or {}).get("t2"),
+                    "plan_ref": f"{p.get('code')}:{as_of}",
+                    "regime": ((playbook or {}).get("regime") or {}).get("state"),
+                    "action": action,
+                }
+            self.last_run = as_of
+            self.last_action = action
+            if buys:
+                self.last_why = {"code": "BOUGHT", "blocked": False,
+                                 "text": f"按剧本 {action} 买入 {len(buys)} 只：" +
+                                         "、".join(f.name for f in buys)}
+            else:
+                self.last_why = self.explain_idle(playbook, plans)
+            self.runs += 1
+            self._day["buys"] += len(buys)
+            self._day["sells"] += len(sells)
+            entry = {"as_of": as_of, "action": action, "buys": len(buys), "sells": len(sells),
+                     "equity": equity["equity"], "at": datetime.now().isoformat(timespec="seconds")}
+            self.log = (self.log + [entry])[-120:]
+            return {"ok": True, "as_of": as_of, "action": action,
+                    "buys": [f.to_dict() for f in buys],
+                    "sells": [f.to_dict() for f in sells], "equity": equity}
+
+    # ---------------------------------------------------------------- 卖
+    def _sell_pass(self, *, as_of: str, prices: dict[str, float], plans: list[dict],
+                   bars_fn, action: str) -> list:
+        out = []
+        plan_by = {str(p.get("code")): p for p in plans or []}
+        for code, pos in list(self.account.positions.items()):
+            # T+1：当日买入当日不可卖（与 live/t1.py 同口径）
+            if pos.opened_at == as_of:
+                continue
+            price = float(prices.get(code) or pos.last_price or 0)
+            if price <= 0:
+                continue
+            # 计划是「昨天定的」，今天的 plans 里可能已经没有它 → 用建仓时记下的引用
+            meta = {"stop": None, "t1": None, "t2": None, **dict(self.memory.get(code) or {})}
+            plan = plan_by.get(code) or {}
+            stop = (plan.get("stop") or {}).get("price") or meta.get("stop")
+            t1 = (plan.get("target") or {}).get("t1") or meta.get("t1")
+            t2 = (plan.get("target") or {}).get("t2") or meta.get("t2")
+            reason = ""
+            shares = None
+            if stop and price <= float(stop):
+                reason = f"跌破计划止损 {float(stop):.2f}"
+            elif t2 and price >= float(t2):
+                reason = f"触及 T2 目标 {float(t2):.2f}，清仓"
+            elif t1 and price >= float(t1):
+                reason = f"触及 T1 目标 {float(t1):.2f}，减半"
+                shares = max(paper_mod.LOT, paper_mod.lots_of(pos.shares / 2))
+            elif action == "HOLD_ONLY":
+                reason = "剧本转为「只处理持仓」，不留新仓"
+            else:
+                bars = bars_fn(code) or []
+                ma5 = _ma5(bars)
+                if ma5 and price < ma5 and price > pos.cost:
+                    reason = f"收盘跌破 MA5 {ma5:.2f} 且仍有浮盈，减半"
+                    shares = max(paper_mod.LOT, paper_mod.lots_of(pos.shares / 2))
+            if not reason:
+                continue
+            f = self.account.sell(code=code, price=price, shares=shares, date=as_of,
+                                  reason=reason, signal_kind="rule_exit")
+            if f:
+                out.append(f)
+        return out
+
+    # ---------------------------------------------------------------- 买
+    def _buy_pass(self, *, as_of: str, prices: dict[str, float], plans: list[dict],
+                  playbook: dict) -> list:
+        action = str(playbook.get("action") or "")
+        if action in ("HOLD_ONLY", "NO_TRADE"):
+            return []    # 执行纪律：剧本说别开仓，就一笔都不买
+        budget = dict(playbook.get("new_positions") or {})
+        max_n = int(budget.get("count") or 0)
+        # 今天已经买过几只：跨「当天多次执行」累计，保证「每天最多买 N 只」
+        max_n -= int(self._day.get("buys") or 0)
+        single_pct = float(budget.get("single_pct") or 0.0)
+        if action == "CONFIRM_ONLY":
+            max_n = min(max_n, 1) if max_n else 0
+        if max_n <= 0:
+            return []
+        equity = self.account.equity()
+        out = []
+        for p in plans or []:
+            if len(out) >= max_n:
+                break
+            code = str(p.get("code") or "")
+            if not code or code in self.account.positions:
+                continue
+            ex = p.get("actionability") or {}
+            if not ex.get("tradable") or ex.get("entry_unreachable"):
+                continue      # 买不到 / 区间不可达 → 不假装买到
+            price = float(prices.get(code) or p.get("close") or 0)
+            if price <= 0:
+                continue
+            kelly_pct = float((p.get("kelly") or {}).get("pct") or 0.0)
+            target_pct = min(kelly_pct, single_pct) if single_pct > 0 else 0.0
+            if target_pct <= 0:
+                continue
+            cash_budget = min(self.account.cash, equity * target_pct)
+            shares = paper_mod.lots_of(cash_budget / price)
+            if shares <= 0:
+                continue
+            f = self.account.buy(
+                code=code, name=str(p.get("name") or ""), price=price, shares=shares,
+                date=as_of,
+                reason=f"剧本 {action}：{p.get('stance') or ''}｜凯利 {kelly_pct:.0%}",
+                plan_ref=f"{code}:{as_of}", playbook_action=action,
+                regime=str((playbook.get("regime") or {}).get("state") or ""),
+                signal_kind="plan_entry", kelly_pct=kelly_pct,
+            )
+            if f:
+                out.append(f)
+        return out
+
+    # ---------------------------------------------------------------- 归因与教训
+    def review(self, *, plans_history: dict | None = None, bars_fn=None,
+               limit_pct_fn=None) -> dict:
+        """对全部已平仓交易做归因，并生成教训提案。"""
+        plans_history = plans_history or {}
+        verdicts: list[attr.TradeVerdict] = []
+        for t in self.account.closed:
+            d = t.to_dict()
+            plan = plans_history.get(d.get("plan_ref") or "")
+            bars = (bars_fn(t.code) if bars_fn else []) or []
+            entry_bar = None
+            after: list[dict] = []
+            for i, b in enumerate(bars):
+                if str(b.get("d")) == t.open_date:
+                    entry_bar = b
+                    after = bars[i:]
+                    break
+            limit_pct = limit_pct_fn(t.code, t.name) if limit_pct_fn else 10.0
+            verdicts.append(attr.judge(d, plan=plan, entry_bar=entry_bar,
+                                       bars_after=after, limit_pct=limit_pct))
+        summary = attr.summarize(verdicts)
+        return {"summary": summary, "lessons": lesson_mod.build_lessons(summary)}
+
+
+# ---------------------------------------------------------------- 进程级单例
+_engine: Engine | None = None
+
+
+def get_engine() -> Engine:
+    global _engine
+    with _LOCK:
+        if _engine is None:
+            _engine = Engine()
+        return _engine
+
+
+def reset_engine(initial_cash: float = paper_mod.INITIAL_CASH) -> Engine:
+    """重置纸面账户（保留当前资金规模）。"""
+    global _engine
+    with _LOCK:
+        _engine = Engine(account=paper_mod.PaperAccount(initial_cash))
+        return _engine
+
+
+def _reset_for_tests() -> None:
+    global _engine
+    with _LOCK:
+        _engine = None
