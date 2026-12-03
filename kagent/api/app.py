@@ -77,6 +77,23 @@ async def lifespan(app: FastAPI):
             "catch_up_on_start: 补跑 %s", caught
         )
 
+    # D11-10：两套调度（APScheduler + pulse 后台线程）的职责边界自检。
+    # 不阻断启动，但把「谁管什么、谁还没接线」写进日志与 /pulse，避免长期处于
+    # 「看起来在跑、其实没人知道归属」的状态。
+    try:
+        from kagent.runtime import trigger_owners
+
+        findings = trigger_owners.check(scheduler_jobs=[s.name for s in scheduler.specs()])
+        if findings:
+            import logging
+
+            logging.getLogger("kagent.scheduler").warning(
+                "trigger_owners 自检：%s", [f.to_dict() for f in findings])
+    except Exception as _exc:  # noqa: BLE001 - 自检失败不影响启动
+        from kagent.runtime import faults
+
+        faults.record("app.trigger_owners", _exc)
+
     # L3: 昨日闭环检查
     completed = await scheduler.check_yesterday_completion()
     if completed:

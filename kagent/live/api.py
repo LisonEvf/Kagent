@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 
 from kagent.data.limit_rules import chase_open_max, t_dev_pct
 from kagent.llm import settings_store
-from kagent.live import archive, fills_store, holdings_store, pool_store
+from kagent.live import archive, decisions_store, fills_store, holdings_store, pool_store
 from kagent.live.deviation import analyze as analyze_fills
 from kagent.live.fast import FastTicker
 from kagent.live.fills import parse_fills
@@ -30,7 +30,7 @@ from kagent.live.verify import VerificationEngine
 from kagent.live.action import build_action
 from kagent.live.auction import auction_verdict, intraday_t, summarize_auction, summarize_board_open
 from kagent.config import settings
-from kagent.runtime import faults
+from kagent.runtime import faults, trigger_owners
 from kagent.live.analyst import PROFILES, PhaseAnalyst, analysis_to_message
 from kagent.live.discussion import build_discussion
 from kagent.live.judgements import (
@@ -803,13 +803,23 @@ def decision(body: DecisionBody) -> dict:
     }
     with _decisions_lock:
         _decisions.append(rec)
+    # D11-09：内存之外还要落盘。旧实现只放进程内 list，重启即丢——
+    # 而 /decisions 的语义是「人工复核已留痕」，留痕的前提是它还在。
+    decisions_store.append(rec)
     return {"ok": True, "record": rec, "note": "人工复核已留痕；不产生任何交易指令"}
 
 
 @router.get("/decisions")
 def decisions() -> dict:
+    """最近 50 条人工决策。内存为空（如刚重启）时从落盘文件补读。"""
     with _decisions_lock:
-        return {"n": len(_decisions), "items": list(_decisions[-50:])}
+        items = list(_decisions)
+    if not items:
+        items = decisions_store.all()
+        with _decisions_lock:
+            _decisions.extend(items)
+    return {"n": len(items), "items": items[-50:],
+            "persisted": decisions_store.count()}
 
 
 
@@ -1168,7 +1178,7 @@ def pulse_state() -> dict:
     监控不被拖垮），代价是被吞掉的失败不可见。``faults.status == "amber"`` 时
     前端状态条亮黄灯，并可在悬停里看到「哪个环节反复失败」。
     """
-    from kagent.runtime import faults
+    from kagent.runtime import faults, trigger_owners
 
     with _pulse_lock:
         st = dict(_pulse_state)
@@ -1178,7 +1188,9 @@ def pulse_state() -> dict:
             "trading": market_open_now(),
             "lunch_break": is_lunch_break(),
             "llm_allowed": llm_allowed(),
-            "faults": faults.snapshot()}
+            "faults": faults.snapshot(),
+            # D11-10：两套调度的职责边界（scheduler / pulse / request / deferred）
+            "triggers": trigger_owners.describe()}
 
 
 @router.get("/alerts/live")
