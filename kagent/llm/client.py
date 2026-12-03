@@ -50,8 +50,25 @@ class LLMClient:
         self._call_counter = 0
 
     # ---------- 缓存 ----------
-    def _cache_key(self, prompt_id: str, prompt_version: str, model: str, temperature: float) -> str:
+    def _cache_key(
+        self,
+        prompt_id: str,
+        prompt_version: str,
+        model: str,
+        temperature: float,
+        context: list[dict] | None = None,
+    ) -> str:
+        """缓存键：``prompt_id@version:model:temp:sha256(context)``。
+
+        ⚠️ D11-03：必须包含 **context 正文**。旧实现只用 ``prompt_id@version``，
+        于是「改了 prompt 模板但忘了 bump version」会命中旧缓存、返回旧结果——
+        这是「改了 prompt 没生效」这类疑难杂症最常见的根因。
+        把 context 纳入哈希后，模板/输入任何变化都会换 key。
+        """
         blob = f"{prompt_id}@{prompt_version}:{model}:{temperature}"
+        if context is not None:
+            body = json.dumps(context, ensure_ascii=False, sort_keys=True, default=str)
+            blob += ":" + hashlib.sha256(body.encode("utf-8")).hexdigest()
         return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
     def get_cached(self, key: str) -> LLMCallRecord | None:
@@ -109,7 +126,7 @@ class LLMClient:
         model = self.default_model
         allowed_inputs = allowed_inputs or []
 
-        cache_key = self._cache_key(prompt_id, prompt_version, model, temperature)
+        cache_key = self._cache_key(prompt_id, prompt_version, model, temperature, context)
         cached = self.get_cached(cache_key)
         if cached is not None:
             return cached
@@ -146,16 +163,22 @@ class LLMClient:
         )
 
         fallback_used = not validation.passed
+        failed_checks = list(validation.errors) if fallback_used else []
         if fallback_used:
             raw = self._fallback_raw(prompt_version, context)
             parsed = self._parse(raw)
             latency_ms = int((time.time() - start) * 1000)
             # Area 6：保留原始失败原因与一致性信号（不再用原始 consistency 参数覆盖）
+            # D11-02：六个布尔量置 True 是因为 **fallback 输出是规则模板、天然合规**；
+            # 但必须置 degraded=True 并把原始失败项放进 failed_checks，否则下游只看
+            # 布尔量会把「降级」读成「校验通过」。
             validation = LLMValidation(
                 schema_valid=True, field_refs=True, forbidden_words=True,
                 format_ok=True, consistency=consistency_ok, length_ok=True,
                 errors=[f"fallback_used: {e}" for e in validation.errors]
                        + ["降级为规则模板"],
+                degraded=True,
+                failed_checks=failed_checks,
             )
 
         rec = LLMCallRecord(

@@ -111,7 +111,33 @@ def test_recheck_unresolved_when_optional_missing() -> None:
 # ---------------- node_open_verify 接线 ----------------
 
 def test_open_verify_records_conflict_when_holdings() -> None:
-    """持仓存在时，OPEN_VERIFY 把裁决记录写入 conflict_records。"""
+    """持仓存在且**有竞价结论（真实第二源）**时，记一条真正的交叉核验。
+
+    D11-04：旧实现把同一个 ``verdict.result`` 同时当 side_a 与 side_b，
+    结果恒为 both_right / cross_checked=True —— 是自证，不是交叉验证。
+    现在 side_b 取 AuctionAgent 的竞价结论；两边一致时 outcome=both_right。
+    """
+    state = {
+        "phase": "OPEN_VERIFY",
+        "trade_date": "2026-11-25",
+        "holdings": [{"code": "600519", "role": "中军"}],
+        "sector_limit_up": 8,
+        "leader_board_time_ok": True,
+        "fail_limit_rate": 0.1,
+        "advance_non_main": 0.0,
+        "structure_type": "puzhang",
+        # 竞价阶段也判 confirmed → 与开盘重算一致
+        "auction_verdict": {"result": "confirmed"},
+    }
+    out = orch.node_open_verify(state)
+    assert out["conflict_records"]
+    rec = out["conflict_records"][0]
+    assert rec["cross_checked"] is True
+    assert rec["outcome"] == "both_right"
+
+
+def test_open_verify_single_source_is_not_claimed_as_cross_checked() -> None:
+    """无竞价结论时退化为自洽检查，**不得**谎报 cross_checked=True。"""
     state = {
         "phase": "OPEN_VERIFY",
         "trade_date": "2026-11-25",
@@ -123,9 +149,24 @@ def test_open_verify_records_conflict_when_holdings() -> None:
         "structure_type": "puzhang",
     }
     out = orch.node_open_verify(state)
-    assert out["conflict_records"]
-    assert out["conflict_records"][0]["cross_checked"] is True
-    assert out["conflict_records"][0]["outcome"] == "both_right"
+    rec = out["conflict_records"][0]
+    assert rec["cross_checked"] is False
+    assert "单源自洽检查" in rec["note"]
+
+
+def test_auction_vs_open30_divergence_is_flagged() -> None:
+    """竞价看多(confirmed)、开盘重算也 confirmed，但 Open30 判 falsified → 真实分歧。
+
+    这是 D11-04 想要抓的场景：竞价敢做、开盘被打脸，两个 Agent 结论不一致。
+    """
+    from kagent.agents import conflict as cm
+
+    rec = cm.resolve_fact_conflict(
+        field="open30_result", side_a="falsified", side_b="confirmed",
+        authoritative_value="confirmed",
+    )
+    assert rec.outcome == cm.ConflictOutcome.SIDE_B
+    assert rec.cross_checked is True
 
 
 def test_open_verify_unresolved_when_params_missing() -> None:

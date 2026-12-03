@@ -12,7 +12,12 @@ from pydantic import BaseModel, Field
 
 
 class LLMValidation(BaseModel):
-    """LLM 输出校验结果（plan §16.5 六道校验）。"""
+    """LLM 输出校验结果（plan §16.5 六道校验）。
+
+    ``degraded``（D11-02）：本次是否**走了 fallback 降级**。降级时六个布尔量会被
+    置为 True（因为 fallback 输出本身是规则模板，天然合规），但``degraded=True``
+    必须保留——否则下游只看布尔量会把「降级」读成「校验通过」。
+    """
 
     schema_valid: bool
     field_refs: bool  # reasoning_chain.input_field 均在输入白名单
@@ -21,6 +26,10 @@ class LLMValidation(BaseModel):
     consistency: bool  # 与规则引擎结论一致
     length_ok: bool
     errors: list[str] = Field(default_factory=list)
+    # 是否走了规则模板降级（原 LLM 输出未通过校验）
+    degraded: bool = False
+    # 降级前本应判失败的项（保留原始证据，供 UI 证据抽屉展开）
+    failed_checks: list[str] = Field(default_factory=list)
 
     @property
     def passed(self) -> bool:
@@ -28,6 +37,11 @@ class LLMValidation(BaseModel):
             self.schema_valid, self.field_refs, self.forbidden_words,
             self.format_ok, self.consistency, self.length_ok,
         ))
+
+    @property
+    def accepted(self) -> bool:
+        """真正可采信：通过校验**且**未降级。"""
+        return self.passed and not self.degraded
 
 
 class LLMCallRecord(BaseModel):

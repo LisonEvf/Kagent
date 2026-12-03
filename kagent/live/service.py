@@ -198,6 +198,8 @@ class LiveMarketService:
     quality: str = "ok"
     degraded_reason: str = ""
     _pool_saved_date: str = ""
+    # D11-07：构建器本轮声明的质量标记（cached() 读取后复位）
+    _pending_quality: dict | None = None
 
     # ---- client
     def client(self):
@@ -249,6 +251,13 @@ class LiveMarketService:
             pass
 
     def cached(self, key: str, ttl: int, fn: Callable[[], Any], disk: bool = True) -> Any:
+        """带 TTL + 磁盘降级的取数。
+
+        D11-07：``fn()`` 内部产生的**质量标记**（见 :meth:`_take_quality`）会被
+        打在本条缓存上；降级兜底读磁盘时，质量标记同样随缓存条目走。
+        这样「这份数据可不可信」跟着**数据本身**，而不是 service 上的一个
+        共享可变字段（旧实现的 ``self.quality`` 会被其它 key 的成功取数冲掉）。
+        """
         now = time.time()
         with self._lock:
             hit = self._mem.get(key)
@@ -262,19 +271,50 @@ class LiveMarketService:
                     return hit[1]
             try:
                 value = fn()
-                self.quality = "ok"
-                self.degraded_reason = ""
             except Exception as exc:  # noqa: BLE001
+                from kagent.runtime import faults
+
                 self.quality = "degraded"
                 self.degraded_reason = f"{type(exc).__name__}: {exc}"
+                faults.record("live.cached", exc, kind="fetch_failed")
                 value = self._read_disk(key) if disk else None
                 if value is None:
                     raise
+                # 磁盘兜底同样标记为降级（它毕竟是旧数据）
+                self._mark_quality(value, "degraded",
+                                   f"实时取数失败，回退磁盘缓存：{self.degraded_reason}")
+            else:
+                q = self._take_quality()
+                self.quality = q["quality"]
+                self.degraded_reason = q["reason"]
             with self._lock:
                 self._mem[key] = (time.time(), value)
             if disk:
                 self._write_disk(key, value)
             return value
+
+    # ---- 快照质量标记（D11-07）：跟着数据走，不跟着 service 实例走 ----
+    def _mark_quality(self, value: Any, quality: str, reason: str = "") -> None:
+        """给**本次构建的**快照打质量标记。只对 dict 生效（快照/个股详情都是 dict）。"""
+        if not isinstance(value, dict):
+            return
+        cur = value.get("quality")
+        # 一旦降级，不被后续的 ok 覆盖（保守方向）
+        if cur == "degraded":
+            return
+        value["quality"] = quality
+        if reason:
+            value["quality_reason"] = reason
+
+    def _take_quality(self) -> dict:
+        """从构建器读取「本快照自带的质量标记」，缺省 ok。
+
+        构建器在关键取数失败时调用 ``self._mark_quality(snap, "degraded", ...)``，
+        这里只做读取与复位，保证下一个快照不继承上一个的降级。
+        """
+        q = getattr(self, "_pending_quality", None) or {"quality": "ok", "reason": ""}
+        self._pending_quality = None
+        return q
 
     # ---- snapshot
     def _snap_ttl(self) -> int:
@@ -553,13 +593,19 @@ class LiveMarketService:
         # 涨停池持久化 + 昨日涨停溢价（同一交易日只写一次）
         trade_date = daily[-1]["d"] if daily else datetime.now().strftime("%Y-%m-%d")
         premium = None
+        # D11-07：本快照的降级原因（跟着 snap 走，不跟着 service 实例走）
+        degrade_reasons: list[str] = []
         try:
             if self._pool_saved_date != trade_date:
                 pool_store.save_limit_up(trade_date, [r for r in rows if r["is_limit_up"]])
                 self._pool_saved_date = trade_date
             premium = pool_store.premium(trade_date, rows)
-        except Exception:  # noqa: BLE001 - 落库失败不影响快照
+        except Exception as exc:  # noqa: BLE001 - 落库失败不影响快照
+            from kagent.runtime import faults
+
+            faults.record("live.snapshot.limit_up_pool", exc, kind="persist_failed")
             premium = None
+            degrade_reasons.append(f"涨停池落库失败({type(exc).__name__})")
 
         # 流动性：两市成交额（上证指数 + 深证成指口径）
         today_amt = breadth["amount_yi"]
@@ -584,8 +630,13 @@ class LiveMarketService:
             _pd, _prows = pool_store.prev_limit_up(trade_date)
             if _pd and _prows:
                 _prev_lu = len(_prows)
-        except Exception:  # noqa: BLE001 - 涨停池不可用时不判「退潮」，退回旧口径
+        except Exception as exc:  # noqa: BLE001 - 涨停池不可用时不判「退潮」，退回旧口径
+            from kagent.runtime import faults
+
+            faults.record("live.snapshot.prev_limit_up", exc, kind="read_failed")
             _prev_lu = None
+            # 缺昨日涨停家数 → 防御判据少一条，结构判定可靠性下降
+            degrade_reasons.append("昨日涨停家数缺失")
         structure, structure_reasons = classify_structure(
             breadth, liq_ratio, spread, tech_chg=tech_chg, prev_limit_up=_prev_lu)
 
@@ -628,14 +679,29 @@ class LiveMarketService:
             ],
         }
 
+        # D11-07：质量标记跟着**这份快照**走。旧实现把 quality 挂在 service
+        # 实例上，A key 成功刷新会把 B key 的 degraded 冲掉；并发下快照与标记
+        # 根本对不上号。现在由构建器自己声明，cached() 只读取与复位。
+        if degrade_reasons:
+            snap["quality"] = "degraded"
+            snap["quality_reason"] = "；".join(degrade_reasons)
+            self._pending_quality = {"quality": "degraded",
+                                     "reason": snap["quality_reason"]}
+        else:
+            snap["quality"] = "ok"
+            snap.pop("quality_reason", None)
+            self._pending_quality = {"quality": "ok", "reason": ""}
+
         # 历史记忆：每日快照摘要落盘（同日幂等）。
         # 没有它，昨天的判断卡就只剩「标题 + 置信度」——历史页翻回去看不出当时
         # 的市场宽度、量能、结构。落盘失败绝不影响行情主链路。
         try:
             from kagent.live import archive
             archive.save(snap["as_of"], snap)
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults
+
+            faults.record("live.archive.save", exc, kind="persist_failed")
         return snap
 
     # ---- 个股

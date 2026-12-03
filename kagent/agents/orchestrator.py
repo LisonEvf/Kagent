@@ -15,7 +15,10 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import interrupt
 
+from kagent.agents.registry import AgentRegistry
+from kagent.agents.registry import build_default as build_default_registry
 from kagent.agents.state import AgentState, _validate_initial
+from kagent.contracts.human_decision import HumanDecision
 
 # 阶段常量（plan §5.1）
 PHASES = {
@@ -46,17 +49,70 @@ def _human_in_the_loop_enabled() -> bool:
     return bool(get_config().get("configurable", {}).get("human_in_the_loop"))
 
 
+# ------------------------------------------------------------------ 人工决策统一入口
+# D11-05：旧实现在 PLAN_READY 读 ``{"confirmed": bool}``、在 AUCTION 只记录不读，
+# 同一种机制两套语义，调用方必须记住「哪个节点要传什么」。现在两个人共点都走
+# :func:`_ask_human`，返回统一的 :class:`HumanDecision`：动作 confirm / reject / amend
+# 由同一个契约表达。裸 dict（如 ``{"confirmed": True}``）仍然兼容——归一到同一语义。
+
+HUMAN_POINT_PLAN_READY = "PLAN_READY"
+HUMAN_POINT_AUCTION = "AUCTION"
+HUMAN_POINTS = (HUMAN_POINT_PLAN_READY, HUMAN_POINT_AUCTION)
+
+
+def normalize_human_decision(raw: object, *, target: str = "") -> HumanDecision:
+    """把 ``Command(resume=...)`` 传回的值归一成 :class:`HumanDecision`。
+
+    兼容三种历史写法：
+
+    - ``HumanDecision`` 实例 → 原样返回（必要时补 target）；
+    - ``{"confirmed": True/False}`` → confirm / reject；
+    - ``None`` / 其他 → reject（**人工点默认不放行**，与风控 fail-closed 同向）。
+
+    :param raw: resume value。
+    :param target: 决策对象标识（如 ``PLAN_READY`` / ``AUCTION``），缺省沿用 raw 里的。
+    """
+    if isinstance(raw, HumanDecision):
+        if target and not raw.target:
+            return raw.model_copy(update={"target": target})
+        return raw
+    if isinstance(raw, dict):
+        action = str(raw.get("action") or "").strip().lower()
+        if action in ("confirm", "reject", "amend"):
+            return HumanDecision(
+                action=action,
+                target=str(raw.get("target") or target),
+                reason=str(raw.get("reason") or ""),
+                approved_by=str(raw.get("approved_by") or ""),
+            )
+        if raw.get("confirmed") is True:
+            return HumanDecision(action="confirm", target=target, approved_by="legacy:confirmed")
+        if raw.get("confirmed") is False:
+            return HumanDecision(action="reject", target=target, approved_by="legacy:confirmed")
+    return HumanDecision(action="reject", target=target, reason="未给出可识别的确认动作")
+
+
+def _ask_human(point: str, payload: dict, *, target: str = "") -> HumanDecision:
+    """在人工点挂起并等待决策，返回归一后的 :class:`HumanDecision`。
+
+    两个人共点（PLAN_READY / AUCTION）都走这里：**挂起载荷**与**恢复语义**只有一套。
+    """
+    raw = interrupt({"phase": point, "point": point, **payload})
+    return normalize_human_decision(raw, target=target or point)
+
+
 def node_idle(state: AgentState) -> dict:
     return {"phase": "IDLE"}
 
 
-def node_after_hours(state: AgentState) -> dict:
+def node_after_hours(state: AgentState, *, reg: AgentRegistry | None = None) -> dict:
+    reg = reg or build_default_registry()
     """Phase 2：ReviewAgent 四维复盘 + 规则引擎结构判定（plan §7.3 / C13）。
 
     由 data_quality 决定降级：快照缺失/``data_quality != "ok"`` 时以空快照降级
     生成（结构判定为 chaos），保证状态机不空转；产出写 declared 键供后续节点引用。
     """
-    from kagent.agents.review import ReviewAgent
+    ReviewAgent = reg.get("ReviewAgent")
     from kagent.contracts.market import MarketSnapshot
 
     out: dict = {"phase": "AFTER_HOURS"}
@@ -73,7 +129,7 @@ def node_after_hours(state: AgentState) -> dict:
     out["review_card"] = card.model_dump()
     out["structure_hypothesis"] = hyp.model_dump()
     # Area 7：生成行动汇总面板
-    from kagent.metrics.action_builder import build_action_summary
+    build_action_summary = reg.get("build_action_summary")
     out["action_summary"] = build_action_summary(
         "AFTER_HOURS", state.get("trade_date", ""),
         structure_hypothesis=out.get("structure_hypothesis"),
@@ -81,14 +137,15 @@ def node_after_hours(state: AgentState) -> dict:
     return out
 
 
-def node_plan_ready(state: AgentState) -> dict:
+def node_plan_ready(state: AgentState, *, reg: AgentRegistry | None = None) -> dict:
+    reg = reg or build_default_registry()
     """Phase 2：PlanAgent 三档预案（plan §7.4 / C13）。
 
     由 AFTER_HOURS 产出的 structure_hypothesis 生成 ScenarioPlan（三档
     「如果…就…」预案），写 declared 键供 PREMARKET/交易节点引用。
     假设卡缺失时（盘后降级）跳过，不阻断状态机。
     """
-    from kagent.agents.plan import PlanAgent
+    PlanAgent = reg.get("PlanAgent")
     from kagent.contracts.review import StructureHypothesis
 
     out: dict = {"phase": "PLAN_READY"}
@@ -99,22 +156,24 @@ def node_plan_ready(state: AgentState) -> dict:
     plan = PlanAgent().run(hypothesis=hyp, holdings=state.get("holdings"))
     out["scenario_plan"] = plan.model_dump()
     # plan D4：预案待人工确认，挂起状态机（configurable.human_in_the_loop）。
-    # resume value = {"confirmed": bool}；确认后写 human_confirm 供 _plan_ready_branch 放行。
+    # D11-05：统一走 _ask_human → HumanDecision；confirmed 字段映射到 action=confirm/reject，
+    # amend（修改后确认）同样视为放行，原 decision 全文写入 human_decisions 供留痕。
     if _human_in_the_loop_enabled():
-        decision = interrupt(
-            {"phase": "PLAN_READY", "scenario_plan": out["scenario_plan"]}
-        )
-        out["human_confirm"] = bool(isinstance(decision, dict) and decision.get("confirmed"))
+        decision = _ask_human(HUMAN_POINT_PLAN_READY, {"scenario_plan": out["scenario_plan"]})
+        out["human_confirm"] = decision.published   # confirm / amend → 放行
+        out.setdefault("human_decisions", []).append(
+            {**decision.model_dump(mode="json"), "point": HUMAN_POINT_PLAN_READY})
     return out
 
 
-def node_premarket(state: AgentState) -> dict:
+def node_premarket(state: AgentState, *, reg: AgentRegistry | None = None) -> dict:
+    reg = reg or build_default_registry()
     """Phase 2：PreMarketAgent 盘前逻辑变更判断（plan §7.8 / C13）。
 
     由 announcements 判断主线逻辑是否变化，输出 PreMarketBrief，写 declared 键
     premarket_briefs（list）。LLM 不可用时降级为 logic_changed=false + 需人工确认。
     """
-    from kagent.agents.premarket import PreMarketAgent
+    PreMarketAgent = reg.get("PreMarketAgent")
 
     out: dict = {"phase": "PREMARKET"}
     brief = PreMarketAgent().run(
@@ -127,16 +186,17 @@ def node_premarket(state: AgentState) -> dict:
     return out
 
 
-def node_auction(state: AgentState) -> dict:
+def node_auction(state: AgentState, *, reg: AgentRegistry | None = None) -> dict:
+    reg = reg or build_default_registry()
     """Phase 3：AuctionAgent 竞价验证（plan §7.5 / C13）。
 
     对照竞价验证点打勾，输出 VerificationVerdict（stage=auction），
     写 declared 键 auction_verdict + verification_records。数据缺失（None）
     记 pending，不阻断状态机。RiskAgent（仓位上限锁定）延后实现。
     """
-    from kagent.agents.auction import AuctionAgent
+    AuctionAgent = reg.get("AuctionAgent")
     from kagent.contracts.review import StructureHypothesis
-    from kagent.rules.quality_gate import force_pending_on_degraded
+    force_pending_on_degraded = reg.get("force_pending_on_degraded")
 
     out: dict = {"phase": "AUCTION"}
     hyp_raw = state.get("structure_hypothesis")
@@ -161,28 +221,33 @@ def node_auction(state: AgentState) -> dict:
             "detail": f"数据质量 {state.get('data_quality')}：竞价验证降级 pending",
         }]
     # Area 7：生成行动汇总面板
-    from kagent.metrics.action_builder import build_action_summary
+    build_action_summary = reg.get("build_action_summary")
     out["action_summary"] = build_action_summary(
         "AUCTION", state.get("trade_date", ""),
         auction_verdict=out.get("auction_verdict"),
     ).model_dump()
     # plan D4：竞价结果人工复核挂起（configurable.human_in_the_loop）。
-    # resume value 任意；此处仅记录，恢复后继续到 OPEN_VERIFY。
+    # D11-05：与 PLAN_READY 同一套语义——resume 值同样归一为 HumanDecision 并留痕。
+    # reject 不阻断闭环（竞价复核是"看过即确认"），但会记入 human_decisions 供审计。
     if _human_in_the_loop_enabled():
-        interrupt({"phase": "AUCTION", "auction_verdict": out["auction_verdict"]})
+        decision = _ask_human(HUMAN_POINT_AUCTION, {"auction_verdict": out["auction_verdict"]})
+        out["auction_human_decision"] = decision.action
+        out.setdefault("human_decisions", []).append(
+            {**decision.model_dump(mode="json"), "point": HUMAN_POINT_AUCTION})
     return out
 
 
-def node_open_verify(state: AgentState) -> dict:
+def node_open_verify(state: AgentState, *, reg: AgentRegistry | None = None) -> dict:
+    reg = reg or build_default_registry()
     """Phase 3：Open30Agent 开盘30分钟验证（plan §7.5 / C13）。
 
     对照开盘验证点打勾，输出 VerificationVerdict（stage=open30），
     写 declared 键 open30_verdict + verification_records + open30_hint。
     数据缺失记 pending，不阻断状态机。RiskAgent（R8）延后实现。
     """
-    from kagent.agents.open30 import Open30Agent
+    Open30Agent = reg.get("Open30Agent")
     from kagent.contracts.review import StructureHypothesis
-    from kagent.rules.quality_gate import force_pending_on_degraded
+    force_pending_on_degraded = reg.get("force_pending_on_degraded")
 
     out: dict = {"phase": "OPEN_VERIFY"}
     hyp_raw = state.get("structure_hypothesis")
@@ -207,9 +272,19 @@ def node_open_verify(state: AgentState) -> dict:
 
     # Area 5：存在持仓时，回查原始输入重算开盘验证裁决，交叉核验 verdict.result 自洽。
     # 冲突写入 conflict_records（谁与权威数据源一致 / 是否升级风险），不改变 verdict 本身。
+    #
+    # D11-04：这里的 side_b 必须来自**另一个真实来源**。旧实现把同一个
+    # ``verdict.result`` 同时当 side_a 与 side_b 传给裁决器，结果恒为 BOTH_RIGHT
+    # ——「看似在交叉验证，其实在自证」。现在双源是：
+    #   side_a = Open30Agent 的即时判定（verdict.result）
+    #   side_b = 上一位 Agent（AuctionAgent）对开盘朝向的预测（auction_verdict.result）
+    #            —— 若竞价判 confirmed（看多开盘），而开盘 30 分钟被证伪，
+    #               这是**真实存在的一致性问题**，值得留痕。
+    # 没有竞价记录时，退化为「权威源自洽检查」：side_b = 权威重算值，
+    # 此时 outcome 只说明「即时判定与权威重算是否同源」，注释里明说不构成双源。
     if state.get("holdings"):
         try:
-            from kagent.agents.conflict import recheck_open30_result
+            recheck_open30_result = reg.get("recheck_open30_result")
 
             authoritative = recheck_open30_result(
                 sector_limit_up=state.get("sector_limit_up"),
@@ -218,14 +293,27 @@ def node_open_verify(state: AgentState) -> dict:
                 advance_non_main=state.get("advance_non_main"),
                 structure_type=structure_type,
             )
-            from kagent.agents.conflict import resolve_fact_conflict
+            resolve_fact_conflict = reg.get("resolve_fact_conflict")
 
-            conflict = resolve_fact_conflict(
-                field="open30_result",
-                side_a=verdict.result,
-                side_b=verdict.result,  # 同节点双源：开盘重算 vs 缓存结论
-                authoritative_value=authoritative,
-            )
+            auction_raw = state.get("auction_verdict") or {}
+            side_b = str(auction_raw.get("result") or "")
+            if side_b:
+                conflict = resolve_fact_conflict(
+                    field="open30_result",
+                    side_a=verdict.result,
+                    side_b=side_b,                 # 真实第二源：竞价阶段的朝向判断
+                    authoritative_value=authoritative,
+                )
+            else:
+                conflict = resolve_fact_conflict(
+                    field="open30_result",
+                    side_a=verdict.result,
+                    side_b=authoritative,          # 无第二源：退化为自洽检查
+                    authoritative_value=authoritative,
+                    cross_checked=False,           # 诚实标注：这不构成双源交叉验证
+                )
+                conflict.note = ("单源自洽检查（无竞价记录可作第二源）："
+                                 + conflict.note)
             out.setdefault("conflict_records", []).append(conflict.to_dict())
         except ValueError:
             # 权威源不足：记 unresolved，不阻断
@@ -244,7 +332,7 @@ def node_open_verify(state: AgentState) -> dict:
             "detail": f"数据质量 {state.get('data_quality')}：开盘验证降级 pending",
         }]
     # Area 7：生成行动汇总面板
-    from kagent.metrics.action_builder import build_action_summary
+    build_action_summary = reg.get("build_action_summary")
     out["action_summary"] = build_action_summary(
         "OPEN_VERIFY", state.get("trade_date", ""),
         risk_halt=out.get("risk_halt", False),
@@ -254,14 +342,15 @@ def node_open_verify(state: AgentState) -> dict:
     return out
 
 
-def node_intraday(state: AgentState) -> dict:
+def node_intraday(state: AgentState, *, reg: AgentRegistry | None = None) -> dict:
+    reg = reg or build_default_registry()
     """Phase 6：IntradaySentinel 双维度风格变换 / 诱多诱空 / 加速退潮。
 
     仅当 state 含盘中数据时运行；纯规则判定，产出 SignalEvent（kind=intraday），
     经 EventDedup 去重后写入讨论流。
     """
-    from kagent.agents.event_dedup import get_dedup
-    from kagent.agents.sentinel import IntradaySentinel
+    get_dedup = reg.get("get_dedup")
+    IntradaySentinel = reg.get("IntradaySentinel")
     from kagent.contracts.signal import SignalEvent
 
     out: dict = {"phase": "INTRADAY"}
@@ -321,7 +410,7 @@ def node_intraday(state: AgentState) -> dict:
         out["signal_events"] = [event]
         out["discussion"] = [alerts.to_envelope()]
     # Area 7：生成行动汇总面板
-    from kagent.metrics.action_builder import build_action_summary
+    build_action_summary = reg.get("build_action_summary")
     events_for_summary = out.get("signal_events") or []
     out["action_summary"] = build_action_summary(
         "INTRADAY", state.get("trade_date", ""),
@@ -331,13 +420,14 @@ def node_intraday(state: AgentState) -> dict:
     return out
 
 
-def node_t_window(state: AgentState) -> dict:
+def node_t_window(state: AgentState, *, reg: AgentRegistry | None = None) -> dict:
+    reg = reg or build_default_registry()
     """Phase 6：TTradingAgent 仅持仓做 T 建议 → RiskAgent（R4）裁决。
 
     做 T 100% 经风控（§9 DoD）。无持仓或无分时数据时跳过。
     """
-    from kagent.agents.risk import RiskAgent
-    from kagent.agents.t_trading import TTradingAgent
+    RiskAgent = reg.get("RiskAgent")
+    TTradingAgent = reg.get("TTradingAgent")
 
     out: dict = {"phase": "T_WINDOW"}
     holdings = state.get("holdings")
@@ -386,7 +476,7 @@ def node_t_window(state: AgentState) -> dict:
         intent.risk_approved = True
         out["trade_intent"] = intent.model_dump()
     # Area 7：生成行动汇总面板
-    from kagent.metrics.action_builder import build_action_summary
+    build_action_summary = reg.get("build_action_summary")
     out["action_summary"] = build_action_summary(
         "T_WINDOW", state.get("trade_date", ""),
         risk_halt=out.get("risk_halt", False),
@@ -395,9 +485,10 @@ def node_t_window(state: AgentState) -> dict:
     return out
 
 
-def node_close(state: AgentState) -> dict:
+def node_close(state: AgentState, *, reg: AgentRegistry | None = None) -> dict:
+    reg = reg or build_default_registry()
     """Phase 6：JournalAgent 偏差记录 + 假设准确率 + 讨论摘要。"""
-    from kagent.agents.journal import JournalAgent
+    JournalAgent = reg.get("JournalAgent")
 
     out: dict = {"phase": "CLOSE"}
     # 日志每日必记（§9 DoD：偏差记录完整率 100%）；无事件时以空列表降级生成。
@@ -424,7 +515,7 @@ def node_close(state: AgentState) -> dict:
     }]
     # C13：徽章收口 —— 从三段验证记录投影最终结论卡徽章（O-05 / B4 / plan §7.5）。
     # 徽章 100% 来自 verification_records；旧卡被新结构证伪 → recompute（🔁）。
-    from kagent.agents.badge import BadgeMachine, BadgeProjection
+    BadgeMachine, BadgeProjection = reg.get("BadgeMachine"), reg.get("BadgeProjection")
     hyp_raw = state.get("structure_hypothesis")
     hyp_id = (hyp_raw or {}).get("input_id") or f"H-{state.get('trade_date', 'day')}"
     verification_records = state.get("verification_records") or []
@@ -459,18 +550,19 @@ def node_close(state: AgentState) -> dict:
     else:
         out["execution_deviations"] = []
     # Area 7：生成行动汇总面板
-    from kagent.metrics.action_builder import build_action_summary
+    build_action_summary = reg.get("build_action_summary")
     out["action_summary"] = build_action_summary(
         "CLOSE", state.get("trade_date", ""),
     ).model_dump()
     return out
 
 
-def node_risk_halt(state: AgentState) -> dict:
+def node_risk_halt(state: AgentState, *, reg: AgentRegistry | None = None) -> dict:
+    reg = reg or build_default_registry()
     # 仅允许减仓建议
     out = {"phase": "RISK_HALT", "risk_halt": True}
     # Area 7：风控冻结行动面板
-    from kagent.metrics.action_builder import build_action_summary
+    build_action_summary = reg.get("build_action_summary")
     out["action_summary"] = build_action_summary(
         "RISK_HALT", "", risk_halt=True,
     ).model_dump()
@@ -505,27 +597,47 @@ def _plan_ready_branch(state: AgentState) -> str:
     return "PREMARKET"
 
 
-def node_plan_ready_blocked(state: AgentState) -> dict:
+def node_plan_ready_blocked(state: AgentState, *, reg: AgentRegistry | None = None) -> dict:
     """A-07：预案待人工确认，阻塞于 PLAN_READY（不进入盘前）。"""
+    reg = reg or build_default_registry()
     return {"phase": "PLAN_READY", "risk_halt": False}
 
 
-def build_graph() -> StateGraph:
-    """构建状态机图。"""
+def build_graph(registry: AgentRegistry | None = None) -> StateGraph:
+    """构建状态机图。
+
+    D11-06：节点依赖经 :class:`AgentRegistry` **显式装配**——节点函数改为接收
+    ``reg`` 关键字参数并由 ``functools.partial`` 绑定，不再在函数体里临时 import。
+    好处：导入错误在装配期（而非运行到某节点时）暴露，且可通过注入替换任意 Agent。
+
+    :param registry: 依赖注册表；缺省用全局默认（含测试/灰度覆盖工厂）。
+    """
+    reg = registry or build_default_registry()
     graph = StateGraph(AgentState)
+
+    def bind(fn):
+        from functools import partial
+
+        return partial(fn, reg=reg)
 
     # 注册节点
     graph.add_node("IDLE", node_idle)
-    graph.add_node("AFTER_HOURS", node_after_hours)
-    graph.add_node("PLAN_READY", node_plan_ready)
-    graph.add_node("PREMARKET", node_premarket)
-    graph.add_node("AUCTION", node_auction)
-    graph.add_node("OPEN_VERIFY", node_open_verify)
-    graph.add_node("INTRADAY", node_intraday)
-    graph.add_node("T_WINDOW", node_t_window)
-    graph.add_node("CLOSE", node_close)
-    graph.add_node("RISK_HALT", node_risk_halt)
-    graph.add_node("PLAN_READY_BLOCKED", node_plan_ready_blocked)  # A-07：待审阻塞点
+    graph.add_node("AFTER_HOURS", bind(node_after_hours))
+    graph.add_node("PLAN_READY", bind(node_plan_ready))
+    graph.add_node("PREMARKET", bind(node_premarket))
+    graph.add_node("AUCTION", bind(node_auction))
+    graph.add_node("OPEN_VERIFY", bind(node_open_verify))
+    graph.add_node("INTRADAY", bind(node_intraday))
+    graph.add_node("T_WINDOW", bind(node_t_window))
+    graph.add_node("CLOSE", bind(node_close))
+    graph.add_node("RISK_HALT", bind(node_risk_halt))
+    graph.add_node("PLAN_READY_BLOCKED", bind(node_plan_ready_blocked))  # A-07：待审阻塞点
+
+    # D11-06：装配期自检——任一注册依赖不可导入就直接报出来，
+    # 而不是等状态机跑到那个节点才 NameError / ImportError。
+    errors = reg.selfcheck()
+    if errors:
+        raise RuntimeError("Agent 依赖装配失败：\n  - " + "\n  - ".join(errors))
 
     # 主流转
     graph.add_edge("IDLE", "AFTER_HOURS")
@@ -561,6 +673,7 @@ def build_graph() -> StateGraph:
 
 def compile_orchestrator(
     checkpointer: object | None = None,
+    registry: AgentRegistry | None = None,
 ) -> CompiledStateGraph:
     """编译状态机。
 
@@ -571,19 +684,32 @@ def compile_orchestrator(
     PostgresSaver；测试用 MemorySaver）。缺省不配 → 全自动闭环不挂起。
     人工路径额外在 invoke config 里传 ``configurable.human_in_the_loop=True``
     与 ``thread_id``（按交易日隔离 checkpoint）。
+
+    ``registry``（D11-06）：Agent 依赖注册表；缺省用全局默认，可通过
+    :func:`kagent.agents.registry.set_override_factory` 注入测试替身。
     """
-    graph = build_graph()
+    graph = build_graph(registry)
     return graph.compile(checkpointer=checkpointer)
 
 
-def invoke_orchestrator(initial: dict | None = None) -> dict:
+def invoke_orchestrator(
+    initial: dict | None = None,
+    *,
+    registry: AgentRegistry | None = None,
+) -> dict:
     """带 recursion_limit 运行状态机（防死循环）。
 
     入口校验未知状态键（B1/C1）：LangGraph 会静默丢弃未声明键，混入未知键
     会让整条状态机"空转"，故在此显式报错。
+
+    ``registry``（D11-06）：显式指定依赖注册表时**现编译一张图**（不碰全局单例），
+    便于测试与灰度；缺省走单例。
     """
     config = {"recursion_limit": RECURSION_LIMIT}
-    return orchestrator.invoke(_validate_initial(initial or {"phase": "IDLE"}), config=config)
+    payload = _validate_initial(initial or {"phase": "IDLE"})
+    if registry is not None:
+        return compile_orchestrator(registry=registry).invoke(payload, config=config)
+    return orchestrator.invoke(payload, config=config)
 
 
 # 单例：供其它模块直接引用

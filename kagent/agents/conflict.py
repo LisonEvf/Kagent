@@ -60,13 +60,18 @@ def resolve_fact_conflict(
     side_a: str,
     side_b: str,
     authoritative_value: object,
+    *,
+    cross_checked: bool = True,
 ) -> FactConflict:
     """裁决一个事实类冲突：比较两个结论与权威数据源的一致性。
 
     :param field: 冲突字段名（如 ``open30_result``）。
     :param side_a: 甲方结论（如 Open30Agent 判定）。
-    :param side_b: 乙方结论（如 IntradaySentinel 判定）。
+    :param side_b: 乙方结论（如 AuctionAgent 的竞价朝向）。
     :param authoritative_value: 权威数据源重算的事实值。
+    :param cross_checked: 本次是否真的用了**两个独立来源**。D11-04：只有当 side_a 与
+        side_b 来自不同来源时才为 True；单源退化（side_b 就是权威重算值本身）
+        必须传 False，否则 ``cross_checked=True`` 是一句假话。
     :returns: :class:`FactConflict`，含 ``outcome`` / ``cross_checked`` / ``note``。
     """
     a_match = str(side_a) == str(authoritative_value)
@@ -94,7 +99,7 @@ def resolve_fact_conflict(
         side_b=str(side_b),
         authoritative_value=authoritative_value,
         outcome=outcome,
-        cross_checked=True,
+        cross_checked=cross_checked,
         note=note,
     )
 

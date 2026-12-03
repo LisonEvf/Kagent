@@ -28,6 +28,7 @@ from kagent.live.verify import VerificationEngine
 from kagent.live.action import build_action
 from kagent.live.auction import auction_verdict, intraday_t, summarize_auction, summarize_board_open
 from kagent.config import settings
+from kagent.runtime import faults
 from kagent.live.analyst import PROFILES, PhaseAnalyst, analysis_to_message
 from kagent.live.discussion import build_discussion
 from kagent.live.judgements import (
@@ -1208,7 +1209,8 @@ def _run_monitor() -> list[dict]:
         plans = action().get("plans") or []
         if phase == "AUCTION":
             auction_panel()  # 竞价时段预热竞价面板（15s 缓存）
-    except Exception:  # noqa: BLE001 - 预热失败不影响告警评估
+    except Exception as _exc:  # noqa: BLE001 - 预热失败不影响告警评估
+        faults.record("api.pulse.action_prewarm", _exc)
         plans = []
 
     as_of = snap.get("as_of") or datetime.now().strftime("%Y-%m-%d")
@@ -1222,14 +1224,15 @@ def _run_monitor() -> list[dict]:
         from kagent.strategy import ledger as signal_ledger
 
         signal_ledger.freeze_alerts(as_of=as_of, alerts=alerts)
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as _exc:  # noqa: BLE001
+        faults.record("api.ledger.freeze_alerts", _exc, kind="persist_failed")
     # 纸面账户自动执行：按剧本在本地模拟成交（不下单）。
     # 放在脉冲里而不是请求里，这样「没人看页面」时样本也在积累。
     try:
         _paper_run()
-    except Exception:  # noqa: BLE001 - 纸面执行失败绝不影响监控
-        pass
+    except Exception as _exc:  # noqa: BLE001 - 纸面执行失败绝不影响监控
+        # D11-01：不拖垮监控，但必须留痕——否则用户分不清「剧本说别买」和「代码崩了」
+        faults.record("api.paper_run", _exc)
     _maybe_analyze(phase, snap)
 
     with _pulse_lock:
@@ -1244,7 +1247,14 @@ def _run_monitor() -> list[dict]:
 
 @router.get("/pulse")
 def pulse_state() -> dict:
-    """数据脉冲状态：当前节奏 / 最近一次刷新时间与耗时（前端「自动更新」角标用）。"""
+    """数据脉冲状态：当前节奏 / 最近一次刷新时间与耗时（前端「自动更新」角标用）。
+
+    D11-01：附带 ``faults`` 汇总。全仓有近百处 ``except Exception``（为了让
+    监控不被拖垮），代价是被吞掉的失败不可见。``faults.status == "amber"`` 时
+    前端状态条亮黄灯，并可在悬停里看到「哪个环节反复失败」。
+    """
+    from kagent.runtime import faults
+
     with _pulse_lock:
         st = dict(_pulse_state)
     phase = session_phase()[0]
@@ -1252,7 +1262,8 @@ def pulse_state() -> dict:
             # 真实连续竞价（午休 false，且此时脉冲已降频到 LUNCH_POLL_S 并停调 LLM）
             "trading": market_open_now(),
             "lunch_break": is_lunch_break(),
-            "llm_allowed": llm_allowed()}
+            "llm_allowed": llm_allowed(),
+            "faults": faults.snapshot()}
 
 
 @router.get("/alerts/live")

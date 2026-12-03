@@ -90,6 +90,8 @@ class RuntimeCtl(TypedDict, total=False):
     overall_badge: str
     # Area 7：行动汇总面板（每 Phase 结束时生成，供 SSE/UI 展示）
     action_summary: dict
+    # D11-05：人工决策留痕（PLAN_READY / AUCTION 两处人工点的 HumanDecision 全文）
+    auction_human_decision: str
 
 
 class AgentState(MarketInputs, PlanContext, RuntimeCtl, total=False):
@@ -100,6 +102,8 @@ class AgentState(MarketInputs, PlanContext, RuntimeCtl, total=False):
     verification_records: Annotated[list[dict], operator.add]
     # Area 5：Agent 间事实冲突裁决记录（谁与权威数据源一致、是否交叉核验）
     conflict_records: Annotated[list[dict], operator.add]
+    # D11-05：人工点（PLAN_READY / AUCTION）的 HumanDecision 留痕，只追加
+    human_decisions: Annotated[list[dict], operator.add]
 
 
 # 供 invoke_orchestrator 校验输入：未知键会被 LangGraph 静默丢弃，必须显式报错。
