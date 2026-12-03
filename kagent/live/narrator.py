@@ -24,7 +24,14 @@ from typing import Any
 
 from kagent.config import settings
 from kagent.llm import settings_store
-from kagent.llm.providers import LLMProvider, ProviderError, build_provider, describe
+from kagent.llm.providers import (
+    LLMProvider,
+    ProviderError,
+    _is_reasoning_model,
+    build_provider,
+    classify_failure,
+    describe,
+)
 from kagent.llm.validation import check_forbidden_words
 
 PROMPT_ID = "P_JUDGE_02"
@@ -458,46 +465,70 @@ class JudgementNarrator:
                 [{"role": "system", "content": SYSTEM_PROMPT},
                  {"role": "user", "content": prompt}],
                 temperature=getattr(self.cfg, "llm_temperature", settings.llm_temperature),
-                max_tokens=max(MIN_OUTPUT_TOKENS,
-                               int(getattr(self.cfg, "llm_max_output_tokens",
-                                           settings.llm_max_output_tokens))),
+                max_tokens=self._output_budget(),
                 json_mode=True,
             )
             # 空返回重试：实测 deepseek-flash 会偶发返回空内容（latency 正常但 text 为空），
             # 与 max_tokens 无关、也不是格式问题，纯粹是服务端抖动。
-            # 不重试的话整批降级为模板——这正是"配了 LLM 却总走模板"的元凶之一。
+            # 但**推理模型的空 content 不是抖动**——它每次都会把预算花在
+            # reasoning_content 上（D11-28），重试只是白白再等一轮。
             for _retry in range(2):
                 if (res.text or "").strip():
                     break
+                if classify_failure(res) == "REASONING_ONLY":
+                    break          # 重试也不会好，直接给出明确原因
                 time.sleep(2.0)
                 res = self.provider.complete(
                     [{"role": "system", "content": SYSTEM_PROMPT},
                      {"role": "user", "content": prompt}],
                     temperature=getattr(self.cfg, "llm_temperature", settings.llm_temperature),
-                    max_tokens=max(MIN_OUTPUT_TOKENS,
-                               int(getattr(self.cfg, "llm_max_output_tokens",
-                                           settings.llm_max_output_tokens))),
+                    max_tokens=self._output_budget(),
                     json_mode=True,
                 )
                 meta["retried"] = int(meta.get("retried") or 0) + 1
         except ProviderError as exc:
             meta["reason"] = f"provider_error: {exc}"
-            return {"ok": False, "cards": {}, "meta": meta}
+            meta["fatal"] = bool(getattr(self.cfg, "llm_strict", settings.llm_strict))
+            return self._degrade(meta)
 
-        meta.update({"model": res.model, "latency_ms": res.latency_ms})
-        if not (res.text or "").strip():
-            # 明确区分「服务端返回空」与「格式不对」，避免排查时归错因
-            meta["reason"] = "provider_empty: 模型返回空内容（已重试）"
-            return {"ok": False, "cards": {}, "meta": meta}
+        meta.update({
+            "model": res.model,
+            "latency_ms": res.latency_ms,
+            "finish_reason": res.finish_reason,
+            "completion_tokens": res.completion_tokens,
+            "reasoning_chars": len(res.reasoning_text or ""),
+        })
+        failure = classify_failure(res)
+        if failure:
+            # D11-28：把「模型到底怎么了」说清楚，而不是笼统一句「返回空内容」。
+            # 实测案例：本地推理模型 max_tokens=16 也要 60s，content 为空、
+            # reasoning_content 占满预算 —— 旧代码只会报 provider_empty，
+            # 用户完全看不出「换模型 / 提预算 / 关思考」这三个修法中的哪一个有效。
+            hint = {
+                "REASONING_ONLY": (
+                    "模型是推理型：把全部输出预算花在 reasoning_content 上，content 为空。"
+                    "修法：①换非推理模型；②调大 llm_max_output_tokens（建议 ≥8000）；"
+                    "③服务端支持时设 enable_thinking=false"),
+                "TRUNCATED": (
+                    "输出被 max_tokens 截断：推理模型需要远高于普通模型的预算。"
+                    "修法：调大 llm_max_output_tokens"),
+                "EMPTY_CONTENT": "服务端返回 200 但内容为空（已重试 2 次）。",
+            }.get(failure, "")
+            meta["reason"] = f"{failure.lower()}: {hint}"
+            meta["failure_code"] = failure
+            meta["fatal"] = bool(getattr(self.cfg, "llm_strict", settings.llm_strict))
+            return self._degrade(meta)
         ok, payload, reason = self._validate(res.text, cards, facts)
         if not ok and reason.startswith("schema: 输出不是 JSON"):
             # 区分两种"不是 JSON"：
             #   ① 被 max_tokens 截断 → 给出明确原因，便于排查（提高 token 上限）
             #   ② 格式问题（``` 围栏 / 前后解释） → 抢救一次再试
-            if looks_truncated(res.text):
+            if res.truncated or looks_truncated(res.text):
                 meta["reason"] = ("provider_truncated: 输出被 max_tokens 截断"
                                   "（请提高 llm_max_output_tokens）")
-                return {"ok": False, "cards": {}, "meta": meta}
+                meta["failure_code"] = "TRUNCATED"
+                meta["fatal"] = bool(getattr(self.cfg, "llm_strict", settings.llm_strict))
+                return self._degrade(meta)
             salvaged = _salvage_json(res.text)
             if salvaged is not None:
                 ok, payload, reason = self._validate(salvaged, cards, facts)
@@ -505,11 +536,31 @@ class JudgementNarrator:
                     meta["salvaged"] = True
         if not ok:
             meta["reason"] = reason
-            return {"ok": False, "cards": {}, "meta": meta}
+            meta["fatal"] = bool(getattr(self.cfg, "llm_strict", settings.llm_strict))
+            return self._degrade(meta)
 
         out = {"ok": True, "cards": payload, "meta": meta}
         self._cache[key] = (time.time(), out)
         return out
+
+    def _output_budget(self) -> int:
+        """本次调用的输出预算。
+
+        D11-28：推理模型的思考过程会吃掉大部分预算，3000 往往连 thinking 都不够。
+        推理型自动 ×2.5（下限 8000），普通模型保持原有下限 3000。
+        """
+        base = max(MIN_OUTPUT_TOKENS,
+                   int(getattr(self.cfg, "llm_max_output_tokens",
+                               settings.llm_max_output_tokens)))
+        mode = str(getattr(self.cfg, "llm_reasoning_mode", "auto") or "auto").lower()
+        model = str(getattr(self.provider, "model", "") or "")
+        reasoning = (mode == "on") or (mode == "auto" and _is_reasoning_model(model))
+        return max(base, 8000) if reasoning else base
+
+    @staticmethod
+    def _degrade(meta: dict) -> dict:
+        """降级为规则模板，并把「是否致命」写进 meta（strict 模式下为致命）。"""
+        return {"ok": False, "cards": {}, "meta": meta}
 
     # ---- 校验 ----
     def _validate(self, raw: str, cards: list[dict], facts: list[str]) -> tuple[bool, dict, str]:

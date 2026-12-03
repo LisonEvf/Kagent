@@ -194,6 +194,65 @@ python run_backend.py 8000
 也可以在 **UI 里直接换**：状态条点「叙述 … ⚙」（或 `Ctrl+,`）→ 选服务商 / 填 base_url+key → **测试连接** → **保存并应用**（热切换，不重启后端）。
 保存的配置落在 `data/settings/llm.json`（已 gitignore），优先级：UI 运行时配置 > 环境变量 > 默认。
 
+### 配了模型却总走模板？先打开硬核开关
+
+**`LLM_STRICT=1`（严格模式）**：配置了模型就必须真的用上——provider 构建失败、
+调用失败、校验失败都**不再静默降级**，而是在状态条与判断卡上明确报错。
+
+**先诊断再改配置**（会真的调一次模型）：
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v2/llm/diagnose
+```
+
+它顺着真实调用链跑一遍，给出 `verdict` 与**可直接执行的修法**：
+
+| verdict | 含义 | 典型修法 |
+|---|---|---|
+| `ok` | 模型可用 | — |
+| `timeout` | 最小请求就超时 | 换更快的模型；本项目实测本地推理模型 `ornith` 最小请求要 60s+，不可用 |
+| `reasoning_model` | 推理模型吃光了输出预算，`content` 恒为空 | 换非推理模型 / `LLM_MAX_OUTPUT_TOKENS=8000` + `LLM_REASONING_MODE=on` |
+| `truncated` | 输出被 `max_tokens` 截断 | 提高 `LLM_MAX_OUTPUT_TOKENS` |
+| `config_error` | 配置不全 | 补 `LLM_BASE_URL` / 模型名 |
+
+相关环境变量：
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `LLM_STRICT` | `false` | 严格模式：禁止静默降级 |
+| `LLM_REASONING_MODE` | `auto` | `auto` 按模型名猜 / `on` 强制按推理模型处理（预算 ≥8000）/ `off` |
+| `LLM_REQUEST_TIMEOUT_S` | `20` | **就是最终值**（旧版本会被悄悄放大到 90s） |
+| `LLM_MAX_OUTPUT_TOKENS` | `4000` | 输出预算；推理模型建议 ≥8000 |
+
+> ⚠️ 实测记录：本地 `ornith`（gguf 推理模型）在 `max_tokens=16` 下也要 **60.4s**，
+> 且 `content` 为空（`reasoning_content` 占满预算）。这类模型**不适合**做长输出叙述，
+> 建议用 `deepseek-chat` / `qwen-plus` 等非推理模型。
+
+---
+
+## 建仓信号：上膛 ≠ 击发
+
+盘中「草率给出建仓建议、不久又撤销、到涨停才证实已失去意义」是旧实现的三个已知缺陷。
+现在建仓判定走 **7 道独立闸门**（`kagent/live/entry_gate.py`）：
+
+```
+① 位置 在买点区间内，且不追高
+② 空间 距涨停 ≥2.5%      ← 防「买进去就封死」
+③ 盘口 买一有承接、卖压不异常
+④ 分时 站在均价之上、自高点回落 ≤3%
+⑤ 量能 量比 0.6~4.0
+⑥ 持续性 连续 3 次脉冲站稳 ← 防单点误触
+⑦ 剧本 HOLD_ONLY / NO_TRADE 直接拦
+```
+
+| 信号 | 含义 | 等级 |
+|---|---|---|
+| `PLAN_ARMING` | 刚进入区间，**观察中、未确认** | info |
+| `PLAN_ENTRY` | 全部条件已确认，**可建仓** | warn，需人工确认 |
+| `PLAN_BLOCKED` | 在区间内但不满足条件（逐条列出原因） | warn |
+
+**撤销有代价**：一旦发出「停止建仓」，该标的当日作废，价格再回到区间也不再提示。
+
 验证生效：状态条出现蓝色 `叙述 <model>`、判断卡出现 `LLM` 徽章、`GET /api/v2/narrative` 返回 provider 与失败原因。
 没有真实 key 也能自测：`python scripts/mock_llm_server.py 8899` 起一个假 OpenAI 服务。
 

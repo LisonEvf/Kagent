@@ -52,6 +52,17 @@ class Settings(BaseSettings):
     llm_gateway_auth_token: str = ""
     llm_default_model: str = "deepseek-chat"
     llm_temperature: float = 0.2
+    # D11-28「硬核开关」：严格模式。True 时**禁止任何静默降级**——
+    # 配置了模型就必须真的用上；provider 构建失败 / 调用失败 / 校验失败
+    # 都会明确报错（红字 + 状态条），而不是安静地退回规则模板。
+    # 默认 False 保持向后兼容；排查「配了 LLM 却总走模板」时务必打开。
+    llm_strict: bool = False
+    # 叙述超时的「真实」上限（秒）。旧实现无条件把它抬到 90s，导致
+    # 配置形同虚设、慢模型静默超时。现在这里就是最终值。
+    llm_narrative_timeout_s: float = 120.0
+    # 模型是否推理型（会先产出 reasoning_content）。auto=按名字猜，
+    # 也可以强制 True/False；推理模型需要更高输出预算，否则 content 为空。
+    llm_reasoning_mode: str = "auto"          # auto | on | off
     llm_budget_tokens: int = 1_000_000          # 日预算
     llm_budget_warn_pct: float = 0.8            # 超 80% 告警
     llm_cache_ttl_seconds: int = 3600           # 复盘/预案调用缓存 1h

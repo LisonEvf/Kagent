@@ -36,6 +36,23 @@ class ProviderResult:
     provider: str
     latency_ms: int
     raw: dict[str, Any] = field(default_factory=dict)
+    # D11-28：推理模型的「思考过程」与输出预算统计。
+    # 真实案例：ornith（本地 gguf 推理模型）max_tokens=16 也要 60s，
+    # 且 content 为空、reasoning_content 占满预算 → 调用方看到的永远是「空输出 → 降级模板」。
+    reasoning_text: str = ""
+    finish_reason: str = ""
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+
+    @property
+    def empty_content(self) -> bool:
+        """模型返回了 200 但 content 为空（推理模型把预算全花在 reasoning 上）。"""
+        return not (self.text or "").strip()
+
+    @property
+    def truncated(self) -> bool:
+        """被 max_tokens 截断（推理模型的典型失败：思考没写完就到顶）。"""
+        return self.finish_reason == "length"
 
 
 class LLMProvider(Protocol):
@@ -54,6 +71,42 @@ class LLMProvider(Protocol):
 
 
 _FENCE = re.compile(r"^\s*```(?:json)?\s*|\s*```\s*$", re.IGNORECASE)
+
+
+def _is_reasoning_model(model: str) -> bool:
+    """按模型名判断是否为「推理模型」（会先产出 thinking，再给 content）。
+
+    覆盖常见家族：DeepSeek-R1 / QwQ / QVQ / *-thinking / *-reasoner / o1 / o3 / o4。
+    本地 gguf 也可能**没有任何特征词**（本项目实测的 ``ornith`` 就是），
+    所以这里只做「能识别就识别」，真正的兜底靠 :func:`classify_failure`。
+    """
+    m = (model or "").lower()
+    return any(tag in m for tag in (
+        "r1", "reasoner", "reasoning", "thinking", "qwq", "qvq",
+        "/o1", "/o3", "/o4", "o1-", "o3-", "o4-",
+    ))
+
+
+def classify_failure(result: "ProviderResult") -> str | None:
+    """给一次「HTTP 200 但结果不可用」归类，返回机器可读的失败码。
+
+    D11-28：这是「配了 LLM 却总走模板」的核心诊断。旧实现只看到
+    ``text == ""`` → 判 JSON 失败 → 降级模板，**把最关键的线索丢了**
+    （模型其实答了，只是把预算花在 reasoning_content 上）。
+
+    :return: ``None`` 表示可用；否则为下列之一
+
+        - ``EMPTY_CONTENT``：content 为空（常见于推理模型预算不足）
+        - ``TRUNCATED``：finish_reason=length，输出被截断
+        - ``REASONING_ONLY``：content 空但 reasoning 有内容 —— 明确的推理模型
+    """
+    if not result.empty_content:
+        return None
+    if (result.reasoning_text or "").strip():
+        return "REASONING_ONLY"
+    if result.truncated:
+        return "TRUNCATED"
+    return "EMPTY_CONTENT"
 
 
 def strip_code_fence(text: str) -> str:
@@ -145,14 +198,19 @@ class OpenAICompatibleProvider:
     ) -> ProviderResult:
         import httpx
 
+        use_model = model or self.model
         payload: dict[str, Any] = {
-            "model": model or self.model,
+            "model": use_model,
             "messages": messages,
             "temperature": temperature,
             "max_tokens": max_tokens,
         }
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
+        # D11-28：带 enable_thinking 的服务（Qwen3 / 部分 vLLM）支持直接关思考；
+        # 推理模型写叙述根本不需要思考过程，关掉能省一个数量级的 token。
+        if _is_reasoning_model(use_model):
+            payload["enable_thinking"] = False
 
         headers = {"Content-Type": "application/json"}
         if self.api_key:
@@ -160,19 +218,31 @@ class OpenAICompatibleProvider:
 
         start = time.time()
         try:
-            # 生成大量 JSON（判断卡叙述 5 张卡 ≈ 2k token）在部分服务商上要 15s+，
-            # 用户把 timeout 配小了会静默超时并降级模板。读超时至少给 90s，
-            # 连接超时仍然短（10s），不会让"服务不可达"拖很久。
-            read_timeout = max(float(self.timeout or 20.0), 90.0)
+            # D11-28：**不再无条件把读超时抬到 90s**。
+            # 旧实现 ``read_timeout = max(self.timeout, 90.0)`` 让「配置 20s」的
+            # 用户实际等 90s，而慢模型仍然超时 —— 配置形同虚设，问题被掩盖。
+            # 现在：读超时 = 配置值（下限 5s），连接超时固定 10s。
+            read_timeout = max(float(self.timeout or 20.0), 5.0)
             timeout_cfg = httpx.Timeout(read_timeout, connect=10.0)
             with httpx.Client(timeout=timeout_cfg) as client:
                 resp = client.post(self._endpoint(), json=payload, headers=headers)
-                # 部分兼容实现不支持 response_format → 去掉后重试一次
-                if resp.status_code == 400 and json_mode and "response_format" in resp.text:
+                # 部分兼容实现不支持这些扩展参数 → 去掉后重试一次
+                retryable = (
+                    resp.status_code == 400
+                    and (("response_format" in resp.text and json_mode)
+                         or "enable_thinking" in resp.text)
+                )
+                if retryable:
                     payload.pop("response_format", None)
+                    payload.pop("enable_thinking", None)
                     resp = client.post(self._endpoint(), json=payload, headers=headers)
                 resp.raise_for_status()
                 body = resp.json()
+        except httpx.TimeoutException as exc:
+            raise ProviderError(
+                f"{self.name} 超时（{read_timeout:g}s）：模型未在预算内返回。"
+                f"本地慢模型请调大 llm_request_timeout_s，或改用更快的模型"
+            ) from exc
         except httpx.HTTPStatusError as exc:
             raise ProviderError(
                 f"{self.name} HTTP {exc.response.status_code}: {exc.response.text[:200]}"
@@ -183,16 +253,31 @@ class OpenAICompatibleProvider:
             raise ProviderError(f"{self.name} 返回非 JSON") from exc
 
         try:
-            text = body["choices"][0]["message"]["content"]
+            choice = body["choices"][0]
+            message = choice["message"]
+            text = message.get("content") or ""
         except (KeyError, IndexError, TypeError) as exc:
             raise ProviderError(f"{self.name} 响应结构异常: {str(body)[:200]}") from exc
 
+        usage = body.get("usage") or {}
+        # D11-28：把「思考过程 / 结束原因 / token 用量」原样带回去——
+        # 调用方据此才能判断「是模型不行」还是「预算不够」。
+        reasoning = (
+            message.get("reasoning_content")
+            or message.get("reasoning")
+            or (choice.get("message") or {}).get("thinking")
+            or ""
+        )
         return ProviderResult(
             text=strip_code_fence(text or ""),
-            model=str(body.get("model") or payload["model"]),
+            model=str(body.get("model") or use_model),
             provider=self.name,
             latency_ms=int((time.time() - start) * 1000),
-            raw={"usage": body.get("usage", {})},
+            raw={"usage": usage, "finish_reason": choice.get("finish_reason")},
+            reasoning_text=str(reasoning or ""),
+            finish_reason=str(choice.get("finish_reason") or ""),
+            prompt_tokens=int(usage.get("prompt_tokens") or 0),
+            completion_tokens=int(usage.get("completion_tokens") or 0),
         )
 
 
@@ -257,6 +342,11 @@ def build_provider(cfg=None) -> LLMProvider:
     """按配置构建 provider。
 
     ``cfg`` 默认取全局 settings；测试可传任意带同名属性的对象。
+
+    D11-28「硬核开关」：``llm_strict=True`` 时**绝不静默降级**——
+    配置了模型就必须真的用上，任何「退回 offline」都直接抛 ``ProviderError``。
+    旧行为是 ``except ProviderError: return OfflineProvider(model)``，
+    于是 base_url 写错也只会安静地走模板，用户永远不知道发生了什么。
     """
     cfg = cfg or settings
     kind = (getattr(cfg, "llm_provider", "auto") or "auto").lower()
@@ -264,6 +354,7 @@ def build_provider(cfg=None) -> LLMProvider:
     base = getattr(cfg, "llm_base_url", "") or ""
     key = getattr(cfg, "llm_api_key", "") or ""
     timeout = float(getattr(cfg, "llm_request_timeout_s", 20.0) or 20.0)
+    strict = bool(getattr(cfg, "llm_strict", False))
 
     if kind == "auto":
         if key:
@@ -276,11 +367,21 @@ def build_provider(cfg=None) -> LLMProvider:
     if kind == "openai":
         try:
             return OpenAICompatibleProvider(base, key, model, timeout)
-        except ProviderError:
+        except ProviderError as exc:
+            if strict:
+                raise ProviderError(
+                    f"LLM 严格模式：provider 构建失败 → {exc}。"
+                    f"检查 llm_base_url / llm_api_key，或关闭 llm_strict 以允许降级"
+                ) from exc
             return OfflineProvider(model)
     if kind == "gateway":
         return GatewayProvider(getattr(cfg, "llm_gateway_url", ""),
                                getattr(cfg, "llm_gateway_auth_token", ""), model, timeout)
+    if strict and kind == "offline":
+        raise ProviderError(
+            "LLM 严格模式：当前 provider=offline（未配置 base_url / api_key）。"
+            "要么补全配置，要么关闭 llm_strict"
+        )
     return OfflineProvider(model)
 
 

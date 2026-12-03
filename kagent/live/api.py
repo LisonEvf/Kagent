@@ -108,6 +108,12 @@ _pulse_lock = threading.Lock()
 # 否则昨天的「开仓」会把今天的档位黏住。
 _prev_action: dict = {"as_of": "", "action": ""}
 
+# D11-29：建仓确认状态机（跨脉冲延续；跨交易日自动清零）。
+# 它记录「每只票连续几次站在买点区间内」与「当日是否已作废」。
+from kagent.live.entry_gate import EntryTracker as _EntryTracker  # noqa: E402
+
+_entry_tracker = _EntryTracker()
+
 
 def _narrative_backoff(attempts: int) -> float:
     """失败冷却：300s 起指数退避，封顶 1800s。"""
@@ -738,6 +744,144 @@ def narrative_info() -> dict:
     }
 
 
+@router.post("/llm/diagnose")
+def llm_diagnose() -> dict:
+    """端到端探测当前 LLM 到底能不能用（D11-28「硬核开关」的配套诊断）。
+
+    「配了 LLM 却总走模板」最难排查的地方是：**失败信息散落在四处**
+    （provider 构建 / 网络 / 空 content / 校验未通过），而界面上只看到一句
+    「模板」。本接口顺着真实调用链一步步跑，每一步都给出耗时与结论：
+
+    1. **配置**：provider / model / base_url / 是否 strict；
+    2. **连通**：GET /models（1.5s 级）；
+    3. **最小生成**：max_tokens=32 的极短请求 → 量出真实首包延迟；
+    4. **叙述预算实测**：用真实的输出预算再打一次 → 判断「够不够」；
+    5. **结论**：给出 `ok` / `too_slow` / `reasoning_model` / `empty_content` /
+       `timeout` / `config_error` 之一，附**可直接执行的修法**。
+
+    注意：本接口会**真的调用模型**（会产生 1~2 次计费）。
+    """
+    import time as _t
+
+    from kagent.llm import settings_store
+    from kagent.llm.providers import (
+        ProviderError,
+        _is_reasoning_model,
+        classify_failure,
+    )
+
+    out: dict = {"ok": False, "steps": [], "verdict": "", "fix": []}
+
+    def step(name: str, **kw) -> None:
+        out["steps"].append({"step": name, **kw})
+
+    cfg = settings_store.effective()
+    provider_name = getattr(cfg, "llm_provider", "offline")
+    model = getattr(cfg, "llm_model", "")
+    base = getattr(cfg, "llm_base_url", "")
+    strict = bool(getattr(cfg, "llm_strict", False))
+    timeout_s = float(getattr(cfg, "llm_request_timeout_s", 20.0) or 20.0)
+    step("config", provider=provider_name, model=model, base_url=base,
+         strict=strict, timeout_s=timeout_s,
+         reasoning_model=_is_reasoning_model(model))
+
+    if provider_name == "offline" or not base:
+        out["verdict"] = "config_error"
+        out["fix"] = ["配置 LLM_BASE_URL 与模型名，或把 provider 改成 openai"]
+        return out
+
+    narrator = get_narrator()
+    prov = getattr(narrator, "provider", None)
+    if prov is None or getattr(prov, "name", "offline") == "offline":
+        out["verdict"] = "config_error"
+        out["fix"] = ["provider 构建后仍是 offline：检查 base_url 是否可解析"]
+        return out
+
+    # ① 连通性
+    try:
+        t0 = _t.time()
+        models = prov.list_models()
+        step("models", ok=True, count=len(models), ms=int((_t.time() - t0) * 1000),
+             sample=[m["id"] for m in models[:5]])
+    except ProviderError as exc:
+        step("models", ok=False, error=str(exc))
+        models = []
+
+    # ② 最小生成（量真实速度）
+    tiny_ms = None
+    try:
+        t0 = _t.time()
+        r = prov.complete([{"role": "user", "content": "回复两个字：可用"}],
+                          max_tokens=32, temperature=0.0, json_mode=False)
+        tiny_ms = int((_t.time() - t0) * 1000)
+        code = classify_failure(r)
+        step("tiny_call", ok=code is None, ms=tiny_ms, provider=r.provider,
+             finish_reason=r.finish_reason, content_chars=len(r.text or ""),
+             reasoning_chars=len(r.reasoning_text or ""), failure=code)
+        tiny_fail = code
+    except ProviderError as exc:
+        tiny_fail = "timeout" if "超时" in str(exc) else "provider_error"
+        step("tiny_call", ok=False, error=str(exc), failure=tiny_fail)
+
+    # ③ 用真实叙述预算再打一次（这一步才能量出「叙述到底行不行」）
+    budget = narrator._output_budget() if hasattr(narrator, "_output_budget") else 3000
+    step("narrative_budget", max_tokens=budget)
+    if tiny_fail is None:
+        try:
+            t0 = _t.time()
+            r = prov.complete(
+                [{"role": "system", "content": narrator.SYSTEM_PROMPT if hasattr(
+                    narrator, "SYSTEM_PROMPT") else "只输出 JSON"},
+                 {"role": "user", "content": '输出 {"ok": true}'}],
+                max_tokens=budget, temperature=0.2, json_mode=True)
+            ms = int((_t.time() - t0) * 1000)
+            code = classify_failure(r)
+            step("narrative_call", ok=code is None, ms=ms, finish_reason=r.finish_reason,
+                 content_chars=len(r.text or ""), reasoning_chars=len(r.reasoning_text or ""),
+                 completion_tokens=r.completion_tokens, failure=code)
+        except ProviderError as exc:
+            step("narrative_call", ok=False, error=str(exc))
+
+    # ④ 结论
+    tiny = next((s for s in out["steps"] if s["step"] == "tiny_call"), {})
+    narr = next((s for s in out["steps"] if s["step"] == "narrative_call"), {})
+    if tiny.get("failure") == "REASONING_ONLY" or narr.get("failure") == "REASONING_ONLY":
+        out["verdict"] = "reasoning_model"
+        out["fix"] = [
+            "该模型是推理型：输出预算都花在 reasoning_content 上，content 为空",
+            "方案 A（推荐）：换一个非推理模型（如 deepseek-chat / qwen-plus）",
+            "方案 B：llm_max_output_tokens 调到 8000+，并把 llm_reasoning_mode=on",
+            "方案 C：服务端支持时关掉思考（enable_thinking=false）",
+        ]
+    elif tiny.get("failure") in ("timeout", "provider_error"):
+        out["verdict"] = "timeout" if tiny.get("failure") == "timeout" else "provider_error"
+        out["fix"] = [
+            f"单次最小请求就超过 {timeout_s:g}s → 这个端点/模型对本机不可用",
+            "换更快的模型，或把 llm_request_timeout_s 调到实测可接受的值",
+        ]
+    elif tiny.get("failure") == "TRUNCATED":
+        out["verdict"] = "truncated"
+        out["fix"] = ["提高 llm_max_output_tokens"]
+    elif tiny_ms is not None and tiny_ms > 15000:
+        out["verdict"] = "too_slow"
+        out["fix"] = [
+            f"最小请求需 {tiny_ms / 1000:.1f}s，叙述要 2000+ token，实际会超时",
+            "换更快的模型（本地 gguf 推理模型在这类长输出上通常不可行）",
+        ]
+    elif narr.get("ok"):
+        out["verdict"] = "ok"
+        out["fix"] = ["当前模型可用"]
+    elif narr.get("failure") == "EMPTY_CONTENT":
+        out["verdict"] = "empty_content"
+        out["fix"] = ["服务端返回空内容：检查模型是否加载完整 / 是否限流"]
+    else:
+        out["verdict"] = "unknown"
+        out["fix"] = ["查看 steps 里每一步的错误详情"]
+    out["ok"] = out["verdict"] == "ok"
+    out["strict"] = strict
+    return out
+
+
 @router.get("/judgements")
 def judgements() -> dict:
     """轻量轮询：只回判断卡的置信度演化（前端 20s 刷一次，保持「及时跟变」）。"""
@@ -1139,10 +1283,20 @@ def _run_monitor() -> list[dict]:
         plans = []
 
     as_of = snap.get("as_of") or datetime.now().strftime("%Y-%m-%d")
+    # D11-29：建仓确认状态机在**脉冲之间**延续——这就是「连续 N 次站稳」的载体
+    # （旧实现每次评估都是新的一次，前一次看到的区间内价格完全不被记住，
+    #   所以才会「进来就喊、出去就撤」）。
+    _entry_tracker.roll(as_of)
     alerts = evaluate(snap, data["judgements"], holdings_store.list_holdings(),
                       get_service().stock, plans=plans,
                       fills=fills_store.list_fills(), as_of=as_of,
-                      prev_limit_up_n=_prev_limit_up_n(as_of))
+                      prev_limit_up_n=_prev_limit_up_n(as_of),
+                      entry_tracker=_entry_tracker)
+    # D11-29：一旦发出「停止建仓」，该标的当日作废——不再因为价格回到区间
+    # 就重新给建仓建议。这是**撤销必须有代价**的落地：避免"喊了又撤、撤了又喊"。
+    for a in alerts:
+        if a.get("kind") in ("PLAN_STOP", "PLAN_CHASE_OFF") and a.get("code"):
+            _entry_tracker.invalidate(str(a["code"]), a.get("title") or a["kind"])
     _record_messages(alerts)
     # 信号账本：把当日「建仓/停止建仓/等回踩」计数冻结（只记计数，防刷屏）
     try:

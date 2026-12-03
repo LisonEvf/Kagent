@@ -203,8 +203,27 @@ def test_plan_healthy_no_alert():
     assert alerts == []
 
 
+def _tracker(ticks: int = 3, code: str = "300502", as_of: str = AS_OF):
+    """造一个「已连续 N 次站稳」的建仓跟踪器（D11-29）。
+
+    注意：``evaluate()`` 内部会**再 tick 一次**（本次脉冲），所以这里预置
+    ``ticks - 1`` 次，使本次判定看到的连续次数正好是 ``ticks``。
+    """
+    from kagent.live import entry_gate
+
+    tr = entry_gate.EntryTracker()
+    tr.roll(as_of)
+    for _ in range(max(0, ticks - 1)):
+        tr.tick(code, True)
+    return tr
+
+
 def test_plan_entry_only_inside_zone():
-    """回归（2026-12-01）：PLAN_ENTRY 只在价格落入 entry.zone 时发，区间外不发。"""
+    """回归（2026-12-01）：PLAN_ENTRY 只在价格落入 entry.zone 时发，区间外不发。
+
+    D11-29 起：「落入区间」只是**上膛**（PLAN_ARMING），必须连续站稳 + 其余条件
+    通过才击发 PLAN_ENTRY。这里给足连续性，验证的仍是「区间内才可能发」这个不变量。
+    """
     plan = {"code": "300502", "name": "新易盛", "chase_max": 8.0,
             "stop": {"price": 200.0}, "entry": {"zone": [205.0, 215.0]},
             "size": {"pct": 0.3}}
@@ -212,40 +231,103 @@ def test_plan_entry_only_inside_zone():
     def at(price: float):
         s = make_stock(close=price, pre_close=216.0)
         s["quote"].update({"open": 216.0, "close": price})
-        return evaluate(_snap_as_of(), [], [], lambda c: s, plans=[plan], as_of=AS_OF)
+        return evaluate(_snap_as_of(), [], [], lambda c: s, plans=[plan], as_of=AS_OF,
+                        entry_tracker=_tracker(3))
 
-    assert "PLAN_ENTRY" in kinds(at(210.0))     # 区间内 → 提示
-    assert "PLAN_ENTRY" not in kinds(at(226.0))  # 已过买点（仅未破止损）→ 不提示
-    assert "PLAN_ENTRY" not in kinds(at(198.0))  # 已破止损 → 走 PLAN_STOP 而非建仓
+    assert "PLAN_ENTRY" in kinds(at(210.0))       # 区间内 + 已确认 → 提示
+    assert "PLAN_ENTRY" not in kinds(at(226.0))   # 已过买点 → 不提示
+    assert "PLAN_ENTRY" not in kinds(at(198.0))   # 已破止损 → 走 PLAN_STOP
 
 
-def test_plan_entry_is_actionable_level():
-    """D7-31：建仓信号必须是 warn 级（与"停止建仓"对称），可直接行动。
+def test_plan_entry_requires_persistence():
+    """**D11-29 核心**：价格刚进入区间 ≠ 可建仓，只有「上膛」（ARMING）。
 
-    旧实现发 info 级，在通知流里一闪而过，用户实际"看不到建仓信号"，
-    而停止建仓是 warn 级很明显——这就是"只有停止建仓、没有建仓"的观感来源。
+    用户反馈「盘中草率给出建仓建议，不多久又撤销」——根因就是旧的**单点判定**：
+    一次脉冲的瞬时价格落在区间内就发 PLAN_ENTRY。现在必须先连续站稳 N 次。
     """
     plan = {"code": "300502", "name": "新易盛", "chase_max": 8.0,
             "stop": {"price": 200.0}, "entry": {"zone": [205.0, 215.0]},
             "size": {"pct": 0.3}}
     s = make_stock(close=210.0, pre_close=216.0)
     s["quote"].update({"open": 216.0, "close": 210.0})
-    alerts = evaluate(_snap_as_of(), [], [], lambda c: s, plans=[plan], as_of=AS_OF)
+
+    for n in (0, 1, 2):
+        alerts = evaluate(_snap_as_of(), [], [], lambda c: s, plans=[plan], as_of=AS_OF,
+                          entry_tracker=_tracker(n))
+        ks = kinds(alerts)
+        assert "PLAN_ENTRY" not in ks, f"连续 {n} 次不应击发"
+        assert "PLAN_ARMING" in ks, f"连续 {n} 次应处于上膛状态"
+
+    alerts = evaluate(_snap_as_of(), [], [], lambda c: s, plans=[plan], as_of=AS_OF,
+                      entry_tracker=_tracker(3))
+    assert "PLAN_ENTRY" in kinds(alerts), "连续 3 次站稳应击发"
+
+
+def test_plan_entry_arming_is_not_a_buy_signal():
+    """上膛必须是 info 级、且标题明确写「未确认」——它**不是**买入建议。"""
+    plan = {"code": "300502", "name": "新易盛", "chase_max": 8.0,
+            "stop": {"price": 200.0}, "entry": {"zone": [205.0, 215.0]},
+            "size": {"pct": 0.3}}
+    s = make_stock(close=210.0, pre_close=216.0)
+    s["quote"].update({"open": 216.0, "close": 210.0})
+    alerts = evaluate(_snap_as_of(), [], [], lambda c: s, plans=[plan], as_of=AS_OF,
+                      entry_tracker=_tracker(1))
+    arm = next(a for a in alerts if a["kind"] == "PLAN_ARMING")
+    assert arm["level"] == "info"
+    assert "未确认" in arm["title"]
+    assert arm["need_confirm"] is False
+
+
+def test_plan_blocked_when_room_to_limit_too_small():
+    """**D11-29「到涨停才证实已失去意义」**：距涨停不足 2.5% 时不应建仓。
+
+    这是用户反馈的第三个症状：等价格冲到涨停附近才「证实」信号有效，
+    可那时买进去就是封死——买入时机已经失去意义。
+    """
+    plan = {"code": "300502", "name": "新易盛", "chase_max": 8.0,
+            "stop": {"price": 200.0}, "entry": {"zone": [205.0, 215.0]},
+            "size": {"pct": 0.3}}
+    # 主板 pre_close=216 → 涨停 237.6；现价 234 距涨停仅 1.5%
+    s = make_stock(close=234.0, pre_close=216.0)
+    s["quote"].update({"open": 216.0, "close": 234.0})
+    alerts = evaluate(_snap_as_of(), [], [], lambda c: s, plans=[plan], as_of=AS_OF,
+                      entry_tracker=_tracker(5))
+    ks = kinds(alerts)
+    assert "PLAN_ENTRY" not in ks, "空间不足时不应给出建仓"
+    blocked = next((a for a in alerts if a["kind"] == "PLAN_BLOCKED"), None)
+    if blocked is not None:
+        assert any("涨停" in w for w in blocked["why"])
+
+
+def test_plan_entry_is_actionable_level():
+    """D7-31：**击发后**的建仓信号必须是 warn 级，可直接行动。
+
+    旧实现发 info 级，在通知流里一闪而过，用户实际"看不到建仓信号"，
+    而停止建仓是 warn 级很明显——这就是"只有停止建仓、没有建仓"的观感来源。
+    （D11-29 把「上膛」定为 info、「击发」定为 warn，两者由此区分开。）
+    """
+    plan = {"code": "300502", "name": "新易盛", "chase_max": 8.0,
+            "stop": {"price": 200.0}, "entry": {"zone": [205.0, 215.0]},
+            "size": {"pct": 0.3}}
+    s = make_stock(close=210.0, pre_close=216.0)
+    s["quote"].update({"open": 216.0, "close": 210.0})
+    alerts = evaluate(_snap_as_of(), [], [], lambda c: s, plans=[plan], as_of=AS_OF,
+                      entry_tracker=_tracker(3))
     entry = next(a for a in alerts if a["kind"] == "PLAN_ENTRY")
     assert entry["level"] == "warn"
     assert "可建仓" in entry["title"]
     # 可执行信息齐全：首笔仓位 + 止损
     assert "止损" in entry["subtitle"]
     assert "首笔" in entry["subtitle"]
-    # 给定区间内位置提示（越靠下沿越安全）
-    assert any("下沿" in w or "中部" in w or "上沿" in w for w in entry["why"])
+    # D11-29：给出「为什么可以」（逐条闸门），而不是只有一句话
+    assert any(("区间" in w) or ("涨停" in w) for w in entry["why"])
 
 
 def test_plan_entry_allows_pullback_after_gap_up():
-    """D7-31：开盘高开超限、但价格已回落到买点区间 → 应允许建仓。
+    """D7-31 + D11-29：开盘高开超限、但价格已回落到买点区间 **且确认** → 允许建仓。
 
-    旧实现只要 gap > chase_max 就整条跳过建仓（"溢价被吃"），
-    把"回踩到买点"也一并禁掉了。现在只有**价格仍高于区间上沿**才否决。
+    旧实现只要 gap > chase_max 就整条跳过（"溢价被吃"），把"回踩到买点"也禁掉了。
+    现在只要价格在区间内且满足确认条件就允许。
     """
     plan = {"code": "002261", "name": "拓维信息", "chase_max": 5.0,
             "stop": {"price": 28.6}, "entry": {"zone": [30.55, 31.62]},
@@ -253,12 +335,11 @@ def test_plan_entry_allows_pullback_after_gap_up():
     # 高开 +5.7%（超 5% 线），但现价 30.70 已回落到区间内
     s = make_stock(close=30.70, pre_close=29.05)
     s["quote"].update({"open": 30.70, "close": 30.70})
-    alerts = evaluate(_snap_as_of(), [], [], lambda c: s, plans=[plan], as_of=AS_OF)
+    alerts = evaluate(_snap_as_of(), [], [], lambda c: s, plans=[plan], as_of=AS_OF,
+                      entry_tracker=_tracker(3, "002261"))
     ks = kinds(alerts)
     assert "PLAN_ENTRY" in ks
     assert "PLAN_CHASE_OFF" not in ks      # 回落后不应再喊停止建仓
-    entry = next(a for a in alerts if a["kind"] == "PLAN_ENTRY")
-    assert any("溢价已消化" in w for w in entry["why"])
 
 
 def test_plan_chase_off_still_blocks_when_above_zone():

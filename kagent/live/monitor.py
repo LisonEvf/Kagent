@@ -40,9 +40,23 @@ from kagent.data.limit_rules import (
 from kagent.data.limit_rules import (
     is_limit_up as _is_limit_up,
 )
+from kagent.live import entry_gate
 from kagent.live.auction import intraday_t
 from kagent.live.service import session_phase
 from kagent.live.t1 import TODAY, position_state, sell_gate
+
+
+def gate_advice(gate) -> dict:
+    """把 :class:`entry_gate.GateResult` 转成告警的 ``t1`` 结构（UI 直接展示）。"""
+    return {
+        "state": "none",
+        "headline": gate.headline,
+        "advice": list(gate.advice),
+        "verdict": gate.verdict,
+        "streak": gate.streak,
+        "needed": gate.needed,
+        "failed": list(gate.failed),
+    }
 
 # Area 7 §7.3.5：告警去重动态窗口（按类型调整）
 DEDUP_WINDOWS: dict[str, int] = {
@@ -97,18 +111,26 @@ def evaluate(snap: dict, cards: list[dict], holdings: list[dict], stock_fn,
              plans: list[dict] | None = None,
              prev_limit_up_n: int | None = None,
              fills: list[dict] | None = None,
-             as_of: str | None = None) -> list[dict]:
+             as_of: str | None = None,
+             entry_tracker: "entry_gate.EntryTracker | None" = None) -> list[dict]:
     """返回当前时点的告警列表（纯函数，不写任何全局状态）。
 
     :param plans: 行动台标的计划（含 ``stop.price`` / ``chase_max``），用于
                   「买入建议之后出现卖出信号」的 T+1 门控（D7-17）。
     :param fills: 成交回单（含日期），与持仓一起推断建仓状态。
     :param as_of: 当前交易日（缺省取快照 ``as_of``，再退化为今天）。
+    :param entry_tracker: 建仓确认状态机（D11-29）。给出时启用「连续站稳确认」；
+        缺省时按 ``confirm_ticks=1`` 退化（保持旧的单次行为，仅为兼容既有调用方）。
+
+    D11-29：``entry_tracker`` 由调用方（脉冲线程）持有并跨脉冲复用——
+    它记录每只票「连续几次站在买点区间内」。**纯函数的边界没有破坏**：
+    tracker 是外部传入的可变状态，``evaluate`` 本身仍然只依赖入参。
     """
     out: list[dict] = []
     b = snap.get("breadth") or {}
     as_of = as_of or snap.get("as_of") or datetime.now().strftime("%Y-%m-%d")
     holdings = holdings or []
+    _entry_streaks: dict[str, int] = entry_tracker.snapshot()["streak"] if entry_tracker else {}
 
     # Fix #5: 数据有效性检查——取数失败时关键字段为 0/空，不应触发告警
     # 当 n（总股票数）为 0 或 up+down+flat 全为 0 时，判定为取数失败而非真实市场状态
@@ -302,6 +324,10 @@ def evaluate(snap: dict, cards: list[dict], holdings: list[dict], stock_fn,
         entry_zone = (p.get("entry") or {}).get("zone") or []
         has_zone = len(entry_zone) == 2
         in_zone = has_zone and entry_zone[0] <= close <= entry_zone[1]
+        # D11-29：每次脉冲推进一次「连续站稳」计数（离开区间即归零）。
+        # tracker 为 None 时退化：只按当前这一次算，等价于旧的单点行为。
+        if entry_tracker is not None:
+            _entry_streaks[code] = entry_tracker.tick(code, in_zone)
         triggers: list[str] = []
         # Fix #3: 先检查是否有卖出触发条件（高开超限 / 跌破止损）
         chase_trigger = gap is not None and gap > chase_max
@@ -311,36 +337,59 @@ def evaluate(snap: dict, cards: list[dict], holdings: list[dict], stock_fn,
         if stop_trigger:
             triggers.append(f"现价 {close:.2f} 跌破计划止损 {stop_price:.2f}")
 
-        # ---- 建仓信号（D7-31：与"停止建仓"对称，不再被高开一条否决） ----
-        # 规则：未建仓 + 未破止损 + 价格落在买点区间 → PLAN_ENTRY。
-        # 「高开被吃」只有在价格**仍高于区间上沿**时才否决建仓（那时追高确实不该买）；
-        # 若价格已**回落到区间内**，说明溢价被消化，正是计划等待的买点——
-        # 旧实现只要高开超限就整条跳过，等于把"回踩到买点"也一并禁掉。
-        if pos["state"] == "none" and close > 0 and in_zone and not stop_trigger:
-            gate = sell_gate("PLAN_ENTRY", pos)
+        # ---- 建仓判定（D11-29：7 道闸门，替换旧的「价格在区间内就发」） ----
+        #
+        # 旧实现的三个症状（用户反馈）：
+        #   ① 草率给出：`close ∈ [lo, hi]` 一条就发 PLAN_ENTRY —— 单点判定；
+        #   ② 不久又撤销：信号无冷却，状态一变立刻反向，来回刷屏；
+        #   ③ 到涨停才证实：只看「是否已到区间」，不看「还有多少空间」。
+        #
+        # 现在进入区间只是**上膛（ARMED）**，必须连续 N 次脉冲站稳 + 盘口/分时/量能
+        # 全部通过才**击发（READY）**；有硬伤（剧本禁止/无人接/破位）直接 BLOCKED。
+        if pos["state"] == "none" and has_zone and close > 0:
+            # D11-29：当日已作废（触发过停止建仓/追高拦截）→ 不再给建仓建议。
+            # 这是「撤销必须有代价」的落地：避免撤了又喊、来回刷屏。
+            void_reason = entry_tracker.invalidated(code) if entry_tracker else None
+            if void_reason:
+                continue
+            gate = entry_gate.evaluate_entry(
+                code=code, name=name,
+                quote={**q, "close": close, "pre_close": pre},
+                entry_zone=(float(entry_zone[0]), float(entry_zone[1])),
+                playbook_action=p.get("playbook_action"),
+                streak=_entry_streaks.get(code, 0),
+                intraday=(stock.get("intraday") or stock.get("tick") or None),
+            )
             zone_text = f"买点区间 {entry_zone[0]:.2f}–{entry_zone[1]:.2f}"
-            size_pct = round(float((p.get('size') or {}).get('pct') or 0) * 100)
-            # 位置：区间内相对位置（0=贴着下沿，1=贴着上沿）——越靠下沿越安全
-            pos_in_zone = (close - entry_zone[0]) / max(entry_zone[1] - entry_zone[0], 1e-6)
-            buy_note = ("靠近区间下沿，性价比较好" if pos_in_zone <= 0.35
-                        else "靠近区间上沿，注意回落风险" if pos_in_zone >= 0.75
-                        else "位于区间中部")
-            chase_note = (f"开盘曾高开 {gap:+.2f}% 被吃线，现已回落到买点区间（溢价已消化）"
-                          if chase_trigger else "")
-            out.append(_mk(
-                # 级别与 PLAN_CHASE_OFF 对齐：建仓是可执行动作，不该只是 info
-                "PLAN_ENTRY", "warn", code, name,
-                f"可建仓：{name} 进入{zone_text}",
-                f"现价 {close:.2f} · 建议首笔 {max(1, size_pct // 2)}% 仓 · 止损 {stop_price:.2f}",
-                [
-                    f"价格 {close:.2f} 落在{zone_text}（{buy_note}）",
-                    f"止损 {stop_price:.2f}；单笔风险 1%；盈亏比见计划",
-                    "只做首笔（≤单票上限一半），不一次打满",
-                    *([chase_note] if chase_note else []),
-                ],
-                0.75, need_confirm=False, t1=gate,
-            ))
-            continue
+            if gate.verdict == entry_gate.READY:
+                size_pct = round(float((p.get('size') or {}).get('pct') or 0) * 100)
+                out.append(_mk(
+                    "PLAN_ENTRY", "warn", code, name,
+                    f"可建仓（已确认）：{name} 在{zone_text}站稳",
+                    f"现价 {close:.2f} · 建议首笔 {max(1, size_pct // 2)}% 仓 · 止损 {stop_price:.2f}",
+                    [*gate.passed[:4], "只做首笔（≤单票上限一半），不一次打满"],
+                    0.8, need_confirm=True, t1=gate_advice(gate),
+                ))
+                continue
+            if gate.verdict == entry_gate.ARMED:
+                # **不是买入建议**：只是"已进入盯盘状态"，等确认
+                out.append(_mk(
+                    "PLAN_ARMING", "info", code, name,
+                    f"上膛（未确认）：{name} 刚进入{zone_text}",
+                    f"现价 {close:.2f} · 还需 {max(0, gate.needed - gate.streak)} 次脉冲站稳",
+                    [*gate.failed, *gate.advice[:2]],
+                    0.45, need_confirm=False, t1=gate_advice(gate),
+                ))
+                continue
+            if gate.verdict == entry_gate.BLOCKED and in_zone:
+                out.append(_mk(
+                    "PLAN_BLOCKED", "warn", code, name,
+                    f"不建仓：{name} 在区间内但不满足条件",
+                    f"现价 {close:.2f}",
+                    [*gate.failed, *gate.advice[:2]],
+                    0.7, need_confirm=False, t1=gate_advice(gate),
+                ))
+                continue
 
         # 价格已过买点但仍在止损之上、且**未触发追高拦截** → 明确"等回踩"，而不是沉默。
         # 注意顺序：追高拦截（PLAN_CHASE_OFF）优先——既然今天已经"溢价被吃"，
@@ -516,6 +565,10 @@ _AGENT_OF_KIND = {
     "PLAN_STOP": ("PlanAgent", "预案", "plan", "warn"),
     "PLAN_CHASE_OFF": ("PlanAgent", "预案", "plan", "warn"),
     "PLAN_ENTRY": ("PlanAgent", "预案", "plan", "warn"),
+    # D11-29：上膛（进入区间但未确认）——中性提示，**不是**买入建议
+    "PLAN_ARMING": ("PlanAgent", "预案", "plan", "normal"),
+    # D11-29：在区间内但不满足条件（含「距涨停太近 = 失去意义」）——需要被看见
+    "PLAN_BLOCKED": ("PlanAgent", "预案", "plan", "warn"),
     # 高于买点区间上沿：不追高，等回踩（中性提示，不弹窗）
     "PLAN_WAIT_PULLBACK": ("PlanAgent", "预案", "plan", "normal"),
     "T_OVERHEAT": ("TTradingAgent", "做T", "ttrade", "warn"),

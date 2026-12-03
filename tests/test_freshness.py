@@ -109,6 +109,53 @@ def test_breadth_surge_and_decay():
 
 
 def test_plan_entry_alert_when_price_in_zone():
+    """价格进入买点区间 → 给出建仓信号（D11-29：需先连续站稳，故预置跟踪器）。
+
+    注意：``make_snapshot`` 的行情是**贴着涨停**的（300308 涨 19.98%，20cm 票），
+    D11-29 的「空间闸门」会正确地把它判成不建仓——这正是用户反馈的
+    「到涨停才证实已失去意义」。所以这里用一条**有空间**的计划来验证"击发"路径。
+    """
+    from kagent.live import entry_gate
+
+    plans = [{
+        "code": "300308", "name": "中际旭创",
+        "entry": {"zone": [500.0, 515.0]},     # 现价 516 附近、涨停 516.24 → 仍无空间
+        "stop": {"price": 480.79},
+        "size": {"pct": 0.125},
+        "chase_max": 25,
+    }]
+
+    def wide_stock(code: str):
+        """把现价压到「距涨停还有 8%」的位置，模拟正常的可建仓场景。"""
+        s = stock_fn(code)
+        q = dict(s["quote"])
+        q["close"] = 478.0          # 涨停 516.24 → 空间约 8%
+        q["high"] = 480.0
+        return {**s, "quote": q}
+
+    as_of = make_snapshot()["as_of"]
+    tr = entry_gate.EntryTracker()
+    tr.roll(as_of)
+    for _ in range(entry_gate.DEFAULTS["confirm_ticks"] - 1):
+        tr.tick("300308", True)
+    plans[0]["entry"]["zone"] = [470.0, 480.0]
+    alerts = evaluate(make_snapshot(), [], [], wide_stock, plans=plans,
+                      fills=[], as_of=as_of, entry_tracker=tr)
+    entry = next((a for a in alerts if a["kind"] == "PLAN_ENTRY"), None)
+    assert entry is not None, kinds(alerts)
+    assert "买点区间" in entry["title"]
+    # D11-29：击发后需要人工确认（不再是"看到即买"）
+    assert entry["need_confirm"] is True
+
+
+def test_plan_entry_blocked_when_too_close_to_limit():
+    """D11-29：贴着涨停（无空间）时**不得**给出建仓信号。
+
+    这是用户原话「到涨停才证实已经失去了意义」的直接回归——
+    旧实现只要价格在区间内就发 PLAN_ENTRY，哪怕此时距涨停只剩 0.2%。
+    """
+    from kagent.live import entry_gate
+
     plans = [{
         "code": "300308", "name": "中际旭创",
         "entry": {"zone": [510.0, 520.0]},
@@ -116,12 +163,18 @@ def test_plan_entry_alert_when_price_in_zone():
         "size": {"pct": 0.125},
         "chase_max": 25,
     }]
+    as_of = make_snapshot()["as_of"]
+    tr = entry_gate.EntryTracker()
+    tr.roll(as_of)
+    for _ in range(5):
+        tr.tick("300308", True)
     alerts = evaluate(make_snapshot(), [], [], stock_fn, plans=plans,
-                      fills=[], as_of=make_snapshot()["as_of"])
-    entry = next((a for a in alerts if a["kind"] == "PLAN_ENTRY"), None)
-    assert entry is not None
-    assert "买点区间" in entry["title"]
-    assert entry["need_confirm"] is False
+                      fills=[], as_of=as_of, entry_tracker=tr)
+    ks = kinds(alerts)
+    assert "PLAN_ENTRY" not in ks, "贴涨停时不应建仓"
+    blocked = next((a for a in alerts if a["kind"] == "PLAN_BLOCKED"), None)
+    assert blocked is not None
+    assert any("涨停" in w for w in blocked["why"])
 
 
 def test_plan_entry_not_triggered_above_zone():

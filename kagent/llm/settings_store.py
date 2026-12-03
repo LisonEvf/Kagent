@@ -25,6 +25,10 @@ FIELDS = (
     "llm_provider", "llm_base_url", "llm_api_key", "llm_model",
     "llm_request_timeout_s", "llm_max_output_tokens", "llm_temperature",
     "llm_gateway_url", "llm_gateway_auth_token",
+    # D11-28「硬核开关」：严格模式（禁止静默降级）与推理模型口径。
+    # 不把它们放进 FIELDS，effective() 就读不到 —— 用户配了 strict=True
+    # 也毫无效果，这比不提供该选项更糟。
+    "llm_strict", "llm_reasoning_mode", "llm_narrative_timeout_s",
 )
 
 
