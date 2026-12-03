@@ -1,0 +1,170 @@
+"""自动生成的分段（D11-08）：见 kagent/live/judgements.py 的模块文档。"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from kagent.live.judgements_parts.scoring import _clamp, _pct, _stance_of
+from kagent.live.service import next_trading_day
+
+# ----------------------------------------------------------------- 观察池 / 告警 / 验证清单
+
+def build_watchlist(snap: dict, cards: list[dict], holdings: list[dict] | None = None,
+                    price_fn=None) -> dict:
+    b = snap["breadth"]
+    idx = {x["code"]: x for x in snap["indexes"]}
+    l1 = [
+        {"code": "000001", "name": "上证指数", "chg": idx.get("000001", {}).get("chg", 0),
+         "value": f"{idx.get('000001', {}).get('close', 0):.2f}", "kind": "index"},
+        {"code": "399006", "name": "创业板指", "chg": idx.get("399006", {}).get("chg", 0),
+         "value": f"{idx.get('399006', {}).get('close', 0):.2f}", "kind": "index"},
+        {"code": "000688", "name": "科创50", "chg": idx.get("000688", {}).get("chg", 0),
+         "value": f"{idx.get('000688', {}).get('close', 0):.2f}", "kind": "index"},
+        {"code": "breadth", "name": "涨停/跌停", "chg": 0,
+         "value": f"{b['limit_up']} / {b['limit_down']}", "kind": "metric"},
+        {"code": "amount", "name": "两市成交", "chg": 0,
+         "value": f"{snap['liquidity']['amount_yi']:,.0f} 亿 · {snap['liquidity']['ratio']:.2f}x",
+         "kind": "metric"},
+    ]
+    l2 = []
+    for i, s in enumerate(snap.get("leaders", [])[:6]):
+        l2.append({
+            "code": s["code"], "name": s["name"], "chg": s["chg"],
+            "value": f"{s['close']:.2f}",
+            "role": ["龙头", "先锋", "中军", "跟风"][min(i, 3)],
+            "sector": s.get("sector") or "—",
+            "amount_yi": s["amount_yi"], "main_net_yi": s["main_net_yi"],
+            "turnover": s["turnover"],
+            "alert": i == 0,
+            "judgement_ids": [c["id"] for c in cards[:2]],
+        })
+    l3: list[dict] = []
+    for h in holdings or []:
+        close = float(h.get("cost") or 0)
+        if price_fn is not None:
+            try:
+                close = float(price_fn(h["code"])["quote"]["close"])
+            except Exception:  # noqa: BLE001 - 取价失败用成本兜底
+                pass
+        cost = float(h.get("cost") or 0)
+        pnl = round((close / cost - 1) * 100, 2) if cost else 0.0
+        l3.append({
+            "code": h["code"],
+            "name": h.get("name") or h["code"],
+            "chg": pnl,
+            "value": f"{close:.2f}",
+            "role": "持仓",
+            "sector": f"成本 {cost:.2f}",
+            "cost": round(cost, 2),
+            "shares": int(h.get("shares") or 0),
+        })
+    return {
+        "L1": l1, "L2": l2, "L3": l3,
+        "note": ("L3 持仓 %d 笔：止损位与动作见「今日行动台」" % len(l3)) if l3
+                else "L3 持仓为空：无持仓风险暴露，做 T 窗口不激活",
+    }
+
+
+def build_alerts(snap: dict, cards: list[dict]) -> list[dict]:
+    b = snap["breadth"]
+    liq = snap["liquidity"]
+    leaders = snap.get("leaders") or []
+    alerts: list[dict] = []
+    date = snap.get("as_of", "")
+    if leaders:
+        s = leaders[0]
+        # 标题曾经是「XX 封板加速，需人工确认是否跟踪」——这句话在邀请用户追涨停，
+        # 与「今日决策卡」的「封死涨停 → 凯利仓位 0、买不到」直接矛盾（实测弹窗与
+        # 决策卡各说一套）。改成两件事：①它涨停了（这是主线强弱的证据）；
+        # ②不看它、看它的同主线可购买候选。是否真的买不到由行动台的 actionability 判定。
+        alerts.append({
+            "id": f"A-{date.replace('-', '')}-01",
+            "level": "warn",
+            "kind": "LEADER_SEALED",
+            "code": s["code"],
+            "name": s["name"],
+            "title": f"{s['name']} 涨停（主线强度证据），不是买入信号",
+            "subtitle": f"{s['chg']:+.2f}% · 主力 {s['main_net_yi']:+.2f} 亿 · 换手 {s['turnover']:.2f}%",
+            "why": [
+                f"所属概念：{'、'.join(s.get('concepts', [])[:3]) or '—'}",
+                f"所属板块涨停 {s.get('sector_limit_ups', '—')} 家（opentdx belong_board 口径）",
+                f"主力净流入 {s['main_net_yi']:+.2f} 亿（仅交叉验证，不进入触发条件）",
+                "封死涨停 = 买不到；在延伸段买入的赔率最差，不挂单、不追一字",
+                "要看的是「同主线可购买候选」——见今日决策卡",
+            ],
+            "judgement_id": cards[0]["id"] if cards else None,
+            "confidence": cards[0]["confidence"] if cards else 0.5,
+            "need_confirm": True,
+            "created_at": f"{date} 14:52",
+            "actions": ["open_chart", "accept", "doubt", "ignore"],
+        })
+    alerts.append({
+        "id": f"A-{date.replace('-', '')}-02",
+        "level": "info",
+        "kind": "BREADTH_EXTREME",
+        "code": "",
+        "name": "全市场宽度",
+        "title": f"涨停 {b['limit_up']} 家、上涨占比 {b['up_ratio']:.0%}：宽度进入极端区",
+        "subtitle": f"中位涨幅 {b['median']:+.2f}% · 成交 {liq['amount_yi']:,.0f} 亿",
+        "why": [
+            f"涨停/全A = {b['limit_up_ratio']:.1%}，每 4 只票 1 只涨停",
+            f"量能 {liq['ratio']:.2f}x 五日均，一天打完的形态",
+            "规则引擎判定：情绪高潮（R_STRUCT_05）",
+        ],
+        "judgement_id": cards[1]["id"] if len(cards) > 1 else None,
+        "confidence": cards[1]["confidence"] if len(cards) > 1 else 0.5,
+        "need_confirm": True,
+        "created_at": f"{date} 14:30",
+        "actions": ["accept", "doubt", "ignore"],
+    })
+    if snap.get("concepts"):
+        top = snap["concepts"][0]
+        alerts.append({
+            "id": f"A-{date.replace('-', '')}-03",
+            "level": "info",
+            "kind": "SECTOR_HEAT",
+            "code": top.get("lead_code", ""),
+            "name": top["name"],
+            "title": f"板块 {top['name']} {top['chg']:+.2f}%，领涨 {top.get('lead_name', '')}",
+            "subtitle": f"概念涨幅榜第 1 · {date}",
+            "why": [f"领涨股 {top.get('lead_name', '')} {top.get('lead_chg', 0):+.2f}%",
+                    "概念归属与龙头共现来自 opentdx belong_board"],
+            "judgement_id": cards[0]["id"] if cards else None,
+            "confidence": cards[0]["confidence"] if cards else 0.5,
+            "need_confirm": False,
+            "created_at": f"{date} 15:00",
+            "actions": ["open_chart", "ignore"],
+        })
+    return alerts
+
+
+def build_verification(snap: dict, cards: list[dict]) -> dict:
+    nxt = next_trading_day()
+    j1 = cards[0] if cards else {}
+    j2 = cards[1] if len(cards) > 1 else {}
+    hot = "、".join((snap.get("hot_concepts") or [{}])[0].get("name", "").split("、"))
+    concept = (snap.get("hot_concepts") or [{"name": "科技"}])[0]["name"]
+    lead = (snap.get("leaders") or [{"name": "龙头"}])[0]["name"]
+    return {
+        "hypothesis_id": j1.get("id", ""),
+        "stages": [
+            {"stage": "auction", "label": "竞价", "at": f"{nxt} 09:15–09:25", "status": "pending",
+             "points": [
+                 {"text": f"{concept} 高开家数 ≥50%", "value": "待采集", "result": "pending"},
+                 {"text": f"{lead} 高开 ≥2% 且竞价量 ≥1.2x 昨日同期", "value": "待采集", "result": "pending"},
+             ]},
+            {"stage": "open30", "label": "开盘 30 分钟", "at": f"{nxt} 09:30–10:00", "status": "pending",
+             "points": [
+                 {"text": f"{concept} 板块涨停 ≥6 家", "value": "待采集", "result": "pending"},
+                 {"text": "炸板率 ≤20%（>25% 证伪）", "value": "待采集", "result": "pending"},
+             ]},
+            {"stage": "intraday", "label": "盘中", "at": f"{nxt} 10:00–15:00", "status": "pending",
+             "points": [
+                 {"text": "中证1000 − 上证50 价差 ≥1pct 持续 30 分钟", "value": "待采集", "result": "pending"},
+                 {"text": f"两市成交 10:30 同比 ≥0.9x", "value": "待采集", "result": "pending"},
+             ]},
+        ],
+        "next_check": f"{nxt} 09:15",
+        "rule_version": "R_STRUCT:1.0 / R_VERIFY:1.0",
+        "note": f"J1 挂起 {j1.get('confidence', 0):.2f} / J2 挂起 {j2.get('confidence', 0):.2f}；徽章只由验证 Agent 写入",
+    }

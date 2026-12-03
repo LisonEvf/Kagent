@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import hashlib
 import os
+import sys
 import threading
+import types
 import time
 from datetime import datetime
 from types import SimpleNamespace
@@ -56,7 +58,9 @@ router = APIRouter(prefix="/api/v2", tags=["ui-v2"])
 
 _service: LiveMarketService | None = None
 _service_lock = threading.Lock()
-_cache: dict[str, tuple[float, dict]] = {}
+# D11-08：被拆出去的子模块与这里必须用**同一个** dict，因此统一来自 api_state
+from kagent.live import api_state
+from kagent.live.api_state import (_cache, _narrative, _narrative_fail, get_analyst, set_analyst)
 _decisions: list[dict] = []
 _decisions_lock = threading.Lock()
 # 叙述缓存：key -> (fields, meta)。
@@ -65,8 +69,6 @@ _decisions_lock = threading.Lock()
 # 叙述会一直沿用到 14:00，即使涨停从 43 家变到 200 家——这是「盘中缺少逻辑性」
 # 的直接原因（问题 2 的第二层）。
 # 现在行情关键数值一变就重新生成，但同一数值组合只算一次（成本可控）。
-_narrative: dict[str, tuple[dict, dict]] = {}
-_narrative_fail: dict[str, tuple[float, dict, int]] = {}
 _enriching: set[str] = set()
 BOOTSTRAP_TTL = 45          # 盘后/默认
 BOOTSTRAP_TTL_TRADING = 30  # 交易时段（与快照脉冲对齐）
@@ -84,7 +86,7 @@ _verifier = VerificationEngine()
 
 # 1s 逐笔层 + 分阶段分析器（阶段分析按 profile 限频，LLM 不可用则模板）
 _fast: FastTicker | None = None
-_analyst: PhaseAnalyst | None = None
+
 _analysis_state: dict = {"seq": 0, "latest": None}
 _analysis_lock = threading.Lock()
 
@@ -768,168 +770,22 @@ class DecisionBody(BaseModel):
     code: str = Field(default="")
 
 
-class LlmConfigBody(BaseModel):
-    """UI「模型接入」提交体。api_key 留空 = 保持原值。"""
-
-    provider: str = Field("offline", description="openai | gateway | offline | auto")
-    base_url: str = ""
-    api_key: str = ""
-    clear_api_key: bool = False
-    model: str = ""
-    gateway_url: str = ""
-    gateway_token: str = ""
-    temperature: float | None = None
-    timeout_s: float | None = None
-    max_tokens: int | None = None
 
 
-def _reset_llm_runtime() -> None:
-    """热切换：重建 narrator + PhaseAnalyst provider + 清空叙述缓存与 bootstrap 缓存。"""
-    from kagent.live.narrator import reset_narrator
-
-    reset_narrator()
-    _narrative.clear()
-    _narrative_fail.clear()
-    _cache.pop("bootstrap", None)
-    # Fix #4: LLM 配置变更后重建 PhaseAnalyst 的 provider，否则仍走模板
-    global _analyst
-    if _analyst is not None:
-        try:
-            _analyst.reload_provider()
-        except Exception:  # noqa: BLE001
-            pass
 
 
-@router.get("/llm/config")
-def llm_get_config() -> dict:
-    """当前 LLM 配置（key 已掩码）+ 前端预设。"""
-    return {
-        "config": settings_store.public_config(),
-        "narrator": get_narrator().describe(),
-        "presets": settings_store.PRESETS,
-    }
 
 
-@router.put("/llm/config")
-def llm_set_config(body: LlmConfigBody) -> dict:
-    payload = body.model_dump()
-    try:
-        merged = settings_store.apply_payload(payload)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    _reset_llm_runtime()
-    return {
-        "ok": True,
-        "config": settings_store.public_config(),
-        "narrator": get_narrator().describe(),
-        "effective": {k: merged[k] for k in ("llm_provider", "llm_base_url", "llm_model")},
-    }
 
 
-class LlmModelsBody(BaseModel):
-    provider: str | None = None
-    base_url: str | None = None
-    api_key: str | None = None
-    model: str | None = None
 
 
-@router.post("/llm/models")
-def llm_models(body: LlmModelsBody) -> dict:
-    """按当前（或表单里未保存的）配置拉取可用模型列表（OpenAI 兼容 GET /models）。"""
-    from kagent.llm.providers import ProviderError, build_provider
-
-    payload = {
-        "provider": body.provider or "",
-        "base_url": body.base_url or "",
-        "api_key": body.api_key or "",
-        "model": body.model or "",
-    }
-    try:
-        merged = settings_store.merge_payload(payload, require_model=False)
-    except ValueError as exc:
-        return {"ok": False, "models": [], "error": str(exc)}
-
-    provider = build_provider(SimpleNamespace(**merged))
-    if provider.name == "offline":
-        return {"ok": False, "models": [], "error": "当前是 offline，未配置模型", "provider": "offline"}
-    t0 = time.time()
-    try:
-        models = provider.list_models()
-    except ProviderError as exc:
-        return {"ok": False, "models": [], "provider": provider.name,
-                "error": str(exc), "latency_ms": int((time.time() - t0) * 1000)}
-    except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "models": [], "provider": provider.name,
-                "error": f"{type(exc).__name__}: {exc}",
-                "latency_ms": int((time.time() - t0) * 1000)}
-    return {
-        "ok": True,
-        "provider": provider.name,
-        "models": models,
-        "count": len(models),
-        "latency_ms": int((time.time() - t0) * 1000),
-        "endpoint": getattr(provider, "_models_endpoint", lambda: "")(),
-    }
 
 
-@router.post("/llm/test")
-def llm_test(body: LlmConfigBody) -> dict:
-    """用当前表单（未保存）试连通：发一条 16 token 的极短请求。"""
-    from kagent.llm.providers import ProviderError, build_provider
-
-    try:
-        merged = settings_store.merge_payload(body.model_dump())
-    except ValueError as exc:
-        return {"ok": False, "error": str(exc)}
-
-    provider = build_provider(SimpleNamespace(**merged))
-    if provider.name == "offline":
-        return {"ok": False, "error": "当前是 offline，未配置模型"}
-    try:
-        res = provider.complete(
-            [{"role": "user", "content": "只回复两个字：可用"}],
-            temperature=0.0, max_tokens=16, json_mode=False,
-        )
-    except ProviderError as exc:
-        return {"ok": False, "provider": provider.name, "error": str(exc)}
-    except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "provider": provider.name, "error": f"{type(exc).__name__}: {exc}"}
-    return {
-        "ok": True,
-        "provider": res.provider,
-        "model": res.model,
-        "latency_ms": res.latency_ms,
-        "sample": (res.text or "")[:120],
-    }
 
 
-@router.post("/llm/reset")
-def llm_reset() -> dict:
-    """恢复环境变量默认（删除运行时覆盖文件）。"""
-    settings_store.reset_to_env()
-    _reset_llm_runtime()
-    return {"ok": True, "config": settings_store.public_config(),
-            "narrator": get_narrator().describe()}
 
 
-@router.post("/llm/regenerate")
-def llm_regenerate() -> dict:
-    """立即用新配置重算今天的叙述（后台跑，不阻塞）。"""
-    # Fix #4: regenerate 时也重建 analyst provider（可能由 saveLlm 触发但未经 _reset_llm_runtime）
-    global _analyst
-    if _analyst is not None:
-        try:
-            _analyst.reload_provider()
-        except Exception:  # noqa: BLE001
-            pass
-    snap = get_service().market_snapshot()
-    _narrative.clear()
-    _narrative_fail.clear()
-    _cache.pop("bootstrap", None)
-    payload = _bootstrap(snap)
-    # 用户显式要求 → 绕过午休降频（force=True）
-    _schedule_enrich(snap, payload["judgements"], force=True)
-    return {"ok": True, "scheduled": get_narrator().enabled()}
 
 
 @router.post("/decision")
@@ -956,39 +812,75 @@ def decisions() -> dict:
         return {"n": len(_decisions), "items": list(_decisions[-50:])}
 
 
-class HoldingBody(BaseModel):
-    code: str = Field(..., description="6 位代码")
-    name: str = ""
-    cost: float = Field(..., gt=0)
-    shares: int = Field(..., gt=0)
-    note: str = ""
-    bought_at: str = Field("", description="建仓日期 YYYY-MM-DD（T+1 门控用；留空=未记录）")
 
 
-@router.get("/holdings")
-def holdings_get() -> dict:
-    return {"items": holdings_store.list_holdings(), "path": str(holdings_store.PATH)}
 
 
-@router.post("/holdings")
-def holdings_add(body: HoldingBody) -> dict:
-    try:
-        items = holdings_store.upsert_holding(body.code, body.name, body.cost, body.shares,
-                                              body.note, body.bought_at)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    _cache.pop("action", None)
-    _cache.pop("bootstrap", None)
-    return {"ok": True, "items": items}
 
 
-@router.delete("/holdings/{code}")
-def holdings_del(code: str) -> dict:
-    items = holdings_store.remove_holding(code)
-    _cache.pop("action", None)
-    _cache.pop("bootstrap", None)
-    return {"ok": True, "items": items}
 
+
+
+# ---- D11-08：从本文件拆出的路由（薄壳转发，保持对外符号不变）----
+def llm_get_config(*args, **kwargs):
+    """薄壳：实现位于 :mod:`kagent.live.api_llm`。"""
+    return _api_llm.llm_get_config(*args, **kwargs)
+
+def llm_set_config(*args, **kwargs):
+    """薄壳：实现位于 :mod:`kagent.live.api_llm`。"""
+    return _api_llm.llm_set_config(*args, **kwargs)
+
+def llm_models(*args, **kwargs):
+    """薄壳：实现位于 :mod:`kagent.live.api_llm`。"""
+    return _api_llm.llm_models(*args, **kwargs)
+
+def llm_test(*args, **kwargs):
+    """薄壳：实现位于 :mod:`kagent.live.api_llm`。"""
+    return _api_llm.llm_test(*args, **kwargs)
+
+def llm_reset(*args, **kwargs):
+    """薄壳：实现位于 :mod:`kagent.live.api_llm`。"""
+    return _api_llm.llm_reset(*args, **kwargs)
+
+def llm_regenerate(*args, **kwargs):
+    """薄壳：实现位于 :mod:`kagent.live.api_llm`。"""
+    return _api_llm.llm_regenerate(*args, **kwargs)
+
+from kagent.live.api_llm import LlmConfigBody as LlmConfigBody  # noqa: F401
+
+from kagent.live.api_llm import LlmModelsBody as LlmModelsBody  # noqa: F401
+
+def holdings_get(*args, **kwargs):
+    """薄壳：实现位于 :mod:`kagent.live.api_portfolio_input`。"""
+    return _api_portfolio_input.holdings_get(*args, **kwargs)
+
+def holdings_add(*args, **kwargs):
+    """薄壳：实现位于 :mod:`kagent.live.api_portfolio_input`。"""
+    return _api_portfolio_input.holdings_add(*args, **kwargs)
+
+def holdings_del(*args, **kwargs):
+    """薄壳：实现位于 :mod:`kagent.live.api_portfolio_input`。"""
+    return _api_portfolio_input.holdings_del(*args, **kwargs)
+
+def fills_preview(*args, **kwargs):
+    """薄壳：实现位于 :mod:`kagent.live.api_portfolio_input`。"""
+    return _api_portfolio_input.fills_preview(*args, **kwargs)
+
+def fills_save(*args, **kwargs):
+    """薄壳：实现位于 :mod:`kagent.live.api_portfolio_input`。"""
+    return _api_portfolio_input.fills_save(*args, **kwargs)
+
+def fills_list(*args, **kwargs):
+    """薄壳：实现位于 :mod:`kagent.live.api_portfolio_input`。"""
+    return _api_portfolio_input.fills_list(*args, **kwargs)
+
+def fills_clear(*args, **kwargs):
+    """薄壳：实现位于 :mod:`kagent.live.api_portfolio_input`。"""
+    return _api_portfolio_input.fills_clear(*args, **kwargs)
+
+from kagent.live.api_portfolio_input import HoldingBody as HoldingBody  # noqa: F401
+
+from kagent.live.api_portfolio_input import FillsBody as FillsBody  # noqa: F401
 
 @router.get("/action")
 def action() -> dict:
@@ -1132,7 +1024,7 @@ def auction_panel() -> dict:
 
 def start_monitor() -> None:
     """启动后台脉冲 + 1s 逐笔层 + 分阶段分析器。"""
-    global _fast, _analyst
+    global _fast
     try:
         if _fast is None:
             _fast = FastTicker(get_service(),
@@ -1142,10 +1034,10 @@ def start_monitor() -> None:
     except Exception:  # noqa: BLE001
         pass
     try:
-        if _analyst is None:
-            _analyst = PhaseAnalyst()
+        if get_analyst() is None:
+            set_analyst(PhaseAnalyst())
     except Exception:  # noqa: BLE001
-        _analyst = None
+        set_analyst(None)
     try:
         _alerts.start(_run_monitor, interval_fn=poll_interval)
     except Exception:  # noqa: BLE001 - 告警线程失败不影响主服务
@@ -1168,7 +1060,7 @@ def _maybe_analyze(phase: str, snap: dict) -> dict | None:
     """
     if not llm_allowed():
         return None
-    if _analyst is None or not _analyst.due(phase):
+    if get_analyst() is None or not get_analyst().due(phase):
         return None
     extra: dict = {}
     if phase == "AUCTION":
@@ -1183,7 +1075,7 @@ def _maybe_analyze(phase: str, snap: dict) -> dict | None:
         except Exception:  # noqa: BLE001
             pass
     tick = _fast.latest() if _fast is not None else None
-    result = _analyst.analyze(phase, snap, tick, extra)
+    result = get_analyst().analyze(phase, snap, tick, extra)
     msg = analysis_to_message(result)
     with _msg_lock:
         if all(m["id"] != msg["id"] for m in _messages):
@@ -1384,47 +1276,16 @@ async def stream(since: int = 0) -> StreamingResponse:
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
-class FillsBody(BaseModel):
-    csv: str = Field(..., description="券商成交回单 CSV 文本")
-    save: bool = True
 
 
-def _fills_analysis(rows: list[dict]) -> dict:
-    payload = action()
-    return analyze_fills(rows, payload.get("plans", []), payload.get("holdings", []))
 
 
-@router.post("/fills/preview")
-def fills_preview(body: FillsBody) -> dict:
-    """只解析 + 算偏差，不落库。"""
-    parsed = parse_fills(body.csv)
-    return {"ok": parsed["ok"], "parsed": parsed,
-            "analysis": _fills_analysis(parsed["rows"]) if parsed["ok"] else None}
 
 
-@router.post("/fills")
-def fills_save(body: FillsBody) -> dict:
-    """解析 + 去重落库 + 算偏差。"""
-    parsed = parse_fills(body.csv)
-    if not parsed["ok"]:
-        return {"ok": False, "parsed": parsed, "analysis": None, "added": 0}
-    items, added = fills_store.add_fills(parsed["rows"])
-    _cache.pop("action", None)
-    return {"ok": True, "parsed": parsed, "added": added, "total": len(items),
-            "analysis": _fills_analysis(items)}
 
 
-@router.get("/fills")
-def fills_list(date: str | None = None) -> dict:
-    items = fills_store.list_fills(date)
-    return {"items": items, "analysis": _fills_analysis(items) if items else None}
 
 
-@router.delete("/fills")
-def fills_clear() -> dict:
-    fills_store.clear()
-    _cache.pop("action", None)
-    return {"ok": True}
 
 
 def _market_block(snap: dict) -> dict:
@@ -1852,8 +1713,8 @@ def analysis_state() -> dict:
         phase: {k: prof[k] for k in ("agent", "role", "min_interval", "focus")}
         for phase, prof in PROFILES.items()
     }
-    return {**st, "history": _analyst.history() if _analyst else {}, "profiles": profiles,
-            "enabled": _analyst.enabled() if _analyst else False}
+    return {**st, "history": get_analyst().history() if get_analyst() else {}, "profiles": profiles,
+            "enabled": get_analyst().enabled() if get_analyst() else False}
 
 
 @router.post("/analysis/run")
@@ -1861,7 +1722,7 @@ def analysis_run(phase: str | None = None) -> dict:
     """手动触发一次阶段分析（忽略限频，用于验证/演示）。"""
     snap = get_service().market_snapshot()
     p = phase or session_phase()[0]
-    if _analyst is None:
+    if get_analyst() is None:
         raise HTTPException(status_code=503, detail="分析器未启动")
     extra: dict = {}
     if p == "AUCTION":
@@ -1873,7 +1734,7 @@ def analysis_run(phase: str | None = None) -> dict:
                          "leader_open": panel["leaders"][0]["auction"]["open_pct"] if panel.get("leaders") else None}
         except Exception:  # noqa: BLE001
             pass
-    result = _analyst.analyze(p, snap, _fast.latest() if _fast else None, extra)
+    result = get_analyst().analyze(p, snap, _fast.latest() if _fast else None, extra)
     msg = analysis_to_message(result)
     with _msg_lock:
         if all(m["id"] != msg["id"] for m in _messages):
@@ -1882,3 +1743,30 @@ def analysis_run(phase: str | None = None) -> dict:
         _analysis_state["seq"] += 1
         _analysis_state["latest"] = result
     return {"ok": True, "analysis": result, "message": msg}
+
+# D11-08：子模块导入放在末尾（子模块反向依赖本模块的 get_service / _bootstrap）。
+from kagent.live import api_llm as _api_llm  # noqa: E402
+from kagent.live import api_portfolio_input as _api_portfolio_input  # noqa: E402
+
+
+# ---------------------------------------------------------------- 模块级代理（D11-08）
+# 拆分后 ``_analyst`` 的实体在 ``api_state``。为了不破坏
+# ``monkeypatch.setattr(live_api, "_analyst", Fake)`` 这类既有注入，把**模块对象的
+# 类型**就地换成一个转发子类（注意：不是新建模块对象，否则函数 __globals__ 会失联）。
+class _LiveApiModule(types.ModuleType):
+    _FORWARD = ("_analyst",)
+
+    def __getattr__(self, name):
+        if name in self._FORWARD:
+            return getattr(api_state, name)
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+    def __setattr__(self, name, value):
+        if name in self._FORWARD:
+            setattr(api_state, name, value)
+            return
+        super().__setattr__(name, value)
+
+
+if not isinstance(sys.modules[__name__], _LiveApiModule):
+    sys.modules[__name__].__class__ = _LiveApiModule

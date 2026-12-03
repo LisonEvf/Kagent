@@ -107,6 +107,12 @@ def create_app(store: MemoryStore, event_bus: EventBus) -> FastAPI:
 
     # UI v2：真实行情 + 挂起判断 + 讨论流（只读 + 人工复核留痕）
     app.include_router(live_router)
+    # D11-08：从 live/api.py 拆出的两组路由（薄壳仍在 live_api 里，保持对外符号不变）
+    from kagent.live.api_llm import router_llm
+    from kagent.live.api_portfolio_input import router_input
+
+    app.include_router(router_llm)
+    app.include_router(router_input)
 
     # ---------- 健康 / 状态 ----------
 
