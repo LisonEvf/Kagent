@@ -34,3 +34,9 @@ data/settings/
 
 # 运行时历史记忆（每个交易日追加，属本地状态，不入库）
 data/memory/
+# D11-24：历史行情数据集（脚本生成，约 140MB；用 scripts/build_history_dataset.py 重建）
+data/history/
+data/history_smoke/
+data/backtest_report.json
+data/regime_calibration.json
+data/regime_stability.json

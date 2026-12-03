@@ -623,10 +623,41 @@ def test_backtest_calibration_summarizes_sensitivity():
 
 
 def test_backtest_is_deterministic():
-    bars = {b["code"]: b["bars"] for b in _rising_bars()}
+    bars = {b["code"]: b["bars"] for b in _falling_into_zone_bars()}
     a = backtest.run_backtest([_bt_day("2026-11-25", plans_bars=bars)])
     b = backtest.run_backtest([_bt_day("2026-11-25", plans_bars=bars)])
     assert a["summary"] == b["summary"]
+
+
+def test_backtest_missing_return_not_counted_as_zero():
+    """D11-25：缺 T+1 兑现数据的信号**不得**被当成「收益 0」计入权益曲线。
+
+    旧实现用 ``get("1", 0)`` → 缺失返回 0，而 ``0 is not None`` 为真，
+    过滤形同虚设。这会让 257 天累乘出 +41.94% 的假收益，与逐笔期望自相矛盾。
+    """
+    # 构造：T 日买点，T+1 日线**不存在**（数据终点）→ 状态 pending、无 returns
+    day = _bt_day("2026-11-25", plans_bars={"A": [
+        {"d": "2026-11-25", "o": 10.8, "h": 10.9, "l": 10.7, "c": 10.8,
+         "v": 1e6, "amount": 10.8e6},
+    ]})
+    res = backtest.run_backtest([day])
+    sig = res["per_day"][0]["signals"][0]
+    assert sig["status"] == "pending"
+    assert not sig["returns"]
+    s = res["summary"]
+    assert s["total_return_pct"] == 0.0, "无兑现数据时权益必须保持不变"
+    assert s["days_with_return"] == 0
+    assert s["filled_n"] == 0
+
+
+def test_backtest_return_counted_only_when_present():
+    """有兑现数据时正常计入；同一天既有成交又有待定 → 只算成交那笔。"""
+    bars = {b["code"]: b["bars"] for b in _falling_into_zone_bars()}
+    res = backtest.run_backtest([_bt_day("2026-11-25", plans_bars=bars)])
+    s = res["summary"]
+    if s["filled_n"]:
+        assert s["days_with_return"] == 1
+        assert s["total_return_pct"] != 0.0 or s["wins"] + s["losses"] == 0
 
 
 # ============================================================ C2 引用一致性

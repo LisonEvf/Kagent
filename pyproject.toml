@@ -58,6 +58,9 @@ filterwarnings = ["ignore::DeprecationWarning"]
 markers = [
     "live: 需要实时 opentdx 或本地网关（CI 默认跳过）",
     "integration: 需要 PostgreSQL/Redis（docker compose）",
-    "slow: 分钟级性能/影子运行",
+    "slow: 分钟级性能/影子运行/真实历史数据集回放（默认跳过，单独用 pytest -m slow 跑）",
 ]
-addopts = "-m 'not live and not integration'"
+# D11-27：把 slow 也排除在默认之外。真实数据集（5583 只 × 257 交易日）的用例
+# 单跑约 75 秒，混进日常回归会把「12 秒全绿」变成「90 秒」—— 
+# 慢用例应当按需运行，而不是拖慢每次提交。需要时：pytest -m slow
+addopts = "-m 'not live and not integration and not slow'"

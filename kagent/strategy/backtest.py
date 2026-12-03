@@ -234,14 +234,31 @@ def summarize(per_day: list[DayResult]) -> dict:
         decided = b_["wins"] + b_["losses"]
         b_["win_rate"] = round(b_["wins"] / decided, 4) if decided else None
 
-    # 权益曲线（按 T+1 收益累加，等权归一 —— 只用于看相对形状，不是真实复利）
+    # 权益曲线（按 T+1 收益累乘，**仓位加权**；只看形状，不代表可实现的复利）
+    #
+    # D11-25 修：旧实现 ``(s.get("returns") or {}).get("1", 0)`` 在 T+1 缺失时返回
+    # **0**，于是「没有兑现数据」被当成「收益为 0」计入曲线；而随后的
+    # ``is not None`` 过滤写在生成器内层，实际挡不住这种情况
+    # （``0 is not None`` 为真）。结果 257 天累乘出 +41.94%，而逐笔期望只有
+    # +0.0116R —— 两者自相矛盾，正是这个假 0 收益撑起来的。
     equity = 1.0
     peak = 1.0
     max_dd = 0.0
+    days_with_return = 0
     for d in per_day:
-        day_ret = sum(float(s["weight"]) * float((s.get("returns") or {}).get("1", 0)) / 100.0
-                      for s in d.signals if s.get("status") == "filled"
-                      and (s.get("returns") or {}).get("1") is not None)
+        day_ret = 0.0
+        touched = False
+        for s in d.signals:
+            if s.get("status") != "filled":
+                continue
+            r1 = (s.get("returns") or {}).get("1")
+            if r1 is None:          # 缺 T+1 数据 → 该笔不计入当天权益，不冒充 0 收益
+                continue
+            day_ret += float(s["weight"]) * float(r1) / 100.0
+            touched = True
+        if not touched:
+            continue                # 当天没有可用兑现数据 → 权益不变
+        days_with_return += 1
         equity *= (1 + day_ret)
         peak = max(peak, equity)
         max_dd = max(max_dd, (peak - equity) / peak if peak > 0 else 0.0)
@@ -252,6 +269,14 @@ def summarize(per_day: list[DayResult]) -> dict:
     for s in filled:
         q = s.get("fill_quality") or "unknown"
         quality[q] = quality.get(q, 0) + 1
+
+    # D11-25：**逐笔口径**（不累乘、不假设天天满仓），与上面的权益曲线互为对照。
+    # 权益曲线按「每天 3 只 × 仓位权重」连续复利，隐含「天天都有 3 个可成交标的」；
+    # 真实交易里连续空仓与集中出手交替出现，所以逐笔期望更保守、也更能用于决策。
+    per_trade_ret = [(s.get("returns") or {}).get("1") for s in filled]
+    per_trade_vals = [float(x) * float(s["weight"]) / 100.0
+                      for s, x in zip(filled, per_trade_ret) if x is not None]
+    per_trade_mean = (sum(per_trade_vals) / len(per_trade_vals)) if per_trade_vals else None
 
     return {
         "days_total": len(per_day),
@@ -264,6 +289,10 @@ def summarize(per_day: list[DayResult]) -> dict:
         "expectancy_r": round(sum(r_multiples) / len(r_multiples), 4) if r_multiples else None,
         "total_return_pct": round((equity - 1) * 100, 3),
         "max_drawdown": round(max_dd, 4),
+        # 有多少个交易日真正产生了权益变化（其余多是「无兑现数据」）
+        "days_with_return": days_with_return,
+        # 逐笔口径：单笔（仓位加权后）的平均收益，**不假设天天满仓**
+        "per_trade_mean_pct": round(per_trade_mean * 100, 4) if per_trade_mean is not None else None,
         "by_regime": by_regime,
         "fill_quality": quality,
         "sufficient": len(per_day) >= MIN_DAYS,
@@ -271,7 +300,8 @@ def summarize(per_day: list[DayResult]) -> dict:
         "caveats": [
             "胜率以 T+1 收盘判定；未计手续费与滑点（成交假设沿用 ledger 口径）",
             "凯利使用保守先验胜率（不是回测结果），避免样本内自欺",
-            "权益曲线按 T+1 收益累乘，仅用于看形状，不代表可实现的复利",
+            "total_return_pct 按「每天 3 只 × 仓位权重」连续复利，隐含「天天满仓」；"
+            "真实交易中空仓与出手交替，请以 per_trade_mean_pct 作为更保守的参照",
             "fill_quality=optimistic 的成交在真实盘中可能排不到，胜率需相应打折",
         ],
     }

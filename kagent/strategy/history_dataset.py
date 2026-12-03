@@ -1,0 +1,557 @@
+"""历史数据集 → 回测输入（D11-24 / 评析 C1 的另一半）。
+
+## 分工
+
+- `scripts/build_history_dataset.py`：从 opentdx **抓**原始日 K 落盘；
+- 本模块：把落盘的日 K **重建**成 `backtest.run_backtest(days)` 能吃的结构。
+
+关键原则：**breadth / 涨停数 / 连板高度全部从原始日 K 现算**，而不是另存一份派生指标。
+否则数据口径会和实盘分叉——回测里判涨停用的是「涨幅 ≥9.5%」这种近似，
+而实盘用的是 `limit_rules.is_limit_up()` 的**分板涨停价 + 一致性护栏**。这里必须同源。
+
+## 产出结构
+
+`build_days()` 返回升序的 ``days`` 列表，每项::
+
+    {
+      "date": "2026-11-25",
+      "breadth": {n, up, down, flat, limit_up, limit_down, fail_limit,
+                  up_ratio, limit_up_ratio, amount_yi},
+      "total_count": 5500,
+      "streak_max": 3,           # 涨停池最高连板（regime 因子）
+      "prev_limit_up": 62,       # 上一交易日涨停家数
+      "plans": [...],            # 由 limit-up 池推出的「次日关注标的」
+      "bars": {code: [...]},     # 兑现判定用的日线（含未来）
+    }
+
+`plans` 是**回测的标的来源**：真实系统里标的来自复盘复盘选股，历史数据里没有这份人工判断，
+所以这里用一条**显式、可复现**的规则代理：当日涨停且不是一字板的票 → 次日按买点区间观察。
+这是代理口径，必须写在结论旁边，不能假装是原系统的选股。
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from dataclasses import dataclass, field
+from pathlib import Path
+from statistics import median
+
+ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_DIR = ROOT / "data" / "history"
+
+# 涨停池里连板高度上限（防止异常数据把 streak 撑爆）
+MAX_BOARDS = 20
+
+
+@dataclass
+class Dataset:
+    """一份加载进内存的历史数据集。"""
+
+    klines: dict[str, list[dict]]                 # code -> 升序日 K
+    boards: dict[str, list[dict]] = field(default_factory=dict)   # code -> 板块归属
+    names: dict[str, str] = field(default_factory=dict)
+    meta: dict = field(default_factory=dict)
+    # 预计算索引：code -> {date: (chg_pct, amount)}。首次访问时构建。
+    _index: dict[str, dict[str, tuple[float, float]]] | None = None
+    # code -> [date, ...]（与 klines[code] 一一对应，供二分查找）
+    _dates: dict[str, list[str]] | None = None
+
+    def dates_of(self, code: str) -> list[str]:
+        """该股的日期数组（惰性缓存，避免在循环里反复重建）。"""
+        if self._dates is None:
+            self._dates = {c: [b["d"] for b in bars] for c, bars in self.klines.items()}
+        return self._dates.get(code) or []
+
+    def index(self) -> dict[str, dict[str, tuple[float, float]]]:
+        """``{code: {date: (chg_pct, amount)}}``（惰性构建，一次遍历全量日 K）。"""
+        if self._index is not None:
+            return self._index
+        idx: dict[str, dict[str, tuple[float, float]]] = {}
+        for code, bars in self.klines.items():
+            per: dict[str, tuple[float, float]] = {}
+            prev_close = 0.0
+            for b in bars:
+                chg = (b["c"] / prev_close - 1) * 100 if prev_close > 0 else 0.0
+                per[b["d"]] = (chg, float(b.get("amount") or 0))
+                prev_close = b["c"]
+            idx[code] = per
+        self._index = idx
+        return idx
+
+    @property
+    def trading_days(self) -> list[str]:
+        days: set[str] = set()
+        for bars in self.klines.values():
+            days.update(b["d"] for b in bars)
+        return sorted(days)
+
+    def bars_upto(self, code: str, date: str) -> list[dict]:
+        return [b for b in self.klines.get(code, []) if b["d"] <= date]
+
+    def bar_on(self, code: str, date: str) -> dict | None:
+        for b in self.klines.get(code, ()):
+            if b["d"] == date:
+                return b
+        return None
+
+    def prev_bar(self, code: str, date: str) -> dict | None:
+        """该股在 ``date`` 之前的最后一根日 K。"""
+        cands = [b for b in self.klines.get(code, ()) if b["d"] < date]
+        return cands[-1] if cands else None
+
+
+# ---------------------------------------------------------------- 加载
+
+
+def load(data_dir: Path | str | None = None) -> Dataset:
+    """从数据集目录加载（``kline/*.jsonl`` + ``boards.json`` + ``meta.json``）。
+
+    :raises FileNotFoundError: 目录或 kline 子目录不存在（提示先跑抓取脚本）。
+    """
+    base = Path(data_dir) if data_dir else DEFAULT_DIR
+    kdir = base / "kline"
+    if not kdir.exists():
+        raise FileNotFoundError(
+            f"没有历史数据集：{kdir}\n"
+            f"先运行：python -m scripts.build_history_dataset --days 250 --with-boards")
+
+    klines: dict[str, list[dict]] = {}
+    for p in sorted(kdir.glob("*.jsonl")):
+        rows = []
+        try:
+            with p.open(encoding="utf-8") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        rows.append(json.loads(line))
+                    except json.JSONDecodeError:
+                        continue
+        except OSError:
+            continue
+        if rows:
+            rows.sort(key=lambda r: r["d"])
+            klines[p.stem] = rows
+
+    boards: dict[str, list[dict]] = {}
+    bp = base / "boards.json"
+    if bp.exists():
+        try:
+            boards = json.loads(bp.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            boards = {}
+
+    names: dict[str, str] = {}
+    np_ = base / "names.json"
+    if np_.exists():
+        try:
+            names = json.loads(np_.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            names = {}
+
+    meta: dict = {}
+    mp = base / "meta.json"
+    if mp.exists():
+        try:
+            meta = json.loads(mp.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            meta = {}
+
+    return Dataset(klines=klines, boards=boards, names=names, meta=meta)
+
+
+# ---------------------------------------------------------------- 逐日重建
+
+
+def _limit_pct(code: str, name: str = "") -> float:
+    """该股的涨停幅（小数），与实盘同一张表。"""
+    from kagent.data.limit_rules import LIMIT_PCT, board_of, is_st
+
+    if is_st(name):
+        return LIMIT_PCT["ST"]
+    return LIMIT_PCT.get(board_of(code), LIMIT_PCT["MAIN"])
+
+
+def _is_limit_up(code: str, name: str, pre: float, close: float, chg: float) -> bool:
+    """用**实盘的判定函数**判涨停（分板涨停价 + 涨跌幅护栏）。"""
+    from kagent.data.limit_rules import is_limit_up
+
+    return is_limit_up(code, name, chg, pre_close=pre, close=close)
+
+
+def _is_one_word(bar: dict) -> bool:
+    """一字板：开=高=低=收。"""
+    return (abs(bar["o"] - bar["c"]) < 1e-6 and abs(bar["h"] - bar["c"]) < 1e-6
+            and abs(bar["l"] - bar["c"]) < 1e-6)
+
+
+def boards_of(ds: Dataset, code: str, date: str, bars: list[dict]) -> int:
+    """截止 ``date`` 的连板数（连续涨停天数）。"""
+    n = 0
+    idx = {b["d"]: i for i, b in enumerate(bars)}
+    if date not in idx:
+        return 0
+    i = idx[date]
+    name = ds.names.get(code, "")
+    while i > 0:
+        cur, prev = bars[i], bars[i - 1]
+        pre = prev["c"]
+        chg = (cur["c"] / pre - 1) * 100 if pre else 0.0
+        if not _is_limit_up(code, name, pre, cur["c"], chg):
+            break
+        n += 1
+        i -= 1
+    return min(n, MAX_BOARDS)
+
+
+def day_stats(ds: Dataset, date: str) -> dict:
+    """重建某交易日的盘面宽度（**全部由日 K 现算**）。
+
+    D11-25：改为走 ``ds.index()`` 的预计算索引（一次遍历全量日 K），
+    避免在 5500 只 × 250 日的循环里反复做线性查找（那是 O(n²)）。
+    """
+    n = up = down = flat = 0
+    limit_up = limit_down = fail_limit = 0
+    amount = 0.0
+    for code, bars in ds.klines.items():
+        # 定位当日与上一根（用二分：日 K 已按日期升序）
+        import bisect
+
+        days = ds.dates_of(code)
+        i = bisect.bisect_left(days, date)
+        if i >= len(days) or days[i] != date or i == 0:
+            continue                      # 停牌 / 首根
+        cur, pre = bars[i], bars[i - 1]
+        if pre["c"] <= 0:
+            continue
+        chg = (cur["c"] / pre["c"] - 1) * 100
+        n += 1
+        if chg > 0:
+            up += 1
+        elif chg < 0:
+            down += 1
+        else:
+            flat += 1
+        amount += float(cur.get("amount") or 0)
+        name = ds.names.get(code, "")
+        if _is_limit_up(code, name, pre["c"], cur["c"], chg):
+            limit_up += 1
+        elif chg >= _limit_pct(code, name) * 100 - 3.0:
+            fail_limit += 1     # 触板未封（炸板近似：接近涨停但没收在涨停价）
+        if chg <= -_limit_pct(code, name) * 100 + 1e-6:
+            limit_down += 1
+
+    denom = limit_up + fail_limit
+    return {
+        "n": n, "up": up, "down": down, "flat": flat,
+        "limit_up": limit_up, "limit_down": limit_down, "fail_limit": fail_limit,
+        "up_ratio": round(up / n, 4) if n else 0.0,
+        "limit_up_ratio": round(fail_limit / denom, 4) if denom else 0.0,
+        "amount_yi": round(amount / 1e8, 2),
+    }
+
+
+def streak_max(ds: Dataset, date: str, limit_up_codes: list[str]) -> int:
+    """当日涨停池的最高连板数（regime 的 ``streak_max`` 因子）。"""
+    best = 0
+    for code in limit_up_codes:
+        bars = ds.klines.get(code) or []
+        # 只算到 date 为止，避免未来函数
+        upto = [b for b in bars if b["d"] <= date]
+        if not upto or upto[-1]["d"] != date:
+            continue
+        n = 0
+        i = len(upto) - 1
+        while i > 0:
+            cur, prev = upto[i], upto[i - 1]
+            chg = (cur["c"] / prev["c"] - 1) * 100 if prev["c"] else 0.0
+            if not _is_limit_up(code, ds.names.get(code, ""), prev["c"], cur["c"], chg):
+                break
+            n += 1
+            i -= 1
+        best = max(best, min(n, MAX_BOARDS))
+    return best
+
+
+def limit_up_pool(ds: Dataset, date: str) -> list[dict]:
+    """当日涨停池 ``[{code, name, chg, close, boards, one_word, amount_yi}]``。"""
+    out = []
+    for code, bars in ds.klines.items():
+        idx = None
+        for i, b in enumerate(bars):
+            if b["d"] == date:
+                idx = i
+                break
+        if idx is None or idx == 0:
+            continue
+        cur, prev = bars[idx], bars[idx - 1]
+        pre = prev["c"]
+        if pre <= 0:
+            continue
+        chg = (cur["c"] / pre - 1) * 100
+        name = ds.names.get(code, "")
+        if not _is_limit_up(code, name, pre, cur["c"], chg):
+            continue
+        out.append({
+            "code": code, "name": name, "chg": round(chg, 2),
+            "close": cur["c"], "pre_close": pre,
+            "boards": streak_of(ds, code, date),
+            "one_word": _is_one_word(cur),
+            "amount_yi": round(float(cur.get("amount") or 0) / 1e8, 2),
+        })
+    return out
+
+
+def streak_of(ds: Dataset, code: str, date: str) -> int:
+    """单只股票截止 ``date`` 的连续涨停天数。"""
+    return boards_of(ds, code, date, [b for b in (ds.klines.get(code) or []) if b["d"] <= date])
+
+
+def concentration(ds: Dataset, pool: list[dict]) -> float | None:
+    """涨停落在「同一批概念并集」内的比例（regime 的 ``concentration`` 因子）。
+
+    没有板块归属数据 → 返回 ``None``（该因子不参与，不猜 0）。
+    """
+    if not ds.boards or not pool:
+        return None
+    # 取当日涨停最多的前 8 个板块名称，作为「当日主线概念集」
+    hit: dict[str, int] = {}
+    for s in pool:
+        for b in ds.boards.get(s["code"], ())[:6]:
+            nm = b.get("board_name") or ""
+            if nm:
+                hit[nm] = hit.get(nm, 0) + 1
+    if not hit:
+        return None
+    top = [nm for nm, _ in sorted(hit.items(), key=lambda kv: -kv[1])[:8]]
+    covered = 0
+    for s in pool:
+        names = {b.get("board_name") or "" for b in ds.boards.get(s["code"], ())}
+        if names & set(top):
+            covered += 1
+    return round(covered / len(pool), 4)
+
+
+# ---------------------------------------------------------------- 板块序列（regime 因子用）
+# D11-25：`persist_ratio` 与 `dominance` 原先在历史重建里恒为 None，导致 regime 的
+# 加权只剩 streak + concentration 两项且都是强正项 → 综合分永不低于 0.44 →
+# **ROTATION 一次都没出现过**。这两个因子必须从数据里补出来。
+
+_MIN_BOARD_MEMBERS = 5      # 板块至少要有这么多只样本，避免 1~2 只票合成出假板块
+
+
+def board_series(ds: Dataset) -> dict[str, list[tuple[str, float]]]:
+    """按板块归属合成**板块日收益序列**（成分股等权）。
+
+    :return: ``{board_symbol: [(date, chg_pct), ...]}``，按日期升序
+    """
+    if not ds.boards:
+        return {}
+    # board_symbol -> {date: [chgs]}
+    acc: dict[str, dict[str, list[float]]] = {}
+    for code, bl in ds.boards.items():
+        bars = ds.klines.get(code) or []
+        if len(bars) < 2:
+            continue
+        for i in range(1, len(bars)):
+            pre = bars[i - 1]["c"]
+            if pre <= 0:
+                continue
+            chg = (bars[i]["c"] / pre - 1) * 100
+            for b in bl[:8]:
+                sym = str(b.get("board_symbol") or "")
+                if not sym:
+                    continue
+                acc.setdefault(sym, {}).setdefault(bars[i]["d"], []).append(chg)
+    out: dict[str, list[tuple[str, float]]] = {}
+    for sym, by_day in acc.items():
+        if len(by_day) < 20:                 # 有效天数太少 → 丢弃
+            continue
+        # 成分股数量检查：取中位数（个别日子缺数据不该让整块板块消失）
+        counts = sorted(len(v) for v in by_day.values())
+        if counts[len(counts) // 2] < _MIN_BOARD_MEMBERS:
+            continue
+        out[sym] = [(d, round(sum(v) / len(v), 4)) for d, v in sorted(by_day.items())]
+    return out
+
+
+def board_names(ds: Dataset) -> dict[str, str]:
+    """board_symbol → 板块中文名。"""
+    names: dict[str, str] = {}
+    for bl in ds.boards.values():
+        for b in bl:
+            sym = str(b.get("board_symbol") or "")
+            nm = str(b.get("board_name") or "")
+            if sym and nm and sym not in names:
+                names[sym] = nm
+    return names
+
+
+def persist_ratio(series: dict[str, list[tuple[str, float]]], date: str,
+                  top_n: int = 8, days: int = 5, top_pct: float = 0.2) -> float | None:
+    """概念持续度：今日前 ``top_n`` 强板块，在过去 ``days`` 个交易日的「强度命中率」。
+
+    与 ``live/regime_factors.concept_persistence`` **同一口径**：每个交易日把全部
+    板块按涨幅排序，前 ``top_pct`` 记「强」；统计今日前 N 强板块被判强的次数 ÷ 总次数。
+
+    :return: 0~1；样本不足（可用板块 < 10 或历史天数 < 3）→ ``None``，不猜。
+    """
+    syms = [s for s, v in series.items() if any(d == date for d, _ in v)]
+    if len(syms) < 10:
+        return None
+    # 建立 "日期 -> {sym: chg}" 的索引
+    by_date: dict[str, dict[str, float]] = {}
+    for sym in syms:
+        for d, chg in series[sym]:
+            by_date.setdefault(d, {})[sym] = chg
+    all_dates = sorted(by_date)
+    if date not in by_date:
+        return None
+    i = all_dates.index(date)
+    hist = all_dates[max(0, i - days): i]          # 过去 days 日（不含当日）
+    if len(hist) < 3:
+        return None
+
+    today = sorted(by_date[date].items(), key=lambda kv: -kv[1])
+    today_top = {s for s, _ in today[:top_n]}
+
+    hits = total = 0
+    for d in hist:
+        row = by_date[d]
+        ranked = sorted(row.items(), key=lambda kv: -kv[1])
+        cut = max(1, int(len(ranked) * top_pct))
+        strong = {s for s, _ in ranked[:cut]}
+        for sym in today_top:
+            if sym not in row:
+                continue
+            total += 1
+            if sym in strong:
+                hits += 1
+    return round(hits / total, 4) if total else None
+
+
+def dominance(ds: Dataset, pool: list[dict], date: str, top: int = 3) -> float | None:
+    """龙头集中度：成交额前 ``top`` 名占候选池的比例（regime 的 ``dominance`` 因子）。
+
+    候选池 = 当日涨停池 ∪ 当日涨幅前 50（与实盘 ``leaders / breadth`` 的口径接近）。
+    候选池太小（< 5）→ ``None``。
+    """
+    rows = []
+    for code, bars in ds.klines.items():
+        b = None
+        for x in bars:
+            if x["d"] == date:
+                b = x
+                break
+        if b is None:
+            continue
+        prev = ds.prev_bar(code, date)
+        if not prev or prev["c"] <= 0:
+            continue
+        chg = (b["c"] / prev["c"] - 1) * 100
+        rows.append((code, chg, float(b.get("amount") or 0)))
+    if len(rows) < 5:
+        return None
+    limit_codes = {s["code"] for s in pool}
+    cands = [r for r in rows if r[0] in limit_codes] + \
+            sorted(rows, key=lambda r: -r[1])[:50]
+    seen: set[str] = set()
+    uniq = []
+    for c, chg, amt in cands:
+        if c in seen:
+            continue
+        seen.add(c)
+        uniq.append((c, chg, amt))
+    if len(uniq) < 5:
+        return None
+    total_amt = sum(a for _, _, a in uniq)
+    if total_amt <= 0:
+        return None
+    top_amt = sum(a for _, _, a in sorted(uniq, key=lambda r: -r[2])[:top])
+    return round(top_amt / total_amt, 4)
+
+
+def proxy_plans(pool: list[dict], ds: Dataset, date: str, *, top_n: int = 3) -> list[dict]:
+    """由涨停池推出「次日关注标的」（**代理口径**，见模块文档）。
+
+    规则（全部可复现）：
+    1. 排除一字板（买不到，实盘口径同 `actionability.ONE_WORD`）；
+    2. 按连板数降序、成交额降序取前 ``top_n``；
+    3. 买点区间取当日收盘价的 [−6%, −2%]（回踩买入），止损 −6%，
+       ——数值来自 `limit_rules.MAX_STOP_PCT['MAIN']`，不另外发明。
+    """
+    from kagent.data.limit_rules import max_stop_pct
+
+    cands = [s for s in pool if not s.get("one_word")]
+    cands.sort(key=lambda s: (-s.get("boards", 0), -float(s.get("amount_yi") or 0)))
+    plans = []
+    for s in cands[:top_n]:
+        stop_pct = -max_stop_pct(s["code"], s["name"])
+        close = float(s["close"])
+        plans.append({
+            "code": s["code"], "name": s["name"],
+            "close": close,
+            "entry": {"zone": [round(close * 0.94, 2), round(close * 0.98, 2)]},
+            "stop": {"price": round(close * (1 + stop_pct / 100), 2), "pct": stop_pct},
+            "stance": "ATTACK",
+            "boards": s.get("boards", 0),
+        })
+    return plans
+
+
+def build_days(ds: Dataset, *, start: str = "", end: str = "") -> list[dict]:
+    """把数据集重建为 ``run_backtest(days)`` 的输入。
+
+    :param start/end: 只取这段区间内的交易日（含端点）。
+    """
+    days_all = [d for d in ds.trading_days if (not start or d >= start) and (not end or d <= end)]
+    series = board_series(ds)          # 板块日收益序列（persist_ratio 用）
+    out: list[dict] = []
+    prev_limit_up: int | None = None
+    for date in days_all:
+        breadth = day_stats(ds, date)
+        if breadth["n"] < 100:          # 样本太薄（早期日期覆盖率低）→ 跳过并说明
+            continue
+        pool = limit_up_pool(ds, date)
+        conc = concentration(ds, pool)
+        st_max = streak_max(ds, date, [s["code"] for s in pool])
+        persist = persist_ratio(series, date) if series else None
+        dom = dominance(ds, pool, date)
+        plans = proxy_plans(pool, ds, date)
+        # ⚠️ D11-25 修：bars 必须覆盖**每一个计划标的**，且用**完整**日线（含未来）
+        # 供兑现判定。早期版本只放「涨停池前 6 只」，导致 563 笔信号因
+        # 「找不到 T+1 日线」全部 pending —— 那是数据裁剪造成的假象，不是
+        # 「未来不可知」。决策期只用 date 及以前的数据由 backtest 侧保证。
+        bars = {p["code"]: ds.klines.get(p["code"], []) for p in plans}
+        out.append({
+            "date": date,
+            "breadth": breadth,
+            "total_count": breadth["n"],
+            "concentration": conc,
+            "streak_max": st_max,
+            "persist_ratio": persist,
+            "dominance": dom,
+            "prev_limit_up": prev_limit_up,
+            "limit_up_pool": pool,
+            "plans": plans,
+            "bars": bars,
+        })
+        prev_limit_up = breadth["limit_up"]
+    return out
+
+
+def describe(ds: Dataset) -> dict:
+    """数据集自检摘要（给 CLI 与文档用）。"""
+    days = ds.trading_days
+    return {
+        "meta": ds.meta,
+        "stocks": len(ds.klines),
+        "trading_days": len(days),
+        "first": days[0] if days else "",
+        "last": days[-1] if days else "",
+        "avg_bars": round(sum(len(v) for v in ds.klines.values()) / max(len(ds.klines), 1), 1),
+        "with_boards": bool(ds.boards),
+        "stocks_without_bars": 0,
+    }

@@ -1,0 +1,128 @@
+"""用历史数据集跑回测（D11-25）。
+
+## 做什么
+
+    data/history/  →  history_dataset.build_days()  →  backtest.run_backtest()  →  报告
+
+输出三块，对应评析里两条 ⚠️ 遗留：
+
+1. **by_regime**：五个市场状态各自的交易日数、成交笔数、胜率、期望（以 R 计）
+   —— 用来回答「结构市真的比轮动市好做吗」，也是校准 `REGIME_MAX_TOTAL` 的依据；
+2. **calibration**：四因子权重的跨日敏感性 —— 回答「哪个权重最该回测」；
+3. **fill_quality**：撮合可信度分布 —— 回答「这份胜率要不要打折」。
+
+## 用法
+
+    python -m scripts.run_backtest --start 2026-01-01 --end 2026-12-01
+    python -m scripts.run_backtest --report data/backtest_report.json
+
+**边界**：这是离线研究工具。标的来自 `history_dataset.proxy_plans()` 的**代理口径**
+（当日涨停池，排除一字板），不是原系统的人工复盘选股——报告里会显式标注。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="用历史数据集跑规则回测")
+    ap.add_argument("--data", default=str(ROOT / "data" / "history"), help="数据集目录")
+    ap.add_argument("--start", default="", help="起始交易日 YYYY-MM-DD")
+    ap.add_argument("--end", default="", help="结束交易日 YYYY-MM-DD")
+    ap.add_argument("--report", default="", help="把完整结果写到这个 JSON 路径")
+    ap.add_argument("--top", type=int, default=10, help="打印前 N 天明细")
+    args = ap.parse_args()
+
+    from kagent.strategy import backtest, history_dataset
+
+    t0 = time.time()
+    try:
+        ds = history_dataset.load(args.data)
+    except FileNotFoundError as exc:
+        raise SystemExit(str(exc))
+
+    info = history_dataset.describe(ds)
+    print("=" * 72)
+    print("数据集")
+    print("=" * 72)
+    print(f"  股票数     {info['stocks']}")
+    print(f"  交易日     {info['trading_days']}  （{info['first']} ~ {info['last']}）")
+    print(f"  平均日线   {info['avg_bars']} 根/只")
+    print(f"  板块归属   {'有' if info['with_boards'] else '无（concentration 因子将标为取不到）'}")
+
+    days = history_dataset.build_days(ds, start=args.start, end=args.end)
+    print(f"\n重建 {len(days)} 个交易日（breadth / 涨停池 / 连板高度全部由日 K 现算）")
+    if not days:
+        raise SystemExit("没有可用交易日：检查 --start/--end 或数据集覆盖范围")
+
+    res = backtest.run_backtest(days)
+    s = res["summary"]
+
+    print("\n" + "=" * 72)
+    print("回测结果")
+    print("=" * 72)
+    print(f"  交易日        {s['days_total']}（跳过 {s['days_skipped']}）")
+    for reason in s["days_skipped_reason"]:
+        print(f"    跳过原因：{reason}")
+    print(f"  成交笔数      {s['filled_n']}（未平仓/待定 {s['pending_n']}）")
+    print(f"  胜负          {s['wins']} 胜 / {s['losses']} 负")
+    print(f"  胜率          {s['win_rate']:.1%}" if s["win_rate"] is not None else "  胜率          —")
+    if s["expectancy_r"] is not None:
+        print(f"  期望          {s['expectancy_r']:+.4f} R")
+    print(f"  累计(T+1)     {s['total_return_pct']:+.2f}%   最大回撤 {s['max_drawdown']:.2%}")
+    print(f"  样本充足      {'是' if s['sufficient'] else '否（< ' + str(s['min_days']) + ' 个交易日）'}")
+
+    print("\n-- 按市场状态分组（回答：哪类市场里这套规则有效）--")
+    print(f"  {'regime':<16}{'交易日':>7}{'成交':>7}{'胜':>5}{'负':>5}{'胜率':>9}")
+    for name, row in sorted(s["by_regime"].items(), key=lambda kv: -(kv[1]["trades"])):
+        wr = f"{row['win_rate']:.1%}" if row["win_rate"] is not None else "—"
+        print(f"  {name:<16}{row['days']:>7}{row['trades']:>7}{row['wins']:>5}{row['losses']:>5}{wr:>9}")
+
+    print("\n-- 撮合可信度（回答：这份胜率要不要打折）--")
+    for q, n in sorted((s.get("fill_quality") or {}).items(), key=lambda kv: -kv[1]):
+        print(f"  {q:<16}{n:>6} 笔")
+
+    cal = res.get("calibration") or {}
+    print("\n-- 权重敏感性（回答：哪个权重最该回测）--")
+    print(f"  {cal.get('verdict', '—')}")
+    for name, row in (cal.get("fragile_factors") or {}).items():
+        print(f"    {name:<16} {row['days']:>4} 天翻转（{row['share']:.0%}）")
+
+    print("\n-- 结论口径 --")
+    for c in s["caveats"]:
+        print(f"  · {c}")
+    print("  · 标的来自 proxy_plans()（当日涨停池，排除一字板）——代理口径，非原系统人工选股")
+    print(f"\n耗时 {time.time() - t0:.1f}s")
+
+    if args.top:
+        print("\n" + "=" * 72)
+        print(f"前 {args.top} 天明细")
+        print("=" * 72)
+        for d in res["per_day"][: args.top]:
+            print(f"  {d['date']}  {d['regime']:<12} score={d['regime_score']:+.2f} "
+                  f"gate={d['gate']:<13} action={d['action']:<12} max={d['max_total']:.0%}")
+            for sig in d["signals"]:
+                r = (sig.get("returns") or {}).get("1")
+                rtxt = f"{float(r):+.2f}%" if r is not None else "—"
+                print(f"      {sig['code']:<8}{sig['status']:<12}{sig['fill_quality'] or '-':<13}"
+                      f"w={sig['weight']:.2%}  T+1={rtxt}")
+
+    if args.report:
+        out = Path(args.report)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps({**res, "dataset": info}, ensure_ascii=False, indent=2,
+                                  default=str), encoding="utf-8")
+        print(f"\n完整结果已写入 {out}")
+
+
+if __name__ == "__main__":
+    main()
