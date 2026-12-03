@@ -613,6 +613,17 @@ export interface Playbook {
   }
   regime: RegimePayload
   gate: GatePayload
+  /** D11-10：本次动作是否由滞回带「保持」而来（边界附近不来回跳档） */
+  hysteresis_held?: boolean
+  /** D11-09：凯利归一化后的逐票权重（不是等权摊平） */
+  allocations?: Array<{
+    code: string; name: string; kelly_pct: number; weight: number; reason: string
+    group?: string; group_label?: string; trimmed_from?: number; trim_reason?: string
+  }>
+  /** D11-08：按主线的暴露汇总 */
+  sector_exposure?: Array<{ group: string; label: string; weight: number; codes: string[] }>
+  /** D11-08：板块暴露上限触发的裁剪记录 */
+  sector_trims?: Array<{ code: string; name: string; group: string; before: number; after: number; reason: string }>
   gaps: string[]
 }
 
@@ -1061,6 +1072,27 @@ export interface PulseState {
   /** D7-30：午间休市（11:30–13:00）——脉冲降频且暂停 LLM 调用 */
   lunch_break?: boolean
   llm_allowed?: boolean
+  /** D11-01：降级/异常计数。同一 scope 反复失败 ≥3 次 → status="amber"，状态条亮黄灯 */
+  faults?: FaultsSnapshot
+  /** D11-10：两套调度的职责归属（scheduler / pulse / request / deferred） */
+  triggers?: TriggerOwners
+}
+
+/** D11-01：被吞掉的失败也要可见——否则分不清「规则说不做」和「代码坏了」 */
+export interface FaultsSnapshot {
+  total: number
+  by_scope: Record<string, number>
+  recent: { scope: string; kind: string; message: string; at: string }[]
+  last_at: string
+  status: 'ok' | 'amber' | 'unknown'
+  loud: { scope: string; count: number }[]
+}
+
+/** D11-10：谁负责触发什么。deferred 表示「暂未接线」，不得假装在跑 */
+export interface TriggerOwners {
+  owners: Record<string, string[]>
+  overlaps: { a: string; b: string; why: string; resolution: string }[]
+  note: string
 }
 
 export interface MarketSlice {

@@ -76,6 +76,35 @@ export function PlaybookCard({
           </div>
         </div>
         <p className="pb-headline">{pb.headline}</p>
+        {pb.hysteresis_held && (
+          <p className="pb-note">档位维持：仓位在分档边界附近波动，按上一档执行，避免一天内反复改主意。</p>
+        )}
+
+        {/* ①b 板块暴露（D11-08）：3 只同主线各 20% 等于一次 60% 的方向性下注 */}
+        {(pb.sector_exposure ?? []).length > 0 && (
+          <div className="pb-sec">
+            <div className="pb-sec-t">
+              板块暴露
+              {(pb.sector_trims ?? []).length > 0 && <span className="pb-warn"> · 已按上限裁剪</span>}
+            </div>
+            <div className="pb-expo">
+              {(pb.sector_exposure ?? []).map((g) => (
+                <div className="pb-expo-row" key={g.group} title={(g.codes ?? []).join('、')}>
+                  <span className="k">{g.label}</span>
+                  <span className="bar"><i style={{ width: `${Math.min(100, g.weight * 100)}%` }} /></span>
+                  <b className="mono">{Math.round(g.weight * 100)}%</b>
+                </div>
+              ))}
+            </div>
+            {(pb.sector_trims ?? []).length > 0 && (
+              <ul className="pb-evidence">
+                {(pb.sector_trims ?? []).slice(0, 3).map((t) => (
+                  <li key={t.code}>{t.name}：{Math.round(t.before * 100)}% → {Math.round(t.after * 100)}%（{t.reason}）</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
 
         {/* ② 为什么 */}
         <div className="pb-why">

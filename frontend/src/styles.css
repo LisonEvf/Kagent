@@ -1796,3 +1796,13 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
 .pa-why.blocked b { color: var(--pending); }
 .pa-why.ready { border-color: rgba(34,201,160,.4); }
 .pa-why.ready b { color: var(--confirmed); }
+
+/* ───────── D11-08 板块暴露（PlaybookCard）───────── */
+.pb-expo { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.pb-expo-row { display: grid; grid-template-columns: 96px 1fr 52px; align-items: center; gap: 8px; font-size: 12px; }
+.pb-expo-row .k { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pb-expo-row .bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.07); overflow: hidden; }
+.pb-expo-row .bar i { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, rgba(90,160,255,.55), rgba(90,160,255,.9)); }
+.pb-expo-row b { text-align: right; }
+.pb-warn { color: var(--pending); font-weight: 400; }
+.pb-note { margin: 4px 0 0; font-size: 12px; color: var(--dim); }

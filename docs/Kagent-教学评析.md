@@ -1330,3 +1330,64 @@ flowchart TB
 2. 所有"优秀/欠缺"条目均落到**文件:行号**；
 3. 关键事实（测试数、超大文件、`except` 数量、函数内导入数量、marker 使用数）用命令实测，不用 README 自述；
 4. 未使用任何网络数据、未调用 LLM、未读取 DECISIONS 作为论据（DECISIONS 仅作为"哪里出过 bug"的旁证，结论仍以代码为准）。
+---
+
+# 附录 C · 欠缺项的修复状态（2026-12-04 更新）
+
+> 基线：tag `baseline/analysis-2026-12-03`（commit `45a79b5`）
+> 改进：分支 `fix/analysis-backlog`，4 个提交，**23 项全部补齐**
+> 测试：`923 passed` → **`1015 passed`**；前端 `tsc -b && vite build` 全绿
+> 决策留痕：`DECISIONS.md` 的 **D11-01 ~ D11-23**
+
+## Agent 侧（B1–B10）
+
+| # | 欠缺 | 状态 | 修复要点 | 落点 |
+|---|---|---|---|---|
+| B1 | 96 处宽 except 静默 | ✅ | `kagent/runtime/faults.py`：计数 + 黄灯；`/pulse` 暴露 | D11-01 |
+| B2 | fallback 后校验布尔全置 True | ✅ | `LLMValidation.degraded` / `failed_checks` / `accepted` | D11-02 |
+| B3 | 缓存 key 不含 prompt 正文 | ✅ | key 追加 `sha256(context)` | D11-03 |
+| B4 | 冲突裁决两侧传同一个值 | ✅ | `side_b` 改用竞价结论；单源显式 `cross_checked=False` | D11-04 |
+| B5 | interrupt resume 语义两套 | ✅ | `_ask_human` → `HumanDecision`，未识别动作 fail-closed | D11-05 |
+| B6 | 88 处函数内导入 | ✅ | `AgentRegistry` + 装配期 selfcheck；**顺带修掉一个预存在的导入环** | D11-06 |
+| B7 | quality 挂 service 实例 | ✅ | 质量标记跟随快照；磁盘兜底同样标 degraded | D11-07 |
+| B8 | 三处超 600 行巨型模块 | ✅ | `judgements.py` 1326→76（+5 模块）；`api.py` 1613→1508（+3 模块） | D11-08 |
+| B9 | 全局可变状态未持久化 | ✅ | `decisions_store`（JSONL 只追加）；重启后可补读 | D11-09 |
+| B10 | 两套调度并存 | ✅ | `trigger_owners` 唯一归属表 + 启动自检 + 重叠登记 | D11-10 |
+
+**B8 补充说明**：拆分后 `api.py` 仍有 1508 行，但结构已从「8 类职责混装」变成
+「快照管道 + 28 个端点 + 共享数据」；剩余体量集中在 `attach_strategy`（125 行）/ `_bootstrap`（94 行）
+这类**确实需要长**的函数。拆分过程中踩到并修掉的两个陷阱已写进代码注释：
+① AST 的 `lineno` 不含装饰器；② 不能新建模块对象来包装（函数 `__globals__` 会失联）。
+
+## 量化侧（C1–C13）
+
+| # | 欠缺 | 状态 | 修复要点 | 落点 |
+|---|---|---|---|---|
+| C1 | 没有回测引擎 | ✅ | `kagent/strategy/backtest.py`：复用生产规则、决策/兑现分界 | D11-22 |
+| C2 | 胜率配对口径失真 | ✅ | `estimate_win_rate` 委托 `history_stats.pair_fifo`，只留一个实现 | D11-12 |
+| C3 | `SIZE_TOLERANCE` 未实现 | ✅ | `Fill.position_pct` + `judge(budget_pct=)` | D11-13 |
+| C4 | 绝对家数阈值 | ✅ | `total_count` + 占比判定；普涨三条件一并换算 | D11-14 |
+| C5 | 四因子权重无依据 | ✅ | 分位映射 + `weight_sensitivity()` 点名最该回测的权重 | D11-15 |
+| C6 | 规则树互斥短路 | ✅ | `RuleResult.matched` 多标签；`_pick_structure` 复用 `_match` | D11-14 |
+| C7 | 撮合乐观假设 | ✅ | `fill_quality` 三档 + `assumption_gap` + 偏差汇总 | D11-16 |
+| C8 | 组合无相关性约束 | ✅ | `strategy/portfolio.py` 板块暴露上限 | D11-17 |
+| C9 | 仓位等权非凯利归一 | ✅ | `w_i = kelly_i / Σkelly × min(budget, Σkelly)` | D11-18 |
+| C10 | 动作档位无滞回 | ✅ | `action_of(previous=)`，升档 ×1.12 / 降档 ×0.88 | D11-19 |
+| C11 | 样本窗口截断 | ✅ | `stats()` 全量；`to_dict()` 标 `closed_truncated` | D11-20 |
+| C12 | `EXTEND_RATIO` 不分板 | ✅ | `EXTEND_RATIO_BY_BOARD`（0.70/0.75/0.80） | D11-21 |
+| C13 | 交易日历只跳周末 | ✅ | `kagent/data/calendar.py` 2025–2027 休市 + 外部补录 | D11-11 |
+
+## 修正了哪两条既有断言
+
+都因为旧断言验证的是**被本文档判定为缺陷的行为**：
+
+1. `tests/test_conflict.py`：旧断言要求「单源也 `cross_checked=True`」——那正是自证；
+2. `tests/test_strategy.py::test_estimate_win_rate_from_fills`：旧输入缺 `shares`，
+   只对「全历史均价」口径成立。
+
+## 仍未做（如实说明）
+
+1. **阈值与权重仍未被历史数据校准**。本批次补的是「能量化不可靠程度」的工具
+   （`weight_sensitivity` + 回测引擎），真正校准需要接历史行情跑一轮；
+2. `postgres_store` / `redis_store` 仍未被生产接线，持久化走的是 JSONL 只追加这条路径；
+3. `api.py` 仍 1508 行（理由见 B8 补充说明）。

@@ -135,6 +135,26 @@ export function StatusBar({
         </span>
       )}
 
+      {/* D11-01：被吞掉的失败必须可见——否则分不清「规则说不做」和「代码坏了」 */}
+      {pulse?.faults && pulse.faults.status === 'amber' && (
+        <span
+          className="sb-chip warn"
+          title={
+            '反复失败（被 except 接住、但已记账）：\n'
+            + pulse.faults.loud.map((f) => `${f.scope} × ${f.count}`).join('\n')
+            + '\n\n最近一条：' + (
+              pulse.faults.recent.length > 0
+                ? pulse.faults.recent[pulse.faults.recent.length - 1].message
+                : '—'
+            )
+          }
+          style={{ color: 'var(--pending)', borderColor: 'rgba(245,181,61,.45)' }}
+        >
+          <span className="dot" style={{ background: 'var(--pending)' }} />
+          降级 <b>{pulse.faults.total}</b>
+        </span>
+      )}
+
       <span
         className="sb-chip"
         title={
