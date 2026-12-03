@@ -102,6 +102,10 @@ _pulse_state: dict = {"seq": 0, "phase": "", "collected_at": "", "alerts_seq": 0
                       "last_run": "", "duration_ms": 0}
 _pulse_lock = threading.Lock()
 
+# D11-10：上一交易日的动作档位（滞回输入）。按交易日隔离——跨日重置，
+# 否则昨天的「开仓」会把今天的档位黏住。
+_prev_action: dict = {"as_of": "", "action": ""}
+
 
 def _narrative_backoff(attempts: int) -> float:
     """失败冷却：300s 起指数退避，封顶 1800s。"""
@@ -209,6 +213,20 @@ def _alternatives_for(snap: dict, svc) -> dict:
     return out
 
 
+def _previous_action(as_of: str) -> str | None:
+    """取同一交易日内上一次的动作档位（D11-10 滞回输入）；跨日返回 None。"""
+    with _decisions_lock:
+        if _prev_action.get("as_of") != as_of:
+            return None
+        return _prev_action.get("action") or None
+
+
+def _remember_action(as_of: str, action: str) -> None:
+    with _decisions_lock:
+        _prev_action["as_of"] = as_of
+        _prev_action["action"] = action
+
+
 def attach_strategy(payload: dict, snap: dict, cards: list[dict], ctx: dict) -> dict:
     """把策略层结果挂到行动台上（就地修改并返回，便于测试）。
 
@@ -314,8 +332,13 @@ def attach_strategy(payload: dict, snap: dict, cards: list[dict], ctx: dict) -> 
         phases=payload.get("windows") or [],
         trading=trading,
         blocked_by=blocked_by,
+        # D11-10：同交易日内保持上一动作，避免档位在边界附近来回跳
+        previous_action=_previous_action(str(payload.get("as_of") or snap.get("as_of") or "")),
+        # D11-08：组合层板块暴露上限需要主线归属
+        hot=snap.get("hot_concepts") or [],
     )
     payload["playbook"] = pb.to_dict()
+    _remember_action(str(payload.get("as_of") or snap.get("as_of") or ""), pb.action)
     payload["trading"] = trading
     # 信号账本：冻结当日计划/判断/信号（只追加、同日幂等）。失败不影响主链路。
     try:

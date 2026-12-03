@@ -94,7 +94,22 @@ class MarketSnapshot(BaseModel):
     limit_up_st: int = 0                                             # A3：ST 涨停数
     limit_up_ex_st: int = 0                                          # A3：非 ST 涨停数
     golden_sample: bool = False                                      # A3：测试 golden 标记
+    # D11-04：全市场股票总数。给了它，规则引擎才能把「上涨 ≥3500 家」这类
+    # 绝对家数阈值换算成**占比**——A 股从 4000 只扩到 5500 只时，同一个
+    # 「上涨 3500 家」的含义完全不同。缺省 0 表示未知，引擎自动退回绝对家数。
+    total_count: int = 0
     timestamp: datetime = Field(default_factory=datetime.now)
+
+    @property
+    def up_ratio(self) -> float:
+        """上涨占比（分母 = 上涨 + 下跌，或 total_count 中较大者）。"""
+        denom = max(self.advance_count + self.decline_count, self.total_count, 0)
+        return round(self.advance_count / denom, 4) if denom else 0.0
+
+    @property
+    def limit_up_share(self) -> float:
+        """涨停家数占全市场比例（无 total_count 时为 0）。"""
+        return round(self.limit_up / self.total_count, 4) if self.total_count else 0.0
 
 
 class LimitUpStock(BaseModel):

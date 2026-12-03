@@ -112,6 +112,9 @@ class Fill:
     regime: str = ""               # 当时的市场状态（STRUCTURE/ROTATION/...）
     signal_kind: str = ""          # 触发信号（PLAN_ENTRY / manual / stop / target ...）
     kelly_pct: float = 0.0         # 当时的凯利建议仓位（用于执行偏差比对）
+    # D11-03：本次买入后该票持仓占权益的比例。归因用它判断仓位是否超出剧本预算
+    # （SIZE_TOLERANCE）；旧实现让此字段恒为空，那条规则从未生效过。
+    position_pct: float | None = None
     equity_before: float = 0.0
 
     def to_dict(self) -> dict:
@@ -122,6 +125,7 @@ class Fill:
             "reason": self.reason, "plan_ref": self.plan_ref,
             "playbook_action": self.playbook_action, "regime": self.regime,
             "signal_kind": self.signal_kind, "kelly_pct": self.kelly_pct,
+            "position_pct": self.position_pct,
             "equity_before": round(self.equity_before, 2),
         }
 
@@ -147,6 +151,8 @@ class ClosedTrade:
     playbook_action: str = ""
     regime: str = ""
     kelly_pct: float = 0.0
+    # D11-03：开仓时该票持仓占权益比例（执行偏差判定用）
+    position_pct: float | None = None
     bars_held: int = 0
 
     def to_dict(self) -> dict:
@@ -157,7 +163,8 @@ class ClosedTrade:
             "pnl": round(self.pnl, 2), "ret_pct": round(self.ret_pct, 2), "win": self.win,
             "reason_open": self.reason_open, "reason_close": self.reason_close,
             "plan_ref": self.plan_ref, "playbook_action": self.playbook_action,
-            "regime": self.regime, "kelly_pct": self.kelly_pct, "bars_held": self.bars_held,
+            "regime": self.regime, "kelly_pct": self.kelly_pct,
+            "position_pct": self.position_pct, "bars_held": self.bars_held,
         }
 
 
@@ -197,8 +204,14 @@ class PaperAccount:
     def buy(self, *, code: str, name: str, price: float, shares: int, date: str,
             reason: str = "", plan_ref: str = "", playbook_action: str = "",
             regime: str = "", signal_kind: str = "", kelly_pct: float = 0.0,
+            position_pct: float | None = None,
             slippage_bps: float = SLIPPAGE_BPS) -> Fill | None:
-        """买入（含滑点与费用）。资金不足或数量非法 → 返回 ``None``，绝不透支。"""
+        """买入（含滑点与费用）。资金不足或数量非法 → 返回 ``None``，绝不透支。
+
+        :param position_pct: 本次买入后的**持仓占权益比例**（D11-03）。
+            归因要用它来判断「仓位是否超出剧本给的预算」（``SIZE_TOLERANCE``）；
+            旧实现让这个字段一直为空，导致那条判断规则从未生效。
+        """
         shares = lots_of(shares)
         if shares <= 0 or price <= 0:
             return None
@@ -234,7 +247,8 @@ class PaperAccount:
                  code=code, name=name, side=BUY, price=exec_price, shares=shares,
                  amount=amount, fee=fee, reason=reason, plan_ref=plan_ref,
                  playbook_action=playbook_action, regime=regime,
-                 signal_kind=signal_kind, kelly_pct=kelly_pct, equity_before=eq_before)
+                 signal_kind=signal_kind, kelly_pct=kelly_pct, equity_before=eq_before,
+                 position_pct=position_pct)
         self.fills.append(f)
         return f
 
@@ -284,6 +298,7 @@ class PaperAccount:
                 playbook_action=self._open_action(code),
                 regime=self._open_regime(code),
                 kelly_pct=self._open_kelly(code),
+                position_pct=self._open_position_pct(code),
                 bars_held=bars_held,
             ))
             del self.positions[code]
@@ -314,6 +329,11 @@ class PaperAccount:
     def _open_kelly(self, code: str) -> float:
         f = self._first_buy(code)
         return f.kelly_pct if f else 0.0
+
+    def _open_position_pct(self, code: str) -> float | None:
+        """首次买入时记录的持仓占比（D11-03）。"""
+        f = self._first_buy(code)
+        return f.position_pct if f else None
 
     # ---------------------------------------------------------------- 盯市
     def mark(self, prices: dict[str, float]) -> None:
@@ -347,6 +367,11 @@ class PaperAccount:
         return round(worst, 4)
 
     def stats(self) -> dict:
+        """统计口径：**始终基于全部已平仓样本**（D11-11）。
+
+        与 :meth:`to_dict` 的展示截断无关——那边截的是「给人看的列表」，
+        这里算的是「喂给凯利的样本」。两者混用会让胜率随展示窗口漂移。
+        """
         closed = self.closed
         wins = [t for t in closed if t.win]
         losses = [t for t in closed if not t.win]
@@ -374,14 +399,38 @@ class PaperAccount:
             "open_positions": [p.to_dict() for p in self.positions.values()],
         }
 
-    def to_dict(self) -> dict:
+    def to_dict(self, *, fills_limit: int = 200, closed_limit: int = 100) -> dict:
+        """可序列化视图（D11-11：展示截断与统计全量分离）。
+
+        旧实现只截断列表、不告知截断——下游拿 ``closed``（最近 100 笔）去算
+        胜率，就会在**统计时**把早期样本静默丢掉，凯利的样本永远只在最近
+        100~200 笔的窗口里滚动。
+
+        现在：
+
+        - ``stats`` 始终基于**全部** ``self.closed`` / ``self.fills`` 计算；
+        - ``*_truncated`` 与 ``total_*`` 明确标注列表是视图、总量是多少；
+        - 需要全量时传 ``closed_limit=-1`` / ``fills_limit=-1``。
+        """
+
+        def _view(items: list, limit: int) -> list:
+            return list(items) if limit is None or limit < 0 else items[-limit:]
+
         return {
             "name": self.name, "created_at": self.created_at,
             "stats": self.stats(),
             "positions": [p.to_dict() for p in self.positions.values()],
-            "fills": [f.to_dict() for f in self.fills[-200:]],
-            "closed": [t.to_dict() for t in self.closed[-100:]],
-            "equity_curve": self.equity_curve[-120:],
+            "fills": [f.to_dict() for f in _view(self.fills, fills_limit)],
+            "closed": [t.to_dict() for t in _view(self.closed, closed_limit)],
+            "equity_curve": _view(self.equity_curve, 120),
+            # 截断元数据：下游据此判断「看到的是视图还是全量」
+            "total_fills": len(self.fills),
+            "total_closed": len(self.closed),
+            "closed_truncated": closed_limit is not None and closed_limit >= 0
+            and len(self.closed) > closed_limit,
+            "fills_truncated": fills_limit is not None and fills_limit >= 0
+            and len(self.fills) > fills_limit,
+            "stats_basis": "all",
         }
 
     def reset(self) -> None:

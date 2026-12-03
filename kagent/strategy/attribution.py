@@ -134,6 +134,7 @@ def judge(
     bars_after: list[dict] | None = None,
     limit_pct: float = 10.0,
     seal_ratio: float | None = None,
+    budget_pct: float | None = None,
 ) -> TradeVerdict:
     """给一笔已平仓交易定性。
 
@@ -141,6 +142,12 @@ def judge(
     :param plan: 当时的计划行（来自 ledger，含 ``tradable`` / ``stop``）。
     :param entry_bar: 买入当日日 K。
     :param bars_after: 买入后到卖出之间的日 K（升序），用于判定「被骗」。
+    :param budget_pct: 剧本给这张票的单票预算（``playbook.new_positions.single_pct``）。
+        给出时配合 ``trade["position_pct"]`` 判定「仓位超出剧本」=
+        ``实际仓位 > 预算 × SIZE_TOLERANCE``（D11-03）。
+
+        旧实现把 ``SIZE_TOLERANCE`` 声明成常量却从未使用——那条「执行偏差」规则
+        因此一直失效。
     """
     ret = float(trade.get("ret_pct") or 0)
     win = bool(trade.get("win"))
@@ -158,11 +165,19 @@ def judge(
     # ---- ① 执行偏差：仓位超剧本 / 明令不可执行仍买入 ----
     slip: list[str] = []
     kelly_pct = float(trade.get("kelly_pct") or 0)
-    # 用「买入时的实际仓位」无法回填时，退化为「是否有凯利建议」这一弱判据
     if kelly_pct > 0 and trade.get("playbook_action") in ("CONFIRM_ONLY", "HOLD_ONLY", "NO_TRADE"):
         slip.append(f"剧本动作 {trade.get('playbook_action')} 明确不允许开新仓，但账户还是买了")
     if plan is not None and plan.get("tradable") is False:
         slip.append(f"计划当日判定不可执行（{plan.get('exec_level') or '买不到'}），账户仍成交")
+    # D11-03：真实仓位 vs 剧本预算（SIZE_TOLERANCE 终于生效）
+    pos_pct = trade.get("position_pct")
+    if pos_pct is not None and budget_pct and float(budget_pct) > 0:
+        ratio = float(pos_pct) / float(budget_pct)
+        if ratio > SIZE_TOLERANCE:
+            slip.append(
+                f"仓位超剧本：实际上仓 {float(pos_pct):.1%} = 预算 {float(budget_pct):.1%} 的 "
+                f"{ratio:.2f} 倍（容差 {SIZE_TOLERANCE:.1f}）"
+            )
     if slip:
         evidence.extend(slip)
         return TradeVerdict(**base, category=EXECUTION_SLIP, label=LABEL[EXECUTION_SLIP],

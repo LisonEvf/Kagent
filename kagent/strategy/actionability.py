@@ -41,7 +41,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from kagent.data.limit_rules import LIMIT_PCT, board_label, is_st
+from kagent.data.limit_rules import LIMIT_PCT, board_label, extend_ratio, is_st
 
 # ---------------------------------------------------------------- 档位
 
@@ -65,7 +65,8 @@ EXEC_LABEL = {
 UNTRADABLE = {SEALED, ONE_WORD}
 
 # 「延伸段」阈值：当日涨幅超过分板涨停幅的这一比例，就视为追高性价比差。
-# 主板 10% × 0.7 = 7%；创业板/科创板 20% × 0.7 = 14%；ST 5% × 0.7 = 3.5%。
+# D11-12：已抽出到 ``limit_rules.EXTEND_RATIO_BY_BOARD`` 按板块分档
+# （10cm 0.70 / 20cm 0.75 / 30cm 0.80）。此处仅保留名称，供旧调用方引用。
 EXTEND_RATIO = 0.7
 
 # 封单强度（封单金额 / 成交额）达到此值 → 明天大概率一字，连回踩都没有
@@ -208,9 +209,13 @@ def classify_execution(
         )
 
     pct_cap = LIMIT_PCT["ST"] if is_st(name) else LIMIT_PCT[_board_key(code)]
-    extend_line = round(pct_cap * 100 * EXTEND_RATIO, 2)
+    # D11-12：延伸比例按板块分档（10cm 0.70 / 20cm 0.75 / 30cm 0.80），
+    # 不再对 20cm、30cm 票沿用 10cm 的 0.7 —— 波动率不同，同一个相对位置
+    # 意味着完全不同的「剩余空间」。
+    ratio_of_board = extend_ratio(code, name)
+    extend_line = round(pct_cap * 100 * ratio_of_board, 2)
     if chg >= extend_line:
-        cap_txt = f"{pct_cap * 100:.0f}% × {EXTEND_RATIO:.0%}"
+        cap_txt = f"{pct_cap * 100:.0f}% × {ratio_of_board:.0%}"
         return Executability(
             EXTENDED, EXEC_LABEL[EXTENDED], True,
             [(f"当日 {chg:+.2f}% ≥ 延伸线 {extend_line:.1f}%"

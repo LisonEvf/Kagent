@@ -153,6 +153,31 @@ def factor_persistence(persist_ratio: float | None) -> float:
     return _tri(persist_ratio, PERSIST_STRONG, PERSIST_WEAK)
 
 
+# ---------------------------------------------------------------- D11-05 分位映射
+# 旧实现是**线性三段映射**（``_tri``）：persistence 0.55→+1、0.25→−1，中间线性。
+# 但真实关系大概率非线性——0.55 与 0.90 的区分度远小于 0.20 与 0.40。
+# 这里提供**分位映射**：给定该因子的历史分布，把当前值映射到其在分布中的位置。
+# 无历史分布时退回线性（保持向后兼容），并在 ``factors["basis"]`` 里标明用的是什么。
+
+def factor_by_percentile(value: float | None, series: list[float] | None) -> float | None:
+    """把 ``value`` 映射到 ``series`` 分布中的分位，再线性拉到 [−1, +1]。
+
+    :param value: 当日因子值。
+    :param series: 该因子的历史值（建议 ≥30 个交易日）；空/None → 返回 None（不参与）。
+    :return: ``(2 × 分位 − 1)`` ∈ [−1, 1]；分位 = 严格小于 value 的样本占比。
+    """
+    if value is None or not series:
+        return None
+    vals = [float(x) for x in series if x is not None]
+    if len(vals) < 5:
+        return None
+    below = sum(1 for x in vals if x < value)
+    same = sum(1 for x in vals if x == value)
+    # 并列取中点，避免整数型因子（连板高度）被系统性低估
+    pct = (below + same / 2.0) / len(vals)
+    return round(max(-1.0, min(1.0, 2.0 * pct - 1.0)), 4)
+
+
 def factor_concentration(concentration: float | None) -> float:
     """集中度因子：涨停是否挤在同一批概念里（分散 = 轮动）。"""
     if concentration is None:
@@ -354,3 +379,84 @@ def classify_regime(
                     ev=[f"综合分 {score:+.2f} 居中，但宽度向上"])
     return make(REGIME_TREND, can_open=True, max_total=REGIME_MAX_TOTAL[REGIME_TREND],
                 ev=[f"综合分 {score:+.2f} 居中、宽度中性 → 震荡降仓"])
+
+
+# ---------------------------------------------------------------- D11-05 权重敏感性
+
+# 敏感性分析用的扰动幅度（每个因子单独 ±0.10，其余按原权重重归一）
+_SENSITIVITY_WIGGLE = (-0.10, +0.10)
+
+
+def weight_sensitivity(factors: dict) -> dict:
+    """当前判定对**因子权重**有多敏感（D11-05）。
+
+    背景：``W_PERSIST/CONC/STREAK/DOM = 0.40/0.30/0.20/0.10`` 这组权重在代码里
+    没有说明来源，也无回测依据——而权重直接决定 ``state``，``state`` 又直接决定
+    仓位上限 ``REGIME_MAX_TOTAL``。**等于「拍出来的权重直接等于仓位」。**
+
+    这里不改权重，只如实量化：把每个因子的权重分别 ±0.10（其余重归一），
+    看综合分与结论档位会不会翻转。**翻转越多的因子，就是越该去回测的那一个。**
+
+    :param factors: ``classify_regime`` 结果里的 ``regime.factors``。
+    :return: ``{base_score, base_band, weights, items, fragile, verdict}``
+    """
+    raw = {
+        "persistence": factors.get("persistence"),
+        "concentration": factors.get("concentration"),
+        "streak_max": factors.get("streak_max"),
+        "dominance": factors.get("dominance"),
+    }
+    fv = {
+        "persistence": factors.get("persistence_factor", 0.0),
+        "concentration": factors.get("concentration_factor", 0.0),
+        "streak_max": factors.get("streak_factor", 0.0),
+        "dominance": factors.get("dominance_factor", 0.0),
+    }
+    available = {k: (raw[k] is not None) for k in raw}
+    base_weights = {"persistence": W_PERSIST, "concentration": W_CONC,
+                    "streak_max": W_STREAK, "dominance": W_DOM}
+    base_score = factors.get("score", 0.0)
+    if not any(available.values()):
+        return {"base_score": 0.0, "base_band": None, "weights": base_weights,
+                "items": [], "fragile": [], "verdict": "无可用因子，无法评估敏感性"}
+
+    def band(score: float) -> str:
+        if score >= SCORE_STRUCT:
+            return REGIME_STRUCTURE
+        if score <= SCORE_ROTATION:
+            return REGIME_ROTATION
+        return REGIME_TREND
+
+    base_band = band(base_score)
+    items: list[dict] = []
+    fragile: list[str] = []
+    for k in base_weights:
+        if not available[k]:
+            continue
+        for delta in _SENSITIVITY_WIGGLE:
+            w = dict(base_weights)
+            w[k] = max(0.01, w[k] + delta)
+            active_w = sum(w[i] for i in w if available[i])
+            if active_w <= 0:
+                continue
+            score = round(_clamp(sum(w[i] * fv[i] for i in w if available[i]) / active_w), 3)
+            b = band(score)
+            flips = b != base_band
+            items.append({"factor": k, "delta": delta, "score": score, "band": b, "flips": flips})
+            if flips:
+                fragile.append(k)
+
+    fragile = sorted(set(fragile))
+    if fragile:
+        verdict = (f"结论对 {'、'.join(fragile)} 的权重敏感（±0.10 即翻转档位）——"
+                   f"这几个权重应当优先用历史数据回测，而不是沿用当前先验值")
+    else:
+        verdict = "结论对四因子权重不敏感（±0.10 内档位稳定）"
+    return {
+        "base_score": base_score,
+        "base_band": base_band,
+        "weights": base_weights,
+        "items": items,
+        "fragile": fragile,
+        "verdict": verdict,
+    }

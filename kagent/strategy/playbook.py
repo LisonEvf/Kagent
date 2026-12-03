@@ -33,7 +33,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from kagent.strategy import gating, regime
+from kagent.strategy import gating, portfolio, regime
 
 # ---------------------------------------------------------------- 打法与动作
 
@@ -65,6 +65,10 @@ ACTION_LABEL = {
 BAND_OPEN = 0.30        # ≥30% → 开仓
 BAND_SMALL = 0.10       # ≥10% → 小仓试错
 BAND_CONFIRM = 0.03     # ≥3%  → 只做确认
+# D11-10：档位滞回带宽。升档需越过 BAND×(1+H)，降档需跌破 BAND×(1−H)，
+# 避免 max_total 在边界附近抖动时「今天做什么」一天内翻来覆去。
+# 12% 对应 30%↔33.6%、10%↔11.2% 等，量级上与一次常规数据刷新相当。
+HYSTERESIS = 0.12
 
 SINGLE_CAP_BY_MODE = {MODE_MAINLINE: 0.20, MODE_CONFIRM: 0.10, MODE_DEFENSE: 0.0}
 MAX_NEW_BY_MODE = {MODE_MAINLINE: 2, MODE_CONFIRM: 1, MODE_DEFENSE: 0}
@@ -96,6 +100,13 @@ class Playbook:
     regime: dict = field(default_factory=dict)
     gate: dict = field(default_factory=dict)
     gaps: list = field(default_factory=list)
+    # D11-10：本次动作是否由滞回带「保持」而来（UI 可标注「档位维持」）
+    hysteresis_held: bool = False
+    # D11-09：凯利归一化后的逐票权重（[{"code","name","kelly_pct","weight","reason"}]）
+    allocations: list = field(default_factory=list)
+    # D11-08：板块暴露上限触发的裁剪记录 + 按主线的暴露汇总
+    sector_trims: list = field(default_factory=list)
+    sector_exposure: list = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -115,25 +126,65 @@ class Playbook:
             "regime": dict(self.regime),
             "gate": dict(self.gate),
             "gaps": list(self.gaps),
+            "hysteresis_held": self.hysteresis_held,
+            "allocations": list(self.allocations),
+            "sector_trims": list(self.sector_trims),
+            "sector_exposure": list(self.sector_exposure),
         }
 
 
-def action_of(max_total: float, *, can_open: bool, tradable_plans: int) -> str:
-    """总仓上限 → 动作档位（可复算）。
+def action_of(max_total: float, *, can_open: bool, tradable_plans: int,
+              previous: str | None = None) -> str:
+    """总仓上限 → 动作档位（可复算，D11-10：带滞回）。
 
     括号里的交易时段：动作描述的是「**下一次开仓**」的指令，不是「此刻能不能下单」。
     收盘后（``trading=False``）所有「最多开 N 只 / 今天可买 X 只」的文案都要加时段限定，
     否则 23:00 看到「今天最多开 1 只」会被误读成「现在还能买」——实测踩过这个坑。
+
+    D11-10 滞回（hysteresis）：旧实现是纯阈值分档，``max_total`` 在边界附近
+    抖动会让动作在「开仓 ↔ 小仓试错」之间来回跳（当天两个不同的「今天做什么」）。
+    现在：
+
+    - **升档要越过 ``BAND × (1 + HYSTERESIS)``**（要求更足的理由才升级）；
+    - **降档要跌破 ``BAND × (1 − HYSTERESIS)``**（小回落不降级）；
+    - 处于边界带内时**保持上一次档位**（``previous``），没有 history 时按裸阈值。
+
+    :param previous: 上一次给出的动作档位（``ACTION_*``）；缺省无滞回。
     """
     if not can_open or tradable_plans <= 0:
         return ACTION_CONFIRM
-    if max_total >= BAND_OPEN:
-        return ACTION_OPEN
-    if max_total >= BAND_SMALL:
-        return ACTION_SMALL
-    if max_total >= BAND_CONFIRM:
-        return ACTION_CONFIRM
-    return ACTION_NONE
+
+    # 裸阈值分档（无 history 时的行为，保持向后兼容）
+    def raw(v: float) -> str:
+        if v >= BAND_OPEN:
+            return ACTION_OPEN
+        if v >= BAND_SMALL:
+            return ACTION_SMALL
+        if v >= BAND_CONFIRM:
+            return ACTION_CONFIRM
+        return ACTION_NONE
+
+    target = raw(max_total)
+    if previous not in ACTION_LABEL or previous == target:
+        return target
+
+    # 只在「相邻档」之间做滞回；跨越多档（如 HOLD → OPEN）直接按裸阈值
+    order = [ACTION_NONE, ACTION_CONFIRM, ACTION_SMALL, ACTION_OPEN]
+    try:
+        i_prev, i_tgt = order.index(previous), order.index(target)
+    except ValueError:
+        return target
+    if abs(i_prev - i_tgt) > 1:
+        return target
+
+    bands = {ACTION_OPEN: BAND_OPEN, ACTION_SMALL: BAND_SMALL,
+             ACTION_CONFIRM: BAND_CONFIRM, ACTION_NONE: 0.0}
+    if i_tgt > i_prev:          # 升档：必须越过「上沿」
+        need = bands[target] * (1 + HYSTERESIS)
+        return target if max_total >= need else previous
+    # 降档：必须跌破「下沿」
+    held = bands[previous] * (1 - HYSTERESIS)
+    return previous if max_total >= held else target
 
 
 def _when(trading: bool | None) -> str:
@@ -175,6 +226,8 @@ def build_playbook(
     phases: list[dict] | None = None,
     trading: bool | None = None,
     blocked_by: str = "",
+    previous_action: str | None = None,
+    hot: list[dict] | None = None,
 ) -> Playbook:
     """合成今日决策卡。
 
@@ -218,7 +271,10 @@ def build_playbook(
         })
 
     can_open = bool(regime_obj.can_open_new and gate_obj.factor > 0 and tradable)
-    action = action_of(max_total, can_open=can_open, tradable_plans=len(tradable))
+    action = action_of(max_total, can_open=can_open, tradable_plans=len(tradable),
+                       previous=previous_action)
+    hysteresis_held = bool(previous_action and action != action_of(
+        max_total, can_open=can_open, tradable_plans=len(tradable)))
     if action == ACTION_CONFIRM and not tradable:
         # 一只都买不到：如果市场本身允许开仓，那是「等机会」而不是「被 rule 拦」
         action = ACTION_CONFIRM
@@ -226,6 +282,40 @@ def build_playbook(
         action = ACTION_HOLD if holdings else ACTION_NONE
 
     single_pct = round(min(0.10, max_total / max(max_new, 1)) if max_total > 0 else 0.0, 3)
+
+    # D11-09：**凯利归一化分配**（原先这里是等权 max_total/new_max，凯利只是参考值）
+    #
+    #     w_i = 单票上限 × [ kelly_i / Σ kelly_j ]  （只在前 max_new 只可执行标的上归一）
+    #
+    # 这样「凯利给了 18% / 4%」不会被摊平成「各 11%」。总权重仍受
+    # ``min(max_total, Σ kelly_i)`` 约束——**凯利只能在预算之内分配，不能突破预算**。
+    # 全部 kelly 为 0 或缺失时，退回等权（保证老行为可用）。
+    allocations: list[dict] = []
+    trims: list[dict] = []
+    if tradable and max_total > 0:
+        picks = tradable[:max_new]
+        kellys = [max(0.0, float((p.get("kelly") or {}).get("pct") or 0.0)) for p in picks]
+        total_kelly = sum(kellys)
+        if total_kelly <= 0:
+            equal = max_total / max(len(picks), 1)
+            caps = [min(equal, 0.10)] * len(picks)
+            method = "equal"
+        else:
+            budget = min(max_total, total_kelly)
+            caps = [round(c / total_kelly * budget, 4) for c in kellys]
+            method = "kelly_normalized"
+        for p, k, c in zip(picks, kellys, caps):
+            allocations.append({
+                "code": p.get("code"), "name": p.get("name"),
+                "kelly_pct": round(k, 4), "weight": c,
+                "reason": ("按凯利占比分配" if method == "kelly_normalized"
+                           else "凯利均不可用，按等权分配"),
+            })
+        # D11-08：组合层板块暴露上限——3 只同主线各 20% 等于一次 60% 的方向性下注
+        allocations, trims = portfolio.apply_sector_cap(
+            allocations, max_total=max_total, hot=hot, plans=plans)
+        if allocations:
+            single_pct = round(max(a["weight"] for a in allocations), 4)
 
     # ---------------- 文案 ----------------
     why = [
@@ -344,4 +434,8 @@ def build_playbook(
         regime=regime_obj.to_dict(),
         gate=gate_obj.to_dict(),
         gaps=gaps,
+        hysteresis_held=hysteresis_held,
+        allocations=allocations,
+        sector_trims=trims,
+        sector_exposure=portfolio.summarize_groups(allocations),
     )

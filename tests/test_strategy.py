@@ -242,16 +242,53 @@ def test_kelly_zero_or_negative_stop():
 
 
 def test_estimate_win_rate_from_fills():
+    """D11-02：胜率口径统一为 history_stats 的 FIFO 逐笔配对。"""
     fills = [
-        {"code": "A", "side": "buy", "price": 10},
-        {"code": "A", "side": "sell", "price": 11},   # 赢
-        {"code": "B", "side": "buy", "price": 10},
-        {"code": "B", "side": "sell", "price": 9},    # 输
-        {"code": "C", "side": "buy", "price": 10},    # 未平仓，不计入胜率
+        {"code": "A", "side": "buy", "price": 10, "shares": 100, "date": "2026-11-20"},
+        {"code": "A", "side": "sell", "price": 11, "shares": 100, "date": "2026-11-21"},  # 赢
+        {"code": "B", "side": "buy", "price": 10, "shares": 100, "date": "2026-11-20"},
+        {"code": "B", "side": "sell", "price": 9, "shares": 100, "date": "2026-11-21"},   # 输
+        {"code": "C", "side": "buy", "price": 10, "shares": 100, "date": "2026-11-21"},   # 未平仓
     ]
     p, n = kelly.estimate_win_rate(fills)
     assert p == 0.5 and n == 2
     assert kelly.estimate_win_rate([]) == (None, 0)
+
+
+def test_estimate_win_rate_uses_fifo_not_average_price():
+    """D11-02 回归：旧口径「全历史买入均价 vs 每次卖出」会把下面这笔判错。
+
+    先 10 元买 100 股、再 20 元买 100 股，15 元卖出 100 股：
+    - 旧口径：均价 (10+20)/2 = 15 → 卖出 15 元 ≠ 15 元 → 记「输」，且 n 计错；
+    - FIFO 口径：先卖最早那批 10 元买入 → (15/10−1) = +50% → 记「赢」。
+    """
+    fills = [
+        {"code": "X", "side": "buy", "price": 10, "shares": 100, "date": "2026-11-18"},
+        {"code": "X", "side": "buy", "price": 20, "shares": 100, "date": "2026-11-19"},
+        {"code": "X", "side": "sell", "price": 15, "shares": 100, "date": "2026-11-20"},
+    ]
+    from kagent.strategy.history_stats import pair_fifo
+
+    trades, open_buys = pair_fifo(fills)
+    assert len(trades) == 1
+    assert trades[0].buy_price == 10.0, "FIFO 必须先配最早那批"
+    assert trades[0].ret_pct == pytest.approx(50.0)
+    assert open_buys == 1
+
+    p, n = kelly.estimate_win_rate(fills)
+    assert p == 1.0 and n == 1
+
+
+def test_estimate_win_rate_delegates_to_history_stats():
+    """确保只剩一个实现：两条路径给出同样的数。"""
+    from kagent.strategy.history_stats import trade_stats
+
+    fills = [
+        {"code": "A", "side": "buy", "price": 10, "shares": 100, "date": "2026-11-20"},
+        {"code": "A", "side": "sell", "price": 12, "shares": 100, "date": "2026-11-21"},
+    ]
+    st = trade_stats(fills)
+    assert kelly.estimate_win_rate(fills) == (st.win_rate, st.paired)
 
 
 def test_min_win_rate_matches_breakeven():

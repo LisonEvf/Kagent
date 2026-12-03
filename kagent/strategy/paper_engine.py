@@ -145,14 +145,15 @@ class Engine:
             self.account.mark(prices)
             equity = self.account.snapshot_equity(as_of)
             for p in plans:
-                self.memory[str(p.get("code"))] = {
+                # 合并而非覆盖：买入时记下的 budget_pct 不能被计划元数据冲掉
+                self.memory.setdefault(str(p.get("code")), {}).update({
                     "stop": (p.get("stop") or {}).get("price"),
                     "t1": (p.get("target") or {}).get("t1"),
                     "t2": (p.get("target") or {}).get("t2"),
                     "plan_ref": f"{p.get('code')}:{as_of}",
                     "regime": ((playbook or {}).get("regime") or {}).get("state"),
                     "action": action,
-                }
+                })
             self.last_run = as_of
             self.last_action = action
             if buys:
@@ -251,6 +252,9 @@ class Engine:
             shares = paper_mod.lots_of(cash_budget / price)
             if shares <= 0:
                 continue
+            # D11-03：记录**实际**持仓占比（成交额 / 权益），供归因判断是否超预算。
+            # 用 shares×price 而非 cash_budget：整手截断后实际占比可能明显低于预算。
+            actual_pct = round(shares * price / equity, 4) if equity > 0 else None
             f = self.account.buy(
                 code=code, name=str(p.get("name") or ""), price=price, shares=shares,
                 date=as_of,
@@ -258,7 +262,10 @@ class Engine:
                 plan_ref=f"{code}:{as_of}", playbook_action=action,
                 regime=str((playbook.get("regime") or {}).get("state") or ""),
                 signal_kind="plan_entry", kelly_pct=kelly_pct,
+                position_pct=actual_pct,
             )
+            # 剧本预算随成交一起记下：归因时需要「当时的预算」才能判超仓
+            self.memory.setdefault(code, {})["budget_pct"] = single_pct
             if f:
                 out.append(f)
         return out
@@ -281,8 +288,11 @@ class Engine:
                     after = bars[i:]
                     break
             limit_pct = limit_pct_fn(t.code, t.name) if limit_pct_fn else 10.0
+            # D11-03：把当年该票的剧本预算传给归因，SIZE_TOLERANCE 才真正生效
+            budget_pct = float((self.memory.get(t.code) or {}).get("budget_pct") or 0) or None
             verdicts.append(attr.judge(d, plan=plan, entry_bar=entry_bar,
-                                       bars_after=after, limit_pct=limit_pct))
+                                       bars_after=after, limit_pct=limit_pct,
+                                       budget_pct=budget_pct))
         summary = attr.summarize(verdicts)
         return {"summary": summary, "lessons": lesson_mod.build_lessons(summary)}
 

@@ -211,13 +211,11 @@ class TradeScheduler:
 
     @staticmethod
     def prev_trading_day(date_str: str | None = None) -> str:
-        """返回上一个交易日（跳过周末）。"""
-        from datetime import timedelta as _td
-        d = Clock.now().date() if date_str is None else __import__("datetime").date.fromisoformat(date_str)
-        d -= _td(days=1)
-        while d.weekday() >= 5:
-            d -= _td(days=1)
-        return d.isoformat()
+        """返回上一个交易日（D11-13：走法定休市日历，不再只跳周末）。"""
+        from kagent.data.calendar import prev_trading_day as _prev
+
+        base = date_str or Clock.today()
+        return _prev(base)
 
     async def catch_up_on_start(self) -> list[str]:
         """L1 启动追赶：检查当天已过时刻的 job，在交易时段内立即补跑。

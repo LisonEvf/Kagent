@@ -39,11 +39,24 @@ class _PoolLike:
 
 
 class RuleEngine:
-    """结构类型判定引擎。阈值来自 threshold_config（语义记忆），默认值见 plan §6.1。"""
+    """结构类型判定引擎。阈值来自 threshold_config（语义记忆），默认值见 plan §6.1。
+
+    D11-04（占比化）与 D11-06（多标签）：
+
+    - **占比优先**：给了 ``snapshot.total_count``（全市场只数）时，家数阈值
+      一律换算成占比再比（``puzhang_advance_ratio`` 等）。A 股从 4000 只扩到
+      5500 只后，同一个「上涨 ≥3500 家」的含义完全不同——旧口径会让阈值随
+      市场扩容自动变松。缺 ``total_count`` 时退回绝对家数并标注 ``basis``；
+    - **多标签**：真实市场是「多标签」的，一个撤退日往往同时满足混沌条件。
+      旧实现命中即返回，导致 ``reversal`` 吸收了本应归入 ``chaos`` 的样本，
+      按标签做统计时口径不均。现在 :meth:`evaluate_all` 给出**全部命中**的标签，
+      ``structure_type`` 仍取优先级最高者（保持兼容），但 ``matched`` 记录了完整集合。
+    """
 
     def __init__(self, thresholds: dict | None = None) -> None:
         # 默认阈值（plan §6.1）；生产环境从语义记忆读取，人工确认后生效
         self.t = {
+            # ---- 绝对家数额度（无 total_count 时的兜底口径）----
             "puzhang_advance": 3500,   # 普涨：上涨家数
             "puzhang_limit_up": 60,    # 普涨：涨停家数
             "puzhang_limit_down": 5,   # 普涨：跌停家数
@@ -59,21 +72,92 @@ class RuleEngine:
             "yaogu_boards": 3,         # 妖股炒作：独立连板高度
             "hunxao_limit_up": 40,     # 混沌：涨停上限
             "hunxao_fail": 0.20,       # 混沌：炸板率
+            # ---- D11-04：占比口径（有 total_count 时优先使用）----
+            # 以 A 股 ≈5500 只为基准换算，避免「扩容即放松阈值」。
+            # 注意：普涨的三个条件必须是**联合**的「普涨」语义——上涨面要广
+            # **且**涨停也要多。只把涨停阈值换成 60/5500≈1.09% 会让
+            # 「上涨 3500 家、涨停 62 家」在旧口径算普涨、新口径却因涨停达标被我
+            # 们自己判成普涨，等于没改。这里按「普涨日的典型强度」取 1.4%
+            # （≈77 家 / 5500），与绝对口径的 60 家相比是**更严**的一档。
+            "puzhang_advance_ratio": 0.80,     # 上涨占比 ≥80%
+            "puzhang_limit_up_ratio": 0.0140,  # 涨停占比 ≈ 77/5500
+            "puzhang_limit_down_ratio": 0.0009,  # 跌停占比 ≈ 5/5500
+            "euphoria_limit_up_ratio": 0.0145,   # ≈ 80/5500
+            "tuicui_advance_ratio": 0.35,        # 上涨占比 <35%
+            "tuicui_limit_down_ratio": 0.0018,   # ≈ 10/5500
+            "yaogu_limit_up_ratio": 0.0073,      # ≈ 40/5500
+            "hunxao_limit_up_ratio": 0.0073,     # ≈ 40/5500
         }
         if thresholds:
             self.t.update(thresholds)
 
-    def evaluate_structure(
+    # ---------- 口径换算 ----------
+    def _basis(self, snapshot: MarketSnapshot) -> str:
+        return "ratio" if snapshot.total_count > 0 else "absolute"
+
+    def _above(self, snapshot: MarketSnapshot, value: int, abs_key: str, ratio_key: str) -> bool:
+        """``value`` 是否达标：有总数比占比，否则比绝对家数。"""
+        if snapshot.total_count > 0:
+            return value / snapshot.total_count >= self.t[ratio_key]
+        return value >= self.t[abs_key]
+
+    def _below(self, snapshot: MarketSnapshot, value: int, abs_key: str, ratio_key: str) -> bool:
+        """``value`` 是否低于阈值（家数越少越「冷」）。"""
+        if snapshot.total_count > 0:
+            return value / snapshot.total_count < self.t[ratio_key]
+        return value < self.t[abs_key]
+
+    def _match(self, snapshot: MarketSnapshot, max_boards: int,
+               top_sector_limit_up: int) -> list[str]:
+        """返回**全部命中**的结构标签（按优先级排序，D11-06 多标签）。"""
+        advance = snapshot.advance_count
+        limit_up = snapshot.limit_up
+        limit_down = snapshot.limit_down
+        denom = limit_up + snapshot.fail_limit
+        fail = round(snapshot.fail_limit / denom, 4) if denom > 0 else 0.0
+        size_diff = abs(snapshot.large_small_diff)
+
+        matched: list[str] = []
+        # 1. 撤退 reversal
+        if (fail > self.t["tuicui_fail"]
+                or self._below(snapshot, advance, "tuicui_advance", "tuicui_advance_ratio")
+                or self._above(snapshot, limit_down, "tuicui_limit_down",
+                               "tuicui_limit_down_ratio")):
+            matched.append("reversal")
+        # 2. 情绪高潮 euphoria
+        if (self._above(snapshot, limit_up, "euphoria_limit_up", "euphoria_limit_up_ratio")
+                and max_boards >= self.t["euphoria_boards"] and fail < self.t["euphoria_fail"]):
+            matched.append("euphoria")
+        # 3. 普涨 trend_continuation
+        if (self._above(snapshot, advance, "puzhang_advance", "puzhang_advance_ratio")
+                and self._above(snapshot, limit_up, "puzhang_limit_up", "puzhang_limit_up_ratio")
+                and not self._above(snapshot, limit_down, "puzhang_limit_down",
+                                    "puzhang_limit_down_ratio")
+                and size_diff < 1.0):
+            matched.append("trend_continuation")
+        # 4. 抱团 grouping
+        if top_sector_limit_up >= self.t["grouping_sector"]:
+            matched.append("grouping")
+        # 5. 妖股炒作 speculation
+        if (max_boards >= self.t["yaogu_boards"]
+                and self._below(snapshot, limit_up, "yaogu_limit_up", "yaogu_limit_up_ratio")):
+            matched.append("speculation")
+        # 6. 混沌 chaos
+        if (not self._above(snapshot, limit_up, "hunxao_limit_up", "hunxao_limit_up_ratio")
+                and fail >= self.t["hunxao_fail"]):
+            matched.append("chaos")
+        return matched
+
+    def evaluate_all(
         self,
         snapshot: MarketSnapshot,
         max_boards: int = 0,
         top_sector_limit_up: int = 0,
     ) -> "RuleResult":
-        """判定结构类型。
+        """多标签判定：``matched`` = 全部命中标签，``structure_type`` = 优先级最高者。
 
-        :param snapshot: 全市场快照。
-        :param max_boards: 涨停池连板高度（当日）。
-        :param top_sector_limit_up: 涨停最集中板块的家数（抱团判定）。
+        D11-06：按标签做统计（如「reversal 日次日胜率」）时，应当用 ``matched``
+        而不是 ``structure_type``——否则高优先级的 OR 规则会吸走其它档的样本。
         """
         hits: list[RuleHit] = []
         steps: list[ReasoningChainStep] = []
@@ -81,6 +165,7 @@ class RuleEngine:
         def hit(rule_id: str, result: bool, detail: str, evidence: list[str]) -> None:
             hits.append(RuleHit(rule_id=rule_id, result=result, detail=detail, evidence=evidence))
 
+        matched = self._match(snapshot, max_boards, top_sector_limit_up)
         st = self._pick_structure(snapshot, max_boards, top_sector_limit_up, hit, steps)
         missing = self._missing_inputs(snapshot)
         base = self._base_confidence(st, snapshot, max_boards, top_sector_limit_up)
@@ -88,7 +173,22 @@ class RuleEngine:
         return RuleResult(
             structure_type=st, confidence=confidence, missing_inputs=missing,
             rule_hits=hits, reasoning_chain=steps,
+            matched=matched, basis=self._basis(snapshot),
         )
+
+    def evaluate_structure(
+        self,
+        snapshot: MarketSnapshot,
+        max_boards: int = 0,
+        top_sector_limit_up: int = 0,
+    ) -> "RuleResult":
+        """判定结构类型（兼容接口，等价于 :meth:`evaluate_all`）。
+
+        :param snapshot: 全市场快照。
+        :param max_boards: 涨停池连板高度（当日）。
+        :param top_sector_limit_up: 涨停最集中板块的家数（抱团判定）。
+        """
+        return self.evaluate_all(snapshot, max_boards, top_sector_limit_up)
 
     # ---------- 优先级判定（命中即返回结构类型）----------
 
@@ -100,72 +200,71 @@ class RuleEngine:
         hit,
         steps,
     ) -> STRUCTURE_TYPE:
+        """按优先级取第一个命中标签 —— **判据与 :meth:`_match` 完全同一套**。
+
+        D11-04：旧实现这里另写了一份绝对家数判断，与 ``_match`` 的占比口径不一致，
+        导致「多标签说没命中、主标签却说命中」。现在两者共用 ``_match``，
+        不存在第二套口径。
+        """
         advance = snapshot.advance_count
         limit_up = snapshot.limit_up
         limit_down = snapshot.limit_down
         denom = limit_up + snapshot.fail_limit
         fail = round(snapshot.fail_limit / denom, 4) if denom > 0 else 0.0
-        size_diff = abs(snapshot.large_small_diff)
+        matched = self._match(snapshot, max_boards, top_sector_limit_up)
 
-        # 1. 撤退 reversal
-        if fail > self.t["tuicui_fail"] or advance < self.t["tuicui_advance"] or limit_down >= self.t["tuicui_limit_down"]:
+        if "reversal" in matched:
             hit("R_STRUCT_04", True,
-                f"撤退：炸板率{fail:.2f}>0.25 或 上涨{advance}<1500 或 跌停{limit_down}>=10",
+                f"撤退：炸板率{fail:.2f}>0.25 或 上涨{advance}低于撤退线 或 跌停{limit_down}≥撤退线",
                 ["fail_limit_ratio", "advance_count", "limit_down"])
             steps.append(ReasoningChainStep(
                 step=1, input_field="fail_limit_ratio", rule="R_STRUCT_04",
-                conclusion=f"证伪主线延续，结构切换为撤退(reversal)"))
+                conclusion="证伪主线延续，结构切换为撤退(reversal)"))
             return "reversal"
 
-        # 2. 情绪高章 euphoria
-        if limit_up >= self.t["euphoria_limit_up"] and max_boards >= self.t["euphoria_boards"] and fail < self.t["euphoria_fail"]:
+        if "euphoria" in matched:
             hit("R_STRUCT_03", True,
-                f"情绪高潮：涨停{limit_up}>=80 且 连板{max_boards}>=5 且 炸板率{fail:.2f}<0.20",
+                f"情绪高潮：涨停{limit_up}≥高潮线 且 连板{max_boards}≥5 且 炸板率{fail:.2f}<0.20",
                 ["limit_up", "max_boards", "fail_limit_ratio"])
             steps.append(ReasoningChainStep(
                 step=1, input_field="limit_up", rule="R_STRUCT_03",
-                conclusion=f"情绪高潮(euphoria)，主线加速，警惕炸板"))
+                conclusion="情绪高潮(euphoria)，主线加速，警惕炸板"))
             return "euphoria"
 
-        # 3. 普涨 trend_continuation
-        if (advance >= self.t["puzhang_advance"] and limit_up >= self.t["puzhang_limit_up"]
-                and limit_down <= self.t["puzhang_limit_down"] and size_diff < 1.0):
+        if "trend_continuation" in matched:
             hit("R_STRUCT_01", True,
-                f"普涨：上涨{advance}>=3500 且 涨停{limit_up}>=60 且 跌停{limit_down}<=5 且 大小盘同涨",
+                f"普涨：上涨{advance}≥普涨线 且 涨停{limit_up}≥普涨线 且 跌停{limit_down}≤5 且 大小盘同涨",
                 ["advance_count", "limit_up", "limit_down", "large_small_diff"])
             steps.append(ReasoningChainStep(
                 step=1, input_field="advance_count", rule="R_STRUCT_01",
-                conclusion=f"普涨延续(trend_continuation)"))
+                conclusion="普涨延续(trend_continuation)"))
             return "trend_continuation"
 
-        # 4. 抱团 grouping（单板块集中≥8 家）
-        if top_sector_limit_up >= self.t["grouping_sector"]:
+        if "grouping" in matched:
             hit("R_STRUCT_02", True,
                 f"抱团：单板块涨停{top_sector_limit_up}>=8",
                 ["top_sector_limit_up"])
             steps.append(ReasoningChainStep(
                 step=1, input_field="top_sector_limit_up", rule="R_STRUCT_02",
-                conclusion=f"抱团(grouping)，主线集中，关注龙头连板"))
+                conclusion="抱团(grouping)，主线集中，关注龙头连板"))
             return "grouping"
 
-        # 5. 妖股炒作 speculation（独立连板但无板块集中）
-        if max_boards >= self.t["yaogu_boards"] and limit_up < self.t["yaogu_limit_up"]:
+        if "speculation" in matched:
             hit("R_STRUCT_05", True,
-                f"妖股炒作：独立连板{max_boards}>=3 但 涨停总数{limit_up}<{self.t['yaogu_limit_up']} 且 单板块{top_sector_limit_up}<8",
+                f"妖股炒作：独立连板{max_boards}>=3 但 涨停总数低于妖股上限 且 单板块{top_sector_limit_up}<8",
                 ["max_boards", "limit_up", "top_sector_limit_up"])
             steps.append(ReasoningChainStep(
                 step=1, input_field="max_boards", rule="R_STRUCT_05",
-                conclusion=f"妖股炒作(speculation)，无中军配合，纯情绪"))
+                conclusion="妖股炒作(speculation)，无中军配合，纯情绪"))
             return "speculation"
 
-        # 6. 混沌 chaos
-        if limit_up <= self.t["hunxao_limit_up"] and fail >= self.t["hunxao_fail"]:
+        if "chaos" in matched:
             hit("R_STRUCT_06", True,
                 f"混沌：涨停{limit_up}分散 且 炸板率{fail:.2f}>=0.20",
                 ["limit_up", "fail_limit_ratio"])
             steps.append(ReasoningChainStep(
                 step=1, input_field="fail_limit_ratio", rule="R_STRUCT_06",
-                conclusion=f"混沌(chaos)，轮动快，无主线"))
+                conclusion="混沌(chaos)，轮动快，无主线"))
             return "chaos"
 
         # 7. 默认震荡
@@ -174,7 +273,7 @@ class RuleEngine:
             ["limit_up", "advance_count", "fail_limit_ratio"])
         steps.append(ReasoningChainStep(
             step=1, input_field="limit_up", rule="R_STRUCT_07",
-            conclusion=f"震荡(range_bound)，观望为主"))
+            conclusion="震荡(range_bound)，观望为主"))
         return "range_bound"
 
     # ---------- 置信度（命中强度归一）----------
@@ -261,10 +360,22 @@ class RuleEngine:
 
 @dataclass
 class RuleResult:
-    """规则引擎判定结果（C2 v2：含 confidence / missing_inputs）。"""
+    """规则引擎判定结果（C2 v2：含 confidence / missing_inputs）。
+
+    D11-06：``matched`` 为**全部命中**的标签（按优先级排序），``structure_type``
+    只是其中优先级最高的那个。按标签做统计时请用 ``matched``。
+    """
 
     structure_type: STRUCTURE_TYPE
     confidence: float = 0.0
     missing_inputs: list[str] = field(default_factory=list)
     rule_hits: list[RuleHit] = field(default_factory=list)
     reasoning_chain: list[ReasoningChainStep] = field(default_factory=list)
+    # 全部命中标签（多标签）；为空时退化为 [structure_type]
+    matched: list[str] = field(default_factory=list)
+    # 阈值口径：ratio=按占比判定 / absolute=按绝对家数判定（缺 total_count）
+    basis: str = "absolute"
+
+    def __post_init__(self) -> None:
+        if not self.matched:
+            self.matched = [self.structure_type]

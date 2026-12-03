@@ -193,12 +193,48 @@ class Outcome:
     returns: dict = field(default_factory=dict)   # {1: -1.2, 3: 3.4, 5: 5.1}
     win: bool | None = None          # 以 T+1 收益判定
     note: str = ""
+    # ---- D11-07：撮合假设与其可信度 ----
+    fill_quality: str = ""           # solid | optimistic | conservative | ""
+    fill_note: str = ""              # 这一笔成交假设的依据
+    assumption_gap: float | None = None  # 假设成交价相对当日 VWAP 的偏差（%）
 
     def to_dict(self) -> dict:
         return {"kind": self.kind, "ref_id": self.ref_id, "as_of": self.as_of,
                 "status": self.status, "entry_price": self.entry_price,
                 "returns": {str(k): v for k, v in self.returns.items()},
-                "win": self.win, "note": self.note}
+                "win": self.win, "note": self.note,
+                "fill_quality": self.fill_quality, "fill_note": self.fill_note,
+                "assumption_gap": self.assumption_gap}
+
+
+def classify_fill(bar: dict, zone_hi: float, entry: float) -> tuple[str, str]:
+    """判断「这笔成交假设有多可信」（D11-07）。
+
+    日线回测最容易被高估的地方：``最低价 ≤ 买点上沿`` 只说明**价格曾经经过**，
+    并不说明你的挂单排得到。这里按当日 K 线的形态给一个保守分级：
+
+    ==========  ==========================================================
+    solid       开盘就在区间内（``open ≤ 上沿``）→ 开盘即成交，无需排队
+    conservative 开盘高于上沿、盘中回落到上沿 → 需要排队，**最坏情况可能未成交**
+    optimistic  盘中从未低于上沿太多 → 只在尾盘擦边，成交概率明显偏低
+    ==========  ==========================================================
+
+    :return: ``(quality, note)``
+    """
+    o = float(bar.get("o") or 0)
+    low = float(bar.get("l") or 0)
+    close = float(bar.get("c") or 0)
+    if o and o <= zone_hi:
+        return "solid", f"开盘 {o:.2f} ≤ 买点上沿 {zone_hi:.2f}，开盘即成交"
+    # 开盘高于上沿：看盘中回落深度与收盘位置
+    if close >= zone_hi:
+        # 收盘仍在上沿之上，说明只是瞬间插针 → 排队大概率排不到
+        return "optimistic", (
+            f"开盘 {o:.2f}、收盘 {close:.2f} 均高于上沿 {zone_hi:.2f}，"
+            f"仅盘中最低 {low:.2f} 擦边触发——限价单大概率排不到")
+    return "conservative", (
+        f"开盘 {o:.2f} 高于上沿、收盘 {close:.2f} 回落到上沿之下，"
+        f"成交依赖排队位置，实际可能未成交")
 
 
 def resolve_plan(row: dict, bars_list: list[dict]) -> Outcome:
@@ -236,6 +272,11 @@ def resolve_plan(row: dict, bars_list: list[dict]) -> Outcome:
     entry = min(bar1["o"], hi) if bar1["o"] > 0 else hi
     out.status = "filled"
     out.entry_price = round(entry, 3)
+    # D11-07：记录撮合假设的可信度，并量化「假设成交价 vs 当日均价」的偏差
+    out.fill_quality, out.fill_note = classify_fill(bar1, hi, entry)
+    vwap = _vwap(bar1)
+    if vwap:
+        out.assumption_gap = round((entry / vwap - 1) * 100, 3)
     for n in OFFSETS:
         if i0 + n >= len(days):
             continue
@@ -246,6 +287,78 @@ def resolve_plan(row: dict, bars_list: list[dict]) -> Outcome:
     if r1 is not None:
         out.win = r1 > 0
     return out
+
+
+def _vwap(bar: dict) -> float | None:
+    """当日成交均价；缺字段返回 ``None``（不猜）。
+
+    ⚠️ 单位口径不一致：opentdx 日 K 的 ``amount`` 是**元**，``vol`` 是**手**
+    （100 股），直接相除会差 100 倍。这里按「手」折算。
+
+    另加**一致性护栏**：折算出的均价若明显落在当日 [最低价, 最高价] 之外，
+    说明量纲估计错了。因此**两种量纲都试**（先「股」、再「手」），取第一个
+    落在振幅内的；本项目的日 K 经 ``normalize`` 后 ``vol`` 已经是「股」。
+    两种都不合法就返回 ``None``——**宁可没有偏差统计，也不给错方向**。
+    """
+    try:
+        amount = float(bar.get("amount") or 0)
+        # 字段名兼容：历史/策略层的日 K 用简写 ``v``，normalize 出来的契约用 ``vol``。
+        # D11-07：只认一种写法会让偏差统计在不该为空的场景里恒为 None（静默失效）。
+        vol = float(bar.get("vol") or bar.get("v") or 0)
+        low = float(bar.get("l") or 0)
+        high = float(bar.get("h") or 0)
+    except (TypeError, ValueError):
+        return None
+    if amount <= 0 or vol <= 0:
+        return None
+
+    def _ok(v: float) -> bool:
+        if not (0.01 <= v <= 100_000.0):
+            return False
+        if low > 0 and high >= low:
+            # 均价必然落在当日振幅内（留 2% 容差吸收复权差）
+            return low * 0.98 <= v <= high * 1.02
+        return True
+
+    for divisor in (1.0, 100.0):   # 先按「股」，不行再按「手」
+        vwap = amount / (vol * divisor)
+        if _ok(vwap):
+            return vwap
+    return None
+
+
+def fill_quality_report(outcomes: list[Outcome]) -> dict:
+    """汇总撮合假设的可信度（D11-07）：给「这条回放结果能不能信」一个量化答案。
+
+    :return: ``{filled_n, by_quality, optimistic_share, avg_gap, gap_p95, verdict}``
+    """
+    filled = [o for o in outcomes if o.status == "filled"]
+    if not filled:
+        return {"filled_n": 0, "by_quality": {}, "optimistic_share": 0.0,
+                "avg_gap": None, "verdict": "没有成交样本，无法评估撮合假设"}
+    by_q: dict[str, int] = {}
+    for o in filled:
+        by_q[o.fill_quality or "unknown"] = by_q.get(o.fill_quality or "unknown", 0) + 1
+    gaps = sorted(abs(o.assumption_gap) for o in filled if o.assumption_gap is not None)
+    opt = by_q.get("optimistic", 0)
+    share = round(opt / len(filled), 3)
+    p95 = gaps[int(len(gaps) * 0.95) - 1] if gaps else None
+    if share >= 0.30:
+        verdict = (f"{share:.0%} 的成交假设是「擦边触发」，日线口径很可能高估成交率——"
+                   f"真实胜率需按此比例打折")
+    elif share > 0:
+        verdict = f"部分成交假设需排队（{share:.0%}），整体可信"
+    else:
+        verdict = "全部为开盘即成交，撮合假设可信"
+    return {
+        "filled_n": len(filled),
+        "by_quality": by_q,
+        "optimistic_share": share,
+        "avg_gap": round(sum(o.assumption_gap for o in filled
+                             if o.assumption_gap is not None) / len(gaps), 3) if gaps else None,
+        "gap_p95": p95,
+        "verdict": verdict,
+    }
 
 
 def days_close(bars_list: list[dict], date: str) -> float | None:

@@ -639,6 +639,18 @@ class LiveMarketService:
             degrade_reasons.append("昨日涨停家数缺失")
         structure, structure_reasons = classify_structure(
             breadth, liq_ratio, spread, tech_chg=tech_chg, prev_limit_up=_prev_lu)
+        # D11-04：把「全市场只数」交给规则引擎，让家数阈值可以换算成占比。
+        # 这一步以前缺失，导致 RuleEngine 永远走 absolute 口径。
+        try:
+            from kagent.rules.engine import RuleEngine
+
+            rr = RuleEngine().evaluate_all(
+                _snapshot_for_rules(breadth, structure), max_boards=0,
+                top_sector_limit_up=hot_concepts[0]["limit_ups"] if hot_concepts else 0)
+            rule_tags, rule_basis = rr.matched, rr.basis
+        except Exception as _exc:  # noqa: BLE001 - 规则引擎异常不阻断快照
+            faults.record("live.snapshot.rule_engine", _exc)
+            rule_tags, rule_basis = [structure], "unavailable"
 
         snap = {
             "as_of": daily[-1]["d"] if daily else datetime.now().strftime("%Y-%m-%d"),
@@ -664,7 +676,9 @@ class LiveMarketService:
             "size_bias": {"spread": spread, "state": size_state,
                           "small": zz["chg"], "large": s50["chg"]},
             "structure": {"type": structure, "reasons": structure_reasons,
-                          "decided_by": "rules:R_STRUCT_01..06"},
+                          "decided_by": "rules:R_STRUCT_01..06",
+                          # D11-06：全部命中标签（多标签）+ 阈值口径（ratio/absolute）
+                          "matched": rule_tags, "basis": rule_basis},
             "limit_up_premium": premium,
             # 策略层（kagent.strategy）取因子用：全 A 行 + 昨日涨停家数。
             # 以 "_" 开头表示「内部字段」，API 输出前会剥离，不改变对外契约。
@@ -1110,18 +1124,48 @@ def classify_structure(breadth: dict, liq_ratio: float, spread: float,
     return "混沌", reasons
 
 
-def next_trading_day(now: datetime | None = None) -> str:
-    d = (now or datetime.now()).date()
-    d += timedelta(days=1)
-    while d.weekday() >= 5:
-        d += timedelta(days=1)
-    return d.isoformat()
+def _snapshot_for_rules(breadth: dict, structure_label: str = "") -> "MarketSnapshot":
+    """把快照的 ``breadth`` dict 转成规则引擎要的 :class:`MarketSnapshot`。
+
+    D11-04：只有带上 ``total_count``（全市场只数），规则引擎才能把
+    「上涨 ≥3500 家」「涨停 ≥60 家」这类绝对阈值换算成占比比较——
+    否则 A 股扩容后阈值会被动变松。
+    """
+    from kagent.contracts.market import MarketSnapshot
+
+    return MarketSnapshot(
+        as_of=str(breadth.get("as_of") or ""),
+        limit_up=int(breadth.get("limit_up") or 0),
+        limit_down=int(breadth.get("limit_down") or 0),
+        fail_limit=int(breadth.get("fail_limit") or 0),
+        limit_up_ratio=float(breadth.get("limit_up_ratio") or 0.0),
+        advance_count=int(breadth.get("up") or 0),
+        decline_count=int(breadth.get("down") or 0),
+        large_cap_change=float(breadth.get("large_chg") or 0.0),
+        small_cap_change=float(breadth.get("small_chg") or 0.0),
+        large_small_diff=float(breadth.get("large_small_diff") or 0.0),
+        total_count=int(breadth.get("n") or 0),
+    )
+
+
+def next_trading_day(now: datetime | None = None, n: int = 1) -> str:
+    """下一交易日（D11-13：走法定休市日历，不再只跳周末）。
+
+    旧实现 ``while d.weekday() >= 5`` 在国庆 / 春节会把「下一交易日」
+    落进实际休市日，导致判断卡的「次日 09:15 看三点」、行动台的
+    「【下一交易日 计划】」、盘前归因的 ``prev_limit_up`` 整体错位一天。
+    """
+    from kagent.data.calendar import next_trading_day as _next
+
+    return _next(now or datetime.now(), n)
 
 
 def market_open_now(now: datetime | None = None) -> bool:
-    """真实连续竞价是否进行中（排除午休/集合竞价外的空档）。"""
+    """真实连续竞价是否进行中（排除周末、法定休市、午休）。"""
+    from kagent.data.calendar import is_trading_day
+
     now = now or datetime.now()
-    if now.weekday() >= 5:
+    if not is_trading_day(now):
         return False
     hm = now.hour * 60 + now.minute
     return (555 <= hm < 690) or (780 <= hm < 900)
@@ -1134,19 +1178,25 @@ def is_lunch_break(now: datetime | None = None) -> bool:
     消耗 opentdx 取数配额与 **LLM 调用**（阶段分析 / 叙述重算都按脉冲触发）。
     所有"该不该刷新/调模型"的判断统一走这里，避免各处时点写错。
     """
+    from kagent.data.calendar import is_trading_day
+
     now = now or datetime.now()
-    if now.weekday() >= 5:
+    if now.weekday() >= 5 or not is_trading_day(now):
         return False
     hm = now.hour * 60 + now.minute
     return 690 <= hm < 780
 
 
 def session_phase(now: datetime | None = None) -> tuple[str, str]:
-    """返回 (phase, 说明)。盘后/周末 → IDLE。"""
+    """返回 (phase, 说明)。盘后/周末/法定休市 → IDLE。"""
+    from kagent.data.calendar import is_trading_day
+
     now = now or datetime.now()
     hm = now.hour * 60 + now.minute
     if now.weekday() >= 5:
         return "IDLE", "周末 · 复盘判断挂起，待下一交易日验证"
+    if not is_trading_day(now):
+        return "IDLE", "法定休市 · 复盘判断挂起，待下一交易日验证"
     if 555 <= hm < 565:      # 09:15-09:25
         return "AUCTION", "集合竞价"
     if 565 <= hm <= 570:

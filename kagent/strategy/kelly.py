@@ -200,38 +200,27 @@ def compute(
 
 
 def estimate_win_rate(fills: list[dict], plans_by_day: dict | None = None) -> tuple[float | None, int]:
-    """从成交回单粗估胜率：按「买入笔数」分母，「卖出且卖出价 > 对应买入均价」为赢。
+    """从成交回单估计胜率：``(胜率, 样本笔数)``；无可用样本时 ``(None, 0)``。
 
-    这是**保守代理口径**（缺少完整交割与持仓期），只用于给凯利一个先验修正，
-    不用于绩效评估。样本不足时由 ``compute`` 向先验收缩。
+    ⚠️ **D11-02：已改为委托 ``history_stats.pair_fifo``（唯一权威口径）。**
 
-    :return: ``(胜率, 样本数)``；无可用样本时 ``(None, 0)``。
+    旧实现是「该股票的所有历史买入价取平均，再与每一次卖出比」：
+
+    1. 先买 10 元、后买 20 元，卖出 15 元 → 均价也恰好 15 元，被判成「不赚不亏」；
+    2. 同一笔卖出会与**不同时期**的买入均价反复比较，样本计数失真；
+    3. 同一仓库里 ``history_stats`` 另有一套正确的 FIFO 配对，**两条口径并存**，
+       调用方无从判断信哪个。
+
+    现在只保留一个实现（按时间 FIFO 逐笔配对、部分成交按数量拆分），
+    本函数仅作为历史 API 的兼容外壳。
+
+    :param fills: 成交回单（``side`` / ``code`` / ``price`` / ``shares`` / ``date``）。
+    :param plans_by_day: 保留参数（旧签名），不参与计算。
+    :return: ``(胜率, 已平仓笔数)``。
     """
-    if not fills:
+    from kagent.strategy.history_stats import trade_stats
+
+    st = trade_stats(fills or [])
+    if st.paired == 0:
         return None, 0
-    buys: dict[str, list[float]] = {}
-    wins = 0
-    losses = 0
-    n = 0
-    for f in fills:
-        code = str(f.get("code") or "")
-        side = f.get("side")
-        try:
-            price = float(f.get("price") or 0)
-        except (TypeError, ValueError):
-            continue
-        if price <= 0:
-            continue
-        if side == "buy":
-            buys.setdefault(code, []).append(price)
-            n += 1
-        elif side == "sell" and buys.get(code):
-            avg = sum(buys[code]) / len(buys[code])
-            if price > avg:
-                wins += 1
-            else:
-                losses += 1
-    closed = wins + losses
-    if closed == 0:
-        return None, 0
-    return round(wins / closed, 4), closed
+    return st.win_rate, st.paired

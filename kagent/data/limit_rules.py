@@ -122,6 +122,13 @@ MAX_STOP_PCT = {"MAIN": 8.0, "ST": 6.0, "GEM": 12.0, "STAR": 12.0, "BJ": 15.0}
 T_DEV_PCT = {"MAIN": 5.0, "ST": 3.0, "GEM": 7.0, "STAR": 7.0, "BJ": 8.0}
 TRAIL_PROFIT_PCT = {"MAIN": 15.0, "ST": 10.0, "GEM": 20.0, "STAR": 20.0, "BJ": 25.0}
 
+# D11-12：可执行性判定里的「延伸线」比例。
+# 旧实现是全局常数 0.7 —— 对主板是 7%，对 20cm 创业板也是 14%。
+# 但「主板涨 7%」与「创业板涨 14%」在**次日回调概率**上并不等价：20cm 票的
+# 日波动天然更大，同样的相对位置只意味着更少的剩余空间。因此按板块分档：
+# 10cm 类保留 0.7；20cm 类放宽到 0.75（日内追高阈值相对上移）；30cm 北交 0.8。
+EXTEND_RATIO_BY_BOARD = {"MAIN": 0.70, "ST": 0.70, "GEM": 0.75, "STAR": 0.75, "BJ": 0.80}
+
 
 def board_pct(code: str, name: str, table: dict[str, float]) -> float:
     """按「ST 优先、代码分板兜底」从阈值表取值（%）。"""
@@ -160,3 +167,17 @@ def t_dev_pct(code: str, name: str = "") -> float:
 def trail_profit_pct(code: str, name: str = "") -> float:
     """浮盈达到此值（%）后止损上移到成本。"""
     return board_pct(code, name, TRAIL_PROFIT_PCT)
+
+
+def extend_ratio(code: str, name: str = "") -> float:
+    """「延伸线」占涨停幅的比例（0~1），按板块分档（D11-12）。
+
+    延伸线（%）= 该板块涨停幅（%）× 本比例；当日涨幅超过它即视为
+    「已进入延伸段，剩余空间小于止损空间，盈亏比不划算」。
+    """
+    return board_pct(code, name, EXTEND_RATIO_BY_BOARD)
+
+
+def extend_line_pct(code: str, name: str = "") -> float:
+    """延伸线本身（百分数）：分板涨停幅 × 分板比例。"""
+    return round(board_pct(code, name, LIMIT_PCT) * 100 * extend_ratio(code, name), 2)
