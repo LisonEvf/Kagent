@@ -1,6 +1,6 @@
 # Kagent 项目教学评析
 
-> 本文**只依据仓库代码**（`kagent/`、`shadow_run/`、`scripts/`、`tests/`、`run_backend.py`、`pyproject.toml`、`docs/` 下的规格与规范）写成。README 与 DECISIONS 中的自述一律**不作为证据**，凡引用必然给出文件与行号；凡是"读代码能直接证伪或至少存疑"的，单列为"存疑/欠缺"。
+> 本文**只依据仓库代码**（`kagent/`、`shadow_run/`、`scripts/`、`tests/`、`run_backend.py`、`pyproject.toml`）写成。README 中的自述一律**不作为证据**，凡引用必然给出文件与行号；凡是"读代码能直接证伪或至少存疑"的，单列为"存疑/欠缺"。
 
 ## 阅读须知：本文历经两个版本
 
@@ -20,7 +20,7 @@
 > 另有 4 项问题**藏在 v1 的"好地方"里**（`_base_confidence` 注释与实现不符、卖出多条件优先级
 > 无测试、凯利 `b` 未回流、`p_win` 截断掩盖异常），已在各节标注 ❌，汇总见 **附录 C**。
 
-> v3 新增：历史数据集（`docs/history-dataset.md`）与 4 个分析脚本。**数据集本身不入库**
+> v3 新增：历史数据集与 4 个分析脚本。**数据集本身不入库**
 > （约 140 MB），用 `python -m scripts.build_history_dataset --days 250 --with-boards` 重建（约 4 分钟）。
 
 > 行号说明：v1 的行号指向基线；v2 已按修复后的代码全部重算（抽查过 11 处引用），
@@ -1548,7 +1548,7 @@ flowchart TD
     L3 -->|是| L4["TIGHTEN_ENTRY 提案"]
     L3 -->|否| L5["KEEP_PARAMS 提案"]
     L4 & L5 & L2 --> L6["auto_applied = False<br/>必须人工确认"]
-    L6 --> HUMAN["人工 → DECISIONS.md<br/>→ 改阈值"]
+    L6 --> HUMAN["人工复核<br/>→ 改阈值配置"]
     HUMAN --> REG2["regime / kelly / actionability"]
 ```
 

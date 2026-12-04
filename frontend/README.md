@@ -1,6 +1,6 @@
 # Kagent Frontend v2 — 判断挂起台 / 盯盘作战室
 
-`docs/plan.md` 第 8 节 UI 规范的重新梳理版，规格与设计取舍见 [`../docs/ui-v2-spec.md`](../docs/ui-v2-spec.md)，截图见 [`../docs/ui-shots/`](../docs/ui-shots/)。
+截图见 [`../docs/ui-shots/`](../docs/ui-shots/)。
 
 > ⚠️ 仅学习用途。不接券商下单 API；UI 唯一的写操作是「人工二次确认留痕」，不产生交易指令。
 

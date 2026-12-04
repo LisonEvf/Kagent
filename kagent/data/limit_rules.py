@@ -21,7 +21,7 @@ D7-16 新增：**分板交易阈值表**（单位全部是 %，与 live 层口�
 ``TRAIL_PROFIT_PCT``    浮盈达到此值后止损上移到成本
 
 数值是「默认值」，运行时可经语义记忆/threshold_config 覆盖（阈值变更仍需
-人工确认，plan §0 硬边界 5）；调整逻辑见 DECISIONS.md D7-16。
+人工确认）；分板口径见本模块各常量。
 """
 
 from __future__ import annotations

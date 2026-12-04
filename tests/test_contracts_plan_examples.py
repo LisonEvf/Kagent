@@ -1,7 +1,7 @@
-"""B1 契约 golden fixtures：把 plan §7.1–§7.11 + §16.6 的 JSON 原样落成 fixtures，
+"""B1 契约 golden fixtures：把 §7.1–§7.11 + §16.6 的 JSON 原样落成 fixtures，
 逐条 ``model_validate`` 当前契约，暴露契约债（先红），B3 逐步转绿。
 
-fixtures 是 plan §7 的“唯一真源”副本（docs/plan.md §7 / §16.6），
+fixtures 是契约的“唯一真源”副本（见 docs/contracts/），
 与实现解耦：契约改对 →  fixture 通过（绿）；契约不符 → fixture 化失败（红）。
 """
 

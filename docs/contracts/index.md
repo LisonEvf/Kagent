@@ -1,6 +1,6 @@
 # Kagent 数据契约（JSON Schema 参考）
 
-> 由 `docs/generate_contract_schemas.py` 从 pydantic 模型自动导出，对应 plan §7 + §16.6。
+> 由 `docs/generate_contract_schemas.py` 从 pydantic 模型自动导出（`kagent/contracts/`）。
 > 所有模型为 pydantic v2 BaseModel；Agent 侧只读不写 `verdict` / `structure_type`（由规则引擎回填）。
 
 ---
