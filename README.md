@@ -209,3 +209,5 @@ python run_backend.py 8000
 > - **不接任何券商下单 API**，只输出 `TradeIntent` 供人工确认后自行执行
 > - 不构成任何投资建议
 > - 历史回测表现不代表未来收益，市场有风险，决策需独立判断
+
+[![Star History Chart](https://api.star-history.com/chart?repos=lisonevf/kagent&type=date&legend=top-left)](https://www.star-history.com/?repos=lisonevf%2Fkagent&type=date&legend=top-left)
