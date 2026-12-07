@@ -21,11 +21,11 @@ from __future__ import annotations
 import json
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 HISTORY_PATH = Path("data/memory/judgement_history.jsonl")
 MAX_READ = 400          # 最多回看多少条记录
 MIN_SAMPLES = 5         # 统计准确率所需的最少样本
+TRAIL_MIN_DELTA = 0.05  # 盘中轨迹写入门槛：置信度变化 ≥ 该值才落一行（D12-04）
 
 # 主题名（用于历史镜的可读标签）
 THEME_LABEL = {
@@ -41,16 +41,59 @@ def _ensure_dir() -> None:
     HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
 
 
-def record(cards: list[dict], as_of: str, at: str | None = None) -> int:
-    """把当前这批卡的状态追加写入历史（**只追加**，同一天同卡只记最终态）。
+def _visible_change(prev: dict, card: dict) -> bool:
+    """盘中轨迹的写入门槛：姿态变了，或置信度变化 ≥ ``TRAIL_MIN_DELTA``。"""
+    if str(prev.get("stance") or "") != str(card.get("stance") or ""):
+        return True
+    if str(prev.get("status") or "") != str(card.get("status") or ""):
+        return True
+    try:
+        d = abs(float(prev.get("confidence") or 0) - float(card.get("confidence") or 0))
+    except (TypeError, ValueError):
+        return True
+    return d >= TRAIL_MIN_DELTA
+
+
+def _mode_of(row: dict) -> str:
+    """区分历史行的来源：``trail`` 盘中轨迹 / ``eod`` 日终快照。"""
+    return str(row.get("mode") or "eod")
+
+
+def intraday_trail(as_of: str) -> list[dict]:
+    """取某日的**盘中轨迹**（按时间升序），供历史页画「盘中怎么变的」。"""
+    rows = [r for r in _read_all() if r.get("as_of") == as_of and _mode_of(r) == "trail"]
+    return sorted(rows, key=lambda r: str(r.get("at") or ""))
+
+
+def record(cards: list[dict], as_of: str, at: str | None = None,
+           force: bool = False) -> int:
+    """把当前这批卡的状态追加写入历史（**只追加**）。
+
+    D12-04（2026-12-07 实测教训）：原实现按 ``(as_of, card_id)`` 去重，
+    同一天的卡**只记第一次**——14:09 盘面剧变、置信度从 0.45 掉到 0.35，
+    历史里却只有一个 10:41 的时间戳，事后再也复盘不出「盘中到底发生了什么」。
+
+    现在分两种写入：
+
+    - 默认（``force=False``）：**日终快照**，同日同卡只写一次（保持原有语义，
+      避免每天堆几百行）；
+    - ``force=True``：**盘中轨迹**，只要「姿态或置信度有可见变化」就写一行，
+      变化门槛 ``TRAIL_MIN_DELTA``（置信度 0.05）防噪声刷屏。
 
     :return: 实际写入的条数
     """
     _ensure_dir()
     stamp = at or datetime.now().isoformat(timespec="seconds")
     existing = set()
-    for row in _read_all():
+    last_by_card: dict[str, dict] = {}
+    for row in _read_all(limit=None):
         existing.add((row.get("as_of"), row.get("card_id")))
+        if row.get("as_of") == as_of:
+            # 只拿「盘中轨迹」做比较基线：日终快照（eod）是 10:41 那条，
+            # 拿它比会让 10:41 之后的第一次轨迹总是被写一次，之后就失效
+            # （实测的 bug：基线取到 eod 行后，force 模式永远判「没变化」）。
+            if _mode_of(row) == "trail" or row.get("card_id") not in last_by_card:
+                last_by_card[row.get("card_id")] = row
 
     written = 0
     with HISTORY_PATH.open("a", encoding="utf-8") as fh:
@@ -59,8 +102,12 @@ def record(cards: list[dict], as_of: str, at: str | None = None) -> int:
             if not cid:
                 continue
             key = (as_of, cid)
-            if key in existing:
-                continue     # 同日同卡不重复记（只追加语义 + 幂等）
+            prev = last_by_card.get(cid)
+            if force:
+                if prev is not None and not _visible_change(prev, c):
+                    continue    # 盘中轨迹：没变化就不写，防刷屏
+            elif key in existing:
+                continue     # 日终快照：同日同卡不重复记（只追加语义 + 幂等）
             row = {
                 "as_of": as_of,
                 "at": stamp,
@@ -73,13 +120,20 @@ def record(cards: list[dict], as_of: str, at: str | None = None) -> int:
                 "status": c.get("status"),
                 "structure": (c.get("_structure") or None),
                 "main_line": (c.get("concepts") or [])[:2],
+                "mode": "trail" if force else "eod",
             }
             fh.write(json.dumps(row, ensure_ascii=False) + "\n")
             written += 1
     return written
 
 
-def _read_all() -> list[dict]:
+def _read_all(limit: int | None = MAX_READ) -> list[dict]:
+    """读历史行。``limit=None`` 读全量（写路径需要，见下）。
+
+    警告：写路径（``record``）不能靠 ``_read_all()`` 的截断窗口去判断「上一行是什么」——
+    ``MAX_READ`` 只保留最近 N 行，一旦有别的日期的记录把当天的行挤出窗口，
+    ``last_by_card`` 就会查不到，盘中轨迹会被误判成「没变化」而漏写。
+    """
     if not HISTORY_PATH.exists():
         return []
     rows: list[dict] = []
@@ -95,7 +149,7 @@ def _read_all() -> list[dict]:
                     continue
     except OSError:
         return []
-    return rows[-MAX_READ:]
+    return rows[-limit:] if limit else rows
 
 
 def accuracy() -> dict:

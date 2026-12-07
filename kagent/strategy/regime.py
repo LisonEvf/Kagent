@@ -226,18 +226,32 @@ def breadth_state_of(breadth: dict) -> str | None:
     return "FLAT"
 
 
-def _defense_check(breadth: dict, prev_limit_up: int | None) -> list[str]:
-    """防御判据：赚钱效应消失。命中任一条即防御（空列表 = 不防御）。"""
+def _defense_check(breadth: dict, prev_limit_up: int | None,
+                   index_drop: float | None = None) -> list[str]:
+    """防御判据：赚钱效应消失或指数破位。命中任一条即防御（空列表 = 不防御）。
+
+    D12-03（2026-12-07 实测）：旧判据同样被「涨停家数」挡住——
+    ``上涨占比<35% 且涨停<40`` 这条，在涨停 55 家、跌停 50 家、下跌 3678 家的
+    日子进不来，于是「告警喊了创业板 −2%」而「仓位纪律不动」两件事同时发生。
+    现在：
+
+    - 宽度崩塌与跌停家数解耦（不再要求涨停 <40）；
+    - 增加**指数破位**判据（``index_drop`` = 创业板或主要指数当日跌幅），
+      让「14:11 已发 INDEX_DROP 告警」这件事能真正压低仓位。
+    """
     reasons: list[str] = []
     limit_up = int(breadth.get("limit_up") or 0)
     up_ratio = float(breadth.get("up_ratio") or 0.0)
     limit_down = int(breadth.get("limit_down") or 0)
-    if up_ratio < 0.35 and limit_up < 40:
-        reasons.append(f"上涨占比 {up_ratio:.0%} <35% 且涨停仅 {limit_up} 家")
+    if up_ratio < 0.35 and (limit_down >= 40 or limit_down >= limit_up or limit_up < 40):
+        reasons.append(
+            f"上涨占比 {up_ratio:.0%} <35% 且跌停 {limit_down} 家 / 涨停 {limit_up} 家")
     if limit_down >= 20 and limit_down > limit_up:
         reasons.append(f"跌停 {limit_down} 家 > 涨停 {limit_up} 家")
     if prev_limit_up is not None and prev_limit_up >= 60 and limit_up <= prev_limit_up * 0.4:
         reasons.append(f"涨停由 {prev_limit_up} 家腰斩至 {limit_up} 家")
+    if index_drop is not None and index_drop <= -2.0:
+        reasons.append(f"主要指数当日 {index_drop:+.2f}% ≤−2%（指数破位，与告警联动）")
     return reasons
 
 
@@ -253,6 +267,7 @@ def classify_regime(
     prev_limit_up: int | None = None,
     structure_type: str | None = None,
     concentration_basis: str = "",
+    index_drop: float | None = None,
 ) -> Regime:
     """判定今天的市场状态。
 
@@ -265,6 +280,8 @@ def classify_regime(
     :param structure_type: 旧结构判定，仅作证据展示，不参与计算。
     :param concentration_basis: 集中度的口径说明（概念并集 vs 单一主线），
         写进证据里防止把「重叠概念的并集」读成「单一主线」。
+    :param index_drop: 主要指数当日跌幅（%，取最小值），用于把盘中
+        「指数破位告警」联动成防御态（D12-03）。
     """
     raw = {
         "persistence": persist_ratio,
@@ -344,7 +361,7 @@ def classify_regime(
         )
 
     # ---- ① 防御优先：赚钱效应消失时，不谈结构 ----
-    defense = _defense_check(breadth, prev_limit_up)
+    defense = _defense_check(breadth, prev_limit_up, index_drop)
     if defense:
         return make(REGIME_DEFENSE, can_open=False, max_total=0.0,
                     conf=max(confidence, 0.6), ev=defense)

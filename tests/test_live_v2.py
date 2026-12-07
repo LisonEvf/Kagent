@@ -445,6 +445,156 @@ def test_rotation_requires_min_probe_coverage():
     assert "稳定板块" in names          # n=2 → 保留
 
 
+def test_build_rotation_prefers_board_index_over_probe_mean():
+    """D12-01 回归：板块涨跌幅必须优先用板块指数 close/pre_close。
+
+    实测失真（2026-12-07）：光刻机 131 只成分股真实均值 -3.10%、板块指数 -3.18%，
+    但探针池只挑到 2 只跌幅榜前列的票（茂莱光学 -14.82 / 联合化学 -15.25），
+    2 只均值 -14.82% 曾被卡片写成「光刻机均跌 -14.9%」，夸大 4.8 倍。
+    """
+    from kagent.live.service import _build_rotation
+
+    rows = [
+        {"code": "688502", "name": "茂莱光学", "chg": -14.82, "is_limit_up": False,
+         "is_limit_down": True, "main_net": -0.73e8, "amount": 1.4e9},
+        {"code": "301209", "name": "联合化学", "chg": -15.25, "is_limit_up": False,
+         "is_limit_down": True, "main_net": -0.57e8, "amount": 1.0e9},
+        {"code": "300308", "name": "中际旭创", "chg": 10.0, "is_limit_up": True,
+         "is_limit_down": False, "main_net": 3.0e8, "amount": 9e9},
+        {"code": "300502", "name": "新易盛", "chg": 5.0, "is_limit_up": False,
+         "is_limit_down": False, "main_net": 2.0e8, "amount": 8e9},
+    ]
+    # belong_board 自带板块指数行情：光刻机 -3.18%，CPO概念 +7.50%
+    board_map = {
+        "688502": [{"board_symbol_name": "光刻机", "board_type": "4",
+                    "board_symbol": "880716", "close": 3199.42, "pre_close": 3304.41,
+                    "涨停数": 0, "跌停数": 2}],
+        "301209": [{"board_symbol_name": "光刻机", "board_type": "4",
+                    "board_symbol": "880716", "close": 3199.42, "pre_close": 3304.41,
+                    "涨停数": 0, "跌停数": 2}],
+        "300308": [{"board_symbol_name": "CPO概念", "board_type": "4",
+                    "board_symbol": "880656", "close": 107.5, "pre_close": 100.0,
+                    "涨停数": 5, "跌停数": 0}],
+        "300502": [{"board_symbol_name": "CPO概念", "board_type": "4",
+                    "board_symbol": "880656", "close": 107.5, "pre_close": 100.0,
+                    "涨停数": 5, "跌停数": 0}],
+    }
+
+    class FakeClient:
+        def stock_belong_board(self, market, code):
+            return board_map.get(code, [])
+
+    class FakeSvc:
+        _retry = staticmethod(lambda fn, tries=1, delay=0, validate=None: fn())
+
+    rot = _build_rotation(rows, rows, FakeSvc(), FakeClient())
+    assert rot["available"] is True
+    litho = next(s for s in rot["strong"] + rot["weak"] if s["name"] == "光刻机")
+
+    # 展示口径必须是板块指数，而不是 2 只探针的均值
+    assert litho["chg"] == pytest.approx(-3.18, abs=0.02)
+    assert litho["chg_basis"] == "tdx_board_index"
+    assert litho["chg_source"] == "tdx"
+    # 探针均值仍保留为参考，但不得冒充 chg
+    assert litho["probe_mean"] == pytest.approx(-15.04, abs=0.05)
+    assert litho["probe_n"] == 2
+    assert abs(litho["chg"] - litho["probe_mean"]) > 10   # 两者差距巨大，必须区分
+
+    # 价差必须由官方口径相减，不能是探针均值造出来的 +22pct 假轮动
+    assert rot["spread"] == pytest.approx(7.5 - (-3.18), abs=0.02)
+    assert rot["chg_basis"] == "tdx_board_index"
+
+
+def test_build_rotation_excludes_thin_probe_sectors_from_poles():
+    """D12-01 回归：探针 <5 只且无板块指数的板块，不得进入「最强/最弱」。
+
+    探针池 = 成交额前 24 + 涨幅前 6 + 跌幅前 6，板块若只命中 2 只，
+    它的「均值」就是那两只极端股的均值 —— 与全板块无关。
+    """
+    from kagent.live.service import _build_rotation
+
+    rows = [
+        # 光刻机：2 只探针，全在跌幅榜前列，**没有**板块指数返回
+        {"code": "688502", "name": "茂莱光学", "chg": -14.82, "is_limit_up": False,
+         "is_limit_down": True, "main_net": -0.73e8, "amount": 1.4e9},
+        {"code": "301209", "name": "联合化学", "chg": -15.25, "is_limit_up": False,
+         "is_limit_down": True, "main_net": -0.57e8, "amount": 1.0e9},
+        # 有官方口径的板块：CPO +7.50%（5 只探针）、房地产开发 -1.20%
+        {"code": "300308", "name": "中际旭创", "chg": 10.0, "is_limit_up": True,
+         "is_limit_down": False, "main_net": 3.0e8, "amount": 9e9},
+        {"code": "300502", "name": "新易盛", "chg": 6.0, "is_limit_up": False,
+         "is_limit_down": False, "main_net": 2.0e8, "amount": 8e9},
+        {"code": "300394", "name": "天孚通信", "chg": 5.0, "is_limit_up": False,
+         "is_limit_down": False, "main_net": 1.5e8, "amount": 7e9},
+        {"code": "002281", "name": "光迅科技", "chg": 7.0, "is_limit_up": False,
+         "is_limit_down": False, "main_net": 1.0e8, "amount": 6e9},
+        {"code": "600487", "name": "亨通光电", "chg": 4.0, "is_limit_up": False,
+         "is_limit_down": False, "main_net": 0.8e8, "amount": 5e9},
+        {"code": "000002", "name": "万科A", "chg": -1.5, "is_limit_up": False,
+         "is_limit_down": False, "main_net": -0.3e8, "amount": 4e9},
+        {"code": "600048", "name": "保利发展", "chg": -0.9, "is_limit_up": False,
+         "is_limit_down": False, "main_net": -0.2e8, "amount": 3e9},
+    ]
+    cpo = {"board_symbol_name": "CPO概念", "board_type": "4", "board_symbol": "880656",
+           "close": 107.5, "pre_close": 100.0, "涨停数": 3, "跌停数": 0}
+    re = {"board_symbol_name": "房地产开发", "board_type": "12", "board_symbol": "881418",
+          "close": 98.8, "pre_close": 100.0, "涨停数": 0, "跌停数": 1}
+    board_map = {
+        "688502": [{"board_symbol_name": "光刻机", "board_type": "4",
+                    "涨停数": 0, "跌停数": 2}],      # 无 close/pre_close
+        "301209": [{"board_symbol_name": "光刻机", "board_type": "4",
+                    "涨停数": 0, "跌停数": 2}],
+        "300308": [cpo], "300502": [cpo], "300394": [cpo], "002281": [cpo],
+        "600487": [cpo],
+        "000002": [re], "600048": [re],
+    }
+
+    class FakeClient:
+        def stock_belong_board(self, market, code):
+            return board_map.get(code, [])
+
+    class FakeSvc:
+        _retry = staticmethod(lambda fn, tries=1, delay=0, validate=None: fn())
+
+    rot = _build_rotation(rows, rows, FakeSvc(), FakeClient())
+    names = {s["name"] for s in rot["strong"] + rot["weak"]}
+    # 光刻机探针仅 2 只（<5）且无板块指数 → 不得被当成「最弱板块」
+    assert "光刻机" not in names
+    assert rot["weak"][0]["name"] == "房地产开发"
+    assert rot["strong"][0]["name"] == "CPO概念"
+
+
+def test_rotation_card_labels_probe_mean_as_incomplete():
+    """D12-01 回归：卡片文案禁止把探针均值写成「板块均涨」。"""
+    from kagent.live.judgements_parts.rotation_card import build_rotation_card
+
+    snap = make_snapshot()
+    snap["rotation"] = {
+        "available": True,
+        "strong": [{"name": "人工智能", "code": "880948", "kind": "concept",
+                    "chg": -0.36, "chg_basis": "tdx_board_index", "chg_source": "tdx",
+                    "probe_mean": 6.11, "probe_n": 12, "chg_min": -3.0, "chg_max": 20.02,
+                    "limit_up": 19, "limit_down": 4, "net_limit": 15,
+                    "main_net_yi": -30.93, "leads": []}],
+        "weak": [{"name": "光刻机", "code": "880716", "kind": "concept",
+                  "chg": -14.82, "chg_basis": "probe_mean", "chg_source": "probe",
+                  "probe_mean": -14.82, "probe_n": 2, "chg_min": -15.25, "chg_max": -14.82,
+                  "limit_up": 0, "limit_down": 2, "net_limit": -2,
+                  "main_net_yi": -1.3, "leads": []}],
+        "spread": 14.46, "switching": True, "chg_basis": "tdx_board_index",
+    }
+    card = build_rotation_card(snap, "2026-12-07", "2026-12-08",
+                               {"limit_up": 48, "limit_down": 41}, {"ratio": 0.41})
+    assert card is not None
+    # 探针口径的板块必须显式标注，且不得出现「均跌」
+    assert "均跌" not in card["claim"]
+    assert "口径不完整" in card["claim"]
+    assert "板块指数 -0.36%" in card["claim"]
+    # 口径不完整的规则必须亮红灯（R_ROT_03 = False）
+    r03 = next(r for r in card["rules"] if r["id"] == "R_ROT_03")
+    assert r03["ok"] is False
+
+
 def test_build_rotation_returns_unavailable_on_no_data():
     from kagent.live.service import _build_rotation
 

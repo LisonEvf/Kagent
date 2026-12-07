@@ -161,6 +161,7 @@ class DayArchive:
     outcomes: list = field(default_factory=list)
     signals: dict = field(default_factory=dict)
     trades: dict = field(default_factory=dict)
+    trail: list = field(default_factory=list)
     warnings: list = field(default_factory=list)
 
     def to_dict(self) -> dict:
@@ -168,7 +169,7 @@ class DayArchive:
             "date": self.date, "market": self.market, "strategy": self.strategy,
             "judgements": self.judgements, "plans": self.plans,
             "outcomes": self.outcomes, "signals": self.signals,
-            "trades": self.trades, "warnings": self.warnings,
+            "trades": self.trades, "trail": self.trail, "warnings": self.warnings,
         }
 
 
@@ -186,8 +187,13 @@ def _judgement_rows(date: str, cards_by_date: dict[str, list[dict]],
             "stance": c.get("stance"), "confidence": c.get("confidence"),
             "status": c.get("status"), "source": "live",
         })
-    for h in history:
-        if h.get("as_of") != date or h.get("card_id") in seen:
+    # 日终快照（mode != trail）优先于盘中轨迹——先收集日终，再补轨迹里独有的卡
+    daily = [h for h in history if h.get("as_of") == date
+             and str(h.get("mode") or "eod") != "trail"]
+    trail = [h for h in history if h.get("as_of") == date
+             and str(h.get("mode") or "eod") == "trail"]
+    for h in daily + trail:
+        if h.get("card_id") in seen:
             continue
         seen.add(h.get("card_id"))
         rows.append({
@@ -196,6 +202,51 @@ def _judgement_rows(date: str, cards_by_date: dict[str, list[dict]],
             "status": h.get("status"), "source": "history",
         })
     return rows[:8]
+
+
+def _trail_for(date: str, history: list[dict]) -> list[dict]:
+    """当日**盘中轨迹**：每张卡按时间排列的姿态/置信度变化（D12-04）。
+
+    没有轨迹时返回空列表——历史里只会有日终快照，界面不应假装有盘中过程。
+    """
+    rows = [h for h in history if h.get("as_of") == date
+            and str(h.get("mode") or "eod") == "trail"]
+    if not rows:
+        return []
+    # 日终快照作为「起点」参与摆动计算：否则只有 1 个轨迹点时 swing 恒为 None，
+    # 而用户最关心的恰恰是「从 10:41 到 14:09 变了多少」。
+    baseline = {h.get("card_id"): h for h in history
+                if h.get("as_of") == date and str(h.get("mode") or "eod") != "trail"}
+    by_card: dict[str, list[dict]] = {}
+    for h in rows:
+        by_card.setdefault(str(h.get("card_id")), []).append({
+            "at": str(h.get("at") or "")[11:16],
+            "stance": h.get("stance"),
+            "confidence": h.get("confidence"),
+            "status": h.get("status"),
+            "title": h.get("title"),
+        })
+    out = []
+    for cid, pts in by_card.items():
+        pts.sort(key=lambda p: p["at"])
+        confs = [p["confidence"] for p in pts if p.get("confidence") is not None]
+        base = baseline.get(cid)
+        if base is not None and base.get("confidence") is not None:
+            confs.append(base["confidence"])
+        out.append({
+            "card_id": cid,
+            "n": len(pts),
+            "first": pts[0],
+            "last": pts[-1],
+            "baseline": ({"at": str(base.get("at") or "")[11:16],
+                          "stance": base.get("stance"),
+                          "confidence": base.get("confidence"),
+                          "status": base.get("status")} if base else None),
+            "conf_swing": round(max(confs) - min(confs), 3) if len(confs) >= 2 else None,
+            "points": pts,
+        })
+    out.sort(key=lambda x: -(x["conf_swing"] or 0))
+    return out
 
 
 def build_archive(date: str, *, client, snapshots: dict[str, dict] | None = None,
@@ -240,6 +291,7 @@ def build_archive(date: str, *, client, snapshots: dict[str, dict] | None = None
 
     # 判断
     arc.judgements = _judgement_rows(date, cards_by_date, history)
+    arc.trail = _trail_for(date, history)
     if not arc.judgements:
         arc.warnings.append("该日没有判断卡记录")
     elif arc.strategy:
@@ -313,6 +365,7 @@ def timeline(*, client, snapshots: dict[str, dict], cards_by_date: dict[str, lis
             "filled_n": len(filled),
             "wins_n": len(wins),
             "trades_n": (arc.trades or {}).get("n", 0),
+            "trail_n": len({t["card_id"] for t in (arc.trail or [])}),
             "market_source": (arc.market or {}).get("source"),
         })
     return {"items": items, "total_days": len(ordered),

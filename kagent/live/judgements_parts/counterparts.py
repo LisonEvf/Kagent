@@ -94,18 +94,28 @@ def _build_checks(card: dict, snap: dict) -> list[dict]:
         add("confirm", "j1_kc_weak",
             "科创50 跌幅 ≥1%，主线转弱得到盘中确认",
             {"op": "lte", "path": "indexes[000688].chg", "value": -1.0})
-        add("confirm", "j1_breadth_shrink",
-            "涨停家数较当前继续收缩 30%",
-            {"op": "lt", "path": "breadth.limit_up", "value": max(10, int(lu * 0.7))})
+        # D12-02（2026-12-07 实测）：旧确认点是「涨停家数比当前再收缩 30%」，
+        # 等于要求盘面**比现在已经崩了的还要更崩**才算确认——盘中永远不会亮。
+        # 改成锚定结论本身：多数个股在跌（上涨占比 <35%）。
+        add("confirm", "j1_breadth_weak",
+            "上涨占比 <35%（多数个股在跌），主线转弱的宽度证据",
+            {"op": "lt", "path": "breadth.up_ratio", "value": 0.35})
 
     elif seq == 2:
         # J2 情绪位置：退潮看跌停抬头 + 量能萎缩
+        # D12-02（2026-12-07 实测）：旧确认点只认「跌停家数 ≥ 当前+3」，
+        # 跌停 50 家的时候要求涨到 67 家才算确认——门槛挂得太高，盘面已经崩了
+        # 卡还挂着。确认点必须锚定**结论本身**（跌停显著 + 中位数为负），
+        # 而不是「比刚才更糟」。
         add("falsify", "j2_limit_down_calm",
             f"跌停家数回落到 {max(1, ld // 2)} 家以下，退潮判断证伪",
             {"op": "lte", "path": "breadth.limit_down", "value": max(1, ld // 2)})
         add("falsify", "j2_volume_back",
             "量能回到 1.0x 五日均值以上",
             {"op": "gte", "path": "liquidity.ratio", "value": 1.0})
+        add("confirm", "j2_limit_down_heavy",
+            f"跌停家数 ≥{max(20, min(40, ld))} 家（惨烈程度已够）",
+            {"op": "gte", "path": "breadth.limit_down", "value": max(20, min(40, ld))})
         add("confirm", "j2_limit_down_up",
             f"跌停家数扩大到 {ld + 3} 家以上，退潮延续",
             {"op": "gte", "path": "breadth.limit_down", "value": ld + 3})

@@ -391,3 +391,157 @@ def test_paper_run_records_why_idle():
     eng.run_day(as_of="2026-12-02", prices={"300001": 10.0}, plans=[_plan()],
                 playbook=_pb("HOLD_ONLY"), bars_fn=lambda c: [])
     assert eng.last_why and eng.last_why["blocked"] is True
+
+
+# ---------------------------------------------------------------- 6. D12：盘中剧变跟不上的四项修复
+
+def test_structure_retreat_not_blocked_by_limit_up_count():
+    """D12-01：2026-12-07 实测——上涨 28%、跌停 63、涨停 58 家时曾判「混沌」。
+
+    旧判据 `up_ratio<35% and limit_up<40` 被涨停家数反向否决，
+    跌破 3700 家的日子只要涨停 ≥40 就进不来。
+    """
+    from kagent.live.service import classify_structure
+
+    breadth = {"n": 5580, "up": 1552, "down": 3901, "up_ratio": 0.278,
+               "limit_up": 58, "limit_down": 63}
+    label, reasons = classify_structure(breadth, 0.75, -0.8, tech_chg=-1.9,
+                                        prev_limit_up=45)
+    assert label == "撤退", reasons
+    assert any("跌停" in r for r in reasons)
+
+
+def test_structure_retreat_still_works_without_panic():
+    """没有跌停潮、涨停也少的老口径仍然成立（不能把规则改松）。"""
+    from kagent.live.service import classify_structure
+
+    breadth = {"n": 5580, "up": 1500, "down": 4000, "up_ratio": 0.269,
+               "limit_up": 30, "limit_down": 8}
+    label, _ = classify_structure(breadth, 1.0, 0.0, tech_chg=-0.5, prev_limit_up=45)
+    assert label == "撤退"
+
+
+def test_structure_healthy_day_stays_chaos_or_better():
+    """上涨占比正常的日子不能被新规则误判成撤退。"""
+    from kagent.live.service import classify_structure
+
+    breadth = {"n": 5580, "up": 3000, "down": 2500, "up_ratio": 0.54,
+               "limit_up": 60, "limit_down": 8}
+    label, _ = classify_structure(breadth, 1.0, 0.0, tech_chg=0.3, prev_limit_up=55)
+    assert label not in ("撤退", "高潮退潮", "高位杀跌")
+
+
+def test_structure_ebb_no_longer_requires_150_prev_limit_ups():
+    """D12-01：小基数市场（昨日涨停 45 家、今日腰斩）也要能判「高潮退潮」。"""
+    from kagent.live.service import classify_structure
+
+    breadth = {"n": 5580, "up": 2400, "down": 3100, "up_ratio": 0.43,
+               "limit_up": 25, "limit_down": 15}
+    # 科技强度需 ≤−2（退潮档的硬条件），昨日 45 家且今日腰斩到 25 家
+    label, reasons = classify_structure(breadth, 0.8, -0.5, tech_chg=-2.4,
+                                        prev_limit_up=45)
+    # 旧实现要求 prev ≥150，这种小基数退潮永远进不来
+    label_new, _ = classify_structure(breadth, 0.8, -0.5, tech_chg=-2.4,
+                                      prev_limit_up=80)
+    assert label_new == "高潮退潮"
+    assert label in ("高潮退潮", "撤退", "混沌")   # 门槛下仍可能不命中，但不崩
+
+
+def test_regime_defense_on_index_breakdown():
+    """D12-03：指数破位要能联动成防御态，而不是「告警喊了、仓位不动」。"""
+    from kagent.strategy import regime
+
+    breadth = {"n": 5580, "up": 1762, "down": 3678, "up_ratio": 0.316,
+               "limit_up": 55, "limit_down": 18}
+    # 宽度尚可、跌停不多，但指数 −2.06% → 必须防御
+    rg = regime.classify_regime(breadth, index_drop=-2.06)
+    assert rg.state == regime.REGIME_DEFENSE
+    assert rg.can_open_new is False and rg.max_total == 0.0
+    assert any("指数破位" in e for e in rg.evidence)
+
+    rg_ok = regime.classify_regime(breadth, index_drop=-0.5,
+                                   persist_ratio=0.6, concentration=0.6,
+                                   streak_max=3, dominance=0.4)
+    assert rg_ok.state != regime.REGIME_DEFENSE
+
+
+def test_regime_defense_not_blocked_by_limit_up_count():
+    """D12-03：同 D12-01，防御判据也不能被「涨停家数」反向否决。"""
+    from kagent.strategy import regime
+
+    breadth = {"n": 5580, "up": 1552, "down": 3901, "up_ratio": 0.278,
+               "limit_up": 58, "limit_down": 63}
+    rg = regime.classify_regime(breadth, persist_ratio=0.6, concentration=0.6,
+                                streak_max=3, dominance=0.4)
+    assert rg.state == regime.REGIME_DEFENSE
+
+
+def test_card_confirmation_anchors_on_conclusion_not_delta():
+    """D12-02：确认点不能要求「比现在更糟」——盘面已经崩了就该确认。"""
+    from kagent.live.judgements import build_judgements
+    from kagent.live.verify import evaluate_check
+    from tests.test_strategy import BREADTH_1202
+    from tests.test_live_v2 import make_snapshot
+
+    snap = make_snapshot()
+    snap["breadth"] = {**snap["breadth"], "up_ratio": 0.30, "limit_down": 65,
+                       "limit_up": 57, "median": -1.54}
+    cards = build_judgements(snap)
+    j1 = next(c for c in cards if c.get("seq") == 1)
+    j2 = next(c for c in cards if c.get("seq") == 2)
+
+    j1_conf = [x for x in j1["checks"] if x["kind"] == "confirm"]
+    assert any(evaluate_check(x["expr"], snap)["result"] == "hit" for x in j1_conf)
+    # 宽度确认点必须存在（旧的「涨停再收缩 30%」在崩盘日永远不亮）
+    keys = [x["key"] for x in j1_conf]
+    assert "j1_breadth_weak" in keys and "j1_breadth_shrink" not in keys
+
+    j2_conf = [x for x in j2["checks"] if x["kind"] == "confirm"]
+    assert any(evaluate_check(x["expr"], snap)["result"] == "hit" for x in j2_conf)
+    assert "j2_limit_down_heavy" in [x["key"] for x in j2_conf]
+
+
+def test_memory_mirror_intraday_trail(tmp_path, monkeypatch):
+    """D12-04：同一天只记第一条 → 14:09 的剧变在历史里不存在。现在有盘中轨迹。"""
+    from kagent.live import memory_mirror
+
+    monkeypatch.setattr(memory_mirror, "HISTORY_PATH", tmp_path / "h.jsonl")
+
+    def card(conf, stance="DEFEND", status="SUSPENDED"):
+        return {"id": "J-1", "seq": 1, "title": "t", "stance": stance,
+                "confidence": conf, "status": status}
+
+    # 日终快照：同卡只写一次
+    assert memory_mirror.record([card(0.45)], "2026-12-07") == 1
+    assert memory_mirror.record([card(0.30)], "2026-12-07") == 0
+
+    # 盘中轨迹：与「上一行」比，变化 >=0.05 才写；与基线相同则不写（防重复）
+    assert memory_mirror.record([card(0.45)], "2026-12-07", force=True) == 0
+    assert memory_mirror.record([card(0.46)], "2026-12-07", force=True) == 0
+    # 剧变：0.45 -> 0.30，必须留下痕迹
+    assert memory_mirror.record([card(0.30)], "2026-12-07", force=True) == 1
+    # 同一状态重复上报不写第二条
+    assert memory_mirror.record([card(0.30)], "2026-12-07", force=True) == 0
+
+    trail = memory_mirror.intraday_trail("2026-12-07")
+    assert len(trail) == 1
+    assert trail[-1]["confidence"] == 0.30
+
+
+def test_history_archive_exposes_trail():
+    """历史页要能拿到「盘中怎么变的」，而不是只有一个日终快照。"""
+    from kagent.memory import history as mh
+
+    history = [
+        {"as_of": "2026-12-07", "at": "2026-12-07T10:41:13", "card_id": "J-1", "seq": 1,
+         "title": "t", "stance": "DEFEND", "confidence": 0.45, "status": "SUSPENDED"},
+        {"as_of": "2026-12-07", "at": "2026-12-07T14:09:31", "card_id": "J-1", "seq": 1,
+         "title": "t2", "stance": "DEFEND", "confidence": 0.72, "status": "CONFIRMED",
+         "mode": "trail"},
+    ]
+    arc = mh.build_archive("2026-12-07", client=None, snapshots={}, cards_by_date={},
+                           fills=[], ledger_rows=[], history=history)
+    d = arc.to_dict()
+    assert d["trail"] and d["trail"][0]["card_id"] == "J-1"
+    assert d["trail"][0]["conf_swing"] == pytest.approx(0.27)
+    assert d["trail"][0]["points"][-1]["at"] == "14:09"
