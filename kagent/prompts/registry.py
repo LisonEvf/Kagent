@@ -178,4 +178,19 @@ def register_default_prompts() -> PromptRegistry:
         description="JournalAgent 生成讨论摘要与偏差叙述（仅文本，引用 event_id）",
     )
 
+    # 个股单票分析（P_STOCK_01）。模板与 schema 的真实来源是
+    # ``kagent/prompts/stock_analysis.py``——这里只登记版本，保证
+    # 「改了 prompt 忘了 bump version」能被 registry 的版本比较挡住。
+    # 注意：**不要**把 stock_analysis.py 的内容复制到这里，两处维护必然分叉。
+    from kagent.prompts.stock_analysis import (
+        OUTPUT_SCHEMA as _sa_schema,
+        PROMPT_VERSION as _sa_ver,
+        SYSTEM_PROMPT as _sa_prompt,
+    )
+
+    reg.register(
+        "P_STOCK_01", _sa_ver, _sa_prompt, schema=dict(_sa_schema),
+        description="单票分析（判断层）：事实表约束下给出 action/confidence/证伪条件",
+    )
+
     return reg

@@ -15,6 +15,7 @@
     journal:     JournalEntry, DeviationRecord
     divergence:  DivergenceFlag
     llm:         LLMCallRecord, LLMValidation
+    stock_analysis: StockAnalysis, FactRef, WatchItem
 """
 
 from __future__ import annotations
@@ -53,6 +54,13 @@ from .plan import Scenario, ScenarioPlan, ScenarioPlanThreeGears
 from .review import ReviewCard, StructureHypothesis
 from .risk import RiskCheckResult, RiskVerdict, TradeIntent
 from .signal import SignalEvent
+from .stock_analysis import (
+    ACTION_LABEL,
+    ACTION_URGENCY,
+    FactRef,
+    StockAnalysis,
+    WatchItem,
+)
 from .verification import VerificationResult, VerificationVerdict, VerifyPoint
 
 __all__ = [
@@ -68,4 +76,6 @@ __all__ = [
     "JournalEntry", "DeviationRecord",
     "DivergenceFlag", "HumanDecision",
     "LLMCallRecord", "LLMValidation",
+    # 个股单票分析（P_STOCK_01）
+    "StockAnalysis", "FactRef", "WatchItem", "ACTION_LABEL", "ACTION_URGENCY",
 ]
