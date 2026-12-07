@@ -91,10 +91,19 @@ _CONTEXT_LIMIT = [
 ]
 # 日期/时间不算「数据断言」，先剔除再抽数字（否则 09:45 会被当成 9 和 45）
 _TIME = re.compile(r"\b\d{1,2}:\d{2}(?::\d{2})?\b")
-_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
-# 8 位连写日期（卡片 id J-20261127-01 里的 20261127）与卡片编号整体
-_DATE_COMPACT = re.compile(r"\b(?:19|20)\d{6}\b")
+# 日期：`\b` 依赖 ASCII 词边界，而中文语境下「2026-06-17：」的 `：` 是**非 ASCII**，
+# `\b` 不生效 → 整段日期没被剔除，年份 2026 被当成一个"数据断言"→ 被判编造。
+# 这是实测踩到的：喂入【历史判定】段（每条以 `2026-06-17：…` 开头）后，
+# 校验直接报「数字不在事实表内（疑似编造）：2026」，整条分析被降级。
+# 修法：不依赖 `\b`，改为非数字边界断言。
+_DATE = re.compile(r"(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)")
+# 连写日期：同样不能用 \b（中文紧邻时会失效）
+_DATE_COMPACT = re.compile(r"(?<!\d)(?:19|20)\d{6}(?!\d)")
 _CARD_ID = re.compile(r"J-\d{8}-\d{2}")
+
+# 单独的年份（如「2026」）在中文语境里常来自日期残留，不该当数据断言。
+# 四个数字且在 19xx/20xx 区间 → 视为年份标识符。
+_YEAR = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
 
 
 def _tokens(text: str) -> set[str]:
@@ -108,6 +117,11 @@ def _tokens(text: str) -> set[str]:
     cleaned = _TIME.sub(" ", cleaned)
     cleaned = _DATE.sub(" ", cleaned)
     cleaned = _DATE_COMPACT.sub(" ", cleaned)
+    cleaned = _YEAR.sub(" ", cleaned)
+    # 股票代码是**标识符**，不是数据断言。
+    # 引用【历史判定】时必然出现代码（"2026-06-17：600487 …"），
+    # 不剔除会把 600487 判成"编造的数字"→ 整条分析降级。
+    cleaned = _CODE.sub(" ", cleaned)
     return set(_NUM.findall(cleaned.replace(",", "")))
 
 
@@ -224,6 +238,38 @@ def _history_text() -> str:
         return "（暂无历史记录）"
 
 
+# 个股观点注入上限：只取最近的几条，防止把叙述 prompt 撑爆
+MAX_STOCK_VIEWS = 3
+
+
+def _stock_views_text(max_items: int = MAX_STOCK_VIEWS) -> str:
+    """当日个股分析摘要（回灌点③）。
+
+    选择依据：**结论最"需要被全局叙述注意到"的那几条**——
+    优先 buy/sell（有方向），其次 confidence 高的。
+    失败一律返回空串：叙述绝不能因为个股记忆坏掉而整体降级。
+    """
+    try:
+        from kagent.live import stock_memory
+
+        rows = [r for r in stock_memory.tail(60)
+                if str(r.get("action") or "") in ("buy", "sell", "avoid")]
+        if not rows:
+            return ""
+        rank = {"sell": 3, "buy": 3, "avoid": 2}
+        rows.sort(key=lambda r: (rank.get(str(r.get("action")), 1),
+                                 float(r.get("confidence") or 0)), reverse=True)
+        lines = []
+        for r in rows[:max_items]:
+            lines.append(
+                f"- {r.get('name') or r.get('code')}（{r.get('code')}）"
+                f"结论 {r.get('action')}，置信 {float(r.get('confidence') or 0):.2f}："
+                f"{str(r.get('reason') or '')[:80]}")
+        return "\n".join(lines)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def check_numbers(texts: list[str], allowed: set[str],
                   facts: list[str] | None = None,
                   derive_tol: float = 0.05) -> tuple[bool, list[str]]:
@@ -284,7 +330,7 @@ def _over_context_limit(text: str, tok: str) -> bool:
 
 
 # 股票代码（600519 / 300502 / 002281 / 920685 …）与板块代码属于标识符，非数据
-_CODE = re.compile(r"\b(?:60|00|30|68|8[0-9]|4[0-9]|92)\d{4}\b")
+_CODE = re.compile(r"(?<!\d)(?:60|00|30|68|8[0-9]|4[0-9]|92)\d{4}(?!\d)")
 
 
 def _derive_tokens(text: str) -> set[str]:
@@ -318,7 +364,13 @@ def _is_derived(tok: str, pool: list[float], tol: float) -> bool:
     if abs(v) > magnitude:
         return False
 
-    span = max(abs(v), 1.0) * tol + 0.011      # 至少容忍 0.011（两位小数舍入）
+    # 容差：只该覆盖**两位小数舍入**，不该随数值线性放大。
+    # 原式 ``max(|v|,1)*tol + 0.011`` 在 v=88.88、tol=0.05 时给出 ±4.455，
+    # 相当于允许 5% 偏差——事实表里只要有几十个数，任意数字都能"凑"上一个组合
+    # （实测 88.88 被 (516.15-428.0) 等十余组命中）。这正是"白名单形同虚设"的来源。
+    # 现在：绝对误差 0.011 覆盖舍入；相对误差按 tol 但**封顶 1%**，
+    # 让大数也不至于有 ±4 的空间。
+    span = min(max(abs(v), 1.0) * tol, abs(v) * 0.01) + 0.011
     for i, a in enumerate(pool):
         if abs(a - v) <= span or abs(a + v) <= span:   # 与某个事实值相同/相反
             return True
@@ -342,6 +394,24 @@ def _is_derived(tok: str, pool: list[float], tol: float) -> bool:
             for nice in (0.5, 0.25, 0.1, 0.2, 0.75):
                 if abs(q - nice) < 1e-9 and abs(nice - v) < 0.011:
                     return True
+
+    # ---- 百分比 / 比率类推算（v2 新增，单票分析必需）----
+    # 盘面分析里最高频的推论是「A 比 B 高/低 X%」「现价距某位 X%」。
+    # 原实现只认差/和/整数倍，(a-b)/b*100 这种**最普通的百分比**反被当成编造
+    # （实测：模型说"距筹码峰 14.4%"直接被拦）。
+    #
+    # 护栏（宁可漏放，不可放过编造）：
+    # - 只认 (a-b)/b*100 与 (b-a)/b*100，**不认 a/b*100**——
+    #   后者让任意两数之比都能凑出一个 0~100 的百分数，实测把一个编造的
+    #   88.88 通过 1330.13/1462.48*100=90.95 放行了（容差内误判）。
+    # - 容差收紧到 span（原来用 span*2，等于给凑数留了双倍空间）。
+    if abs(v) <= 300:
+        small = [x for x in pool if 0 < abs(x) < 1e6][:60]
+        for i, a in enumerate(small):
+            for b in small[i + 1:]:
+                for num, den in ((a - b, b), (b - a, b)):
+                    if abs(num / den * 100 - v) <= span:
+                        return True
     return False
 
 
@@ -446,6 +516,12 @@ class JudgementNarrator:
             history=_history_text(),
             skeleton=json.dumps(skeleton, ensure_ascii=False, indent=1),
         )
+        # 回灌点③：把当天的个股分析结论带进来，避免「全局说抱团、个股说卖出」
+        # 这类自相矛盾的叙述。它和[历史镜]同样**不属于事实表**，只影响语气。
+        stock_view = _stock_views_text()
+        if stock_view:
+            prompt += f"\n\n[个股观点]（本系统今天对个别标的给出的结论，仅供你语气对齐，\n" \
+                      f"          其中的数字不属于事实表，不得原样引用）\n{stock_view}"
         key = hashlib.sha256(
             f"{PROMPT_ID}@{PROMPT_VERSION}:{snap.get('as_of')}:{getattr(self.provider, 'model', '')}:{prompt}".encode()
         ).hexdigest()

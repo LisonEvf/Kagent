@@ -59,6 +59,36 @@ def _daily_budget() -> int:
         return 120
 
 
+def stock_views_facts(max_items: int = 3) -> list[str]:
+    """回灌点②：当日个股分析里**最值得全局注意**的几条，压成事实表行。
+
+    为什么放进**事实表**而不是像叙述层那样单独分段：
+    阶段分析的约束是「只能使用事实表里的数字」，个股观点里的价格/置信度
+    本来就是真实数字（来自单票分析的事实表），理应可引用。
+
+    为什么只取 3 条：阶段分析讲的是"市场在发生什么"，个股只是佐证；
+    塞太多会让模型把注意力从宽度/量能挪到个别票上。
+    """
+    try:
+        from kagent.live import stock_memory
+
+        rows = [r for r in stock_memory.tail(60)
+                if str(r.get("action") or "") in ("buy", "sell", "avoid")]
+        if not rows:
+            return []
+        rank = {"sell": 3, "buy": 3, "avoid": 2}
+        rows.sort(key=lambda r: (rank.get(str(r.get("action")), 1),
+                                 float(r.get("confidence") or 0)), reverse=True)
+        out = []
+        for r in rows[:max_items]:
+            out.append(
+                f"个股分析 {r.get('name') or r.get('code')}（{r.get('code')}）"
+                f"结论 {r.get('action')}，置信 {float(r.get('confidence') or 0):.2f}")
+        return out
+    except Exception:  # noqa: BLE001 - 个股记忆坏了绝不影响阶段分析
+        return []
+
+
 class PhaseAnalyst:
     """阶段分析器：按 phase 限频，输出结构化判断 + 讨论流消息素材。"""
 
@@ -226,6 +256,8 @@ class PhaseAnalyst:
     def _try_llm(self, phase: str, snap: dict, tick: dict | None,
                  extra: dict, prof: dict) -> dict | None:
         facts = build_facts(snap)
+        # 回灌点②：当日个股分析结论（置信度最高 / 有方向的那几条）
+        facts.extend(stock_views_facts())
         if tick:
             facts.append("逐笔：" + "；".join(
                 f"{x['name']} {x['chg']:+.2f}%" for x in tick.get("indexes", [])[:3]))

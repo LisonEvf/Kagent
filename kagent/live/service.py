@@ -841,7 +841,9 @@ class LiveMarketService:
                 "main_net_yi": _round(flow_main / 1e8, 2),
                 "main_net_5d_yi": _round(_f(flow.get("5日主力净流入")) / 1e8, 2),
             },
-            "kline": bars[-120:],
+            # 返回全部 250 根：MA233（格兰三位一体的核心均线）需要 ≥233 根，
+            # 截断到 120 会让 MA233 永远算不出来。前端图表自己按需截取（MiniChart 只用近端）。
+            "kline": bars[-250:],
             "intraday": intraday,
             "chip": chips,
             "key_levels": key_levels,
@@ -917,6 +919,9 @@ def stat_median(xs: list[float]) -> float:
 ROTATION_MIN_SPREAD = 2.0      # 最强板块 − 最弱板块 ≥2pct 才算「有轮动」
 ROTATION_MIN_SECTORS = 3       # 至少 3 个板块参与才算「有结构」
 ROTATION_FLOW_YI = 3.0         # 板块主力净流入 ≥3 亿才算「明显吸金」
+# 探针覆盖不足时**禁止用探针均值代表板块**（D12-01 实测教训见下）
+ROTATION_MIN_PROBE = 5         # 参与「最强/最弱」排行的探针股下限
+ROTATION_OFFICIAL_SOURCES = ("tdx", "members")   # 官方口径来源白名单
 
 
 def _build_rotation(rows: list[dict], candidates: list[dict],
@@ -955,6 +960,9 @@ def _build_rotation(rows: list[dict], candidates: list[dict],
         probe.append(r)
     probe = probe[:36]
     sector: dict[str, dict] = {}
+    # 板块级官方涨跌（D12-01）：belong_board 返回值里自带板块自身的
+    # close / pre_close（板块指数行情），取数零成本，**优先于探针均值**。
+    sector_quote: dict[str, float] = {}
     for r in probe:
         try:
             boards = svc._retry(
@@ -973,17 +981,29 @@ def _build_rotation(rows: list[dict], candidates: list[dict],
             # 「基金独门」「壳资源」冒充「最强板块」，轮动结论完全失真。
             if not bname or btype not in ("4", "12"):
                 continue
+            # 板块指数的涨跌幅只取决于 close/pre_close，与取到几次无关，重复覆盖安全
+            if bname not in sector_quote:
+                try:
+                    _bc = float(b.get("close") or 0)
+                    _bp = float(b.get("pre_close") or 0)
+                    if _bc > 0 and _bp > 0:
+                        sector_quote[bname] = _round((_bc / _bp - 1) * 100, 2)
+                except (TypeError, ValueError):
+                    pass
             slot = sector.setdefault(bname, {
                 "name": bname, "code": str(b.get("board_symbol") or ""),
                 "kind": "concept" if btype == "4" else "industry",
                 "members": 0, "limit_up": 0, "limit_down": 0,
                 "main_net_yi": 0.0, "chg_sum": 0.0, "leads": [],
+                "chg_min": None, "chg_max": None,
             })
             slot["members"] += 1
             slot["limit_up"] += 1 if r["is_limit_up"] else 0
             slot["limit_down"] += 1 if r["is_limit_down"] else 0
             slot["main_net_yi"] += r["main_net"] / 1e8
             slot["chg_sum"] += r["chg"]
+            slot["chg_min"] = r["chg"] if slot["chg_min"] is None else min(slot["chg_min"], r["chg"])
+            slot["chg_max"] = r["chg"] if slot["chg_max"] is None else max(slot["chg_max"], r["chg"])
             slot["leads"].append({"code": r["code"], "name": r["name"], "chg": r["chg"]})
             # 板块自带的涨停/跌停计数取最大（同一板块多次返回同一数）
             try:
@@ -1007,11 +1027,26 @@ def _build_rotation(rows: list[dict], candidates: list[dict],
         # 稀土永磁 3 只探针全在 +17%~+20%，被算成「板块 +18.88%」，
         # 而全市场中位数只有 -1.10% —— 严重失真。
         net_limit = s["limit_up"] - s["limit_down"]
+        probe_mean = _round(s["chg_sum"] / members, 2)
+        official = sector_quote.get(s["name"])
+        # D12-01：**板块涨跌幅优先用板块自身的指数行情**（close/pre_close），
+        # 探针均值降级为参考。实测教训（2026-12-07 实盘）：光刻机板块 131 只
+        # 成分股真实均值 -3.10%、板块指数 -3.18%，但探针池里恰好只挑到
+        # 2 只跌幅榜前列的票（茂莱光学 -14.82 / 联合化学 -15.25），2 只均值
+        # -14.82% 被卡片写成了「光刻机均跌 -14.9%」，夸大 4.8 倍；同一时刻
+        # 人工智能板块真实 -0.36%，12 只探针里塞进两只涨停（+20.02/+20.01）
+        # 后均值 +6.11%，硬造出「+19pct 结构切换」。探针池天然含涨幅榜前 6
+        # 与跌幅榜前 6，均值必然被两端极值拉偏，不能代表板块。
+        chg = official if official is not None else probe_mean
         return {
             "name": s["name"], "code": s["code"], "kind": s["kind"],
-            "chg": _round(s["chg_sum"] / members, 2),
-            "chg_basis": "probe_mean",       # 探针均涨幅，非官方板块指数
+            "chg": chg,
+            "chg_basis": "tdx_board_index" if official is not None else "probe_mean",
+            "chg_source": "tdx" if official is not None else "probe",
+            "probe_mean": probe_mean,        # 参考口径，永不参与排序与价差
             "probe_n": members,
+            "chg_min": _round(s["chg_min"] or 0.0, 2),
+            "chg_max": _round(s["chg_max"] or 0.0, 2),
             "limit_up": s["limit_up"], "limit_down": s["limit_down"],
             "net_limit": net_limit,          # 涨停 − 跌停（强弱主判据）
             "main_net_yi": _round(s["main_net_yi"], 2),
@@ -1023,37 +1058,47 @@ def _build_rotation(rows: list[dict], candidates: list[dict],
     # 单探针板块（n=1）的"均涨幅"就是那一只票的涨幅，用它代表整个板块
     # 会得出荒谬结论（实测曾把某只涨停股所在的标签算成「最强板块 +19.99%」）。
     profiled = [x for x in profiled if x["probe_n"] >= 2]
-    # 排序：先比「涨停−跌停」，同分再比探针均涨幅
-    profiled.sort(key=lambda x: (x["net_limit"], x["chg"]), reverse=True)
+    # D12-01：**两极只从官方口径的板块里选**。探针覆盖不足（<5 只）且拿不到
+    # 板块指数的板块，其涨跌幅就是少数几只极端股的均值，不配当「最强/最弱」。
+    official = [x for x in profiled if x["chg_source"] in ROTATION_OFFICIAL_SOURCES]
+    if len(official) >= 2:
+        ranked = official
+    elif len(profiled) >= 2:
+        # 官方口径不足两个板块时退回探针口径，但只接受探针覆盖达标的
+        ranked = [x for x in profiled if x["probe_n"] >= ROTATION_MIN_PROBE] or profiled
+    else:
+        ranked = profiled
+    # 排序：先比「涨停−跌停」，同分再比板块涨跌幅（官方口径优先）
+    ranked.sort(key=lambda x: (x["net_limit"], x["chg"]), reverse=True)
 
     # 强弱两极**不重叠**：板块够多时取头尾各 3 个互不相交的板块
-    n = len(profiled)
+    n = len(ranked)
     if n >= 6:
-        strong, weak = profiled[:3], profiled[-3:][::-1]
+        strong, weak = ranked[:3], ranked[-3:][::-1]
     elif n >= 2:
         half = max(1, n // 2)
-        strong, weak = profiled[:half], profiled[-half:][::-1]
+        strong, weak = ranked[:half], ranked[-half:][::-1]
     else:
-        strong, weak = profiled, profiled
+        strong, weak = ranked, ranked
 
-    # 价差用**探针均涨幅差**衡量（保留原有意义与阈值），同时单独给出
-    # 「净涨跌停家数差」作为更稳的强弱口径——两者都对外暴露，UI 可选择展示。
+    # 价差用**板块涨跌幅**（官方指数口径优先）衡量，与卡片展示同一口径，
+    # 不再出现「展示值由 probe_mean 得出、结论却按另一个数说」的自相矛盾。
     spread = _round(strong[0]["chg"] - weak[0]["chg"], 2) if strong and weak else 0.0
     net_spread = (strong[0]["net_limit"] - weak[0]["net_limit"]) if strong and weak else 0
     # 轮动成立需要：价差够大 + 板块样本足够 + 两极的**涨跌停方向相反**（核心判据）
     switching = bool(
         spread >= ROTATION_MIN_SPREAD
         and net_spread >= 2
-        and len(profiled) >= ROTATION_MIN_SECTORS
+        and len(ranked) >= ROTATION_MIN_SECTORS
         and strong[0]["net_limit"] > 0
         and weak[0]["net_limit"] <= 0
     )
     note = (
         f"最强 {strong[0]['name']}（涨停 {strong[0]['limit_up']}/跌停 "
         f"{strong[0]['limit_down']}，净 {strong[0]['net_limit']:+d}，"
-        f"探针均涨 {strong[0]['chg']:+.2f}%）vs 最弱 {weak[0]['name']}"
+        f"{_chg_label(strong[0])}），vs 最弱 {weak[0]['name']}"
         f"（涨停 {weak[0]['limit_up']}/跌停 {weak[0]['limit_down']}，"
-        f"净 {weak[0]['net_limit']:+d}，探针均涨 {weak[0]['chg']:+.2f}%），"
+        f"净 {weak[0]['net_limit']:+d}，{_chg_label(weak[0])}），"
         f"净涨跌停差 {net_spread:+d}"
         if strong and weak else "板块样本不足"
     )
@@ -1062,11 +1107,19 @@ def _build_rotation(rows: list[dict], candidates: list[dict],
         "strong": strong,
         "weak": weak,
         "spread": spread,
+        "chg_basis": (strong[0]["chg_basis"] if strong else "probe_mean"),
         "net_spread": net_spread,       # 涨停−跌停 的两极差（更稳的强弱口径）
         "switching": switching,
         "flow_basis": "sector_sum",     # 板块级求和，非单票
         "note": note,
     }
+
+
+def _chg_label(s: dict) -> str:
+    """板块涨跌幅的带口径标签，**禁止把探针均值写成板块均涨**。"""
+    if s.get("chg_source") == "tdx":
+        return f"板块指数 {s['chg']:+.2f}%"
+    return f"探针均涨 {s['chg']:+.2f}%（{s.get('probe_n', 0)} 只，口径不完整）"
 
 
 def classify_structure(breadth: dict, liq_ratio: float, spread: float,
@@ -1082,6 +1135,22 @@ def classify_structure(breadth: dict, liq_ratio: float, spread: float,
     - ``高潮退潮``：昨日涨停够多（≥150）+ 今日跌停抬头（≥10）+ 科技杀跌（≤−2%）
       ——典型「高位接力资金被套、获利盘兑现」；
     - ``高位杀跌``：科技跌幅大（≤−3%）且跌停显著（≥20）——杀跌更急的那一档。
+
+    D12-01（2026-12-07 盘中实测教训）：
+    当天上涨 1762 / 下跌 3678（32%）、涨停 55 / 跌停 50、创业板 −1.98%，
+    是教科书级退潮，却被判成「混沌」。两个叠加原因：
+
+    1. **「撤退」只认涨停家数**（``up_ratio<35% 且 limit_up<40``）——
+       55 家涨停恰好卡在门槛上方，哪怕跌停 50 家、下跌 3678 家也不进撤退档；
+    2. **「高潮退潮」要求昨日涨停 ≥150**——小基数市场（昨日 45 家）永远进不去。
+
+    修正：把「有没有赚钱效应崩塌」与「涨停是涨还是跌」解耦成两条独立判据，
+    并且都**不再被涨停家数反向否决**：
+
+    - ``退潮``：上涨占比 ≤35%（宽度崩）+ **跌停 ≥40 家 或 跌停 ≥ 涨停**
+      —— 跌停这么多说明有票在暴跌，涨停里有几只也说明不了赚钱效应；
+    - ``高潮退潮``：昨日涨停不再要求 ≥150，改成「昨日涨停 ≥60 且今日腰斩」
+      或「昨日 ≥150 且今日跌停抬头」任一成立即可。
 
     :param tech_chg: 科技强度（0.6×科创50 + 0.4×创业板）当日涨跌幅（%），
         ``None`` 时退化为不看科技维度的旧口径。
@@ -1104,10 +1173,16 @@ def classify_structure(breadth: dict, liq_ratio: float, spread: float,
         reasons.append(f"涨停 {limit_up} 家、跌停 {limit_down} 家")
         return "普涨", reasons
     # ---- A2 新增：高潮次日退潮 / 高位杀跌 ----
+    # D12-01：昨日涨停门槛从「≥150」放宽为「≥60 且今日腰斩」或「≥150 且跌停抬头」
+    _prev_halved = (prev_limit_up is not None and prev_limit_up >= 60
+                    and limit_up <= prev_limit_up * 0.6)
     if (tech_chg is not None and prev_limit_up is not None
-            and prev_limit_up >= 150 and limit_down >= 10 and tech_chg <= -2.0):
-        reasons.append(f"昨日涨停 {prev_limit_up} 家 ≥150（高位筹码集中）")
+            and (prev_limit_up >= 150 or _prev_halved)
+            and limit_down >= 10 and tech_chg <= -2.0):
+        reasons.append(f"昨日涨停 {prev_limit_up} 家（高位筹码集中）")
         reasons.append(f"今日跌停 {limit_down} 家 ≥10")
+        if _prev_halved:
+            reasons.append(f"且今日涨停 {limit_up} 家已腰斩至昨日的 {limit_up / max(prev_limit_up, 1):.0%}")
         reasons.append(f"科技强度 {tech_chg:+.2f}% ≤−2%（获利盘兑现）")
         if liq_ratio <= 0.85:
             reasons.append(f"量能 {liq_ratio:.2f}x ≤0.85（缩量回踩）")
@@ -1116,9 +1191,17 @@ def classify_structure(breadth: dict, liq_ratio: float, spread: float,
         reasons.append(f"科技强度 {tech_chg:+.2f}% ≤−3%")
         reasons.append(f"跌停 {limit_down} 家 ≥20")
         return "高位杀跌", reasons
-    if up_ratio < 0.35 and limit_up < 40:
-        reasons.append(f"上涨占比 {up_ratio:.0%} <35%")
-        reasons.append(f"涨停仅 {limit_up} 家")
+    # ---- D12-01：退潮不再被「涨停家数」反向否决 ----
+    # 旧判据 up_ratio<35% 且 limit_up<40：跌停 50 家、下跌 3678 家的日子
+    # 只要涨停 ≥40 家就进不来，于是「崩塌」被写成「混沌」。
+    # 现在：宽度崩 + 跌停显著（≥40 家或跌停多于涨停）即判退潮。
+    _panic = limit_down >= 40 or limit_down >= limit_up
+    if up_ratio < 0.35 and (_panic or limit_up < 40):
+        reasons.append(f"上涨占比 {up_ratio:.0%} <35%（上涨 {up} / 下跌 {breadth.get('down', 0)}）")
+        if _panic:
+            reasons.append(f"跌停 {limit_down} 家（≥40 或 ≥涨停 {limit_up} 家）")
+        else:
+            reasons.append(f"涨停仅 {limit_up} 家")
         return "撤退", reasons
     reasons.append(f"涨停 {limit_up} 家 / 上涨占比 {up_ratio:.0%}")
     return "混沌", reasons

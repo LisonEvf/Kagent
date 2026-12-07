@@ -114,6 +114,112 @@ from kagent.live.entry_gate import EntryTracker as _EntryTracker  # noqa: E402
 
 _entry_tracker = _EntryTracker()
 
+# 自选持续观察（P_STOCK_01）：
+# - ``_watch_session`` 保存「上一次看到的行情」，用来判定**变化**（而不是阈值）；
+# - ``_watch_runner`` 是独立单线程消费者——LLM 慢绝不能拖住脉冲线程。
+from kagent.live import watchlist as watchlist_mod  # noqa: E402
+
+_watch_session = watchlist_mod.WatchSession()
+_watch_runner: watchlist_mod.WatchRunner | None = None
+_watch_lock = threading.RLock()
+# 当日已入队过的 (code, kind)，避免同一天同一类事件重复排队（脉冲 30s 一次会重复命中）
+_watch_fired: dict[str, set[str]] = {}
+
+
+def _watch_as_of(snap: dict) -> str:
+    return str((snap or {}).get("as_of") or datetime.now().strftime("%Y-%m-%d"))
+
+
+def _watch_analyze(code: str, trigger: str) -> object:
+    """复算回调（跑在 watch 线程里）。"""
+    from kagent.live.api_stock_analysis import _holding_of
+    from kagent.live.stock_analyst import get_analyst
+
+    rec = get_analyst().analyze(code, trigger=trigger, holding=_holding_of(code))
+    try:
+        from kagent.live import stock_memory
+
+        stock_memory.append(rec)
+    except Exception as _exc:  # noqa: BLE001
+        faults.record("api.watch.persist", _exc, kind="persist_failed")
+    return rec
+
+
+def _watch_on_result(code: str, analysis: object) -> None:
+    """复算完成：写回自选摘要 + 进信号账本（可兑现样本）。"""
+    try:
+        watchlist_mod.update_after_analysis(code, analysis)
+    except Exception as _exc:  # noqa: BLE001
+        faults.record("api.watch.update", _exc, kind="persist_failed")
+    try:
+        from kagent.strategy import ledger as signal_ledger
+
+        signal_ledger.freeze_stock_analysis(analysis)
+    except Exception as _exc:  # noqa: BLE001
+        faults.record("api.watch.ledger", _exc, kind="persist_failed")
+
+
+def _watch_on_alert(alert: dict) -> None:
+    """结论变化 → 走现有告警通道（SSE + 讨论流），前端零改动即可收到。"""
+    try:
+        fresh = _alerts.push([alert])
+        _record_messages(fresh)
+    except Exception as _exc:  # noqa: BLE001
+        faults.record("api.watch.alert", _exc)
+
+
+def _ensure_watch_runner() -> watchlist_mod.WatchRunner:
+    global _watch_runner
+    with _watch_lock:
+        if _watch_runner is None:
+            _watch_runner = watchlist_mod.WatchRunner(
+                analyze_fn=_watch_analyze,
+                on_result=_watch_on_result,
+                on_alert=_watch_on_alert,
+            )
+            _watch_runner.start()
+        return _watch_runner
+
+
+def _observe_watchlist(snap: dict, phase: str) -> None:
+    """脉冲里的自选观察。**永不抛**——观察失败不影响告警与纸面账户。"""
+    try:
+        items = watchlist_mod.list_items()
+        if not items:
+            return
+        as_of = _watch_as_of(snap)
+
+        # 跨日重置：结构类型与金额口径跨日不可比，基线清零
+        if _watch_fired.get("__as_of__") != {as_of}:
+            _watch_fired.clear()
+            _watch_fired["__as_of__"] = {as_of}
+            _watch_session.roll()
+
+        hits = watchlist_mod.observe(snap, items, _watch_session)
+
+        # 定时兜底：到点的也排进去（同样受日级去重，一天最多一次 due）
+        for code in watchlist_mod.due(items):
+            hits.append(watchlist_mod.ObserveHit(
+                code, next((i.get("name") or "" for i in items if i["code"] == code), ""),
+                "due", f"距上次分析已满 {int(poll_interval(phase))}s 观察窗口",
+                "info", "watch"))
+
+        if not hits:
+            return
+        # 午休不调 LLM（与 pulse.llm_allowed 同口径）：事件仍然记下，13:00 后补算
+        if not llm_allowed():
+            return
+
+        runner = _ensure_watch_runner()
+        for hit in hits:
+            fired = _watch_fired.setdefault(hit.code, set())
+            if hit.kind in fired:
+                continue          # 当天同类事件只排一次
+            fired.add(hit.kind)
+            runner.submit(hit)
+    except Exception as _exc:  # noqa: BLE001
+        faults.record("api.watch.observe", _exc)
+
 
 def _narrative_backoff(attempts: int) -> float:
     """失败冷却：300s 起指数退避，封顶 1800s。"""
@@ -140,6 +246,18 @@ def warm() -> None:
 # 四件事：①今天的市场状态（结构市 / 无主线轮动）②判断门控（听哪张卡）
 # ③这个标的今天买不买得到 ④凯利仓位。全部纯规则，LLM 不参与。
 
+def _worst_index_chg(snap: dict) -> float | None:
+    """主要指数当日最差涨跌幅（%）：创业板 / 科创50 / 中证1000 取最小。
+
+    「指数破位」是盘中最早能看到的塌陷信号（2026-12-07 14:11 创业板 −2.07%
+    先于宽度统计出现），因此用它作为防御态的联动输入（D12-03）。
+    """
+    idx = {x.get("code"): x for x in (snap.get("indexes") or [])}
+    vals = [float(idx[c]["chg"]) for c in ("399006", "000688", "000852")
+            if c in idx and idx[c].get("chg") is not None]
+    return min(vals) if vals else None
+
+
 def strategy_context(snap: dict, svc) -> dict:
     """取市场状态因子（带缓存）并给出 regime + 可选替代候选。
 
@@ -164,6 +282,7 @@ def strategy_context(snap: dict, svc) -> dict:
         prev_limit_up=snap.get("_prev_limit_up"),
         structure_type=(snap.get("structure") or {}).get("type"),
         concentration_basis=str(factors.get("concentration_basis") or ""),
+        index_drop=_worst_index_chg(snap),
     )
     return {"regime": rg, "factors": factors, "service": svc, "snap": snap}
 
@@ -1298,6 +1417,14 @@ def _run_monitor() -> list[dict]:
         if a.get("kind") in ("PLAN_STOP", "PLAN_CHASE_OFF") and a.get("code"):
             _entry_tracker.invalidate(str(a["code"]), a.get("title") or a["kind"])
     _record_messages(alerts)
+    # D12-04：盘中轨迹落盘——盘中每次脉冲把「姿态/置信度有可见变化」的卡写一行，
+    # 事后再复盘能看到 14:09 到底变了什么（旧实现一天只有第一条快照）。
+    if market_open_now():
+        try:
+            from kagent.live import memory_mirror
+            memory_mirror.record(data.get("judgements") or [], as_of, force=True)
+        except Exception:  # noqa: BLE001 - 记忆层失败不影响监控
+            pass
     # 信号账本：把当日「建仓/停止建仓/等回踩」计数冻结（只记计数，防刷屏）
     try:
         from kagent.strategy import ledger as signal_ledger
@@ -1313,6 +1440,9 @@ def _run_monitor() -> list[dict]:
         # D11-01：不拖垮监控，但必须留痕——否则用户分不清「剧本说别买」和「代码崩了」
         faults.record("api.paper_run", _exc)
     _maybe_analyze(phase, snap)
+    # 自选持续观察（P_STOCK_01）：高频看、低频想。
+    # 这里只做**纯规则观察 + 入队**，LLM 复算在独立线程里跑（见 watchlist.WatchRunner）。
+    _observe_watchlist(snap, phase)
 
     with _pulse_lock:
         _pulse_state["seq"] += 1

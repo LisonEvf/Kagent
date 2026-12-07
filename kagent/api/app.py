@@ -127,9 +127,14 @@ def create_app(store: MemoryStore, event_bus: EventBus) -> FastAPI:
     # D11-08：从 live/api.py 拆出的两组路由（薄壳仍在 live_api 里，保持对外符号不变）
     from kagent.live.api_llm import router_llm
     from kagent.live.api_portfolio_input import router_input
+    from kagent.live.api_stock_analysis import router as stock_analysis_router
+    from kagent.live.api_watch import router as watch_router
 
     app.include_router(router_llm)
     app.include_router(router_input)
+    # 个股单票分析（P_STOCK_01）：一键分析 + 分析历史 + 自选持续观察
+    app.include_router(stock_analysis_router)
+    app.include_router(watch_router)
 
     # ---------- 健康 / 状态 ----------
 

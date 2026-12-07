@@ -41,11 +41,24 @@ class Settings(BaseSettings):
     llm_base_url: str = ""                       # 例：https://api.deepseek.com/v1
     llm_api_key: str = ""                        # 例：sk-xxx（勿提交仓库）
     llm_model: str = "deepseek-chat"
-    llm_request_timeout_s: float = 20.0
+    # 读超时（秒）。**这是单次 HTTP 请求的实际耗时上限**，不是重试次数上限。
+    # 演进：20（太短，正常请求被误判超时）→ 120 → 300。
+    # 调到 300 的原因：v2 单票分析的事实表涨到 ~2.9k 字符、输出 14 个字段，
+    # deepseek-flash 实测 11~14s；推理型/本地大模型在长上下文下可能 1~3 分钟。
+    # 20s/120s 都会把「本来能出结果」的请求误判为超时，再叠加重试就变成
+    # 「配了 LLM 却总走模板」——这个坑在 D7-16 已经踩过一次。
+    # 想更快失败请显式调小；前端轮询预算（api_stock_analysis.wait_budget_s）会自动跟随。
+    llm_request_timeout_s: float = 300.0
     # 输出预算：叙述一次要写 5 张卡 × 5 个文本字段，实测约需 1.8~2.2k token。
     # 原值 900 必然截断（返回半截 JSON → "输出不是 JSON" → 降级模板），
     # 这是「配了 LLM 却总走模板」的最终根因（D7-16）。
-    llm_max_output_tokens: int = 4000
+    #
+    # 4000 → 8000：v2 的单票分析输出字段从 7 个扩到 14 个
+    # （structure/sentiment/money/pattern/bull_factors/bear_factors/judgement/
+    #   plan/…），外加事实表输入涨到 ~2.8k 字符。实测 deepseek-flash 在这套
+    # 提示下偶发「content 为空」（推理 token 抢占输出预算）——调大后消失。
+    # 推理模型尤其需要，因为 reasoning_content 也计入 max_tokens。
+    llm_max_output_tokens: int = 16000
 
     # 兼容旧配置（pi-ai 网关）
     llm_gateway_url: str = "http://localhost:8000"

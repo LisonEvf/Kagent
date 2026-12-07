@@ -30,6 +30,29 @@ _DEFAULTS: dict[str, float | int] = {
     "open30.advance_non_main.trend_continuation": 100.0,  # 普涨：非主线需 substantial 参与
     # 风控阈值（C7：R4 做 T 仓位上限）
     "risk.t_position_max": 1 / 3,                   # 做 T 仓位≤1/3（plan §6.2 铁律）
+    # 个股单票分析（P_STOCK_01）—— 自动复算与提醒口径，全部可配
+    "stock_analysis.daily_budget": 120,             # 单票分析 LLM 日调用上限（与阶段分析分开计）
+    "stock_analysis.hourly_budget": 40,             # 单票分析 LLM 每小时上限（防误触刷爆）
+    "stock_analysis.watch_min_interval_s": 300,     # 同一自选票自动复分析的最小间隔
+    "stock_analysis.manual_min_interval_s": 0,      # 手动触发不受间隔限制（0 = 不限制）
+    "stock_analysis.min_confidence_alert": 0.6,     # 低于此置信度不推「结论变更」提醒
+    "stock_analysis.alert_on_action_change": 1,     # 1 = action 变化时推提醒
+    "stock_analysis.watch_max_items": 20,           # 自选上限（保护数据源与预算）
+    "stock_analysis.watch_queue_size": 8,           # 复分析队列深度（满了丢最旧）
+    "stock_analysis.confidence_delta_alert": 0.2,   # 置信度变化达到此幅度也推提醒
+    "stock_analysis.flow_flip_yi": 0.3,             # 主力净额拐点判定基准（亿，绝对量）
+    # 上下文深度：K 线明细展开多少根（越长信息越全，但会挤占结构判断的注意力）
+    "stock_analysis.kline_lines": 30,
+    # 输出预算：None = 跟随全局 llm_max_output_tokens；设了才覆盖
+    "stock_analysis.max_tokens": None,
+    # 单次分析的 LLM 超时（秒）。None = 跟随全局 llm_request_timeout_s。
+    # 单独可配的意义：单票分析比叙述短，通常不需要叙述那么久的等待。
+    "stock_analysis.timeout_s": None,
+    # 采样温度：v2 放开到 0.6 允许模型权衡；风险由证伪条件+一致性校验兜住
+    "stock_analysis.temperature": 0.6,
+    # 允许模型在分析中调用工具补数据（1=开）。v1 因小模型工具循环禁用，
+    # deepseek-flash 实测支持良好，v3.1 起默认开启。
+    "stock_analysis.enable_tools": 1,
 }
 
 # 同步缓存：由 async store 在读取前 populate；测试可直接写入

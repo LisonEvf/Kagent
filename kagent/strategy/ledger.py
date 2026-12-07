@@ -179,6 +179,48 @@ def freeze_alerts(*, as_of: str, alerts: list[dict], path: Path | None = None) -
         return 1
 
 
+def freeze_stock_analysis(analysis, path: Path | None = None) -> int:
+    """把一条单票分析冻结成可兑现的信号（``kind="stock_analysis"``）。
+
+    ## 为什么只记 buy/sell
+
+    ``watch`` / ``avoid`` 的语义是"不动手"，按收益回放没有意义（不动手本来就不亏不赚）。
+    但**方向命中率**仍需样本，所以 ``avoid`` 也记，只在 ``resolve_card`` 之外单独统计
+    （见 ``strategy/attribution``）。这里先保证 buy/sell 进主统计口径。
+
+    ## 为什么和 PLAN_ENTRY 分开
+
+    建仓信号通过了七道闸门（剧本/盘口/分时/量能/连续站稳），是"高置信样本"；
+    单票分析只是 AI 的观点。两者混在一起统计，凯利拿到的胜率会被稀释成一个
+    既不代表计划、也不代表 AI 的数——所以 ``kind`` 必须独立。
+    """
+    data = analysis.to_dict() if hasattr(analysis, "to_dict") else dict(analysis or {})
+    code = str(data.get("code") or "")
+    action = str(data.get("action") or "")
+    if not code or action not in ("buy", "sell", "avoid"):
+        return 0
+    ref_id = str(data.get("id") or f"SA-{code}")
+    as_of = str(data.get("as_of") or "")[:10]
+    if not as_of:
+        return 0
+    with _LOCK:
+        existing = {(r.get("as_of"), r.get("kind"), r.get("ref_id")) for r in _read_lines(path)}
+        if (as_of, "stock_analysis", ref_id) in existing:
+            return 0
+        row = {
+            "as_of": as_of, "kind": "stock_analysis", "ref_id": ref_id,
+            "frozen_at": datetime.now().isoformat(timespec="seconds"),
+            "code": code, "name": str(data.get("name") or ""),
+            "action": action,
+            "confidence": float(data.get("confidence") or 0.0),
+            "source": str(data.get("source") or "rules"),
+            "falsify": list(data.get("falsify") or [])[:3],
+            "entry_hint": float(data.get("price") or 0.0),
+        }
+        _append_rows([row], path)
+        return 1
+
+
 # ---------------------------------------------------------------- 回放兑现
 
 @dataclass

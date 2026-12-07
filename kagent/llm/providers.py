@@ -36,6 +36,9 @@ class ProviderResult:
     provider: str
     latency_ms: int
     raw: dict[str, Any] = field(default_factory=dict)
+    # 工具调用（v3）：模型要求执行的函数。为空表示模型直接给了文本结论。
+    # 返回 ``[{id, name, arguments(dict)}]``，由调用方执行后以 role=tool 回灌。
+    tool_calls: list[dict[str, Any]] = field(default_factory=list)
     # D11-28：推理模型的「思考过程」与输出预算统计。
     # 真实案例：ornith（本地 gguf 推理模型）max_tokens=16 也要 60s，
     # 且 content 为空、reasoning_content 占满预算 → 调用方看到的永远是「空输出 → 降级模板」。
@@ -46,7 +49,13 @@ class ProviderResult:
 
     @property
     def empty_content(self) -> bool:
-        """模型返回了 200 但 content 为空（推理模型把预算全花在 reasoning 上）。"""
+        """模型返回了 200 但 content 为空（推理模型把预算全花在 reasoning 上）。
+
+        注意：请求了工具调用时 content 本就为空（模型把话都放在 tool_calls 里），
+        所以有 tool_calls 时不算"空内容"。
+        """
+        if self.tool_calls:
+            return False
         return not (self.text or "").strip()
 
     @property
@@ -195,6 +204,8 @@ class OpenAICompatibleProvider:
         temperature: float = 0.2,
         max_tokens: int = 900,
         json_mode: bool = True,
+        tools: list[dict] | None = None,
+        tool_choice: str | None = None,
     ) -> ProviderResult:
         import httpx
 
@@ -205,7 +216,13 @@ class OpenAICompatibleProvider:
             "temperature": temperature,
             "max_tokens": max_tokens,
         }
-        if json_mode:
+        # tools 与 json_object 通常互斥：OpenAI 兼容端点在同时给两者时行为不一致
+        # （有的报错、有的忽略 tools）。请求工具调用时就不强制 JSON 模式，
+        # 由调用方在拿到最终文本后再抽取 JSON。
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = tool_choice or "auto"
+        elif json_mode:
             payload["response_format"] = {"type": "json_object"}
         # D11-28：带 enable_thinking 的服务（Qwen3 / 部分 vLLM）支持直接关思考；
         # 推理模型写叙述根本不需要思考过程，关掉能省一个数量级的 token。
@@ -259,6 +276,22 @@ class OpenAICompatibleProvider:
         except (KeyError, IndexError, TypeError) as exc:
             raise ProviderError(f"{self.name} 响应结构异常: {str(body)[:200]}") from exc
 
+        # 工具调用：模型可能要求执行函数而不是直接回答
+        tool_calls: list[dict[str, Any]] = []
+        for tc in (message.get("tool_calls") or []):
+            fn = tc.get("function") or {}
+            raw_args = fn.get("arguments") or "{}"
+            try:
+                args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args or {})
+            except json.JSONDecodeError:
+                args = {}
+            tool_calls.append({
+                "id": str(tc.get("id") or ""),
+                "name": str(fn.get("name") or ""),
+                "arguments": args,
+                "raw_arguments": raw_args if isinstance(raw_args, str) else "",
+            })
+
         usage = body.get("usage") or {}
         # D11-28：把「思考过程 / 结束原因 / token 用量」原样带回去——
         # 调用方据此才能判断「是模型不行」还是「预算不够」。
@@ -278,6 +311,7 @@ class OpenAICompatibleProvider:
             finish_reason=str(choice.get("finish_reason") or ""),
             prompt_tokens=int(usage.get("prompt_tokens") or 0),
             completion_tokens=int(usage.get("completion_tokens") or 0),
+            tool_calls=tool_calls,
         )
 
 
