@@ -14,7 +14,11 @@ import type {
   DecisionAction,
   EvidenceTab,
   Judgement,
+  AnalysisSummary,
+  AnalysisTrace,
+  StockAnalysis,
   StockDetail,
+  WatchItem,
 } from '../types'
 
 export interface EvidenceTarget {
@@ -25,7 +29,7 @@ export interface EvidenceTarget {
 export interface VerifyTarget {
   code: string
   name: string
-  tab: 'intraday' | 'daily' | 'chip'
+  tab: 'intraday' | 'daily' | 'chip' | 'analysis' | 'trace'
 }
 
 interface UiState {
@@ -50,6 +54,33 @@ interface UiState {
   stockLoading: boolean
   stockError: string | null
   stockCache: Record<string, StockDetail>
+
+  // 个股单票分析（P_STOCK_01）
+  stockAnalysis: StockAnalysis | null
+  /** 分析存档摘要（新→旧），不含 facts 正文 */
+  stockAnalysisHistory: AnalysisSummary[]
+  /** 点击存档条目后展开的完整记录 */
+  archiveRecord: StockAnalysis | null
+  archiveLoading: boolean
+  openArchiveRecord: (id: string) => Promise<void>
+  closeArchiveRecord: () => void
+  /** 当前分析轨迹（提示词 / 模型原文 / 取数调用） */
+  analysisTrace: AnalysisTrace | null
+  traceLoading: boolean
+  loadTrace: (traceIdOrCode: string) => Promise<void>
+  setTrace: (t: AnalysisTrace | null) => void
+  analysisRunning: boolean
+  analysisError: string | null
+  runStockAnalysis: (code: string) => Promise<void>
+  loadStockAnalysis: (code: string) => Promise<void>
+
+  // 自选（持续观察）
+  watchlist: WatchItem[]
+  watchLimit: number
+  watchBusy: boolean
+  loadWatchlist: () => Promise<void>
+  toggleWatch: (code: string, name: string) => Promise<void>
+  isWatched: (code: string) => boolean
 
   // 证据抽屉
   evidence: EvidenceTarget | null
@@ -140,6 +171,19 @@ export const useStore = create<UiState>((set, get) => ({
   stockLoading: false,
   stockError: null,
   stockCache: {},
+
+  stockAnalysis: null,
+  stockAnalysisHistory: [],
+  archiveRecord: null,
+  archiveLoading: false,
+  analysisTrace: null,
+  traceLoading: false,
+  analysisRunning: false,
+  analysisError: null,
+
+  watchlist: [],
+  watchLimit: 20,
+  watchBusy: false,
 
   evidence: null,
 
@@ -319,7 +363,11 @@ export const useStore = create<UiState>((set, get) => ({
   },
 
   async openVerify(code, name, tab = 'intraday') {
+    if (get().verify?.code !== code) {
+      set({ stockAnalysis: null, stockAnalysisHistory: [], analysisError: null })
+    }
     set({ verify: { code, name, tab } })
+    void get().loadStockAnalysis(code)
     const cached = get().stockCache[code]
     if (cached) {
       set({ stock: cached, stockError: null })
@@ -358,6 +406,145 @@ export const useStore = create<UiState>((set, get) => ({
     } catch {
       return null
     }
+  },
+
+  // ── 个股单票分析 ──
+  async loadStockAnalysis(code) {
+    try {
+      const [latest, cmp] = await Promise.all([
+        api.stockAnalysisLatest(code),
+        // 走存档接口拿**摘要**：一次分析的完整记录约 3~5KB（含 facts 正文），
+        // 列表页全量返回既慢又没必要。点开某条时再用 openArchiveRecord 取完整版。
+        api.analysisCompare(code, 12).catch(() => ({ code, n: 0, items: [], action_changes: [] })),
+      ])
+      // 打开面板时如果正在跑，保持「进行中」状态，避免把旧结论当成本次结果
+      set({
+        stockAnalysis: latest.analysis ?? get().stockAnalysis,
+        stockAnalysisHistory: cmp.items ?? [],
+        analysisRunning: latest.state === 'running',
+      })
+    } catch {
+      /* 分析不可用不影响面板其余部分 */
+    }
+  },
+
+  async openArchiveRecord(id) {
+    set({ archiveLoading: true })
+    try {
+      const r = await api.analysisRecord(id)
+      set({ archiveRecord: r.record, archiveLoading: false })
+    } catch (err) {
+      set({ archiveLoading: false })
+      get().notify(`读取存档失败：${err instanceof Error ? err.message : err}`)
+    }
+  },
+  closeArchiveRecord() {
+    set({ archiveRecord: null })
+  },
+
+  async loadTrace(traceIdOrCode) {
+    if (!traceIdOrCode) return
+    set({ traceLoading: true })
+    try {
+      // 传的是 trace id（SA-...）→ 按 id 取；传 6 位代码 → 取该票最近一次
+      const isId = /^SA-/.test(traceIdOrCode)
+      const r = isId
+        ? await api.analysisTrace(traceIdOrCode)
+        : await api.latestTrace(traceIdOrCode)
+      set({ analysisTrace: r.ok ? (r.trace ?? null) : null, traceLoading: false })
+    } catch {
+      set({ traceLoading: false, analysisTrace: null })
+    }
+  },
+  setTrace(t) {
+    set({ analysisTrace: t })
+  },
+
+  async runStockAnalysis(code) {
+    if (get().analysisRunning) return
+    set({ analysisRunning: true, analysisError: null })
+    try {
+      await api.startStockAnalysis(code)
+      // 后端是异步作业（LLM 可能几十秒到几分钟），所以轮询作业状态而不是等结果。
+      //
+      // 等待时限**由后端给**（wait_budget_s = LLM 超时 × 重试次数 + 余量）。
+      // 之前这里写死 120s，而后端是 90s × 2 次 = 180s —— 前端先放弃，
+      // 用户看到"超时"，其实后台几秒后就出结果了。现在不再猜测，直接问后端。
+      let budgetMs = 180_000
+      let deadline = Date.now() + budgetMs
+      let waited = 0
+      let budgetSynced = false
+      while (Date.now() < deadline) {
+        await new Promise((r) => window.setTimeout(r, 1200))
+        waited += 1200
+        const job = await api.stockAnalysisJob(code)
+        // 首次拿到后端给的预算就同步一次（允许比本地默认更长/更短）
+        if (!budgetSynced && job.wait_budget_s) {
+          budgetMs = job.wait_budget_s * 1000
+          deadline = Date.now() - waited + budgetMs
+          budgetSynced = true
+        }
+        if (job.state === 'done') {
+          if (job.analysis) {
+            const a = job.analysis
+            set({ stockAnalysis: a, analysisRunning: false })
+            get().notify(
+              a.source === 'llm'
+                ? `分析完成：${a.action}（置信 ${a.confidence.toFixed(2)}）`
+                : `分析降级为规则版：${a.failed_checks[0] ?? '未知原因'}`,
+            )
+            // 存档列表从后端重新拉（权威来源是 JSONL，不在前端拼接）
+            void get().loadStockAnalysis(code)
+          } else {
+            set({ analysisRunning: false, analysisError: job.error ?? '分析未产出结果' })
+            get().notify(`分析失败：${job.error ?? '未知原因'}`)
+          }
+          return
+        }
+        // 每 30s 提示一次"仍在分析"，避免用户以为卡死（长上下文模型可能跑几分钟）
+        if (waited % 30_000 < 1200) {
+          get().notify(`仍在分析…（已 ${Math.round(waited / 1000)}s，模型可能在处理长上下文）`)
+        }
+      }
+      set({ analysisRunning: false, analysisError: `等待超时（${Math.round(budgetMs / 1000)}s）` })
+      get().notify('等待超时：后台仍在跑，稍后可在「分析记录」查看结果')
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      set({ analysisRunning: false, analysisError: msg })
+      get().notify(`分析失败：${msg}`)
+    }
+  },
+
+  // ── 自选（持续观察）──
+  async loadWatchlist() {
+    try {
+      const r = await api.watch()
+      set({ watchlist: r.items ?? [], watchLimit: r.limit ?? 20 })
+    } catch {
+      /* 自选读取失败静默，不影响主界面 */
+    }
+  },
+  async toggleWatch(code, name) {
+    if (get().watchBusy) return
+    set({ watchBusy: true })
+    const watched = get().watchlist.some((w) => w.code === code)
+    try {
+      if (watched) {
+        await api.watchRemove(code)
+        get().notify(`已移出自选 ${code}，不再持续观察`)
+      } else {
+        await api.watchAdd(code, { name })
+        get().notify(`已加入自选 ${code}，将持续观察并在结论变化时提醒`)
+      }
+      await get().loadWatchlist()
+    } catch (err) {
+      get().notify(`操作失败：${err instanceof Error ? err.message : err}`)
+    } finally {
+      set({ watchBusy: false })
+    }
+  },
+  isWatched(code) {
+    return get().watchlist.some((w) => w.code === code)
   },
 
   pushLiveAlert(a) {

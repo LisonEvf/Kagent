@@ -356,6 +356,46 @@ function DayDetail({ d }: { d: HistoryDayDetail }) {
         </div>
       )}
 
+      {/* 盘中轨迹（D12-04）：回答「盘中剧变时，判断到底变了没有」 */}
+      {d.trail && d.trail.length > 0 && (
+        <div className="dd-sec">
+          <div className="dd-sec-t">
+            盘中轨迹 <span className="faint">
+              只记录姿态/置信度有可见变化的时刻（门槛 0.05）
+            </span>
+          </div>
+          <div className="dd-trail">
+            {d.trail.map((t) => {
+              const base = t.baseline
+              const first = base ?? t.first
+              const last = t.last
+              const drop = (first.confidence ?? 0) - (last.confidence ?? 0)
+              return (
+                <div className="trail-row" key={t.card_id}>
+                  <span className="cid mono">{t.card_id}</span>
+                  <span className="path">
+                    <i className="mono">{first.at}</i>
+                    <b>{first.stance ?? '—'}</b>
+                    <span className="mono">{fmt2(first.confidence)}</span>
+                    <span className="arrow">→</span>
+                    <i className="mono">{last.at}</i>
+                    <b>{last.stance ?? '—'}</b>
+                    <span className={`mono ${drop > 0 ? 'down' : drop < 0 ? 'up' : ''}`}>
+                      {fmt2(last.confidence)}
+                    </span>
+                  </span>
+                  {t.conf_swing !== null && (
+                    <span className={`swing mono ${drop > 0 ? 'down' : 'up'}`}>
+                      摆动 {t.conf_swing.toFixed(2)}
+                    </span>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
       {d.signals && Object.keys(d.signals).length > 0 && (
         <div className="dd-sec">
           <div className="dd-sec-t">当日交易信号</div>
@@ -390,4 +430,9 @@ function DayDetail({ d }: { d: HistoryDayDetail }) {
 function fmtRet(v: number | undefined): string {
   if (v === undefined || v === null || Number.isNaN(v)) return '—'
   return `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`
+}
+
+function fmt2(v: number | null | undefined): string {
+  if (v === null || v === undefined) return '—'
+  return v.toFixed(2)
 }

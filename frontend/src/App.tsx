@@ -66,10 +66,21 @@ export default function App() {
   const openLatestAlert = useStore((s) => s.openLatestAlert)
   const checkAlerts = useStore((s) => s.checkAlerts)
   const loadFills = useStore((s) => s.loadFills)
+  const watchlist = useStore((s) => s.watchlist)
+  const watchLimit = useStore((s) => s.watchLimit)
+  const loadWatchlist = useStore((s) => s.loadWatchlist)
+  const toggleWatch = useStore((s) => s.toggleWatch)
 
   const hasData = Boolean(data)
 
   useEffect(() => { void loadBootstrap() }, [loadBootstrap])
+
+  // 自选（持续观察）：首屏拉一次，之后跟随行情轮询刷新（结论可能被后台复算更新）
+  useEffect(() => { void loadWatchlist() }, [loadWatchlist])
+  useEffect(() => {
+    const timer = window.setInterval(() => { void loadWatchlist() }, 30_000)
+    return () => window.clearInterval(timer)
+  }, [loadWatchlist])
 
   // 行动台：交易计划（依赖快照，bootstrap 之后拉一次）
   useEffect(() => { void loadAction() }, [loadAction])
@@ -243,7 +254,16 @@ export default function App() {
         onCheckAlerts={() => void checkAlerts()} />
 
       <div className="body">
-        <WatchPool data={data} onOpenStock={(code, name) => void openVerify(code, name)} />
+        <WatchPool
+          data={data}
+          onOpenStock={(code, name) => void openVerify(code, name)}
+          watchItems={watchlist}
+          watchLimit={watchLimit}
+          onRemoveWatch={(code) => {
+            const it = watchlist.find((w) => w.code === code)
+            void toggleWatch(code, it?.name ?? '')
+          }}
+        />
 
         <main className="stage">
           <div className="stage-head">

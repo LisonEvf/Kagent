@@ -1,14 +1,21 @@
 /** 左栏观察池：L1 大盘情绪 / L2 主线核心 / L3 持仓与候选。点击标的唤起核验面板。 */
 
-import type { Bootstrap } from '../types'
+import type { Bootstrap, WatchItem } from '../types'
 import { pct, toneOf } from '../format'
+import { WatchListCard } from './WatchListCard'
 
 export function WatchPool({
   data,
   onOpenStock,
+  watchItems = [],
+  watchLimit = 20,
+  onRemoveWatch,
 }: {
   data: Bootstrap
   onOpenStock: (code: string, name: string) => void
+  watchItems?: WatchItem[]
+  watchLimit?: number
+  onRemoveWatch?: (code: string) => void
 }) {
   const { watchlist, alerts } = data
   const alertCodes = new Set(alerts.filter((a) => a.code).map((a) => a.code))
@@ -23,6 +30,12 @@ export function WatchPool({
       </div>
 
       <div className="wp-scroll">
+        <WatchListCard
+          items={watchItems}
+          limit={watchLimit}
+          onOpenStock={onOpenStock}
+          onRemove={(code) => onRemoveWatch?.(code)}
+        />
         <section className="wp-section">
           <div className="wp-section-head">
             <b>L1 大盘情绪</b><span className="ln" />

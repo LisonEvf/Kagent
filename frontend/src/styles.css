@@ -1806,3 +1806,326 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
 .pb-expo-row b { text-align: right; }
 .pb-warn { color: var(--pending); font-weight: 400; }
 .pb-note { margin: 4px 0 0; font-size: 12px; color: var(--dim); }
+
+/* ───────────────────────── 个股单票分析（P_STOCK_01） ───────────────────────── */
+.vp-actions {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 14px; border-bottom: 1px solid var(--line-soft);
+  background: var(--panel);
+}
+.vp-actions .vp-hint { margin-left: auto; font-size: 10px; color: var(--faint); }
+
+.sa-run-btn {
+  padding: 5px 14px; border-radius: var(--r-md); cursor: pointer;
+  font-size: 12px; font-weight: 600; color: #06121f;
+  background: linear-gradient(180deg, #57bcff, #2f95e6);
+  border: 1px solid #2f95e6;
+}
+.sa-run-btn:hover:not(:disabled) { filter: brightness(1.08); }
+.sa-run-btn:disabled { opacity: .55; cursor: default; }
+
+.sa-watch-btn {
+  padding: 5px 12px; border-radius: var(--r-md); cursor: pointer;
+  font-size: 12px; color: var(--dim);
+  background: var(--panel2); border: 1px solid var(--line);
+}
+.sa-watch-btn.on { color: var(--pending); border-color: var(--pending); }
+.sa-watch-btn:disabled { opacity: .55; cursor: default; }
+
+.sa-card {
+  border: 1px solid var(--line); border-radius: var(--r-md);
+  background: var(--panel); padding: 10px 12px;
+}
+.sa-card.empty { color: var(--faint); font-size: 12px; line-height: 1.7; }
+.sa-card.degraded { border-color: rgba(255,92,92,.45); }
+.sa-card.working { display: flex; align-items: center; }
+
+.sa-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sa-action {
+  font-size: 12px; font-weight: 700; padding: 2px 9px;
+  border: 1px solid; border-radius: 4px;
+}
+.sa-action.sm { font-size: 10.5px; padding: 1px 6px; font-weight: 600; }
+.sa-conf { font-size: 11.5px; color: var(--dim); }
+.sa-src { font-size: 10px; padding: 1px 6px; border-radius: 3px; }
+.sa-src.ok { color: var(--confirmed); background: rgba(34,201,160,.1); }
+.sa-src.bad { color: var(--falsified); background: rgba(255,92,92,.12); }
+.sa-meta { font-size: 10px; color: var(--faint); margin-left: auto; }
+.sa-link {
+  font-size: 10px; color: var(--accent); background: none;
+  border: 1px solid var(--line); border-radius: 3px;
+  padding: 1px 6px; cursor: pointer;
+}
+
+.sa-fail {
+  margin-top: 8px; padding: 6px 8px; border-radius: 4px;
+  font-size: 11px; line-height: 1.6; color: #ffb4b4;
+  background: rgba(255,92,92,.09); border-left: 2px solid var(--falsified);
+}
+.sa-fail b { color: var(--falsified); }
+
+.sa-three { margin-top: 9px; display: grid; gap: 4px; }
+.sa-row { display: flex; gap: 8px; font-size: 11.5px; line-height: 1.6; }
+.sa-row .k { flex: 0 0 28px; color: var(--faint); }
+.sa-row .v { color: var(--text); }
+
+.sa-reason {
+  margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line-soft);
+  font-size: 12px; line-height: 1.7; color: var(--dim);
+}
+
+.sa-falsify { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.sa-falsify .k { font-size: 10px; color: var(--faint); }
+.sa-falsify .fi {
+  font-size: 10px; color: var(--pending); font-family: var(--mono);
+  padding: 1px 6px; border-radius: 3px;
+  background: rgba(245,181,61,.1); border: 1px solid rgba(245,181,61,.3);
+}
+
+.sa-foot { margin-top: 9px; font-size: 9.5px; color: var(--faint); }
+
+.sa-err { color: var(--falsified); font-size: 12px; }
+.sa-run { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--dim); }
+.spin {
+  width: 12px; height: 12px; border-radius: 50%;
+  border: 2px solid var(--line); border-top-color: var(--accent);
+  animation: sa-spin .8s linear infinite;
+}
+@keyframes sa-spin { to { transform: rotate(360deg); } }
+
+.sa-timeline { display: grid; gap: 6px; }
+.sa-tl-item {
+  border: 1px solid var(--line-soft); border-radius: var(--r-md);
+  background: var(--panel); padding: 7px 9px;
+}
+.sa-tl-head { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 10.5px; color: var(--dim); }
+.sa-tl-body { margin-top: 4px; font-size: 11.5px; line-height: 1.6; color: var(--text); }
+.sa-tl-falsify { margin-top: 3px; font-size: 10px; color: var(--faint); }
+
+/* 自选观察卡 */
+.watch-card .wp-item { position: relative; }
+.watch-card .wp-item .sub .bad { color: var(--falsified); }
+.watch-x {
+  margin-left: auto; background: none; border: none; cursor: pointer;
+  color: var(--faint); font-size: 13px; line-height: 1; padding: 0 2px;
+}
+.watch-x:hover { color: var(--falsified); }
+
+/* ───────── 单票分析 v2：形态 / 多空因素 / 权衡 / 交易计划 ───────── */
+.sa-pattern {
+  margin-top: 9px; padding: 7px 9px; border-radius: var(--r-md);
+  background: rgba(63,169,255,.07); border-left: 2px solid var(--accent);
+  font-size: 11.5px; line-height: 1.65;
+}
+.sa-pattern .k { color: var(--accent); margin-right: 6px; font-size: 10px; }
+.sa-pattern .v { color: var(--text); }
+
+.sa-factors {
+  margin-top: 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+}
+.sa-fcol {
+  padding: 7px 9px; border-radius: var(--r-md);
+  background: var(--panel2); border: 1px solid var(--line-soft);
+}
+.sa-fcol .h { font-size: 10px; margin-bottom: 4px; font-weight: 600; }
+.sa-fcol.bull .h { color: var(--up); }
+.sa-fcol.bear .h { color: var(--down); }
+.sa-fcol .fi {
+  font-size: 10.5px; line-height: 1.6; color: var(--dim);
+  padding: 2px 0 2px 8px; position: relative;
+}
+.sa-fcol.bull .fi::before { content: '▲'; position: absolute; left: 0; font-size: 7px; top: 5px; color: var(--up); opacity: .7; }
+.sa-fcol.bear .fi::before { content: '▼'; position: absolute; left: 0; font-size: 7px; top: 5px; color: var(--down); opacity: .7; }
+.sa-fcol .fi.faint { color: var(--faint); font-size: 10px; }
+.sa-fcol .fi.faint::before { content: ''; }
+
+.sa-judgement {
+  margin-top: 9px; padding: 8px 10px; border-radius: var(--r-md);
+  background: rgba(181,123,255,.07); border-left: 2px solid var(--revised);
+}
+.sa-judgement .h { font-size: 10px; color: var(--revised); margin-bottom: 3px; font-weight: 600; }
+.sa-judgement .t { font-size: 11.5px; line-height: 1.7; color: var(--text); }
+
+.sa-plan {
+  margin-top: 9px; padding: 8px 10px; border-radius: var(--r-md);
+  background: var(--panel2); border: 1px solid var(--line);
+}
+.sa-plan .h { font-size: 10px; color: var(--dim); margin-bottom: 5px; font-weight: 600; }
+.sa-plan .h .faint { color: var(--faint); font-weight: 400; }
+.sa-plan .entry { font-size: 11px; line-height: 1.6; color: var(--dim); margin-bottom: 6px; }
+.sa-plan .nums { display: flex; flex-wrap: wrap; gap: 14px; }
+.sa-plan .pn { display: flex; flex-direction: column; gap: 1px; }
+.sa-plan .pn i { font-size: 9.5px; color: var(--faint); font-style: normal; }
+.sa-plan .pn b { font-family: var(--mono); font-size: 13px; color: var(--text); font-weight: 600; }
+.sa-plan .why { margin-top: 6px; font-size: 10.5px; line-height: 1.6; color: var(--faint); }
+
+.sa-notes {
+  margin-top: 7px; font-size: 10px; color: var(--pending); line-height: 1.6;
+  padding: 5px 8px; border-radius: 3px; background: rgba(245,181,61,.07);
+}
+
+/* 历史页：盘中轨迹（D12-04） */
+.dd-trail { display: flex; flex-direction: column; gap: 4px; }
+.trail-row { display: flex; align-items: baseline; gap: 10px; padding: 5px 9px; border-radius: 6px; background: var(--panel2); border: 1px solid var(--line-soft); border-left: 2px solid var(--pending); font-size: 11px; }
+.trail-row .cid { color: var(--faint); }
+.trail-row .path { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.trail-row .path i { font-style: normal; color: var(--faint); }
+.trail-row .path b { color: var(--text); }
+.trail-row .arrow { color: var(--accent); margin: 0 2px; }
+.trail-row .swing { margin-left: auto; font-size: 10px; }
+
+/* ───────── 单票分析 v3：八节报告 / 存档 / 历史对照 ───────── */
+.sa-verdict {
+  margin-top: 9px; padding: 8px 11px; border-radius: var(--r-md);
+  background: rgba(63,169,255,.09); border-left: 3px solid var(--accent);
+  font-size: 12.5px; font-weight: 600; line-height: 1.65; color: var(--text);
+}
+
+.sa-report { margin-top: 9px; display: grid; gap: 5px; }
+.sa-sec { display: flex; gap: 8px; font-size: 11.5px; line-height: 1.65; }
+.sa-sec .k { flex: 0 0 40px; color: var(--faint); font-size: 10.5px; padding-top: 1px; }
+.sa-sec .v { color: var(--dim); }
+
+.sa-dontdo {
+  margin-top: 9px; padding: 7px 9px; border-radius: var(--r-md);
+  background: rgba(255,92,92,.06); border: 1px solid rgba(255,92,92,.22);
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+}
+.sa-dontdo .k { font-size: 10px; color: var(--falsified); font-weight: 600; }
+.sa-dontdo .di {
+  font-size: 10.5px; color: #ffb4b4; padding: 1px 7px; border-radius: 3px;
+  background: rgba(255,92,92,.12);
+}
+
+.sa-history { margin-top: 10px; padding: 8px 10px; border-radius: var(--r-md); background: var(--panel2); border: 1px solid var(--line-soft); }
+.sa-history .h { font-size: 10px; color: var(--dim); font-weight: 600; margin-bottom: 5px; }
+.sa-history .hrow { display: flex; gap: 8px; font-size: 10.5px; line-height: 1.65; padding: 2px 0; }
+.sa-history .hrow .d { flex: 0 0 74px; color: var(--faint); font-family: var(--mono); }
+.sa-history .hrow .t { color: var(--dim); }
+
+.sa-tl-item.clickable { cursor: pointer; }
+.sa-tl-item.clickable:hover { border-color: var(--accent); background: var(--panel2); }
+.sa-tl-nums { margin-top: 4px; font-size: 10px; color: var(--faint); }
+
+.sa-archive-view { margin-top: 14px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.sa-archive-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; font-size: 11px; }
+.sa-archive-head b { color: var(--text); }
+.sa-archive-head .faint { font-family: var(--mono); font-size: 9.5px; }
+.sa-archive-head .sa-link { margin-left: auto; }
+
+/* ───────── 分析轨迹面板 ───────── */
+.tr-card { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); }
+.tr-top {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 8px 11px; border-bottom: 1px solid var(--line-soft); font-size: 10.5px; color: var(--dim);
+}
+.tr-sec { border-bottom: 1px solid var(--line-soft); }
+.tr-sec:last-child { border-bottom: none; }
+.tr-head {
+  display: flex; align-items: center; gap: 7px; width: 100%;
+  padding: 8px 11px; background: none; border: none; cursor: pointer;
+  font-size: 11.5px; color: var(--text); text-align: left;
+}
+.tr-head:hover { background: var(--panel2); }
+.tr-head .arrow { color: var(--faint); font-size: 9px; width: 10px; }
+.tr-head .t { font-weight: 600; }
+.tr-badge {
+  margin-left: auto; font-size: 9.5px; color: var(--faint);
+  font-family: var(--mono); padding: 1px 6px; border-radius: 3px;
+  background: var(--panel2); border: 1px solid var(--line-soft);
+}
+.tr-body { padding: 0 11px 10px 28px; }
+.tr-label { font-size: 9.5px; color: var(--accent); margin: 8px 0 3px; font-family: var(--mono); }
+.tr-pre {
+  margin: 0; padding: 8px 10px; border-radius: var(--r-md);
+  background: #070b11; border: 1px solid var(--line-soft);
+  font-size: 10.5px; line-height: 1.6; color: var(--dim);
+  white-space: pre-wrap; word-break: break-all;
+  max-height: 340px; overflow-y: auto; font-family: var(--mono);
+}
+.tr-tools { display: grid; gap: 4px; }
+.tr-tool { display: flex; align-items: baseline; gap: 7px; font-size: 10.5px; }
+.tr-tool .nm { color: var(--text); font-family: var(--mono); font-size: 10px; }
+.tr-tool .nt { color: var(--faint); font-size: 10px; }
+.tr-attempts { display: grid; gap: 4px; }
+.tr-att { display: flex; align-items: baseline; gap: 7px; font-size: 10.5px; }
+.tr-att .n { color: var(--faint); font-family: var(--mono); }
+.tr-att .st { color: var(--accent); font-family: var(--mono); font-size: 10px; min-width: 62px; }
+.tr-att .dt { color: var(--dim); }
+.dot { width: 6px; height: 6px; border-radius: 50%; flex: 0 0 6px; display: inline-block; }
+.dot.ok { background: var(--confirmed); }
+.dot.bad { background: var(--falsified); }
+.tr-hint {
+  margin-top: 8px; padding: 6px 9px; border-radius: 3px;
+  font-size: 10px; line-height: 1.6; color: var(--faint);
+  background: var(--panel2);
+}
+.tr-hint.warn { color: var(--pending); background: rgba(245,181,61,.08); }
+
+/* ───────── 单票分析 v4：层次化卡片（结论前置 + 折叠细节） ───────── */
+.sa-lead {
+  padding: 9px 12px; border-radius: var(--r-md); border-left: 3px solid var(--accent);
+  background: var(--panel2);
+}
+.sa-lead-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sa-lead-hint { font-size: 10.5px; opacity: .9; }
+.sa-lead .sa-verdict {
+  margin-top: 7px; padding: 0; background: none; border: none;
+  font-size: 13px; font-weight: 600; line-height: 1.7; color: var(--text);
+}
+.sa-lead-meta {
+  margin-top: 6px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  font-size: 9.5px; color: var(--faint);
+}
+.sa-lead-actions { margin-left: auto; display: flex; gap: 6px; }
+
+/* KPI 数字条 */
+.sa-kpis {
+  margin-top: 9px; display: flex; flex-wrap: wrap; gap: 8px;
+  padding: 9px 11px; border-radius: var(--r-md);
+  background: var(--panel); border: 1px solid var(--line);
+}
+.sa-kpi { display: flex; flex-direction: column; gap: 2px; min-width: 64px; }
+.sa-kpi.wide { flex: 1 1 100%; }
+.sa-kpi i { font-size: 9.5px; color: var(--faint); font-style: normal; }
+.sa-kpi b { font-family: var(--mono); font-size: 14px; color: var(--text); font-weight: 600; }
+.sa-kpi.wide b { font-family: inherit; font-size: 11.5px; font-weight: 400; color: var(--dim); line-height: 1.6; }
+.sa-kpi b.up { color: var(--up); }
+.sa-kpi b.down { color: var(--down); }
+
+/* 不该做 */
+.sa-dontdo { margin-top: 9px; padding: 9px 11px; border-radius: var(--r-md);
+  background: rgba(255,92,92,.06); border: 1px solid rgba(255,92,92,.22); }
+.sa-dontdo .h { font-size: 10.5px; color: var(--falsified); font-weight: 600; margin-bottom: 5px; }
+.sa-dontdo .list { display: grid; gap: 4px; }
+.sa-dontdo .di { font-size: 11px; line-height: 1.65; color: #ffb4b4; padding-left: 10px; position: relative; }
+.sa-dontdo .di::before { content: '×'; position: absolute; left: 0; opacity: .8; }
+
+/* 折叠小节 */
+.sa-fold { margin-top: 8px; border-radius: var(--r-md); background: var(--panel); border: 1px solid var(--line-soft); }
+.sa-fold-head {
+  display: flex; align-items: center; gap: 7px; width: 100%;
+  padding: 8px 11px; background: none; border: none; cursor: pointer;
+  font-size: 11.5px; color: var(--text); text-align: left;
+}
+.sa-fold-head:hover { background: var(--panel2); }
+.sa-fold-head .arrow { color: var(--faint); font-size: 9px; width: 9px; }
+.sa-fold-head .t { font-weight: 600; }
+.sa-fold-head .cnt {
+  margin-left: auto; font-size: 9.5px; color: var(--faint); font-family: var(--mono);
+  padding: 1px 6px; border-radius: 3px; background: var(--panel2);
+}
+.sa-fold.warn .sa-fold-head .t { color: var(--pending); }
+.sa-fold-body { padding: 0 11px 10px; }
+
+.sa-judgement-text { font-size: 11.5px; line-height: 1.75; color: var(--dim); margin-bottom: 8px; }
+.sa-size-reason { margin-top: 8px; font-size: 10.5px; line-height: 1.6; color: var(--faint); }
+.sa-falsify-row { font-size: 11px; line-height: 1.7; color: var(--pending); padding: 2px 0 2px 10px; position: relative; }
+.sa-falsify-row::before { content: '✕'; position: absolute; left: 0; font-size: 8px; opacity: .7; }
+.sa-history-row { display: flex; gap: 8px; font-size: 10.5px; line-height: 1.65; padding: 2px 0; }
+.sa-history-row .d { flex: 0 0 74px; color: var(--faint); font-family: var(--mono); }
+.sa-history-row .t { color: var(--dim); }
+
+/* 结果卡内的旧样式收敛：保留 .sa-sec 行式布局 */
+.sa-card { display: block; }
+.sa-card .sa-top { display: none; }

@@ -151,9 +151,16 @@ export interface RotationSector {
   code: string
   kind: 'concept' | 'industry' | string
   chg: number
-  /** 口径：探针成分股均涨幅，非官方板块指数 */
+  /** 口径：tdx_board_index=板块指数(close/pre_close, 官方口径) | probe_mean=探针均值(参考，口径不完整) */
   chg_basis?: string
+  /** 来源：tdx=板块指数 | probe=探针成分股均值 */
+  chg_source?: 'tdx' | 'probe' | string
+  /** 探针成分股均涨幅（仅参考，不参与排行与价差） */
+  probe_mean?: number
   probe_n?: number
+  /** 探针区间（最弱/最强那只探针的涨跌幅） */
+  chg_min?: number
+  chg_max?: number
   members?: number
   limit_up: number
   limit_down: number
@@ -166,6 +173,8 @@ export interface RotationBlock {
   strong: RotationSector[]
   weak: RotationSector[]
   spread: number
+  /** 价差所用口径（两极板块的 chg_basis） */
+  chg_basis?: string
   switching: boolean
   flow_basis?: string
   note?: string
@@ -728,7 +737,19 @@ export interface HistoryDayDetail {
   outcomes: HistoryOutcome[]
   signals: Record<string, { n: number; names: string[] }>
   trades: { n?: number; buy_n?: number; sell_n?: number; buy_amount?: number; sell_amount?: number }
+  /** 当日盘中轨迹（D12-04）：某张卡在盘中的姿态/置信度变化 */
+  trail?: HistoryTrail[]
   warnings: string[]
+}
+
+export interface HistoryTrail {
+  card_id: string
+  n: number
+  first: { at: string; stance: string | null; confidence: number | null; status: string | null; title?: string }
+  last: HistoryTrail['first']
+  baseline: { at: string; stance: string | null; confidence: number | null; status: string | null } | null
+  conf_swing: number | null
+  points: HistoryTrail['first'][]
 }
 
 export interface HistoryThemeStat {
@@ -1168,4 +1189,198 @@ export interface AnalysisState {
   history: Record<string, PhaseAnalysis>
   profiles: Record<string, { agent: string; role: string; min_interval: number; focus: string }>
   enabled: boolean
+}
+
+// ───────── 个股单票分析（P_STOCK_01）─────────
+// 与后端 kagent/contracts/stock_analysis.py 一一对应。
+
+export type StockAction = 'buy' | 'watch' | 'avoid' | 'sell'
+export type AnalysisTrigger = 'manual' | 'watch' | 'pulse_alert' | 'schedule'
+
+/** 一条事实：LLM 只能引用这里出现过的数，可回溯到具体字段。 */
+export interface FactRef {
+  field: string
+  value: string
+  source: string
+  collected_at: string
+  quality: string
+  derived: boolean
+}
+
+/** 交易计划：目标位/止损/盈亏比/仓位都是模型的**判断**，不是盘面数据。 */
+export interface AnalysisPlan {
+  entry: string
+  target_price: number
+  stop_loss: number
+  rrr: number
+  kelly_pct: number
+  size_reason: string
+}
+
+/** 一条历史判定（来自 .hermes 会话存档，用于对照"上次怎么说") */
+export interface HistoryRef {
+  date: string
+  text: string
+}
+
+export interface StockAnalysis {
+  id: string
+  code: string
+  name: string
+  market: string
+  as_of: string
+  at: string
+  trigger: AnalysisTrigger
+  action: StockAction
+  confidence: number
+  /** 主观多头概率（与 action 自洽校验过） */
+  p_bull: number
+  /** 结论先行：一句判断 + 动作 */
+  verdict: string
+  /** 大级别结构（缠论走势/中枢/均线/突破） */
+  structure: string
+  /** 背驰分析 */
+  divergence: string
+  /** 买卖点定位 */
+  buy_sell_point: string
+  sentiment: string
+  money: string
+  /** 识别到的形态及其强弱 */
+  pattern: string
+  bull_factors: string[]
+  bear_factors: string[]
+  /** 多空权衡与最终取向（核心主观输出） */
+  judgement: string
+  plan: AnalysisPlan
+  /** 明确不该做的事 */
+  dont_do: string[]
+  reason: string
+  falsify: string[]
+  /** 本次引用的历史判定，供 UI 做"前后对照" */
+  history_used: HistoryRef[]
+  facts: FactRef[]
+  facts_text: string[]
+  /** llm = 模型结论；rules = 规则兜底（UI 必须明示） */
+  source: 'llm' | 'rules'
+  fallback_used: boolean
+  failed_checks: string[]
+  /** 程序对模型计划的校正（如盈亏比按价位反算），不属于失败 */
+  plan_notes: string[]
+  model: string
+  latency_ms: number
+  prompt_id?: string
+  prompt_version?: string
+  /** 对应 AnalysisTrace.id，用于打开「轨迹」tab；空=无轨迹（老记录） */
+  trace_id?: string
+}
+
+/** 存档摘要（列表用，不含 facts 正文） */
+export interface AnalysisSummary {
+  id: string
+  code: string
+  name: string
+  as_of: string
+  at: string
+  trigger: string
+  action: string
+  confidence: number
+  p_bull: number
+  source: string
+  model: string
+  verdict: string
+  pattern: string
+  reason: string
+  falsify: string[]
+  target_price: number
+  stop_loss: number
+  rrr: number
+  kelly_pct: number
+  dont_do: string[]
+  history_used: HistoryRef[]
+}
+
+export interface StockAnalysisLatest {
+  ok: boolean
+  state: 'none' | 'running' | 'done'
+  job_id?: string
+  analysis: StockAnalysis | null
+}
+
+export interface StockAnalysisJob {
+  ok: boolean
+  state: 'none' | 'running' | 'done'
+  job_id?: string
+  analysis?: StockAnalysis | null
+  error?: string
+  /** 后端建议的等待预算（秒）：已按「LLM 超时 × 重试次数 + 余量」算好 */
+  wait_budget_s?: number
+}
+
+// ───────── 自选（持续观察）─────────
+export interface WatchItem {
+  code: string
+  name: string
+  added_at: string
+  note: string
+  last_analysis_id: string
+  last_action: string
+  last_confidence: number
+  last_at: string
+  next_due_ms: number
+  // 后端 _decorate 补充
+  has_analysis: boolean
+  last_reason: string
+  last_source: string
+  last_falsify: string[]
+  last_label: string
+}
+
+export interface WatchList {
+  n: number
+  limit: number
+  items: WatchItem[]
+  min_interval_s: number
+  note: string
+}
+// ───────── 分析轨迹（提示词 / 模型原文 / 取数调用）─────────
+export interface ToolCallRecord {
+  name: string
+  args: Record<string, unknown>
+  ok: boolean
+  latency_ms: number
+  bytes: number
+  note: string
+}
+
+export interface TraceAttempt {
+  attempt: number
+  stage: string
+  ok: boolean
+  detail: string
+  chars?: number
+}
+
+export interface AnalysisTrace {
+  id: string
+  code: string
+  at: string
+  system_prompt: string
+  user_prompt: string
+  facts_text: string
+  prompt_chars: number
+  prompt_truncated: boolean
+  raw_response: string
+  response_chars: number
+  response_truncated: boolean
+  parsed_ok: boolean
+  finish_reason: string
+  prompt_tokens: number
+  completion_tokens: number
+  reasoning_chars: number
+  tool_calls: ToolCallRecord[]
+  attempts: TraceAttempt[]
+  final_source: 'llm' | 'rules'
+  failure_kind: string
+  model: string
+  latency_ms: number
 }

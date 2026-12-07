@@ -15,10 +15,14 @@ import {
 import { useStore } from '../store/useStore'
 import { chartTheme, palette } from '../theme'
 import { ChipProfile } from './ChipProfile'
+import { AnalysisTimeline, StockAnalysisCard } from './StockAnalysisCard'
+import { TracePanel } from './TracePanel'
 import { pct, toneOf, yi } from '../format'
-import type { Judgement, StockDetail } from '../types'
+import type { Judgement, StockAnalysis, StockDetail } from '../types'
 
-const TABS: Array<{ id: 'intraday' | 'daily' | 'chip'; label: string }> = [
+const TABS: Array<{ id: 'intraday' | 'daily' | 'chip' | 'analysis' | 'trace'; label: string }> = [
+  { id: 'analysis', label: '分析' },
+  { id: 'trace', label: '轨迹' },
   { id: 'intraday', label: '分时' },
   { id: 'daily', label: '日 K' },
   { id: 'chip', label: '筹码分布' },
@@ -27,11 +31,26 @@ const TABS: Array<{ id: 'intraday' | 'daily' | 'chip'; label: string }> = [
 export function VerificationPanel({
   judgements,
   onEvidence,
+  onOpenAnalysisEvidence,
 }: {
   judgements: Judgement[]
   onEvidence: (j: Judgement) => void
+  onOpenAnalysisEvidence?: (a: StockAnalysis) => void
 }) {
-  const { verify, setVerifyTab, closeVerify, stock, stockLoading, stockError } = useStore()
+  const {
+    verify, setVerifyTab, closeVerify, stock, stockLoading, stockError,
+    stockAnalysis, stockAnalysisHistory, analysisRunning, analysisError,
+    runStockAnalysis, watchlist, toggleWatch, watchBusy,
+    archiveRecord, archiveLoading, openArchiveRecord, closeArchiveRecord,
+    analysisTrace, traceLoading, loadTrace,
+  } = useStore()
+
+  // 打开「轨迹」tab 时按需加载（避免每次开面板都多打一次接口）
+  useEffect(() => {
+    if (verify?.tab === 'trace' && verify.code) {
+      void loadTrace(verify.code)
+    }
+  }, [verify?.tab, verify?.code, loadTrace])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeVerify() }
@@ -46,6 +65,8 @@ export function VerificationPanel({
 
   if (!verify) return null
   const tab = verify.tab
+  const code = verify.code
+  const watched = watchlist.some((w) => w.code === code)
 
   return (
     <>
@@ -73,21 +94,97 @@ export function VerificationPanel({
               {t.label}
             </button>
           ))}
-          {stock && (
+          {stock && tab !== 'analysis' && tab !== 'trace' && (
             <span className="faint" style={{ marginLeft: 'auto', fontSize: 10, alignSelf: 'center' }}>
               关键位 {stock.key_levels.length} · 验证标记 0（待下一交易日）
             </span>
           )}
         </div>
 
+        <div className="vp-actions">
+          <button
+            className="sa-run-btn"
+            onClick={() => void runStockAnalysis(code)}
+            disabled={analysisRunning}
+          >
+            {analysisRunning ? '分析中…' : '⚡ 一键分析'}
+          </button>
+          <button
+            className={`sa-watch-btn ${watched ? 'on' : ''}`}
+            onClick={() => void toggleWatch(code, verify.name || stock?.name || '')}
+            disabled={watchBusy}
+            title={watched
+              ? '移出自选：不再自动复算与推送结论变化提醒'
+              : '加入自选：盘中按异动自动复算，结论变化时推送提醒'}
+          >
+            {watched ? '★ 已在自选' : '☆ 加入自选'}
+          </button>
+          <span className="vp-hint">
+            {watched ? '持续观察中（异动触发复算）' : '加入自选后才会持续监听'}
+          </span>
+        </div>
+
         <div className="vp-body">
+          {tab === 'trace' && (
+            <>
+              {traceLoading && <div className="faint" style={{ padding: 20 }}>读取轨迹中…</div>}
+              {!traceLoading && <TracePanel trace={analysisTrace} />}
+              {stockAnalysis?.trace_id && analysisTrace && analysisTrace.id !== stockAnalysis.trace_id && (
+                <button
+                  className="sa-link"
+                  style={{ marginTop: 8 }}
+                  onClick={() => stockAnalysis.trace_id && void loadTrace(stockAnalysis.trace_id)}
+                >
+                  查看当前结论的轨迹
+                </button>
+              )}
+            </>
+          )}
+          {tab === 'analysis' && (
+            <>
+              <StockAnalysisCard
+                analysis={stockAnalysis}
+                running={analysisRunning}
+                error={analysisError}
+                onEvidence={onOpenAnalysisEvidence}
+                onOpenArchive={() => {
+                  const el = document.getElementById('sa-archive')
+                  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                }}
+              />
+              <div id="sa-archive" />
+              <div className="faint" style={{ fontSize: 10, margin: '14px 0 6px' }}>
+                分析存档（{stockAnalysisHistory.length} 条，点击展开完整报告）
+              </div>
+              <AnalysisTimeline
+                items={stockAnalysisHistory}
+                onOpen={(id) => void openArchiveRecord(id)}
+              />
+              {archiveRecord && (
+                <div className="sa-archive-view">
+                  <div className="sa-archive-head">
+                    <b>存档详情</b>
+                    <span className="faint">{archiveRecord.id}</span>
+                    <button className="sa-link" onClick={closeArchiveRecord}>收起</button>
+                  </div>
+                  <StockAnalysisCard
+                    analysis={archiveRecord}
+                    running={false}
+                    error={null}
+                    onEvidence={onOpenAnalysisEvidence}
+                  />
+                </div>
+              )}
+              {archiveLoading && <div className="faint" style={{ padding: 12 }}>读取存档中…</div>}
+            </>
+          )}
           {stockLoading && <div className="faint" style={{ padding: 24 }}>正在从 opentdx 取 K 线 / 分时…</div>}
           {stockError && (
             <div className="boot-err" style={{ margin: 12 }}>
               行情不可用：{stockError}
             </div>
           )}
-          {stock && tab !== 'chip' && (
+          {stock && tab !== 'chip' && tab !== 'analysis' && tab !== 'trace' && (
             <ChartBox tab={tab} stock={stock} />
           )}
           {stock && tab === 'chip' && (

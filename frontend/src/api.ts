@@ -1,12 +1,15 @@
 /** 后端 API 客户端（/api/v2，经 Vite proxy 到 FastAPI）。 */
 
-import type { ActionPayload, AnalysisState, AuctionPayload, Bootstrap, DecisionAction, FillsResponse, HistoryDayDetail, HistoryStats, HistoryTimeline, Judgement, MarketSlice, PaperAccount, StockDetail, TickPayload, TradeTypesPayload } from './types'
+import type { ActionPayload, AnalysisState, AuctionPayload, Bootstrap, DecisionAction, FillsResponse, HistoryDayDetail, HistoryStats, HistoryTimeline, Judgement, MarketSlice, PaperAccount, AnalysisSummary, AnalysisTrace, StockAnalysis, StockAnalysisJob, StockAnalysisLatest, StockDetail, TickPayload, TradeTypesPayload, WatchList } from './types'
 
 const TIMEOUT_MS = 20000
+// 个股分析相关请求走更长的超时：它们是**轮询**而不是长调用，
+// 但如果后端正忙于跑 LLM，连一个轻量 job 查询也可能被拖慢。
+const ANALYSIS_TIMEOUT_MS = 60000
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: RequestInit, timeoutMs = TIMEOUT_MS): Promise<T> {
   const ctrl = new AbortController()
-  const timer = window.setTimeout(() => ctrl.abort(), TIMEOUT_MS)
+  const timer = window.setTimeout(() => ctrl.abort(), timeoutMs)
   try {
     const res = await fetch(path, { ...init, signal: ctrl.signal })
     if (!res.ok) {
@@ -234,5 +237,66 @@ export const api = {
   },
   removeHolding(code: string): Promise<{ ok: boolean }> {
     return request(`/api/v2/holdings/${encodeURIComponent(code)}`, { method: 'DELETE' })
+  },
+
+  // ── 个股单票分析（P_STOCK_01）──
+  // POST 是异步的：只返回 job_id，结果靠轮询 job / latest 取。
+  startStockAnalysis(code: string, force = false): Promise<{ ok: boolean; job_id: string; running: boolean }> {
+    return request(`/api/v2/stock/${encodeURIComponent(code)}/analysis`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ force }),
+    }, ANALYSIS_TIMEOUT_MS)
+  },
+  stockAnalysisJob(code: string): Promise<StockAnalysisJob> {
+    return request(`/api/v2/stock/${encodeURIComponent(code)}/analysis/job`, undefined, ANALYSIS_TIMEOUT_MS)
+  },
+  stockAnalysisLatest(code: string): Promise<StockAnalysisLatest> {
+    return request(`/api/v2/stock/${encodeURIComponent(code)}/analysis/latest`, undefined, ANALYSIS_TIMEOUT_MS)
+  },
+  stockAnalysisHistory(code: string, n = 10): Promise<{ code: string; n: number; items: StockAnalysis[] }> {
+    return request(`/api/v2/stock/${encodeURIComponent(code)}/analysis?n=${n}`, undefined, ANALYSIS_TIMEOUT_MS)
+  },
+
+  // ── 分析存档（历史回顾）──
+  analysisDates(): Promise<{ dates: string[] }> {
+    return request('/api/v2/stock-analysis/dates', undefined, ANALYSIS_TIMEOUT_MS)
+  },
+  analysisDay(date: string): Promise<{
+    date: string; n: number; llm: number; rules: number; items: AnalysisSummary[]
+  }> {
+    return request(`/api/v2/stock-analysis/day/${encodeURIComponent(date)}`, undefined, ANALYSIS_TIMEOUT_MS)
+  },
+  analysisRecord(id: string): Promise<{ ok: boolean; record: StockAnalysis }> {
+    return request(`/api/v2/stock-analysis/record/${encodeURIComponent(id)}`, undefined, ANALYSIS_TIMEOUT_MS)
+  },
+  analysisTrace(id: string): Promise<{ ok: boolean; trace?: AnalysisTrace; error?: string }> {
+    return request(`/api/v2/stock-analysis/trace/${encodeURIComponent(id)}`, undefined, ANALYSIS_TIMEOUT_MS)
+  },
+  latestTrace(code: string): Promise<{ ok: boolean; trace?: AnalysisTrace; error?: string }> {
+    return request(`/api/v2/stock-analysis/trace?code=${encodeURIComponent(code)}`, undefined, ANALYSIS_TIMEOUT_MS)
+  },  analysisCompare(code: string, n = 6): Promise<{
+    code: string
+    n: number
+    items: AnalysisSummary[]
+    action_changes: Array<{ at: string; from: string; to: string; reason: string }>
+  }> {
+    return request(`/api/v2/stock-analysis/compare?code=${encodeURIComponent(code)}&n=${n}`,
+      undefined, ANALYSIS_TIMEOUT_MS)
+  },
+
+  // ── 自选（持续观察）──
+  watch(): Promise<WatchList> {
+    return request('/api/v2/watch')
+  },
+  watchAdd(code: string, payload: { name?: string; note?: string } = {}): Promise<{ ok: boolean; n: number; items: unknown[] }> {
+    return request(`/api/v2/watch/${encodeURIComponent(code)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+  },
+  watchRemove(code: string): Promise<{ ok: boolean; n: number; items: unknown[] }> {
+    return request(`/api/v2/watch/${encodeURIComponent(code)}`, { method: 'DELETE' })
   },
 }
