@@ -54,10 +54,33 @@ def is_st(name: str) -> bool:
 
 
 def limit_pct(code: str, name: str) -> float:
-    """涨跌停幅度（%）：主板 10、创业板/科创 20、北交所 30、ST 5。"""
+    """涨跌停幅度（%）：主板 10、创业板/科创 20、北交所 30、ST 5。
+
+    ⚠️ **ST 优先但分板**：ST 的 5% 限制只适用于主板（10cm）与创业板（20cm）——
+    它们是「在原涨停幅上打对折」还是「固定 5%」要分清：
+      · 主板 ST：5%（10% → 5%）
+      · 创业板/科创板 ST/*ST：**仍按 20%**（交易所只对风险警示股票沿用板块涨停幅）
+      · 北交所 ST：30%
+    旧实现一律返回 5%，会把创业板/科创板 ST 股 +12% 这种「真实涨停（20cm）」
+    或者任意「涨幅 > 5%」误判成涨停 —— 实测 2026-12-08 因此多算 14 家 ST 涨停。
+    """
     c = bare_code(code)
+    # 只有**主板**的 ST 收窄到 5%；创业板/科创板（20%）与北交所（30%）的 ST 沿用板块涨停幅
+    # （交易所只对主板风险警示股票打对折）。旧实现一律返回 5%，
+    # 会让科创板 ST 股 +12% 这类"未到 20% 涨停"被当成异常，或反向虚增涨停数。
+    is_main = not c.startswith(("300", "301", "688", "689", "4", "8", "92"))
     if is_st(name):
-        return 5.0
+        return 5.0 if is_main else limit_pct_strip_st(c)
+    if c.startswith(("300", "301", "688", "689")):
+        return 20.0
+    if c.startswith(("4", "8", "92")):
+        return 30.0
+    return 10.0
+
+
+def limit_pct_strip_st(code: str) -> float:
+    """按板块给出涨停幅（忽略 ST 身份）——给"非主板 ST"复用。"""
+    c = bare_code(code)
     if c.startswith(("300", "301", "688", "689")):
         return 20.0
     if c.startswith(("4", "8", "92")):
@@ -79,6 +102,17 @@ def _limit_down_price(code: str, name: str, pre_close: float) -> float:
     """跌停价 = round(昨收 × (1 - 涨停幅), 2)。"""
     pct = limit_pct(code, name) / 100.0
     return round(pre_close * (1 - pct), 2)
+
+
+def _is_at_limit(close: float, limit_price: float) -> bool:
+    """收盘价是否**正好**在涨停/跌停价上（容差半分）。
+
+    ⚠️ 必须是「等于」不是「大于等于」：用 ``close >= limit_price`` 时，
+    任何涨幅超过涨停幅的都会被判成涨停（例如 ST 股 +12% 远超 5% 涨停价，
+    那不是涨停，而是"涨幅异常"——通常意味着涨停幅算错了或数据异常）。
+    容差取 0.005 元：交易所价格四舍五入到分，留半分吸收浮点误差。
+    """
+    return abs(close - limit_price) <= _LIMIT_TOL
 
 
 def _f(v: Any, default: float = 0.0) -> float:
@@ -428,9 +462,9 @@ class LiveMarketService:
             # 而不是 chg >= lp*0.98 这种近似：
             #  - 近似会在"差 1~2 分钱到涨停"时误判（尤其低价股，1 分钱就是 0.2%~0.5%）；
             #  - 也不同源：chg 是浮点反推，价格才是交易所真实成交。
-            # N 字新股/次新没有涨跌幅限制，本来就不该算涨停（按 10% 判自然落空）。
-            is_up = close >= _limit_up_price(code, name, pre) - _LIMIT_TOL
-            is_down = close <= _limit_down_price(code, name, pre) + _LIMIT_TOL
+            # N 字新股/次新没有涨跌幅限制，本来就不该算涨停（按板块涨停幅判自然落空）
+            is_up = _is_at_limit(close, _limit_up_price(code, name, pre))
+            is_down = _is_at_limit(close, _limit_down_price(code, name, pre))
             rows.append({
                 "code": code,
                 "name": name,

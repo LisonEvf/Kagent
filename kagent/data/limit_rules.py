@@ -76,9 +76,16 @@ def true_limit_pct(code: str, name: str) -> float:
     """真实涨停幅度（小数）：10% / 5% / 20% / 30%。
 
     算**涨停价**时用这个；判"是否达到涨停"时用 :func:`_pct_for` 的执行阈值。
+
+    ⚠️ ST 的 5% 只适用于**主板**：创业板/科创板的 ST/*ST 仍按 20%
+    （交易所只对风险警示股票沿用板块涨停幅），北交所 30%。
+    旧实现一律返回 5%，会把创业板 ST 股 +12% 判成"超过涨停幅"的异常，
+    或在单向比较下误判成涨停。
     """
     if is_st(name):
-        return TRUE_LIMIT_PCT["ST"]
+        # 只有**主板**的 ST 才收窄到 5%；创业板/科创板/北交所的 ST 沿用板块涨停幅
+        # （交易所只对主板风险警示股票打对折）
+        return TRUE_LIMIT_PCT["ST"] if board_of(code) == "MAIN" else TRUE_LIMIT_PCT[board_of(code)]
     return TRUE_LIMIT_PCT[board_of(code)]
 
 

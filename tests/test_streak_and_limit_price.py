@@ -105,6 +105,36 @@ def test_st_uses_tighter_limit(name):
     assert true_limit_pct("600079", name) == TRUE_LIMIT_PCT["ST"]
 
 
+@pytest.mark.parametrize("code,name,expect", [
+    ("600079", "ST人福", 0.05),      # 主板 ST：5%
+    ("300173", "ST福能", 0.20),      # 创业板 ST：仍是 20%
+    ("688033", "*ST天宜", 0.20),     # 科创板 ST：仍是 20%
+    ("920023", "*ST田野", 0.30),     # 北交所：30%
+])
+def test_st_limit_pct_is_board_aware(code, name, expect):
+    """ST 的 5% 只管主板；创业板/科创板 ST 沿用板块涨停幅。
+
+    实盘踩过：2026-12-08 盘中把 ST 一律按 5% 算，导致
+    `*ST天宜 +12.19%`、`*ST利达 +9.11%` 等 14 只被误判成涨停，
+    涨停家数虚高到 117（同花顺报 104）。
+    """
+    assert true_limit_pct(code, name) == expect
+
+
+def test_limit_up_requires_exact_price_not_greater_than():
+    """涨停必须是「正好在涨停价上」，不能用 >= 单向比较。
+
+    单向比较时任何涨幅超过涨停幅的票都会被算成涨停——
+    正是上面 ST 口径 bug 被放大的原因。
+    """
+    # 主板 ST：涨停价 10.50。10.91 涨幅远超 5%，不是涨停（是数据异常）
+    assert is_limit_up_close("603828", "*ST利达", 10.00, 10.50) is True
+    assert is_limit_up_close("603828", "*ST利达", 10.00, 10.91) is False
+    # 科创板 ST：涨停价 12.00
+    assert is_limit_up_close("688033", "*ST天宜", 10.00, 12.00) is True
+    assert is_limit_up_close("688033", "*ST天宜", 10.00, 11.22) is False
+
+
 @pytest.mark.parametrize("code,board", [
     ("600000", "MAIN"), ("000001", "MAIN"), ("300308", "GEM"),
     ("688111", "STAR"), ("920396", "BJ"), ("830799", "BJ"),

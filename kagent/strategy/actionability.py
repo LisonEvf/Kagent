@@ -91,10 +91,15 @@ def _board_key(code: str) -> str:
 
 
 def is_limit_up_close(code: str, name: str, pre_close: float, close: float) -> bool:
-    """收盘价是否就是涨停价（价格口径，容差 1 分）。"""
+    """收盘价是否就是涨停价（价格口径，容差 0.011 元）。
+
+    ⚠️ 必须判「**正好**在涨停价」，不能写成 ``close >= 涨停价``：
+    涨幅明显超过涨停幅的票（例如 ST 股 +12%，或数据源把涨停幅算错）
+    不是涨停，而是异常；单向比较会把它们全算成涨停。
+    """
     if not pre_close or not close:
         return False
-    return close >= limit_up_price(code, name, pre_close) - 0.011
+    return abs(float(close) - limit_up_price(code, name, pre_close)) <= 0.011
 
 
 def seal_strength(bid_volume: float | None, bid_price: float | None,
