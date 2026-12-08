@@ -1308,8 +1308,18 @@ def auction_panel() -> dict:
 
 
 def start_monitor() -> None:
-    """启动后台脉冲 + 1s 逐笔层 + 分阶段分析器。"""
+    """启动后台脉冲 + 1s 逐笔层 + 分阶段分析器 + **启动即补算复盘结算**。"""
     global _fast
+
+    # 启动时先补算：如果收盘时系统没运行，断档的复盘结算在这里补上。
+    # 这是"过期后也要补上"的落点——不依赖当时有没有人开着软件。
+    try:
+        from kagent.live import review_source
+
+        review_source.auto_settle()
+    except Exception:  # noqa: BLE001 - 补算失败不影响服务启动
+        pass
+
     try:
         if _fast is None:
             _fast = FastTicker(get_service(),
@@ -1429,6 +1439,14 @@ def _run_monitor() -> list[dict]:
         if a.get("kind") in ("PLAN_STOP", "PLAN_CHASE_OFF") and a.get("code"):
             _entry_tracker.invalidate(str(a["code"]), a.get("title") or a["kind"])
     _record_messages(alerts)
+    # 收盘后自动结算复盘（15:05 之后）：用次日实际走势检验前一日复盘对不对。
+    # auto_settle 内部自带时间判断与幂等，重复调用不会重复结算。
+    try:
+        from kagent.live import review_source
+
+        review_source.auto_settle()
+    except Exception as _exc:  # noqa: BLE001 - 结算失败不影响监控
+        faults.record("api.review.auto_settle", _exc, kind="degraded")
     # D12-04：盘中轨迹落盘——盘中每次脉冲把「姿态/置信度有可见变化」的卡写一行，
     # 事后再复盘能看到 14:09 到底变了什么（旧实现一天只有第一条快照）。
     if market_open_now():

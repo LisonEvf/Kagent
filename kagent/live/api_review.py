@@ -49,3 +49,41 @@ def review_source_snapshot(data: dict) -> dict:
 def review_audit_only() -> dict:
     """只看历史档案的复核结果（不依赖今日快照）。"""
     return {"ok": True, **review_source.build()["audit"]}
+
+
+@router.post("/settle")
+def settle() -> dict:
+    """**立即结算**：把「有复盘、有次日实际、还没结算」的日子全部补算。
+
+    正常情况由收盘后自动触发（15:05 后）与启动时补算；
+    这个接口用于手动补算或排障。
+    """
+    return {"ok": True, **review_source.settle_all()}
+
+
+@router.get("/settlements")
+def settlements() -> dict:
+    """已结算的复盘结果 + 准确率统计。
+
+    ``accuracy`` 只统计"复盘成立 vs 复盘错"，**不含"市场变了"**——
+    后者不是复盘的锅，混进准确率会让复盘看起来比实际差。
+    """
+    from kagent.live import review_settlement as rs
+
+    mine = rs.latest_settlements()
+    return {
+        "ok": True,
+        "stats": rs.stats(),
+        "items": sorted(mine.values(), key=lambda x: str(x.get("as_of") or "")),
+    }
+
+
+@router.get("/settle-status")
+def settle_status() -> dict:
+    """是否到了该结算的时间、有多少待补。"""
+    from kagent.live import review_settlement as rs
+
+    ok, why = review_source.should_settle_now()
+    done = rs.settled_days()
+    return {"ok": True, "should_settle": ok, "reason": why,
+            "settled_n": len(done)}

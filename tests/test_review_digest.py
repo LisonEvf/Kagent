@@ -102,31 +102,35 @@ def test_regime_break_detected():
     assert "口径" in res["regime_breaks"][0]["note"]
 
 
-def test_days_before_break_excluded_from_comparison():
-    """断层之前的日子不应进入对比（尺子不同）。"""
-    res = rd.audit(_by_day())
-    assert "2026-11-27" not in res["comparable_days"]
-    assert "2026-12-02" in res["comparable_days"]
+def test_all_days_remain_comparable():
+    """**不再按字段排除日子。**
 
-
-def test_degraded_days_still_comparable():
-    """缺结构但卡数/置信度可用的日子 → 降级可用，不能直接判死。
-
-    实测 6 天全部缺结构，如果只认 usable，对比就完全跑不起来。
-    正确做法是降级使用 + 明确标注哪一维不可信。
+    用户指出「降级没有意义」：字段缺不缺只影响"拿什么数据去结算"，
+    不决定那天复盘到底对不对。可信度一律由次日实际走势结算给出，
+    所以所有有档案的日子都参与对比，结算结果另行呈现。
     """
     res = rd.audit(_by_day())
-    assert res["usable_days"] == []
-    assert len(res["degraded_days"]) == 3
-    assert res["comparable_days"]
+    assert res["comparable_days"] == ["2026-11-27", "2026-12-02", "2026-12-03"]
 
 
-def test_summary_mentions_each_problem():
+def test_verdict_comes_from_settlement_not_field_check():
+    """每天的 ``verdict`` 来自结算（次日实际），不是字段检查结论。
+
+    没有结算记录时一律 ``unknown``（待结算），
+    **不会因为字段齐全就标成"可信"**，也不会因为字段缺失就否定它。
+    """
+    res = rd.audit(_by_day())
+    assert all(d["verdict"] == "unknown" for d in res["days"])
+    assert all("尚未结算" in d["summary"] for d in res["days"])
+    # 字段问题保留，但只作为"数据完好度"提示
+    assert all("data_issues" in d for d in res["days"])
+
+
+def test_summary_reports_settlement_progress():
     res = rd.audit(_by_day())
     s = res["summary"]
-    assert "降级可用" in s
-    assert "口径断层" in s
-    assert "缺结构字段" in s
+    assert "次日实际走势结算" in s
+    assert "待结算" in s
 
 
 # ---------------------------------------------------------------- 今日对比

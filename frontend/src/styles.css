@@ -306,6 +306,46 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
   .deck { grid-template-columns: 1fr; }
 }
 
+/* 结算结果 */
+.rv-acc {
+  display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap;
+  padding: 8px 12px; margin-bottom: 12px;
+  background: var(--panel2); border-radius: var(--r-md); font-size: 11.5px;
+  color: var(--dim);
+}
+.rv-acc b { color: var(--text); font-size: 13px; }
+.rv-acc .ok b { color: var(--confirmed); }
+.rv-acc .bad b { color: var(--falsified); }
+.rv-acc .chg b { color: var(--pending); }
+.rv-acc-rate { margin-left: auto; }
+.rv-acc-rate b { color: var(--accent); font-size: 15px; }
+
+.rv-vd {
+  font-size: 9.5px; padding: 0 5px; border-radius: 3px; line-height: 15px;
+  border: 1px solid var(--line); color: var(--faint);
+}
+.rv-vd.ok { color: var(--confirmed); border-color: rgba(34,201,160,.5); }
+.rv-vd.bad { color: var(--falsified); border-color: rgba(255,92,92,.5); }
+.rv-vd.chg { color: var(--pending); border-color: rgba(245,181,61,.5); }
+.rv-vd.warn { color: var(--pending); border-color: var(--line); }
+.rv-set {
+  border: 1px solid var(--line-soft); border-radius: var(--r-sm);
+  padding: 8px 11px; margin-bottom: 8px;
+}
+.rv-set-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }
+.rv-set-sum { font-size: 11.5px; color: var(--text); margin-bottom: 6px; }
+.rv-set-table { width: 100%; border-collapse: collapse; font-size: 10.5px; }
+.rv-set-table td { padding: 2px 6px 2px 0; vertical-align: top; }
+.rv-dv {
+  font-size: 9.5px; padding: 0 4px; border-radius: 3px; line-height: 14px;
+  border: 1px solid var(--line); color: var(--faint); white-space: nowrap;
+}
+.rv-dv.hit { color: var(--confirmed); border-color: rgba(34,201,160,.45); }
+.rv-dv.miss { color: var(--falsified); border-color: rgba(255,92,92,.45); }
+.rv-dv.changed { color: var(--pending); border-color: rgba(245,181,61,.45); }
+.rv-dv-note { color: var(--dim); line-height: 1.5; }
+.rv-pending { font-size: 10.5px; margin-top: 8px; }
+
 /* ───────────── 历史复盘（复核 → 对比 → 结论） ───────────── */
 .rv-panel { width: min(1020px, 94vw); }
 .rv-body { flex: 1; overflow-y: auto; padding: 12px 16px; min-height: 0; }

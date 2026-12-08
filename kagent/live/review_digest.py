@@ -125,29 +125,48 @@ def audit_day(as_of: str, rows: list[dict]) -> DayAudit:
 
 
 def audit(by_day: dict[str, list[dict]]) -> dict[str, Any]:
-    """复核全部历史档案，并给出一份**整体**结论（含口径漂移检测）。
+    """复核历史档案。
 
-    关于 ``usable`` 与 ``degraded`` 的区别（很重要）：
+    ## 判定标准（已纠正）
 
-    - ``usable``：**全部**判据通过，可以放心用于严格对比；
-    - ``degraded``：有缺陷但**仍可用于降级对比**（卡数够、置信度可用），
-      只是结构缺失/漂移偏大，结论要标"降级"。
+    初版按"字段全不全"给「完全通过/降级可用」——用户指出这是错的：
+    **「不可信是因为复盘总结没处理好，降级没有意义，要对比历史复盘和其之后的市场，
+    才知道是复盘错了还是市场变了」**。
 
-    一开始只给了 ``usable``，结果实测 6 天全部不通过（历史结构字段确实全空），
-    于是"和昨天比"直接变成无解。但那些日子并非完全不可用——卡数和置信度是好的。
-    所以这里额外给出可降级使用的日期，让对比至少能跑起来，
-    同时**如实标注**它在哪些维度上不可信。
+    所以现在 ``audit`` 只做两件事，且都服务于"能不能拿来检验"：
+
+    1. **结构校验**：档案自身是否自洽（卡数够、结构一致）。这是为了**避免用坏数据
+       去做结算**，不是给历史贴信任标签；
+    2. **引挂结算结果**：每一天的真实可信度由 :mod:`review_settlement` 用
+       **次日实际走势**给出——那才是"复盘对不对"的唯一证据。
+
+    于是 ``audit.days[*].verdict`` 来自结算（hit/miss/changed/unknown），
+    而不是字段检查结论。字段有问题只进 ``data_issues``，用来提醒"这次结算的证据
+    可能不完整"，不再决定某天是否参与对比。
     """
     audits = {d: audit_day(d, rows) for d, rows in sorted(by_day.items())}
-    usable_days = [d for d, a in audits.items() if a.usable]
-    degraded_days = [
-        d for d, a in audits.items()
-        if not a.usable and a.cards >= MIN_CARDS_PER_DAY and a.avg_confidence is not None
-    ]
 
-    # 口径漂移：把每天的均值排一下，找"断层"——
-    # 相邻两天均值跳变超过 0.25 视为口径变化而不是市场变化。
-    # 这是实测发现的：11-27 的 0.83 和 12-03 之后的 0.5 不是同一套尺子。
+    # 引挂结算：每天的真实评价来自"次日实际 vs 当日复盘"
+    try:
+        from kagent.live import review_settlement as rs
+
+        settled = rs.latest_settlements()
+    except Exception:  # noqa: BLE001
+        settled = {}
+
+    days: list[dict] = []
+    for d in sorted(audits):
+        a = audits[d]
+        item = a.to_dict()
+        st = settled.get(d) or {}
+        item["verdict"] = str(st.get("verdict") or "unknown")
+        item["summary"] = str(st.get("summary") or "尚未结算（等次日实际走势）")
+        item["data_issues"] = list(a.issues)     # 只作数据完好度提示
+        item["next_day"] = str(st.get("next_day") or "")
+        days.append(item)
+
+    # 口径漂移：连续两天均值跳变 ≥阈值 → 提醒"评分尺子可能换了"。
+    # 注意它不再排除日子——是否可信由结算说话。
     averages = [(d, audits[d].avg_confidence) for d in sorted(audits)
                 if audits[d].avg_confidence is not None]
     breaks: list[dict] = []
@@ -156,32 +175,29 @@ def audit(by_day: dict[str, list[dict]]) -> dict[str, Any]:
             breaks.append({
                 "from": d1, "to": d2,
                 "from_avg": round(v1, 3), "to_avg": round(v2, 3),
-                "note": "置信度均值断层，疑似评分口径变化，跨这段对比需谨慎",
+                "note": "置信度均值断层，疑似评分口径变化（仅供排查，不排除该日）",
             })
-    # 断层之前的日子不参与"与今日对比"（尺子不同）
-    cutoff = breaks[-1]["to"] if breaks else ""
-    pool = usable_days + degraded_days
-    comparable = sorted(d for d in pool if not cutoff or d >= cutoff)
 
-    # 按维度给出"哪些维度可信"的总体结论
-    missing_structure = [d for d, a in audits.items()
-                         if any("结构字段缺失" in i for i in a.issues)]
-    high_drift = [d for d, a in audits.items() if a.confidence_drift > MAX_INTRADAY_DRIFT]
+    settled_days = [d for d in days if d["verdict"] != "unknown"]
+    hit_days = [d["as_of"] for d in days if d["verdict"] == "hit"]
+    miss_days = [d["as_of"] for d in days if d["verdict"] == "miss"]
+    changed_days = [d["as_of"] for d in days if d["verdict"] == "changed"]
+    pending = [d["as_of"] for d in days if d["verdict"] == "unknown"]
 
     return {
-        "days": [audits[d].to_dict() for d in sorted(audits)],
-        "usable_days": usable_days,
-        "degraded_days": degraded_days,
-        "comparable_days": comparable,
+        "days": days,
+        "comparable_days": sorted(d["as_of"] for d in days),   # 全部可参与对比
+        "settled_days": settled_days,
+        "hit_days": hit_days,
+        "miss_days": miss_days,
+        "changed_days": changed_days,
+        "pending_days": pending,
         "regime_breaks": breaks,
-        "missing_structure_days": missing_structure,
-        "high_drift_days": high_drift,
         "summary": (
-            f"{len(audits)} 个交易日有档案：{len(usable_days)} 天完全通过，"
-            f"{len(degraded_days)} 天降级可用"
-            + (f"；检测到 {len(breaks)} 处口径断层" if breaks else "")
-            + (f"；{len(missing_structure)} 天缺结构字段" if missing_structure else "")
-            + (f"；{len(high_drift)} 天日内置信度漂移过大" if high_drift else "")
+            f"{len(days)} 个交易日有复盘档案；"
+            f"已用次日实际走势结算 {len(settled_days)} 天"
+            f"（复盘成立 {len(hit_days)} / 复盘错 {len(miss_days)} / 市场变了 {len(changed_days)}）"
+            + (f"；{len(pending)} 天待结算" if pending else "")
         ),
     }
 

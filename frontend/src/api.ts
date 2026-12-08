@@ -123,7 +123,7 @@ export interface WeightAudit {
   after?: Record<string, number>
 }
 
-/** 历史复盘：单日档案的复核结果。 */
+/** 历史复盘：单日档案。 */
 export interface ReviewDayAudit {
   as_of: string
   cards: number
@@ -132,8 +132,31 @@ export interface ReviewDayAudit {
   avg_confidence: number | null
   confidence_drift: number
   source_mode: string
+  /** 档案自身问题（只作数据完好度提示，不决定可信度） */
   issues: string[]
-  usable: boolean
+  data_issues?: string[]
+  /** 由次日实际走势结算得出：hit / miss / changed / partly / unknown */
+  verdict: string
+  summary: string
+  next_day: string
+}
+
+export interface ReviewDim {
+  dim: string
+  label: string
+  expected: unknown
+  actual: unknown
+  verdict: string
+  note: string
+}
+
+export interface ReviewSettlement {
+  as_of: string
+  next_day: string
+  dims: ReviewDim[]
+  verdict: string
+  summary: string
+  settled_at: string
 }
 
 export interface ReviewChange {
@@ -154,12 +177,13 @@ export interface ReviewResult {
   ok: boolean
   audit: {
     days: ReviewDayAudit[]
-    usable_days: string[]
-    degraded_days: string[]
     comparable_days: string[]
+    settled_days: string[]
+    hit_days: string[]
+    miss_days: string[]
+    changed_days: string[]
+    pending_days: string[]
     regime_breaks: Array<{ from: string; to: string; from_avg: number; to_avg: number; note: string }>
-    missing_structure_days: string[]
-    high_drift_days: string[]
     summary: string
   }
   history: Array<Record<string, unknown>>
@@ -174,6 +198,16 @@ export interface ReviewResult {
   }
   structure_timeline?: Array<{ as_of: string; structure: string }>
   turning_points?: string[]
+  settlements?: ReviewSettlement[]
+  settlement_stats?: {
+    total: number
+    hit: number
+    miss: number
+    changed: number
+    accuracy: number | null
+    by_verdict: Record<string, number>
+    by_dim: Record<string, Record<string, number>>
+  }
 }
 
 /** 单条成交回单（快速录入 / 编辑）。 */
@@ -590,6 +624,14 @@ export const api = {
   // ── 历史复盘：复核旧档案 → 与今日对比 → 变化与结论 ──
   review(): Promise<ReviewResult> {
     return request('/api/v2/review', undefined, ANALYSIS_TIMEOUT_MS)
+  },
+  reviewSettle(): Promise<{
+    ok: boolean
+    settled: ReviewSettlement[]
+    pending: number
+    skipped: string[]
+  }> {
+    return request('/api/v2/review/settle', { method: 'POST' }, ANALYSIS_TIMEOUT_MS)
   },
 
   // ── 成交回单：单条增删改（快速录入 / 纠错 / 补记）──
