@@ -14,6 +14,7 @@ import { api } from '../api'
 import type { HistoryDayDetail, HistoryStats, HistoryTimeline } from '../types'
 import { pct, pctRaw, toneOf, yi } from '../format'
 import { PaperAccount } from './PaperAccount'
+import { StockSearch } from './StockSearch'
 
 const STATUS_ICON: Record<string, string> = {
   CONFIRMED: '✅',
@@ -46,13 +47,22 @@ const ACTION_LABEL: Record<string, string> = {
   NO_TRADE: '不开新仓',
 }
 
-export function HistoryPage({ onClose }: { onClose: () => void }) {
+export function HistoryPage({
+  onClose,
+  onOpenStock,
+}: {
+  onClose: () => void
+  /** 从搜索/存档打开某只票的核验面板（回顾历史分析） */
+  onOpenStock?: (code: string, name: string) => void
+}) {
   const [timeline, setTimeline] = useState<HistoryTimeline | null>(null)
   const [stats, setStats] = useState<HistoryStats | null>(null)
   const [detail, setDetail] = useState<HistoryDayDetail | null>(null)
   const [date, setDate] = useState<string>('')
   const [err, setErr] = useState('')
   const [loading, setLoading] = useState(false)
+  // 「再分析」目标：先打开核验面板，由面板负责发起新的分析
+  const [, setRerunTarget] = useState<{ code: string; name: string } | null>(null)
 
   useEffect(() => {
     let alive = true
@@ -115,6 +125,15 @@ export function HistoryPage({ onClose }: { onClose: () => void }) {
         {err && <div className="hist-err">{err}</div>}
 
         {stats && <StatsBar stats={stats} />}
+
+        {/* 搜索分析过的标的：忘了代码也能找回来，并可直接再分析 */}
+        <StockSearch
+          onOpenStock={(code, name) => { onOpenStock?.(code, name) }}
+          onRerun={(code, name) => {
+            setRerunTarget({ code, name })
+            onOpenStock?.(code, name)
+          }}
+        />
 
         <div className="hist-body">
           <aside className="hist-list">

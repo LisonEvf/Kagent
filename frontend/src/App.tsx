@@ -370,7 +370,16 @@ export default function App() {
 
       <LlmSettings />
 
-      {showHistory && <HistoryPage onClose={() => setShowHistory(false)} />}
+      {showHistory && (
+        <HistoryPage
+          onClose={() => setShowHistory(false)}
+          onOpenStock={(code, name) => {
+            // 从历史/搜索打开标的：关掉历史页并打开核验面板（可直接再分析）
+            setShowHistory(false)
+            void openVerify(code, name)
+          }}
+        />
+      )}
 
       {toast && <div className="toast" onClick={clearToast}>{toast}</div>}
     </div>

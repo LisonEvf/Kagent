@@ -198,6 +198,37 @@ def analysis_record(rec_id: str) -> dict:
     return {"ok": True, "record": rec}
 
 
+@router.get("/stock-analysis/search")
+def analysis_search(
+    q: str = "",
+    code: str = "",
+    action: str = "",
+    source: str = "",
+    date_from: str = "",
+    date_to: str = "",
+    only_with_action: bool = False,
+    limit: int = 200,
+) -> dict:
+    """跨维度搜索分析存档（找回「分析过但忘了是哪只」的标的）。
+
+    同时返回两个视图：
+    - ``codes``：按票聚合、每只票只留最近一次 —— 用来**找票并再分析**；
+    - ``items``：按记录匹配 —— 用来**回看当时的具体结论**。
+
+    ``q`` 会匹配 代码/名称/结论/形态/理由/证伪条件；只记得名字也能搜到。
+    """
+    res = stock_memory.search(
+        q=q, code=code, action=action, source=source,
+        date_from=date_from, date_to=date_to,
+        only_with_action=only_with_action, limit=limit,
+    )
+    return {"ok": True, "query": {"q": q, "code": code, "action": action,
+                                  "source": source, "date_from": date_from,
+                                  "date_to": date_to,
+                                  "only_with_action": only_with_action},
+            **res}
+
+
 @router.get("/stock-analysis/compare")
 def analysis_compare(code: str, n: int = 6) -> dict:
     """同一只票的历次分析对照（新→旧），展示结论演变与证伪情况。"""

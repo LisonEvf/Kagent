@@ -214,6 +214,118 @@ def summaries_for_code(code: str, n: int = 20) -> list[dict]:
     return [_summary(r) for r in reversed(rows)]
 
 
+# ---------------------------------------------------------------- v4：全局搜索
+#
+# 需求：「分析过的标的，我无法再次找到查看」。
+#
+# 已有的读口全是**按代码查**（for_code / summaries_for_code），用户还记得代码
+# 就还能找回来；但只要忘了代码就没入口——而分析过的票往往正是「上次觉得有意思、
+# 后来想不起来是哪只」。所以这里提供跨维度搜索：代码 / 名称 / 结论措辞 /
+# 动作 / 日期区间 / 来源，并按票据聚合成「最近一次」视图（找票而不是找记录）。
+
+
+def _norm(s: Any) -> str:
+    return str(s or "").strip().lower()
+
+
+def search(
+    q: str = "",
+    *,
+    code: str = "",
+    action: str = "",
+    source: str = "",
+    date_from: str = "",
+    date_to: str = "",
+    only_with_action: bool = False,
+    limit: int = 200,
+) -> dict:
+    """跨维度搜索分析存档，返回 ``{"items": [...], "codes": [...], "total": n}``。
+
+    两个视图一起给，因为两种使用场景不同：
+
+    - ``codes``：**按票聚合**，每只票只留最近一次（找「哪只票我看过」），
+      附 ``n_analyses`` 与 ``last_action``，方便再分析；
+    - ``items``：**按记录**匹配，保留每次分析的摘要（找「当时我怎么说的」）。
+
+    :param q: 模糊关键字，匹配 **代码 / 名称 / 结论 / 形态 / 理由 / 证伪条件**
+    :param code: 精确代码（与 q 二选一即可，同时给时取交集）
+    :param action: 动作过滤 buy/watch/avoid/sell
+    :param source: llm / rules
+    :param date_from/date_to: 交易日区间（含端点，YYYY-MM-DD）
+    :param only_with_action: 只要非 watch 的记录（想回看「真正动过手」的）
+    """
+    rows = _read_all()
+    if not rows:
+        return {"items": [], "codes": [], "total": 0}
+
+    ql = _norm(q)
+    code_l = _norm(code)
+    act_l = _norm(action)
+    src_l = _norm(source)
+    df = str(date_from or "")[:10]
+    dt = str(date_to or "")[:10]
+
+    def _hit(r: dict) -> bool:
+        if code_l and _norm(r.get("code")) != code_l:
+            return False
+        if act_l and _norm(r.get("action")) != act_l:
+            return False
+        if src_l and _norm(r.get("source")) != src_l:
+            return False
+        day = str(r.get("as_of") or "")[:10]
+        if df and day < df:
+            return False
+        if dt and day > dt:
+            return False
+        if only_with_action and _norm(r.get("action")) in ("watch", ""):
+            return False
+        if not ql:
+            return True
+        # 关键字：把「用户可能记得的任何一丁点信息」都纳入匹配面。
+        # 特别是 name —— 用户常常只记得名字，代码早就忘了。
+        blob = " ".join([
+            str(r.get("code") or ""),
+            str(r.get("name") or ""),
+            str(r.get("verdict") or ""),
+            str(r.get("pattern") or ""),
+            str(r.get("reason") or ""),
+            str(r.get("judgement") or ""),
+            " ".join(str(x) for x in (r.get("falsify") or [])),
+            " ".join(str(x) for x in (r.get("bull_factors") or [])),
+            " ".join(str(x) for x in (r.get("bear_factors") or [])),
+        ]).lower()
+        return ql in blob
+
+    matched = [r for r in rows if _hit(r)]
+    matched.sort(key=lambda r: str(r.get("at") or ""), reverse=True)
+    items = [_summary(r) for r in matched[: max(1, min(limit, 500))]]
+
+    # 按票聚合：保留最近一次
+    by_code: dict[str, dict] = {}
+    for r in matched:
+        c = str(r.get("code") or "")
+        if not c:
+            continue
+        cur = by_code.get(c)
+        if cur is None:
+            by_code[c] = {
+                "code": c,
+                "name": r.get("name"),
+                "n_analyses": 1,
+                "last_at": r.get("at"),
+                "last_as_of": r.get("as_of"),
+                "last_action": r.get("action"),
+                "last_confidence": r.get("confidence"),
+                "last_source": r.get("source"),
+                "last_verdict": str(r.get("verdict") or "")[:120],
+                "last_id": r.get("id"),
+            }
+        else:
+            cur["n_analyses"] += 1
+    codes = sorted(by_code.values(), key=lambda x: str(x.get("last_at") or ""), reverse=True)
+    return {"items": items, "codes": codes, "total": len(matched)}
+
+
 def clear() -> None:
     """清空（测试/手工排障用）。"""
     p = _path()
@@ -227,11 +339,17 @@ def clear() -> None:
 __all__ = [
     "all_records",
     "append",
+    "by_date",
     "clear",
+    "codes_on_date",
     "count",
+    "dates",
     "for_code",
+    "get_by_id",
     "history_lines",
     "latest",
     "previous",
+    "search",
+    "summaries_for_code",
     "tail",
 ]

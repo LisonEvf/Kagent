@@ -33,6 +33,27 @@ export interface LlmModelInfo {
   owned_by: string
 }
 
+/** 搜索命中的「按票聚合」条目：每只票只留最近一次分析。 */
+export interface AnalysisSearchCode {
+  code: string
+  name: string
+  n_analyses: number
+  last_at: string
+  last_as_of: string
+  last_action: string
+  last_confidence: number
+  last_source: string
+  last_verdict: string
+  last_id: string
+}
+
+export interface AnalysisSearchResult {
+  ok: boolean
+  total: number
+  codes: AnalysisSearchCode[]
+  items: AnalysisSummary[]
+}
+
 export interface LlmModelsResponse {
   ok: boolean
   provider?: string
@@ -283,6 +304,31 @@ export const api = {
   }> {
     return request(`/api/v2/stock-analysis/compare?code=${encodeURIComponent(code)}&n=${n}`,
       undefined, ANALYSIS_TIMEOUT_MS)
+  },
+  /**
+   * 跨维度搜索分析存档（找回「分析过但忘了是哪只」的标的）。
+   *
+   * 返回两个视图：`codes` 按票聚合（每只票只留最近一次，用来找票再分析）；
+   * `items` 按记录匹配（用来回看当时的结论）。`q` 会匹配代码/名称/结论/证伪条件。
+   */
+  analysisSearch(params: {
+    q?: string
+    action?: string
+    source?: string
+    date_from?: string
+    date_to?: string
+    only_with_action?: boolean
+    limit?: number
+  } = {}): Promise<AnalysisSearchResult> {
+    const sp = new URLSearchParams()
+    if (params.q) sp.set('q', params.q)
+    if (params.action) sp.set('action', params.action)
+    if (params.source) sp.set('source', params.source)
+    if (params.date_from) sp.set('date_from', params.date_from)
+    if (params.date_to) sp.set('date_to', params.date_to)
+    if (params.only_with_action) sp.set('only_with_action', 'true')
+    if (params.limit) sp.set('limit', String(params.limit))
+    return request(`/api/v2/stock-analysis/search?${sp.toString()}`, undefined, ANALYSIS_TIMEOUT_MS)
   },
 
   // ── 自选（持续观察）──
