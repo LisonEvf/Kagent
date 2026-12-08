@@ -312,12 +312,21 @@ def classify_regime(
         evidence.append(f"前 3 名龙头成交额占候选池 {dominance:.0%}")
 
     # ---- 加权合成（只用可用因子，缺的因子不拖分也不提分）----
-    # 权重来自 factor_weights（可调、有界、可回滚）；未调整时等于上面的基线常量。
-    # 每次读盘文件（4 个 float 的小 json，代价可忽略），这样调权后无需重启即可生效。
+    # 权重来源三层，逐层叠加：
+    #   ① 代码基线常量（W_*）—— 兜底
+    #   ② factor_weights：复盘学习到的可调权重（有界、留痕、可回滚）
+    #   ③ advisors：当前挂载顾问的偏好乘数（预置参数包，不生成代码）
+    # 任何一层异常都退回上一层，绝不阻断判定。
     try:
         from kagent.strategy import factor_weights as fw
 
         w = fw.current()
+        try:
+            from kagent.agents import advisors as adv
+
+            w = adv.apply_weight_bias(w)
+        except Exception:  # noqa: BLE001 - 顾问异常不影响权重本体
+            pass
     except Exception:  # noqa: BLE001 - 权重模块异常时退回代码基线，绝不阻断判定
         w = {"persist_ratio": W_PERSIST, "concentration": W_CONC,
              "streak_max": W_STREAK, "dominance": W_DOM}

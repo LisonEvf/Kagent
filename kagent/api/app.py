@@ -131,6 +131,7 @@ def create_app(store: MemoryStore, event_bus: EventBus) -> FastAPI:
     from kagent.live.api_verdicts import router as verdicts_router
     from kagent.live.api_watch import router as watch_router
     from kagent.live.api_weights import router as weights_router
+    from kagent.live.api_advisors import router as advisors_router
 
     app.include_router(router_llm)
     app.include_router(router_input)
@@ -141,6 +142,8 @@ def create_app(store: MemoryStore, event_bus: EventBus) -> FastAPI:
     app.include_router(verdicts_router)
     # 复盘调权：归因 → 建议 → 人工确认 → 可回滚
     app.include_router(weights_router)
+    # 顾问：预置参数包，按市场风格挂载（不生成代码，全留痕）
+    app.include_router(advisors_router)
 
     # ---------- 健康 / 状态 ----------
 

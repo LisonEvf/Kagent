@@ -23,12 +23,14 @@ import { HistoryPage } from './components/HistoryPage'
 import { CollapsibleSection } from './components/CollapsibleSection'
 import { VerdictLedger } from './components/VerdictLedger'
 import { WeightPanel } from './components/WeightPanel'
+import { AdvisorPanel } from './components/AdvisorPanel'
 import { useStore } from './store/useStore'
 
 export default function App() {
   const [showHistory, setShowHistory] = useState(false)
   const [showLedger, setShowLedger] = useState(false)
   const [showWeights, setShowWeights] = useState(false)
+  const [showAdvisors, setShowAdvisors] = useState(false)
   const data = useStore((s) => s.data)
   const loading = useStore((s) => s.loading)
   const error = useStore((s) => s.error)
@@ -303,6 +305,10 @@ export default function App() {
                 title="复盘归因 → 因子权重建议（有界浮动、留痕可回滚，需人工确认）">
                 复盘调权
               </button>
+              <button className="sb-btn" onClick={() => setShowAdvisors(true)}
+                title="按市场风格挂载预置顾问（参数包，不生成代码；挂载需写原因并留痕）">
+                顾问
+              </button>
             </div>
           </div>
 
@@ -389,6 +395,7 @@ export default function App() {
 
       {showLedger && <VerdictLedger onClose={() => setShowLedger(false)} />}
       {showWeights && <WeightPanel onClose={() => setShowWeights(false)} />}
+      {showAdvisors && <AdvisorPanel onClose={() => setShowAdvisors(false)} />}
 
       {evidence && (
         <EvidenceDrawer

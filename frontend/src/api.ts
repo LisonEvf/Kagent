@@ -123,6 +123,30 @@ export interface WeightAudit {
   after?: Record<string, number>
 }
 
+/** 预置顾问（一套参数包，不是新代码）。 */
+export interface AdvisorInfo {
+  id: string
+  name: string
+  summary: string
+  regime_fit: string[]
+  weight_bias: Record<string, number>
+  position_factor: number
+  entry_tightness: number
+  notes: string[]
+}
+
+export interface AdvisorState {
+  ok: boolean
+  advisor: AdvisorInfo
+  mounted: boolean
+  base_weights: Record<string, number>
+  effective_weights: Record<string, number>
+  position_factor: number
+  entry_tightness: number
+  reason: string
+  mounted_at: string
+}
+
 export interface LlmModelsResponse {
   ok: boolean
   provider?: string
@@ -454,6 +478,36 @@ export const api = {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ index, reason }),
     })
+  },
+
+  // ── 顾问：预置参数包，按市场风格挂载（不生成代码，全留痕）──
+  advisor(): Promise<AdvisorState> {
+    return request('/api/v2/advisor')
+  },
+  advisorAll(): Promise<{ ok: boolean; default: string; items: AdvisorInfo[] }> {
+    return request('/api/v2/advisor/all')
+  },
+  advisorRecommend(): Promise<{
+    ok: boolean
+    regime_state: string
+    regime_label: string
+    recommended: AdvisorInfo
+    current: AdvisorInfo
+    same: boolean
+  }> {
+    return request('/api/v2/advisor/recommend')
+  },
+  advisorMount(advisorId: string, reason: string): Promise<AdvisorState & { ok: boolean }> {
+    return request('/api/v2/advisor/mount', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ advisor_id: advisorId, reason }),
+    })
+  },
+  advisorUnmount(): Promise<AdvisorState & { ok: boolean }> {
+    return request('/api/v2/advisor/unmount', { method: 'POST' })
+  },
+  advisorHistory(): Promise<{ ok: boolean; n: number; items: Array<Record<string, unknown>> }> {
+    return request('/api/v2/advisor/history')
   },
 
   // ── 自选（持续观察）──
