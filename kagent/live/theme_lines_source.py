@@ -185,7 +185,10 @@ def build_lines(
                   for c in members if c in rows_by_code) / max(1, len(members))
         amt = sum(float(rows_by_code[c].get("amount_yi") or 0)
                   for c in members if c in rows_by_code)
-        # 最高连板数（1=首板）；只统计**今日涨停**的成员
+        # 最高连板数（1=首板）；只统计**今日涨停**的成员。
+        # 注意一个结构性事实：候选池是成交额前 200，而高连板股多为中小市值
+        # 题材股，往往进不了这个池子。所以"线内无涨停"是正常现象，
+        # 此时 max_boards=0，UI 应显示"—"而不是"0连板"。
         boards_vals = [int(boards_by_code.get(c, 1) or 1) for c in members
                        if c in rows_by_code and rows_by_code[c].get("is_limit_up")]
         max_boards = max(boards_vals) if boards_vals else 0

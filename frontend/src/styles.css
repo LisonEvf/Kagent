@@ -306,6 +306,76 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
   .deck { grid-template-columns: 1fr; }
 }
 
+/* ───────────── 题材线（L2 按线分组，每条线各有龙头） ───────────── */
+.tl-group { border-bottom: 1px solid var(--line-soft); }
+.tl-group:last-child { border-bottom: 0; }
+.tl-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px 3px;
+  background: var(--panel2);
+  border-left: 2px solid var(--accent);
+}
+.tl-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text);
+  letter-spacing: .3px;
+}
+.tl-chg { font-size: 11px; margin-left: auto; }
+.tl-tag {
+  font-size: 9.5px;
+  padding: 0 4px;
+  border-radius: 3px;
+  color: var(--dim);
+  border: 1px solid var(--line);
+  line-height: 14px;
+}
+.tl-tag.hot { color: var(--up); border-color: rgba(246,70,93,.4); }
+.tl-tag.warn { color: var(--pending); border-color: rgba(245,181,61,.4); }
+.tl-boards {
+  font-size: 9.5px;
+  color: var(--up);
+  border: 1px solid rgba(246,70,93,.35);
+  border-radius: 3px;
+  padding: 0 3px;
+  line-height: 13px;
+}
+/* 角色徽标按角色上色，一眼区分谁是谁 */
+.role-龙头 { color: var(--up); border-color: rgba(246,70,93,.45); }
+.role-先锋 { color: var(--pending); border-color: rgba(245,181,61,.45); }
+.role-中军 { color: var(--accent); border-color: rgba(63,169,255,.45); }
+.role-跟风 { color: var(--faint); }
+
+/* 风格切换横幅：显示"谁让位给谁" + 明确确认时间 */
+.shift-banner {
+  margin: 6px 10px;
+  padding: 6px 8px;
+  border-radius: var(--r-md);
+  background: rgba(245, 181, 61, .08);
+  border: 1px solid rgba(245, 181, 61, .35);
+  font-size: 11px;
+}
+.shift-banner.high {
+  background: rgba(255, 92, 92, .09);
+  border-color: rgba(255, 92, 92, .38);
+}
+.shift-banner .sb-row { display: flex; align-items: center; gap: 6px; }
+.shift-banner b { color: var(--pending); }
+.shift-banner.high b { color: var(--falsified); }
+.shift-banner .sb-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: currentColor; color: var(--pending);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+.shift-banner.high .sb-dot { color: var(--falsified); }
+.shift-banner .sb-flow { color: var(--text); }
+.shift-banner .sb-flow s { color: var(--faint); }
+.shift-banner .sb-next { margin-top: 3px; color: var(--pending); font-size: 10.5px; }
+.shift-banner .sb-tip { margin-top: 2px; color: var(--faint); font-size: 10px; line-height: 1.4; }
+@keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+
 /* ───────────── 大模块折叠（今日决策 / 行动台 / 判断挂起台 …） ─────────────
    折叠的是**整块模块**，让主舞台腾出空间只盯在途的东西。
    标题行走一遍按钮，收起后右侧仍显示一行关键指标（避免"收起来就什么都不知道"）。 */

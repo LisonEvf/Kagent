@@ -572,6 +572,8 @@ def _bootstrap(snap: dict, cards: list[dict] | None = None) -> dict:
             "industries": snap["industries"],
             "hot_concepts": snap["hot_concepts"],
             "leaders": snap["leaders"],
+            # 题材线（每条线各有各的龙头/先锋/中军）+ 风格切换判定
+            "theme_lines": snap.get("theme_lines") or {"available": False, "lines": []},
             "top_list": snap["top_list"],
             "bottom_list": snap["bottom_list"],
             "daily": snap["daily"],
@@ -1612,6 +1614,8 @@ def _market_block(snap: dict) -> dict:
             "industries": snap["industries"],
             "hot_concepts": snap["hot_concepts"],
             "leaders": snap["leaders"],
+            # 题材线（每条线各有各的龙头/先锋/中军）+ 风格切换判定
+            "theme_lines": snap.get("theme_lines") or {"available": False, "lines": []},
             "top_list": snap["top_list"],
             "bottom_list": snap["bottom_list"],
             "daily": snap["daily"],

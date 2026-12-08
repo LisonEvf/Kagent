@@ -31,6 +31,79 @@ from kagent.live.chips import chip_distribution
 ROOT = Path(__file__).resolve().parents[2]
 CACHE_DIR = ROOT / "data" / "cache" / "live"
 
+# 风格切换需要跨快照的排名历史（按交易日隔离）
+_SHIFT_HISTORY: dict[str, list[list[str]]] = {}
+_SHIFT_LOCK = threading.RLock()
+
+
+def _theme_lines_block(svc: "LiveMarketService", rows: list[dict], trade_date: str,
+                       degrade_reasons: list[str]) -> dict:
+    """题材线 + 风格切换（可选增强：失败一律降级，不影响快照主链路）。
+
+    ## 为什么放在这一层
+
+    - **连板数据**：角色判定（龙头 = 连板最高）需要它。这里复用
+      ``regime_factors.consecutive_limit_ups`` —— 它的契约是**收盘价列表**，
+      且 opentdx 的 ``stock_kline`` 返回**升序**。上一代 bug 正是这两处各错一次，
+      导致连板恒为 0（见 tests/test_streak_and_limit_price.py）。
+    - **风格切换**：需要跨快照的排名历史，所以在模块级按交易日累积。
+
+    任何一步失败都返回 ``available=False`` + 原因，绝不让快照整体失败。
+    """
+    out: dict = {"available": False, "lines": [], "shift": None, "stats": {}}
+    try:
+        from kagent.live import regime_factors as rf
+        from kagent.live import style_shift, theme_lines_source
+
+        client = svc.client()
+
+        # ① 连板：只给今日涨停票算（角色判定只需要它们）
+        ups = [r for r in rows if r.get("is_limit_up")]
+        boards: dict[str, int] = {}
+        for r in ups[:120]:          # 上限保护，涨停池通常 <120
+            code = str(r["code"])
+            try:
+                kl = client.stock_kline(market_of(code), code, PERIOD.DAILY,
+                                        start=0, count=15)
+            except Exception:  # noqa: BLE001 - 单只失败不影响整体
+                continue
+            closes = [float(k.get("close") or 0) for k in (kl or [])]
+            if len(closes) < 2:
+                continue
+            n = rf.consecutive_limit_ups(closes, code, str(r.get("name") or ""))
+            if n > 0:
+                boards[code] = n     # 连板数：1 = 首板
+
+        # ② 题材线（provider=None：命名走 fallback，避免快照里调 LLM 拖慢首屏）
+        data = theme_lines_source.build_lines(
+            svc, rows, as_of=trade_date, boards_by_code=boards)
+        out["lines"] = data.get("lines") or []
+        out["stats"] = data.get("stats") or {}
+
+        # ③ 风格切换：按交易日累积排名历史
+        with _SHIFT_LOCK:
+            hist = _SHIFT_HISTORY.setdefault(trade_date, [])
+            names = [str(ln.get("name") or ln.get("line_id")) for ln in out["lines"][:8]]
+            if names:
+                # 同一时点重复计算时覆盖，避免把一次行情记成两个"脉冲"
+                if hist and len(hist[-1]) >= 2 and hist[-1][:2] == names[:2]:
+                    hist[-1] = names
+                else:
+                    hist.append(names)
+                del hist[:-style_shift.MAX_SNAPSHOTS]
+            stability = {str(ln.get("name") or ""): float(ln.get("stability") or 0)
+                         for ln in out["lines"]}
+            res = style_shift.detect_shift([list(h) for h in hist], stability)
+            out["shift"] = res.to_dict()
+        out["available"] = bool(out["lines"])
+    except Exception as exc:  # noqa: BLE001 - 题材线失败不拖垮快照
+        from kagent.runtime import faults
+
+        faults.record("live.snapshot.theme_lines", exc, kind="degraded")
+        degrade_reasons.append(f"题材线不可用({type(exc).__name__})")
+        out["reason"] = f"{type(exc).__name__}: {exc}"
+    return out
+
 
 # ---------------------------------------------------------------- helpers
 
@@ -725,6 +798,7 @@ class LiveMarketService:
             "rotation": rotation,
             "hot_concepts": hot_concepts,
             "leaders": leaders,
+            "theme_lines": _theme_lines_block(self, rows, trade_date, degrade_reasons),
             "top_list": top,
             "bottom_list": bottom,
             "liquidity": {

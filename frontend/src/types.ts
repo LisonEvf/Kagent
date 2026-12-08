@@ -139,11 +139,66 @@ export interface Market {
   industries: ConceptRow[]
   hot_concepts: HotConcept[]
   leaders: Leader[]
+  /** 题材线：市场自己的共动结构切出来的主线，**每条线各有各的龙头**。
+   *  取代旧的"全市场只有一个 leaders 列表 + 按下标分配角色"。 */
+  theme_lines?: ThemeLinesBlock
   top_list: Array<{ code: string; name: string; chg: number; close: number; amount_yi: number }>
   bottom_list: Array<{ code: string; name: string; chg: number; close: number; amount_yi: number }>
   daily: DailyCtx[]
   /** A3（D7-24）：板块轮动（板块级聚合）。取数失败时 available=false。 */
   rotation?: RotationBlock
+}
+
+/** 题材线内的角色。同一只票可以在不同线里是不同角色（多龙头的正确表达）。 */
+export interface ThemeRole {
+  code: string
+  name: string
+  role: '龙头' | '先锋' | '中军' | '跟风'
+  chg: number
+  amount_yi: number
+  /** 连板数：1=首板，0=未涨停 */
+  boards: number
+  is_limit_up: boolean
+  mv_yi: number
+  first_seal: string
+  /** 为什么判它是这个角色（给人看的判定依据） */
+  reason: string
+}
+
+export interface ThemeLine {
+  line_id: string
+  name: string
+  /** llm = 模型自动命名；fallback = 代表股缩写 */
+  named_by: string
+  codes: string[]
+  chg: number
+  limit_up_n: number
+  amount_yi: number
+  max_boards: number
+  cohesion: number
+  /** 稳定性 0~1；低于 0.5 时 UI 标「题材待确认」 */
+  stability: number
+  stability_note: string
+  roles: ThemeRole[]
+  leader: ThemeRole | null
+}
+
+export interface StyleShift {
+  shifted: boolean
+  from: string[]
+  to: string[]
+  reasons: string[]
+  next_check: string
+  severity: string
+  suggestion: string
+}
+
+export interface ThemeLinesBlock {
+  available: boolean
+  lines: ThemeLine[]
+  shift?: StyleShift | null
+  stats?: Record<string, unknown>
+  reason?: string
 }
 
 export interface RotationSector {
