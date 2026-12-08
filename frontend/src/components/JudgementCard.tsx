@@ -5,7 +5,6 @@
 
 import { useState } from 'react'
 import type { DecisionAction, Judgement } from '../types'
-import { useCollapse } from '../useCollapse'
 import { Sparkline } from './Sparkline'
 import { palette } from '../theme'
 
@@ -28,16 +27,11 @@ export function JudgementCard({
   decision,
   onEvidence,
   onDecide,
-  collapsed = false,
-  onToggleCollapse,
 }: {
   j: Judgement
   decision?: DecisionAction
   onEvidence: (j: Judgement, tab: 'input' | 'llm' | 'rules' | 'verify') => void
   onDecide: (j: Judgement, action: DecisionAction) => void
-  /** 折叠态：只显示状态行 + 标题 + 置信度，正文全部收起 */
-  collapsed?: boolean
-  onToggleCollapse?: (id: string) => void
 }) {
   const [showBreak, setShowBreak] = useState(false)
   const hist = j.confidence_history.map((h) => h.v)
@@ -49,7 +43,7 @@ export function JudgementCard({
   const decided = Boolean(decision)
 
   return (
-    <article className={`jcard stance-${j.stance}${collapsed ? ' collapsed' : ''}`}>
+    <article className={`jcard stance-${j.stance}`}>
       <div className={`jstatus ${j.status}`}>
         <span className="suspend-dot" />
         <span className="stxt">
@@ -70,33 +64,8 @@ export function JudgementCard({
         <span className="meta">
           <b>{j.agent}</b>·{j.agent_role} · {j.id.replace('J-2026', 'J-')}
         </span>
-        {onToggleCollapse && (
-          <button
-            className="jcollapse"
-            onClick={() => onToggleCollapse(j.id)}
-            title={collapsed ? '展开这张判断卡' : '折叠这张判断卡'}
-            aria-expanded={!collapsed}
-            aria-label={collapsed ? '展开判断卡' : '折叠判断卡'}
-          >
-            {collapsed ? '▸' : '▾'}
-          </button>
-        )}
       </div>
 
-      {collapsed ? (
-        /* 折叠态：保留「标题 + 置信度 + 立场」这些决策必需的信息，
-           把 WHY/HOW/WHEN/对立面/指标这些细节收起。 */
-        <div className="jfolded">
-          <h3>{j.title}</h3>
-          <span className={`conf ${confTone} mono`}>{j.confidence.toFixed(2)}</span>
-          {delta !== null && delta !== undefined && (
-            <span className={`delta ${delta >= 0 ? 'up' : 'down'} mono`}>
-              {delta >= 0 ? '▲' : '▼'}{Math.abs(delta).toFixed(2)}
-            </span>
-          )}
-          <span className="folded-stance">{STANCE_LABEL[j.stance] ?? j.stance}</span>
-        </div>
-      ) : (
       <div className="jbody">
         <h3>{j.title}</h3>
         <p className="jclaim">{j.claim}</p>
@@ -198,7 +167,6 @@ export function JudgementCard({
           </div>
         </div>
       </div>
-      )}
     </article>
   )
 }
@@ -214,28 +182,10 @@ export function JudgementDeck({
   onEvidence: (j: Judgement, tab: 'input' | 'llm' | 'rules' | 'verify') => void
   onDecide: (j: Judgement, action: DecisionAction) => void
 }) {
-  // 折叠状态按卡 id 记忆到 localStorage（刷新后保留习惯，但新卡默认展开）
-  const { isCollapsed, toggle, setAll, anyCollapsed } = useCollapse('judgement')
-  const ids = judgements.map((j) => j.id)
-  const allFolded = ids.length > 0 && ids.every((id) => isCollapsed(id))
-
   return (
     <div className="deck">
-      {ids.length > 0 && (
-        <div className="deck-cf">
-          <button
-            className="sb-btn"
-            onClick={() => setAll(ids, !allFolded)}
-            title={allFolded ? '展开全部判断卡' : '收起全部判断卡，只看标题与置信度'}
-          >
-            {allFolded ? '▸ 展开全部' : '▾ 收起全部'}
-          </button>
-          {anyCollapsed(ids) && <span className="faint">已折叠部分判断卡</span>}
-        </div>
-      )}
       {judgements.map((j) => (
         <JudgementCard key={j.id} j={j} decision={decisions[j.id]}
-          collapsed={isCollapsed(j.id)} onToggleCollapse={toggle}
           onEvidence={onEvidence} onDecide={onDecide} />
       ))}
     </div>

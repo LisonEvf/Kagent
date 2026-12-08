@@ -20,6 +20,7 @@ import { LlmSettings } from './components/LlmSettings'
 import { ActionDesk } from './components/ActionDesk'
 import { PlaybookCard } from './components/PlaybookCard'
 import { HistoryPage } from './components/HistoryPage'
+import { CollapsibleSection } from './components/CollapsibleSection'
 import { useStore } from './store/useStore'
 
 export default function App() {
@@ -295,30 +296,70 @@ export default function App() {
 
           <DiscussionSummary data={data} />
 
-          {/* 今日决策：先回答「做什么 / 开多大 / 买不买得到」，再往下看计划与判断 */}
-          <PlaybookCard
-            playbook={action?.playbook}
-            onOpenStock={(code, name) => void openVerify(code, name)}
-          />
+          {/* 今日决策：先回答「做什么 / 开多大 / 买不买得到」，再往下看计划与判断。
+              大模块可折叠（状态持久化），收起后标题行仍显示总仓/单票/能否开仓。 */}
+          <CollapsibleSection
+            id="playbook"
+            title="今日决策"
+            hint="做什么 · 开多大 · 能不能买到"
+            summary={
+              action?.playbook
+                ? `${action.playbook.action_label} · 总仓 ≤${Math.round(action.playbook.max_total * 100)}% · ${action.playbook.can_open_new ? '可开新仓' : '不开新仓'}`
+                : '—'
+            }
+          >
+            <PlaybookCard
+              playbook={action?.playbook}
+              onOpenStock={(code, name) => void openVerify(code, name)}
+            />
+          </CollapsibleSection>
 
-          <ActionDesk
-            action={action}
-            auction={auction}
-            decisions={decisions}
-            onOpenStock={(code, name, tab) => void openVerify(code, name, tab)}
-            onDecide={(target, act) => void decide(target, act)}
-          />
+          <CollapsibleSection
+            id="action"
+            title="今日行动台"
+            hint="时点清单 · 标的计划 · 持仓卖出侧"
+            summary={action ? `${action.windows?.length ?? 0} 个时点 · ${action.plans?.length ?? 0} 个标的 · 持仓 ${action.holdings?.length ?? 0}` : '—'}
+          >
+            <ActionDesk
+              action={action}
+              auction={auction}
+              decisions={decisions}
+              onOpenStock={(code, name, tab) => void openVerify(code, name, tab)}
+              onDecide={(target, act) => void decide(target, act)}
+            />
+          </CollapsibleSection>
 
-          <JudgementDeck
-            judgements={data.judgements}
-            decisions={decisions}
-            onEvidence={(j, tab) => openEvidence(j, tab)}
-            onDecide={(j, action) => void decide(j.id, action)}
-          />
+          <CollapsibleSection
+            id="deck"
+            title="判断挂起台"
+            hint="5 张方向敏感判断 · 带对立面"
+            summary={`共 ${data.judgements.length} 条 · 挂起 ${data.judgements.filter((j) => j.status === 'SUSPENDED').length}`}
+          >
+            <JudgementDeck
+              judgements={data.judgements}
+              decisions={decisions}
+              onEvidence={(j, tab) => openEvidence(j, tab)}
+              onDecide={(j, action) => void decide(j.id, action)}
+            />
+          </CollapsibleSection>
 
-          <MarketPulse market={data.market} onOpenStock={(code, name) => void openVerify(code, name)} />
+          <CollapsibleSection
+            id="pulse"
+            title="市场脉冲"
+            hint="指数 · 宽度 · 量能 · 概念热度"
+            summary={`涨停 ${data.market.breadth.limit_up} · 涨占比 ${Math.round((data.market.breadth.up_ratio ?? 0) * 100)}%`}
+          >
+            <MarketPulse market={data.market} onOpenStock={(code, name) => void openVerify(code, name)} />
+          </CollapsibleSection>
 
-          <VerificationPlanCard plan={data.verification} />
+          <CollapsibleSection
+            id="verification"
+            title="下一交易日验证清单"
+            hint="明日逐条打勾"
+            summary={data.verification?.next_check ?? '—'}
+          >
+            <VerificationPlanCard plan={data.verification} />
+          </CollapsibleSection>
         </main>
 
         <DiscussionFlow
