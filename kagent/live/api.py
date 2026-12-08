@@ -521,7 +521,17 @@ def _bootstrap(snap: dict, cards: list[dict] | None = None) -> dict:
     mirror: dict = {}
     try:
         from kagent.live import memory_mirror
-        memory_mirror.record(cards, snap.get("as_of", ""))
+
+        # ⚠️ 必须把当日的**结构判定**带进档案。
+        # 曾经直接传 cards，而 `_structure` 是本函数临时附加给卡的字段
+        # （只在 bootstrap 响应里存在），于是落盘时 structure 恒为 null ——
+        # 表现是历史复盘里"每天的结构都是空的"，无法回答"今天相对昨天变没变"。
+        structure_type = str((snap.get("structure") or {}).get("type") or "")
+        enriched = [
+            {**c, "_structure": c.get("_structure") or structure_type}
+            for c in cards
+        ]
+        memory_mirror.record(enriched, snap.get("as_of", ""))
         mirror = memory_mirror.build_mirror()
     except Exception:  # noqa: BLE001 - 记忆层失败绝不影响判断卡
         mirror = {"accuracy": {}, "recent": [], "notes": [], "calibrated": False, "samples": 0}

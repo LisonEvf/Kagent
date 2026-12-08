@@ -1,0 +1,426 @@
+"""历史复盘：复核旧数据 → 对比今日 → 提炼"延续还是变化、变在哪、能得出什么"。
+
+## 为什么要先复核
+
+用户要求"对历史复盘的数据也要复核，避免历史存档了错误的数据"。
+这不是洁癖——复盘的全部价值都建立在"历史可信"上。实测就发现了三种不可比：
+
+1. **字段缺失**：`structure` 恒为 null（落盘时没带上当日结构判定），
+   于是"今天结构变没变"根本无法回答；
+2. **口径漂移**：11-27 平均置信 0.83，12-03 之后稳定在 0.45~0.55 ——
+   这是**评分口径变了**，不是市场更没方向了。直接跨期比较会得出错误结论；
+3. **样本混入**：同一天同一卡有 5~13 条"盘中轨迹"（trail）和 1 条"日终快照"（eod），
+   不分清就把盘中瞬时值当日终值，置信度漂移会被误读成市场变化。
+
+所以本模块的第一步是**给每一天打一个可比性评分**，只有通过复核的日子才进入对比；
+没通过的日子会在结论里明确标注"未采信"并说明原因，绝不静默混用。
+
+## 三层输出
+
+| 层 | 回答的问题 |
+|---|---|
+| ``audit`` | 这些历史数据可信吗？哪天不可信、为什么 |
+| ``compare`` | 今天相对最近可信的一天，**延续**还是**变化** |
+| ``changes`` | 具体变在哪（结构/宽度/量能/主线/置信度），方向如何 |
+| ``insights`` | 从变化中能得出什么（可操作的结论，带依据） |
+"""
+
+from __future__ import annotations
+
+import itertools
+from dataclasses import dataclass, field
+from typing import Any
+
+# 单日样本 < 这个数视为样本不足（正常每天 5 张卡）
+MIN_CARDS_PER_DAY = 3
+
+# 置信度口径漂移的容忍带：同一天的日内漂移不应超过这个值
+MAX_INTRADAY_DRIFT = 0.25
+
+# 判定"延续/变化"的阈值
+STRUCTURE_SAME = "延续"
+STRUCTURE_CHANGED = "变化"
+
+
+@dataclass
+class DayAudit:
+    """某一天历史档案的可信度。"""
+
+    as_of: str
+    cards: int = 0
+    rows: int = 0
+    structure: str = ""
+    avg_confidence: float | None = None
+    confidence_drift: float = 0.0
+    issues: list[str] = field(default_factory=list)
+    usable: bool = True
+    source_mode: str = ""          # eod / trail / mixed
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "as_of": self.as_of,
+            "cards": self.cards,
+            "rows": self.rows,
+            "structure": self.structure,
+            "avg_confidence": (round(self.avg_confidence, 3)
+                               if self.avg_confidence is not None else None),
+            "confidence_drift": round(self.confidence_drift, 3),
+            "source_mode": self.source_mode,
+            "issues": list(self.issues),
+            "usable": self.usable,
+        }
+
+
+def audit_day(as_of: str, rows: list[dict]) -> DayAudit:
+    """复核**单日**档案。返回可信度与问题清单。
+
+    ``rows`` 是该日所有 judgement_history 行（含 trail 与 eod）。
+    """
+    a = DayAudit(as_of=as_of, rows=len(rows))
+    if not rows:
+        a.issues.append("该日没有任何档案")
+        a.usable = False
+        return a
+
+    # ① 只采信**日终快照**（eod）算置信度：盘中轨迹是瞬时值，混进来会失真
+    eod = [r for r in rows if str(r.get("mode") or "eod") == "eod"]
+    trail = [r for r in rows if str(r.get("mode")) == "trail"]
+    a.source_mode = "eod" if eod and not trail else ("trail" if trail and not eod else "mixed")
+
+    base = eod or rows
+    cards = {str(r.get("card_id")) for r in base if r.get("card_id")}
+    a.cards = len(cards)
+    if a.cards < MIN_CARDS_PER_DAY:
+        a.issues.append(f"样本不足：当日只有 {a.cards} 张卡（正常 5 张）")
+
+    # ② 结构字段
+    structures = {str(r.get("structure")) for r in base if r.get("structure")}
+    if len(structures) == 1:
+        a.structure = next(iter(structures))
+    elif len(structures) > 1:
+        a.issues.append(f"当日结构记录不一致：{'/'.join(sorted(structures))}")
+        a.structure = ""
+    else:
+        a.issues.append("结构字段缺失（无法回答「相对昨日结构变没变」）")
+
+    # ③ 置信度均值与日内漂移
+    confs = [float(r["confidence"]) for r in base
+             if isinstance(r.get("confidence"), (int, float))]
+    if confs:
+        a.avg_confidence = sum(confs) / len(confs)
+    per_card: dict[str, list[float]] = {}
+    for r in rows:
+        cid = r.get("card_id")
+        if cid and isinstance(r.get("confidence"), (int, float)):
+            per_card.setdefault(str(cid), []).append(float(r["confidence"]))
+    drift = max((max(v) - min(v) for v in per_card.values() if len(v) > 1), default=0.0)
+    a.confidence_drift = drift
+    if drift > MAX_INTRADAY_DRIFT:
+        a.issues.append(
+            f"日内置信度漂移过大（{drift:.2f} > {MAX_INTRADAY_DRIFT}），"
+            "该日结论不稳定，仅作参考")
+
+    a.usable = len(a.issues) == 0 or (a.cards >= MIN_CARDS_PER_DAY and bool(a.structure))
+    return a
+
+
+def audit(by_day: dict[str, list[dict]]) -> dict[str, Any]:
+    """复核全部历史档案，并给出一份**整体**结论（含口径漂移检测）。
+
+    关于 ``usable`` 与 ``degraded`` 的区别（很重要）：
+
+    - ``usable``：**全部**判据通过，可以放心用于严格对比；
+    - ``degraded``：有缺陷但**仍可用于降级对比**（卡数够、置信度可用），
+      只是结构缺失/漂移偏大，结论要标"降级"。
+
+    一开始只给了 ``usable``，结果实测 6 天全部不通过（历史结构字段确实全空），
+    于是"和昨天比"直接变成无解。但那些日子并非完全不可用——卡数和置信度是好的。
+    所以这里额外给出可降级使用的日期，让对比至少能跑起来，
+    同时**如实标注**它在哪些维度上不可信。
+    """
+    audits = {d: audit_day(d, rows) for d, rows in sorted(by_day.items())}
+    usable_days = [d for d, a in audits.items() if a.usable]
+    degraded_days = [
+        d for d, a in audits.items()
+        if not a.usable and a.cards >= MIN_CARDS_PER_DAY and a.avg_confidence is not None
+    ]
+
+    # 口径漂移：把每天的均值排一下，找"断层"——
+    # 相邻两天均值跳变超过 0.25 视为口径变化而不是市场变化。
+    # 这是实测发现的：11-27 的 0.83 和 12-03 之后的 0.5 不是同一套尺子。
+    averages = [(d, audits[d].avg_confidence) for d in sorted(audits)
+                if audits[d].avg_confidence is not None]
+    breaks: list[dict] = []
+    for (d1, v1), (d2, v2) in itertools.pairwise(averages):
+        if abs(v2 - v1) >= MAX_INTRADAY_DRIFT:
+            breaks.append({
+                "from": d1, "to": d2,
+                "from_avg": round(v1, 3), "to_avg": round(v2, 3),
+                "note": "置信度均值断层，疑似评分口径变化，跨这段对比需谨慎",
+            })
+    # 断层之前的日子不参与"与今日对比"（尺子不同）
+    cutoff = breaks[-1]["to"] if breaks else ""
+    pool = usable_days + degraded_days
+    comparable = sorted(d for d in pool if not cutoff or d >= cutoff)
+
+    # 按维度给出"哪些维度可信"的总体结论
+    missing_structure = [d for d, a in audits.items()
+                         if any("结构字段缺失" in i for i in a.issues)]
+    high_drift = [d for d, a in audits.items() if a.confidence_drift > MAX_INTRADAY_DRIFT]
+
+    return {
+        "days": [audits[d].to_dict() for d in sorted(audits)],
+        "usable_days": usable_days,
+        "degraded_days": degraded_days,
+        "comparable_days": comparable,
+        "regime_breaks": breaks,
+        "missing_structure_days": missing_structure,
+        "high_drift_days": high_drift,
+        "summary": (
+            f"{len(audits)} 个交易日有档案：{len(usable_days)} 天完全通过，"
+            f"{len(degraded_days)} 天降级可用"
+            + (f"；检测到 {len(breaks)} 处口径断层" if breaks else "")
+            + (f"；{len(missing_structure)} 天缺结构字段" if missing_structure else "")
+            + (f"；{len(high_drift)} 天日内置信度漂移过大" if high_drift else "")
+        ),
+    }
+
+
+# ---------------------------------------------------------------- 今日 vs 历史
+
+
+def _pct(v: Any) -> float | None:
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f
+
+
+def compare(today: dict, history: list[dict]) -> dict[str, Any]:
+    """把今日快照与历史日序列对比，判定**延续还是变化**并定位变化点。
+
+    :param today: 今日摘要 ``{as_of, structure, limit_up, up_ratio, amount_yi,
+                  regime, main_lines, avg_confidence}``
+    :param history: 历史日摘要列表（按日期升序），每项同上
+    """
+    if not history:
+        return {
+            "verdict": "无历史可比",
+            "changes": [],
+            "insights": ["还没有通过复核的历史档案，先积累几天再来看对比。"],
+            "baseline": None,
+        }
+
+    base = history[-1]
+    changes: list[dict] = []
+
+    # ① 结构
+    s_now = str(today.get("structure") or "")
+    s_prev = str(base.get("structure") or "")
+    if s_now and s_prev:
+        same = s_now == s_prev
+        changes.append({
+            "dim": "structure", "label": "市场结构",
+            "prev": s_prev, "now": s_now,
+            "changed": not same,
+            "note": "结构未变，延续" if same else f"{s_prev} → {s_now}",
+        })
+    elif s_now and not s_prev:
+        # 历史那天没存结构（实测的普遍情况）。**不能假装没这回事**，
+        # 要明确告诉用户"这一维比不了"，而不是静默跳过让结论看起来完整。
+        changes.append({
+            "dim": "structure", "label": "市场结构",
+            "prev": "", "now": s_now,
+            "changed": False,
+            "incomparable": True,
+            "note": f"历史 {base.get('as_of')} 未记录结构，此项无法对比（今日为 {s_now}）",
+        })
+
+    # ② 宽度（涨停家数 / 上涨占比）
+    for key, label, unit in (("limit_up", "涨停家数", ""),
+                             ("up_ratio", "上涨占比", "%")):
+        a, b_ = _pct(base.get(key)), _pct(today.get(key))
+        if a is None or b_ is None:
+            continue
+        if key == "up_ratio":
+            a, b_ = a * 100, b_ * 100
+        delta = b_ - a
+        # 涨停家数变化 ≥20% 或 ≥10 家才算"变化"；上涨占比变化 ≥5pct 才算
+        thresh = (max(10.0, a * 0.2) if key == "limit_up" else 5.0)
+        changes.append({
+            "dim": key, "label": label,
+            "prev": round(a, 1), "now": round(b_, 1), "unit": unit,
+            "delta": round(delta, 1),
+            "changed": abs(delta) >= thresh,
+            "note": ("基本延续" if abs(delta) < thresh
+                     else f"{'放大' if delta > 0 else '收缩'} {abs(delta):.1f}{unit}"),
+        })
+
+    # ③ 量能
+    a, b_ = _pct(base.get("amount_yi")), _pct(today.get("amount_yi"))
+    if a and b_:
+        delta = (b_ / a - 1) * 100
+        changes.append({
+            "dim": "amount", "label": "两市成交",
+            "prev": round(a, 0), "now": round(b_, 0), "unit": "亿",
+            "delta": round(delta, 1),
+            "changed": abs(delta) >= 15,
+            "note": ("量能持平" if abs(delta) < 15
+                     else f"{'放量' if delta > 0 else '缩量'} {abs(delta):.0f}%"),
+        })
+
+    # ④ 主线（题材线）进出
+    #
+    # ⚠️ 这里有一个**分类体系不一致**的坑，实测踩到过：
+    # 历史档案的 main_line 来自 card.concepts（同花顺概念分类，如"人工智能/光刻机"），
+    # 而今日的 main_lines 来自题目线（HIST 共动聚类 + LLM 命名，如"华虹宏力·华海诚科"）。
+    # 两套体系名不对名，直接做集合差会得出"主线全部换人"的**假结论**。
+    #
+    # 处理原则：
+    #   - 两套体系下,**只要没有交集**就判定"不可比"，而不是判定"全变"；
+    #   - 有交集时正常比较；
+    #   - 永远在 note 里写明用的是哪套口径。
+    prev_lines = {str(x) for x in (base.get("main_lines") or [])}
+    now_lines = {str(x) for x in (today.get("main_lines") or [])}
+    prev_src = str(base.get("main_line_source") or "")
+    now_src = str(today.get("main_line_source") or "")
+    if prev_lines or now_lines:
+        added = sorted(now_lines - prev_lines)
+        dropped = sorted(prev_lines - now_lines)
+        mixed_source = bool(prev_src and now_src and prev_src != now_src)
+        if mixed_source and not (prev_lines & now_lines):
+            changes.append({
+                "dim": "main_lines", "label": "主线题材",
+                "prev": sorted(prev_lines), "now": sorted(now_lines),
+                "added": [], "dropped": [],
+                "changed": False,
+                "incomparable": True,
+                "note": (f"口径不同（历史={prev_src}，今日={now_src}），"
+                         "两套分类无交集，**不能判定为主线换人**"),
+            })
+        else:
+            changes.append({
+                "dim": "main_lines", "label": "主线题材",
+                "prev": sorted(prev_lines), "now": sorted(now_lines),
+                "added": added, "dropped": dropped,
+                "changed": bool(added or dropped),
+                "note": ("主线构成未变" if not (added or dropped)
+                         else f"新进 {'、'.join(added) or '—'}；退出 {'、'.join(dropped) or '—'}"),
+            })
+
+    # ⑤ 置信度
+    a, b_ = _pct(base.get("avg_confidence")), _pct(today.get("avg_confidence"))
+    if a is not None and b_ is not None:
+        delta = b_ - a
+        changes.append({
+            "dim": "confidence", "label": "平均置信度",
+            "prev": round(a, 3), "now": round(b_, 3),
+            "delta": round(delta, 3),
+            "changed": abs(delta) >= 0.08,
+            "note": ("判断确定性基本延续" if abs(delta) < 0.08
+                     else f"确定性{'上升' if delta > 0 else '下降'} {abs(delta):.2f}"),
+        })
+
+    changed_dims = [c for c in changes if c.get("changed")]
+    incomparable = [c for c in changes if c.get("incomparable")]
+    if not changed_dims:
+        verdict = STRUCTURE_SAME + ("（部分维度不可比）" if incomparable else "")
+    elif len(changed_dims) == 1:
+        verdict = f"局部变化（{changed_dims[0]['label']}）"
+    else:
+        verdict = STRUCTURE_CHANGED
+
+    return {
+        "verdict": verdict,
+        "baseline": base,
+        "changes": changes,
+        "changed_count": len(changed_dims),
+        "incomparable_dims": [c["dim"] for c in incomparable],
+        "insights": _insight(verdict, changed_dims, base, today, incomparable),
+    }
+
+
+def _insight(verdict: str, changed: list[dict], base: dict, today: dict,
+             incomparable: list[dict] | None = None) -> list[str]:
+    """从变化中提炼**可操作**的结论。每条都要能指向具体依据。"""
+    out: list[str] = []
+    dims = {c["dim"]: c for c in changed}
+
+    if verdict.startswith(STRUCTURE_SAME):
+        out.append(
+            f"今日相对 {base.get('as_of')} 结构、宽度、量能、主线均无显著变化——"
+            "**按既有计划执行即可**，不需要因为盘面换了做法。")
+    else:
+        if "structure" in dims:
+            c = dims["structure"]
+            out.append(
+                f"结构由「{c['prev']}」变为「{c['now']}」：这是**最需要改动作**的变化，"
+                "仓位上限与开仓条件应随之调整，不要沿用昨日的执行标准。")
+        if "limit_up" in dims:
+            c = dims["limit_up"]
+            out.append(
+                f"涨停家数 {c['prev']} → {c['now']}（{c['note']}）："
+                + ("赚钱效应在扩散，接力容错率提高。" if c["delta"] > 0
+                   else "赚钱效应收缩，接力失败率上升，应降低预期收益率。"))
+        if "up_ratio" in dims:
+            c = dims["up_ratio"]
+            out.append(
+                f"上涨占比 {c['prev']}% → {c['now']}%："
+                + ("市场宽度走强，普涨特征。" if c["delta"] > 0
+                   else "宽度收窄，结构性行情特征，选错方向会跑输。"))
+        if "amount" in dims:
+            c = dims["amount"]
+            out.append(
+                f"成交额 {c['prev']:.0f} → {c['now']:.0f} 亿（{c['note']}）："
+                + ("增量资金入场，行情有延续基础。" if c["delta"] > 0
+                   else "存量博弈，普涨难持续，优先做强势主线。"))
+        if "main_lines" in dims:
+            c = dims["main_lines"]
+            parts = []
+            if c.get("added"):
+                parts.append(f"新进「{'、'.join(c['added'])}」")
+            if c.get("dropped"):
+                parts.append(f"退出「{'、'.join(c['dropped'])}」")
+            out.append(
+                "主线换人：" + "；".join(parts)
+                + "。新进方向需要重新确认梯队，退出的方向只做持仓处理、不加新仓。")
+        if "confidence" in dims:
+            c = dims["confidence"]
+            out.append(
+                f"判断平均置信度 {c['prev']:.2f} → {c['now']:.2f}："
+                + ("信号更一致，可以按计划仓位执行。" if c["delta"] > 0
+                   else "信号分歧加大，应降低单笔仓位、提高确认门槛。"))
+
+    if not out:
+        out.append("历史样本还不足，先按当前判断执行，积累几天后再做对比。")
+    # 不可比维度单独提示：**宁可承认比不了，也不要给一个看起来完整的假结论**
+    if incomparable:
+        names = "、".join(c["label"] for c in incomparable)
+        out.append(
+            f"注意：{names} 这一维历史缺失，本次对比没有覆盖它。"
+            "要让它可比，需从今天起保证每日档案写入结构字段（已修复）。")
+    return out
+
+
+def first_movers(history: list[dict], dim: str = "structure") -> list[str]:
+    """变化**首次出现**的日期（用于回看"这个变化是从哪天开始的"）。"""
+    out: list[str] = []
+    prev = None
+    for h in history:
+        cur = h.get(dim)
+        if prev is not None and cur != prev:
+            out.append(str(h.get("as_of")))
+        prev = cur
+    return out
+
+
+__all__ = [
+    "MAX_INTRADAY_DRIFT",
+    "MIN_CARDS_PER_DAY",
+    "DayAudit",
+    "audit",
+    "audit_day",
+    "compare",
+    "first_movers",
+]

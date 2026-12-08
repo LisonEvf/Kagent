@@ -25,6 +25,7 @@ import { VerdictLedger } from './components/VerdictLedger'
 import { WeightPanel } from './components/WeightPanel'
 import { AlertHistory } from './components/AlertHistory'
 import { AdvisorPanel } from './components/AdvisorPanel'
+import { ReviewPanel } from './components/ReviewPanel'
 import {
   loadSeen,
   markPopped,
@@ -39,6 +40,7 @@ export default function App() {
   const [showWeights, setShowWeights] = useState(false)
   const [showAdvisors, setShowAdvisors] = useState(false)
   const [showAlertHistory, setShowAlertHistory] = useState(false)
+  const [showReview, setShowReview] = useState(false)
   const data = useStore((s) => s.data)
   const loading = useStore((s) => s.loading)
   const error = useStore((s) => s.error)
@@ -342,6 +344,10 @@ export default function App() {
               <button className="sb-btn" onClick={() => setShowHistory(true)} title="回顾历史市场与判断（Ctrl+H）">
                 历史记忆
               </button>
+              <button className="sb-btn" onClick={() => setShowReview(true)}
+                title="复核历史档案数据 → 判断今日延续还是变化 → 提炼可操作结论">
+                历史复盘
+              </button>
               <button className="sb-btn" onClick={() => setShowLedger(true)}
                 title="每条判断怎么结案的：采信 / 证伪 / 归因，只追加可修正">
                 证伪档案
@@ -441,6 +447,7 @@ export default function App() {
       {showLedger && <VerdictLedger onClose={() => setShowLedger(false)} />}
       {showWeights && <WeightPanel onClose={() => setShowWeights(false)} />}
       {showAdvisors && <AdvisorPanel onClose={() => setShowAdvisors(false)} />}
+      {showReview && <ReviewPanel onClose={() => setShowReview(false)} />}
       {showAlertHistory && (
         <AlertHistory
           onClose={() => setShowAlertHistory(false)}

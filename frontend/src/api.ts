@@ -123,6 +123,59 @@ export interface WeightAudit {
   after?: Record<string, number>
 }
 
+/** 历史复盘：单日档案的复核结果。 */
+export interface ReviewDayAudit {
+  as_of: string
+  cards: number
+  rows: number
+  structure: string
+  avg_confidence: number | null
+  confidence_drift: number
+  source_mode: string
+  issues: string[]
+  usable: boolean
+}
+
+export interface ReviewChange {
+  dim: string
+  label: string
+  prev: unknown
+  now: unknown
+  delta?: number
+  unit?: string
+  changed: boolean
+  incomparable?: boolean
+  note: string
+  added?: string[]
+  dropped?: string[]
+}
+
+export interface ReviewResult {
+  ok: boolean
+  audit: {
+    days: ReviewDayAudit[]
+    usable_days: string[]
+    degraded_days: string[]
+    comparable_days: string[]
+    regime_breaks: Array<{ from: string; to: string; from_avg: number; to_avg: number; note: string }>
+    missing_structure_days: string[]
+    high_drift_days: string[]
+    summary: string
+  }
+  history: Array<Record<string, unknown>>
+  today?: Record<string, unknown>
+  comparison?: {
+    verdict: string
+    baseline: { as_of: string } | null
+    changes: ReviewChange[]
+    changed_count: number
+    incomparable_dims: string[]
+    insights: string[]
+  }
+  structure_timeline?: Array<{ as_of: string; structure: string }>
+  turning_points?: string[]
+}
+
 /** 单条成交回单（快速录入 / 编辑）。 */
 export interface FillRow {
   date: string
@@ -532,6 +585,11 @@ export const api = {
   },
   advisorHistory(): Promise<{ ok: boolean; n: number; items: Array<Record<string, unknown>> }> {
     return request('/api/v2/advisor/history')
+  },
+
+  // ── 历史复盘：复核旧档案 → 与今日对比 → 变化与结论 ──
+  review(): Promise<ReviewResult> {
+    return request('/api/v2/review', undefined, ANALYSIS_TIMEOUT_MS)
   },
 
   // ── 成交回单：单条增删改（快速录入 / 纠错 / 补记）──
