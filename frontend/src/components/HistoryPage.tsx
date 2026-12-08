@@ -9,7 +9,8 @@
  * 数据全部来自 /api/v2/history*，后端已用日 K 回放好兑现结果，前端不做计算。
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useDismiss } from '../useDismiss'
 import { api } from '../api'
 import type { HistoryDayDetail, HistoryStats, HistoryTimeline } from '../types'
 import { pct, pctRaw, toneOf, yi } from '../format'
@@ -56,6 +57,9 @@ export function HistoryPage({
   onOpenStock?: (code: string, name: string) => void
 }) {
   const [timeline, setTimeline] = useState<HistoryTimeline | null>(null)
+  // 点击遮罩空白处 / 按 Esc 关闭（点面板内部不关）
+  const overlayRef = useRef<HTMLDivElement>(null)
+  useDismiss(overlayRef, onClose)
   const [stats, setStats] = useState<HistoryStats | null>(null)
   const [detail, setDetail] = useState<HistoryDayDetail | null>(null)
   const [date, setDate] = useState<string>('')
@@ -97,7 +101,7 @@ export function HistoryPage({
   const [showPaper, setShowPaper] = useState(false)
 
   return (
-    <div className="hist-overlay" role="dialog" aria-label="历史记忆">
+    <div ref={overlayRef} className="hist-overlay" role="dialog" aria-label="历史记忆">
       <div className="hist-panel">
         <header className="hist-head">
           <div>

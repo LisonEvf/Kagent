@@ -23,7 +23,14 @@ import { HistoryPage } from './components/HistoryPage'
 import { CollapsibleSection } from './components/CollapsibleSection'
 import { VerdictLedger } from './components/VerdictLedger'
 import { WeightPanel } from './components/WeightPanel'
+import { AlertHistory } from './components/AlertHistory'
 import { AdvisorPanel } from './components/AdvisorPanel'
+import {
+  loadSeen,
+  markPopped,
+  pushHistory,
+  type AlertHistoryItem,
+} from './alertStore'
 import { useStore } from './store/useStore'
 
 export default function App() {
@@ -31,6 +38,7 @@ export default function App() {
   const [showLedger, setShowLedger] = useState(false)
   const [showWeights, setShowWeights] = useState(false)
   const [showAdvisors, setShowAdvisors] = useState(false)
+  const [showAlertHistory, setShowAlertHistory] = useState(false)
   const data = useStore((s) => s.data)
   const loading = useStore((s) => s.loading)
   const error = useStore((s) => s.error)
@@ -71,6 +79,9 @@ export default function App() {
   const unseenAlerts = useStore((s) => s.unseenAlerts)
   const clearUnseen = useStore((s) => s.clearUnseen)
   const openLatestAlert = useStore((s) => s.openLatestAlert)
+  // 顶栏 🔔 现在打开"告警历史"（可回顾全部）；这两个保留给别处调用
+  void clearUnseen
+  void openLatestAlert
   const checkAlerts = useStore((s) => s.checkAlerts)
   const loadFills = useStore((s) => s.loadFills)
   const watchlist = useStore((s) => s.watchlist)
@@ -197,22 +208,56 @@ export default function App() {
     return () => document.removeEventListener('visibilitychange', onVisible)
   }, [])
 
-  // 关注弹窗：首屏自动弹出最高优先级的一条（每会话一次）
+  // 关注弹窗：首屏自动弹出一次
   // 注意：不要在 effect 里用 ref 锁（StrictMode 双调用会先清定时器再命中锁），
   // 只在定时器真正触发时写 store 的 alertAutoShown。
+  //
+  // ⚠️ 光靠内存的 alertAutoShown 不够：**刷新页面就重置**，同一条告警会
+  // 每次都再弹一次。所以"已弹过"的标记要持久化到 localStorage
+  // （见 alertStore.markPopped），同一个 id 永远不会再自动弹第二次。
   useEffect(() => {
     if (!data || alertAutoShown) return
-    const top = data.alerts.find((a) => a.need_confirm)
-    if (!top) return
+    const seen = loadSeen()
+    // 从未自动弹过的、需要确认的告警里取最高优先级的一条
+    const candidates = data.alerts.filter((a) => a.need_confirm && !seen.has(a.id))
+    if (candidates.length === 0) {
+      // 全部弹过了：也把 store 标记为已弹，避免反复进这个分支
+      useStore.getState().markAutoShown()
+      return
+    }
+    const rank = { danger: 0, warn: 1, info: 2 } as Record<string, number>
+    const top = [...candidates].sort(
+      (a, b) => (rank[a.level] ?? 9) - (rank[b.level] ?? 9),
+    )[0]
     const t = window.setTimeout(() => {
       const st = useStore.getState()
       if (st.alert || st.alertAutoShown) return
       st.openAlert(top)
       st.markAutoShown()
+      markPopped([top.id])
       if (top.code) void st.loadStock(top.code)
     }, 1400)
     return () => window.clearTimeout(t)
   }, [data, alertAutoShown])
+
+  // 把后端给的告警并入本地历史（跨刷新保留），未弹过的计入"未读"
+  useEffect(() => {
+    if (!data) return
+    const items: AlertHistoryItem[] = (data.alerts ?? []).map((a) => ({
+      id: a.id, level: a.level, kind: a.kind, code: a.code, name: a.name,
+      title: a.title, subtitle: a.subtitle, why: a.why ?? [],
+      created_at: a.created_at, confidence: a.confidence,
+      judgement_id: a.judgement_id, need_confirm: a.need_confirm,
+      seenAt: Date.now(), popped: false,
+    }))
+    if (items.length === 0) return
+    const merged = pushHistory(items)
+    // 未读 = 历史里从未弹过的条数（**跨刷新累计**，刷新不会把它清零）
+    const unseen = merged.filter((h) => !h.popped).length
+    if (unseen !== useStore.getState().unseenAlerts) {
+      useStore.setState({ unseenAlerts: unseen })
+    }
+  }, [data])
 
   const stats = useMemo(() => (data ? deckStats(data.judgements) : null), [data])
 
@@ -257,7 +302,7 @@ export default function App() {
     <div className="app">
       <StatusBar data={data} onRefresh={() => void refresh()} refreshing={refreshing}
         onOpenSettings={() => void openSettings()} unseenAlerts={unseenAlerts}
-        onBell={() => { clearUnseen(); openLatestAlert() }}
+        onBell={() => setShowAlertHistory(true)}
         onCheckAlerts={() => void checkAlerts()} />
 
       <div className="body">
@@ -396,6 +441,30 @@ export default function App() {
       {showLedger && <VerdictLedger onClose={() => setShowLedger(false)} />}
       {showWeights && <WeightPanel onClose={() => setShowWeights(false)} />}
       {showAdvisors && <AdvisorPanel onClose={() => setShowAdvisors(false)} />}
+      {showAlertHistory && (
+        <AlertHistory
+          onClose={() => setShowAlertHistory(false)}
+          onOpen={(item) => {
+            // 历史项转成 Alert 打开详情（字段与后端 Alert 对齐）
+            setShowAlertHistory(false)
+            openAlert({
+              id: item.id,
+              level: item.level as 'info' | 'warn' | 'danger',
+              kind: item.kind,
+              code: item.code,
+              name: item.name,
+              title: item.title,
+              subtitle: item.subtitle,
+              why: item.why ?? [],
+              judgement_id: item.judgement_id ?? null,
+              confidence: item.confidence,
+              need_confirm: Boolean(item.need_confirm),
+              created_at: item.created_at,
+              actions: [],
+            })
+          }}
+        />
+      )}
 
       {evidence && (
         <EvidenceDrawer

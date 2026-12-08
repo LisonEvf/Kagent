@@ -17,7 +17,8 @@
  * 3. 可靠归因样本 < 20 条时**不允许调整**（几次判断错就调权等于拟合噪声）。
  */
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useDismiss } from '../useDismiss'
 import {
   api,
   type WeightAudit,
@@ -48,6 +49,9 @@ function Bar({ v, lo, hi, baseline }: { v: number; lo: number; hi: number; basel
 }
 
 export function WeightPanel({ onClose }: { onClose: () => void }) {
+  const overlayRef = useRef<HTMLDivElement>(null)
+  useDismiss(overlayRef, onClose)
+
   const [state, setState] = useState<WeightState | null>(null)
   const [review, setReview] = useState<WeightReview | null>(null)
   const [history, setHistory] = useState<WeightAudit[]>([])
@@ -117,7 +121,7 @@ export function WeightPanel({ onClose }: { onClose: () => void }) {
   const labels = state?.labels ?? {}
 
   return (
-    <div className="vl-overlay" role="dialog" aria-label="复盘调权">
+    <div ref={overlayRef} className="vl-overlay" role="dialog" aria-label="复盘调权">
       <div className="vl-panel wp-panel">
         <header className="vl-head">
           <div>

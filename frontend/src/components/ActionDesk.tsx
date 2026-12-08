@@ -68,7 +68,10 @@ export function ActionDesk({
   const previewFills = useStore((s) => s.previewFills)
   const importFills = useStore((s) => s.importFills)
   const clearFills = useStore((s) => s.clearFills)
-  const [winId, setWinId] = useState('auction')
+  // 初始不预设任何面板：等 action 到了再由下面的 effect 按"当前时点"选中。
+  // 曾经默认 'auction' —— 盘前/盘后没有任何节点是 now，于是一直停在竞价面板，
+  // 显示的是**昨天的竞价数据**，看起来像"没开盘却进了竞价阶段"。
+  const [winId, setWinId] = useState('')
   const [adding, setAdding] = useState(false)
   const [form, setForm] = useState({ code: '', cost: '', shares: '', bought_at: '' })
   const [fillsOpen, setFillsOpen] = useState(false)
@@ -76,8 +79,24 @@ export function ActionDesk({
 
   useEffect(() => {
     if (!action) return
-    const active = action.windows.find((w) => w.state === 'now') ?? action.windows[0]
-    if (active) setWinId(active.id)
+    const wins = action.windows ?? []
+    if (wins.length === 0) return
+    // 选中优先级：
+    //   ① 当前时点（state === 'now'）—— 盘中唯一正确答案；
+    //   ② 没有 now 时（盘前/盘后/午休），选**下一个待执行**的节点（state='next'）；
+    //   ③ 都没有（今天已全部走完），选最后一个已完成的节点（收盘日志）。
+    // 这样盘前打开看到的是"竞价（待执行）"，收盘后看到的是"收盘日志"，
+    // 而不是永远停在竞价面板上显示昨天的数据。
+    const nowWin = wins.find((w) => w.state === 'now')
+    const nextWin = wins.find((w) => w.state === 'next')
+    const lastDone = [...wins].reverse().find((w) => w.state === 'done')
+    const pick = nowWin ?? nextWin ?? lastDone ?? wins[0]
+    setWinId((prev) => {
+      // 已经手动选过且仍然有效时不要覆盖：用户在翻看历史节点时，
+      // 每 25s 的轮询不应该把他弹回"当前时点"。
+      if (prev && wins.some((w) => w.id === prev) && !nowWin) return prev
+      return pick.id
+    })
   }, [action])
 
   const win = useMemo(
@@ -152,7 +171,18 @@ export function ActionDesk({
           )}
         </div>
 
-        {win.id === 'auction' && auction && <AuctionPanel data={auction} />}
+        {/* 竞价明细只在**竞价时点**有意义：盘前/盘中的竞价数据是昨天的历史值，
+        放在这里会被误读成"今天正在竞价"。所只在 state==='now' 时展示。 */}
+        {win.id === 'auction' && auction && win.state === 'now' && (
+          <AuctionPanel data={auction} />
+        )}
+        {win.id === 'auction' && auction && win.state !== 'now' && (
+          <div className="aw-gap">
+            竞价明细仅在 09:15–09:25 实时展示；当前为
+            {win.state === 'next' ? '待执行' : '历史'}节点，
+            {auction.as_of ? `${auction.as_of} 的竞价数据` : '历史竞价数据'}已保留在历史记忆中。
+          </div>
+        )}
 
         <div className="action-sec-title">
           标的计划 <span>{action.plans.length} 只 · 只做多</span>

@@ -16,7 +16,8 @@
  * 结案是**只追加**的：判错了不能改，但可以追加修正（amend），历史链完整保留。
  */
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useDismiss } from '../useDismiss'
 import { api, type VerdictPending, type VerdictStats } from '../api'
 
 /** 归因选项：与后端 verdict_ledger.CAUSES 对齐。 */
@@ -36,6 +37,9 @@ const OUTCOME_LABEL: Record<string, string> = {
 }
 
 export function VerdictLedger({ onClose }: { onClose: () => void }) {
+  const overlayRef = useRef<HTMLDivElement>(null)
+  useDismiss(overlayRef, onClose)
+
   const [pending, setPending] = useState<VerdictPending[]>([])
   const [stats, setStats] = useState<VerdictStats | null>(null)
   const [asOf, setAsOf] = useState('')
@@ -85,7 +89,7 @@ export function VerdictLedger({ onClose }: { onClose: () => void }) {
   const hit = stats?.hit_rate
 
   return (
-    <div className="vl-overlay" role="dialog" aria-label="证伪档案">
+    <div ref={overlayRef} className="vl-overlay" role="dialog" aria-label="证伪档案">
       <div className="vl-panel">
         <header className="vl-head">
           <div>

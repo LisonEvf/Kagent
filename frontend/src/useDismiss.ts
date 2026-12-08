@@ -1,0 +1,62 @@
+/**
+ * 点击遮罩空白处关闭弹窗（点击弹窗内部不关闭）。
+ *
+ * ## 为什么要单独一个 hook
+ *
+ * 六个弹窗各自实现一遍"判断点的是不是遮罩本身"，一定会有人写成
+ * `onClick={onClose}` 加在容器上——那样点弹窗内部也会关，体验更糟。
+ *
+ * 正确做法是只在 **target === 遮罩自身** 时才关（事件从内部冒泡上来时，
+ * target 是内部元素，不是遮罩）。这个 hook 把这条判断封装一次，各处复用。
+ *
+ * 另外处理两件事：
+ * - **拖动选中文字后松手不关**：用户框选文本时鼠标按下在内部、松开在外部，
+ *   若按 click 关，会误关。这里用 mousedown 记录起点，只有"按下也在遮罩上"才关。
+ * - **Esc 关闭**：统一在这里挂，避免每个弹窗各写一份且容易漏。
+ */
+
+import { useEffect, type RefObject } from 'react'
+
+export function useDismiss(
+  ref: RefObject<HTMLElement | null>,
+  onClose: () => void,
+  enabled = true,
+) {
+  useEffect(() => {
+    if (!enabled) return
+    const el = ref.current
+    if (!el) return
+
+    let downOnOverlay = false
+
+    const onDown = (e: MouseEvent | PointerEvent) => {
+      // 只有"按下就落在遮罩本身"才算空白处点击；
+      // 在内部按下、拖到外面松手（选文字）不应该关窗。
+      downOnOverlay = e.target === el
+    }
+
+    const onClick = (e: MouseEvent) => {
+      if (e.target === el && downOnOverlay) {
+        e.stopPropagation()
+        onClose()
+      }
+      downOnOverlay = false
+    }
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        onClose()
+      }
+    }
+
+    el.addEventListener('mousedown', onDown)
+    el.addEventListener('click', onClick)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      el.removeEventListener('mousedown', onDown)
+      el.removeEventListener('click', onClick)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [ref, onClose, enabled])
+}

@@ -1366,15 +1366,75 @@ def _snapshot_for_rules(breadth: dict, structure_label: str = "") -> "MarketSnap
 
 
 def next_trading_day(now: datetime | None = None, n: int = 1) -> str:
-    """下一交易日（D11-13：走法定休市日历，不再只跳周末）。
+    """"下一个交易日"的正确语义：**还没开盘时，今天就是下一个交易日**。
 
-    旧实现 ``while d.weekday() >= 5`` 在国庆 / 春节会把「下一交易日」
-    落进实际休市日，导致判断卡的「次日 09:15 看三点」、行动台的
-    「【下一交易日 计划】」、盘前归因的 ``prev_limit_up`` 整体错位一天。
+    ⚠️ 这里踩过一个会让整个"次日验证"错位的坑：
+    ``calendar.next_trading_day`` 是**从次日起算**的（它自己的契约，没错），
+    但本函数直接转手调用它，于是 12-09 早上 05:53（今天还是交易日）返回了 12-10。
+    后果连锁：判断卡的「次日 09:15 验证」、行动台的「下一交易日计划」、
+    验证清单的日期全部往后错一天。
+
+    现在的口径（与交易者说"下一个交易日"一致）：
+
+    - 今天是交易日且**尚未收盘**（<15:00）→ 返回**今天**；
+    - 今天是交易日但已收盘 → 返回次日起算的下一个交易日；
+    - 今天不是交易日（周末/休市）→ 返回次日起算的下一个交易日。
+
+    :param n: ``n>=2`` 时表示"再往后数 n-1 个交易日"（在上一结果基础上递推）。
     """
+    from kagent.data.calendar import is_trading_day
     from kagent.data.calendar import next_trading_day as _next
 
-    return _next(now or datetime.now(), n)
+    now = now or datetime.now()
+    n = max(1, int(n or 1))
+    base = now
+    # 今天仍是交易日且未收盘 → 今天就是"下一个交易日"
+    if is_trading_day(now) and now.hour < 15:
+        first = now.date().isoformat()
+        if n == 1:
+            return first
+        # 往后递推 n-1 个
+        return _next(now.date(), n - 1)
+    return _next(now, n)
+
+
+def session_phase(now: datetime | None = None) -> tuple[str, str]:
+    """返回 (phase, 说明)。周末/法定休市/盘后 → IDLE。
+
+    ⚠️ 盘前（开盘前到 09:15 之前）**不是**"盘后空闲"。
+    曾经 08:30~09:15 一律返回 IDLE「盘后空闲」，于是早晨打开系统时
+    时间轴显示"今天已收盘"、竞价面板停在昨天的数据上——
+    盘前和收盘后是两个完全不同的决策场景，必须分开。
+    """
+    from kagent.data.calendar import is_trading_day
+
+    now = now or datetime.now()
+    hm = now.hour * 60 + now.minute
+    if now.weekday() >= 5:
+        return "IDLE", "周末 · 复盘判断挂起，待下一交易日验证"
+    if not is_trading_day(now):
+        return "IDLE", "法定休市 · 复盘判断挂起，待下一交易日验证"
+    if 510 <= hm < 555:      # 08:30-09:15：盘前（预案已出、等竞价）
+        return "PREMARKET", "盘前 · 预案已就绪，等 09:15 竞价"
+    if hm < 510:             # 08:30 之前：清晨，尚未进入盘前流程
+        return "PREMARKET", "盘前 · 尚未到盘前流程（08:30 后出预案）"
+    if 555 <= hm < 565:      # 09:15-09:25
+        return "AUCTION", "集合竞价"
+    if 565 <= hm < 570:
+        # 注意是 `<` 不是 `<=`：570 = 09:30 已经是**开盘**，属于 OPEN_VERIFY。
+        # 写成 `<=` 会让开盘第一分钟仍被标成"竞价撮合中"（实测的边界 bug）。
+        return "AUCTION", "竞价撮合中"
+    if 570 <= hm < 600:
+        return "OPEN_VERIFY", "开盘 30 分钟验证"
+    if 690 <= hm < 780:
+        return "INTRADAY_MONITOR", "午间休市（13:00 恢复）"
+    if 600 <= hm < 840:
+        return "INTRADAY_MONITOR", "盘中监控"
+    if 840 <= hm < 900:
+        return "T_WINDOW", "做 T 窗口"
+    if 900 <= hm < 1020:
+        return "CLOSE_JOURNAL", "收盘日志"
+    return "IDLE", "盘后空闲 · 复盘判断挂起"
 
 
 def market_open_now(now: datetime | None = None) -> bool:
@@ -1404,28 +1464,3 @@ def is_lunch_break(now: datetime | None = None) -> bool:
     return 690 <= hm < 780
 
 
-def session_phase(now: datetime | None = None) -> tuple[str, str]:
-    """返回 (phase, 说明)。盘后/周末/法定休市 → IDLE。"""
-    from kagent.data.calendar import is_trading_day
-
-    now = now or datetime.now()
-    hm = now.hour * 60 + now.minute
-    if now.weekday() >= 5:
-        return "IDLE", "周末 · 复盘判断挂起，待下一交易日验证"
-    if not is_trading_day(now):
-        return "IDLE", "法定休市 · 复盘判断挂起，待下一交易日验证"
-    if 555 <= hm < 565:      # 09:15-09:25
-        return "AUCTION", "集合竞价"
-    if 565 <= hm <= 570:
-        return "AUCTION", "竞价撮合中"
-    if 570 <= hm < 600:
-        return "OPEN_VERIFY", "开盘 30 分钟验证"
-    if 690 <= hm < 780:
-        return "INTRADAY_MONITOR", "午间休市（13:00 恢复）"
-    if 600 <= hm < 840:
-        return "INTRADAY_MONITOR", "盘中监控"
-    if 840 <= hm < 900:
-        return "T_WINDOW", "做 T 窗口"
-    if 900 <= hm < 1020:
-        return "CLOSE_JOURNAL", "收盘日志"
-    return "IDLE", "盘后空闲 · 复盘判断挂起"

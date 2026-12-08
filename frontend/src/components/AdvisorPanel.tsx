@@ -16,10 +16,14 @@
  * 并且每次挂载都能在右侧变更史里回看。
  */
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useDismiss } from '../useDismiss'
 import { api, type AdvisorInfo, type AdvisorState } from '../api'
 
 export function AdvisorPanel({ onClose }: { onClose: () => void }) {
+  const overlayRef = useRef<HTMLDivElement>(null)
+  useDismiss(overlayRef, onClose)
+
   const [state, setState] = useState<AdvisorState | null>(null)
   const [all, setAll] = useState<AdvisorInfo[]>([])
   const [rec, setRec] = useState<{ regime_state: string; regime_label: string; recommended: AdvisorInfo; same: boolean } | null>(null)
@@ -86,7 +90,7 @@ export function AdvisorPanel({ onClose }: { onClose: () => void }) {
   const cur = state?.advisor?.id ?? ''
 
   return (
-    <div className="vl-overlay" role="dialog" aria-label="顾问">
+    <div ref={overlayRef} className="vl-overlay" role="dialog" aria-label="顾问">
       <div className="vl-panel wp-panel">
         <header className="vl-head">
           <div>
