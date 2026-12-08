@@ -306,6 +306,56 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
   .deck { grid-template-columns: 1fr; }
 }
 
+/* ───────────── 复盘调权（权重建议 + 变更史） ───────────── */
+.wp-panel { width: min(1000px, 94vw); }
+.wp-msg {
+  padding: 7px 16px; font-size: 11.5px; color: var(--confirmed);
+  background: rgba(34,201,160,.08); border-bottom: 1px solid rgba(34,201,160,.2);
+}
+.wp-row {
+  display: grid;
+  grid-template-columns: 110px minmax(0,1fr) 130px 96px;
+  align-items: center; gap: 10px;
+  padding: 7px 0; border-bottom: 1px solid var(--line-soft);
+}
+.wp-name { font-size: 12px; color: var(--text); }
+.wp-nums { display: flex; gap: 8px; font-size: 11.5px; justify-content: flex-end; }
+.wp-cur { color: var(--text); }
+.wp-sug { color: var(--pending); }
+.wp-stat { font-size: 10.5px; text-align: right; }
+.wbar {
+  position: relative; display: flex; gap: 2px;
+  height: 14px; align-items: stretch;
+}
+.wbar-cell {
+  flex: 0 0 auto; border-radius: 2px;
+  background: var(--panel3);
+}
+.wbar-cell.on { background: var(--accent); }
+.wbar-base {
+  position: absolute; top: -3px; bottom: -3px; width: 1px;
+  background: var(--pending); opacity: .8;
+}
+.wp-actions { display: flex; align-items: center; gap: 10px; padding: 12px 0 4px; }
+.wp-guard { font-size: 10px; }
+.wp-explain { margin-top: 10px; }
+.wp-line { font-size: 11.5px; color: var(--dim); padding: 2px 0; }
+.wp-ignored { font-size: 10.5px; margin-top: 8px; line-height: 1.5; }
+.wp-hist {
+  border: 1px solid var(--line-soft); border-radius: var(--r-sm);
+  padding: 6px 8px; margin-bottom: 7px;
+}
+.wp-hist-head { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; }
+.wp-hist-head .vl-btn { margin-left: auto; height: 20px; font-size: 10.5px; }
+.wp-act {
+  font-size: 9.5px; padding: 0 4px; border-radius: 3px;
+  border: 1px solid var(--line); color: var(--dim); line-height: 14px;
+}
+.wp-act.apply { color: var(--pending); border-color: rgba(245,181,61,.4); }
+.wp-act.reset { color: var(--falsified); border-color: rgba(255,92,92,.4); }
+.wp-hist-reason { font-size: 11px; color: var(--dim); line-height: 1.45; }
+.wp-hist-meta { font-size: 10px; margin-top: 2px; }
+
 /* ───────────── 证伪档案（每条判断怎么结案的） ───────────── */
 .vl-overlay {
   position: fixed; inset: 0; z-index: 60;

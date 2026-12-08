@@ -312,11 +312,20 @@ def classify_regime(
         evidence.append(f"前 3 名龙头成交额占候选池 {dominance:.0%}")
 
     # ---- 加权合成（只用可用因子，缺的因子不拖分也不提分）----
+    # 权重来自 factor_weights（可调、有界、可回滚）；未调整时等于上面的基线常量。
+    # 每次读盘文件（4 个 float 的小 json，代价可忽略），这样调权后无需重启即可生效。
+    try:
+        from kagent.strategy import factor_weights as fw
+
+        w = fw.current()
+    except Exception:  # noqa: BLE001 - 权重模块异常时退回代码基线，绝不阻断判定
+        w = {"persist_ratio": W_PERSIST, "concentration": W_CONC,
+             "streak_max": W_STREAK, "dominance": W_DOM}
     pairs = [
-        (W_PERSIST, factor_persistence(persist_ratio), ok["persistence"]),
-        (W_CONC, factor_concentration(concentration), ok["concentration"]),
-        (W_STREAK, factor_streak(streak_max), ok["streak_max"]),
-        (W_DOM, factor_dominance(dominance), ok["dominance"]),
+        (w.get("persist_ratio", W_PERSIST), factor_persistence(persist_ratio), ok["persistence"]),
+        (w.get("concentration", W_CONC), factor_concentration(concentration), ok["concentration"]),
+        (w.get("streak_max", W_STREAK), factor_streak(streak_max), ok["streak_max"]),
+        (w.get("dominance", W_DOM), factor_dominance(dominance), ok["dominance"]),
     ]
     active_w = sum(w for w, _, use in pairs if use)
     score = round(_clamp(sum(w * f for w, f, use in pairs if use) / active_w), 3) if active_w else 0.0

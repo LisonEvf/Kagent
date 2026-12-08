@@ -130,6 +130,7 @@ def create_app(store: MemoryStore, event_bus: EventBus) -> FastAPI:
     from kagent.live.api_stock_analysis import router as stock_analysis_router
     from kagent.live.api_verdicts import router as verdicts_router
     from kagent.live.api_watch import router as watch_router
+    from kagent.live.api_weights import router as weights_router
 
     app.include_router(router_llm)
     app.include_router(router_input)
@@ -138,6 +139,8 @@ def create_app(store: MemoryStore, event_bus: EventBus) -> FastAPI:
     app.include_router(watch_router)
     # 证伪档案：每条判断怎么结案的（只追加，可补录/修正）
     app.include_router(verdicts_router)
+    # 复盘调权：归因 → 建议 → 人工确认 → 可回滚
+    app.include_router(weights_router)
 
     # ---------- 健康 / 状态 ----------
 

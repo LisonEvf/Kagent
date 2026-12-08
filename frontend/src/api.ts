@@ -77,6 +77,52 @@ export interface VerdictStats {
   by_cause: Record<string, number>
 }
 
+/** 因子权重状态（当前 / 基线 / 允许区间）。 */
+export interface WeightState {
+  ok: boolean
+  current: Record<string, number>
+  baseline: Record<string, number>
+  bounds: Record<string, [number, number]>
+  labels: Record<string, string>
+  limits: { min_ratio: number; max_ratio: number; max_step: number; min_samples: number }
+}
+
+export interface WeightFactor {
+  label: string
+  current: number
+  suggested: number
+  hits: number
+  misses: number
+  baseline: number
+  bounds: [number, number]
+}
+
+/** 复盘建议：从证伪档案归因算出来的建议权重（不生效）。 */
+export interface WeightReview {
+  ok: boolean
+  samples: number
+  min_samples: number
+  can_apply: boolean
+  reason: string
+  per_factor: Record<string, WeightFactor>
+  suggested: Record<string, number>
+  current: Record<string, number>
+  explanation: string[]
+  changed: boolean
+  ignored_causes: string[]
+}
+
+export interface WeightAudit {
+  index: number
+  action: string
+  at: string
+  by: string
+  reason: string
+  samples?: number
+  before?: Record<string, number>
+  after?: Record<string, number>
+}
+
 export interface LlmModelsResponse {
   ok: boolean
   provider?: string
@@ -384,6 +430,29 @@ export const api = {
     return request('/api/v2/verdicts/ledger/amend', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
+    })
+  },
+
+  // ── 复盘调权：归因 → 建议 → 人工确认 → 可回滚 ──
+  weights(): Promise<WeightState> {
+    return request('/api/v2/weights')
+  },
+  weightReview(since = ''): Promise<WeightReview> {
+    return request(`/api/v2/weights/review${since ? `?since=${since}` : ''}`)
+  },
+  weightApply(): Promise<{ ok: boolean; applied?: boolean; reason?: string; after?: Record<string, number> }> {
+    return request('/api/v2/weights/review/apply', { method: 'POST' })
+  },
+  weightReset(): Promise<{ ok: boolean; weights: Record<string, number> }> {
+    return request('/api/v2/weights/reset', { method: 'POST' })
+  },
+  weightHistory(): Promise<{ ok: boolean; n: number; items: WeightAudit[] }> {
+    return request('/api/v2/weights/history')
+  },
+  weightRollback(index: number, reason = ''): Promise<{ ok: boolean; weights: Record<string, number> }> {
+    return request('/api/v2/weights/rollback', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ index, reason }),
     })
   },
 

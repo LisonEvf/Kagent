@@ -22,11 +22,13 @@ import { PlaybookCard } from './components/PlaybookCard'
 import { HistoryPage } from './components/HistoryPage'
 import { CollapsibleSection } from './components/CollapsibleSection'
 import { VerdictLedger } from './components/VerdictLedger'
+import { WeightPanel } from './components/WeightPanel'
 import { useStore } from './store/useStore'
 
 export default function App() {
   const [showHistory, setShowHistory] = useState(false)
   const [showLedger, setShowLedger] = useState(false)
+  const [showWeights, setShowWeights] = useState(false)
   const data = useStore((s) => s.data)
   const loading = useStore((s) => s.loading)
   const error = useStore((s) => s.error)
@@ -297,6 +299,10 @@ export default function App() {
                 title="每条判断怎么结案的：采信 / 证伪 / 归因，只追加可修正">
                 证伪档案
               </button>
+              <button className="sb-btn" onClick={() => setShowWeights(true)}
+                title="复盘归因 → 因子权重建议（有界浮动、留痕可回滚，需人工确认）">
+                复盘调权
+              </button>
             </div>
           </div>
 
@@ -382,6 +388,7 @@ export default function App() {
       <Timeline nodes={data.timeline} nextCheck={data.phase.next_check} />
 
       {showLedger && <VerdictLedger onClose={() => setShowLedger(false)} />}
+      {showWeights && <WeightPanel onClose={() => setShowWeights(false)} />}
 
       {evidence && (
         <EvidenceDrawer
