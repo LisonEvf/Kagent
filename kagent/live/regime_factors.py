@@ -33,7 +33,10 @@ from kagent.live.service import MARKET, PERIOD, bare_code, market_of
 from kagent.strategy.actionability import is_limit_up_close
 from kagent.strategy.regime import PERSIST_DAYS, PERSIST_TOP_N, PERSIST_TOP_PCT
 
-STREAK_SAMPLE = 24      # 连板高度抽样数（按成交额取前 N 只涨停股）
+# 连板高度：默认全量扫描涨停池（日 K 走 opentdx 缓存）。
+# 曾经是"按成交额取前 24 只"——那会系统性低估连板（高连板股往往不是成交额榜前列），
+# 实测把「8天5板」算成「全是首板」。如需在弱网/极端行情下降级，可显式传 sample。
+STREAK_SAMPLE: int | None = None
 PERSIST_SAMPLE = 40     # 持续度抽样数（今日涨幅前 N 个概念取日 K）
 CONCEPT_SAMPLE = 3      # 计算集中度时取前 N 个热概念的真实成分
 PERSIST_LOCK_S = 900.0  # 同交易日重算间隔（兜底）
@@ -51,30 +54,52 @@ def _reset_for_tests() -> None:
 
 # ---------------------------------------------------------------- 连板高度
 
-def consecutive_limit_ups(bars: list[dict], code: str, name: str) -> int:
-    """从日 K 数「连续涨停天数」（含今天）。``bars`` 升序（旧 → 新）。"""
-    if len(bars) < 2:
+def consecutive_limit_ups(bars: list[float], code: str, name: str) -> int:
+    """从收盘价序列数「连续涨停天数」（含今天）。``bars`` 升序（旧 → 新）。
+
+    ⚠️ ``bars`` 必须是**收盘价列表 ``list[float]``**。
+
+    历史 bug：调用方传的是 ``[{"c": 233.0}, ...]``（dict 列表），函数里
+    ``float(bars[i].get("c"))`` 对 dict 调用 ``.get`` 本身就会抛
+    ``AttributeError``；而 ``max_streak`` 的 ``except Exception: continue``
+    把这个异常静默吞掉 → **连板高度永远返回 0**，也就是「全是首板」。
+    后果很大：结构判定少吃「连板高度」这一维（regime 的 ``streak_max`` 因子恒为 0），
+    打板接力的执行闸门也永远说"最高无连板（全是首板）"。
+    """
+    if not bars or len(bars) < 2:
         return 0
-    streak = 0
+    n = 0
     for i in range(len(bars) - 1, 0, -1):
-        prev = float(bars[i - 1].get("c") or 0)
-        cur = float(bars[i].get("c") or 0)
+        prev = float(bars[i - 1])
+        cur = float(bars[i])
         if prev <= 0 or cur <= 0:
             break
         if is_limit_up_close(code, name, prev, cur):
-            streak += 1
+            n += 1
         else:
             break
-    return streak
+    return n
 
 
-def max_streak(rows: list[dict], client, sample: int = STREAK_SAMPLE) -> int | None:
+def max_streak(rows: list[dict], client, sample: int | None = None) -> int | None:
     """涨停池最高「连板口径」：0 = 无连板（全是首板），k = k+1 连板。
 
-    只抽样成交额最大的 ``sample`` 只（梯队高度由前排决定，全量查询浪费配额）。
+    ## 为什么不能再按"成交额前 N"抽样
+
+    旧实现只查成交额最大的 24 只。但**高连板股通常是中小市值**（连板靠的是
+    题材接力，不是大盘股），成交额榜前列往往是大市值首板/趋势股。
+    实测 2026-12-08：抽查前 24 只全是首板，而当天真实最高是「8天5板」——
+    抽样让连板高度被系统性低估，进而让「情绪高潮」判定（要求连板≥5）
+    和「妖股炒作」判定全部失准。
+
+    现在默认**全量**（涨停池通常 50~200 只，日 K 走缓存，代价可接受）；
+    仍保留 ``sample`` 参数给极端行情或弱网环境手动封顶。
     """
-    pool = sorted([r for r in rows if r.get("is_limit_up")],
-                  key=lambda r: r.get("amount") or 0, reverse=True)[:sample]
+    pool = [r for r in rows if r.get("is_limit_up")]
+    # 成交额降序只用于"抽样模式"下的排序，全量模式不影响结果
+    pool.sort(key=lambda r: r.get("amount") or 0, reverse=True)
+    if sample and sample > 0:
+        pool = pool[:sample]
     if not pool:
         return None
     best = 0
@@ -82,12 +107,18 @@ def max_streak(rows: list[dict], client, sample: int = STREAK_SAMPLE) -> int | N
     for r in pool:
         code = bare_code(str(r["code"]))
         try:
-            kl = client.stock_kline(market_of(code), code, PERIOD.DAILY, start=0, count=12)
+            kl = client.stock_kline(market_of(code), code, PERIOD.DAILY, start=0, count=15)
         except Exception:  # noqa: BLE001 - 单只失败不影响整体
             continue
+        # opentdx 的 stock_kline 返回**升序**（旧→新），直接取 close 即可。
+        # ⚠️ 曾经写成 reversed(list(kl))，把序列倒成了"新→旧"，
+        # consecutive_limit_ups 从末尾往前数就全变成"最近一天 vs 前一段"，
+        # 连板恒为 0 —— 与"传 dict 崩溃"是同一处代码的两代 bug。
+        closes = [float(k.get("close") or 0) for k in (kl or [])]
+        if len(closes) < 2:
+            continue
         got += 1
-        bars = [{"c": float(k.get("close") or 0)} for k in reversed(list(kl or []))]
-        best = max(best, consecutive_limit_ups(bars, code, str(r.get("name") or "")) - 1)
+        best = max(best, consecutive_limit_ups(closes, code, str(r.get("name") or "")) - 1)
     return best if got else None
 
 

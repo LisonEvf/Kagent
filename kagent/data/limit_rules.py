@@ -30,6 +30,13 @@ from __future__ import annotations
 # 这里取交易所公告价容差后的执行阈值（主板 9.8%、ST 4.8% 等），避免 0.001 浮点越界。
 LIMIT_PCT = {"MAIN": 0.098, "ST": 0.048, "GEM": 0.198, "STAR": 0.198, "BJ": 0.298}
 
+# 真实涨停幅度（小数）——**算涨停价**必须用这个，不能用上面的执行阈值。
+# 两者用途不同，混用会算错价：
+#   主板现价 16.94，真实涨停价 = round(16.94*1.10, 2) = 18.63；
+#   若误用 LIMIT_PCT 的执行阈值 = round(16.94*1.098, 2) = 18.60 —— 少了 3 分钱，
+#   于是"涨到 18.60~18.62（未涨停）"会被当成涨停，连板天数被虚增。
+TRUE_LIMIT_PCT = {"MAIN": 0.10, "ST": 0.05, "GEM": 0.20, "STAR": 0.20, "BJ": 0.30}
+
 # 涨停价判定容差（元）
 _PRICE_TOL = 0.005
 
@@ -59,10 +66,20 @@ def is_st(name: str) -> bool:
 
 
 def _pct_for(code: str, name: str) -> float:
-    """ST 优先取名称，否则按代码分板取阈值（小数）。"""
+    """ST 优先取名称，否则按代码分板取执行阈值（小数）。"""
     if is_st(name):
         return LIMIT_PCT["ST"]
     return LIMIT_PCT[board_of(code)]
+
+
+def true_limit_pct(code: str, name: str) -> float:
+    """真实涨停幅度（小数）：10% / 5% / 20% / 30%。
+
+    算**涨停价**时用这个；判"是否达到涨停"时用 :func:`_pct_for` 的执行阈值。
+    """
+    if is_st(name):
+        return TRUE_LIMIT_PCT["ST"]
+    return TRUE_LIMIT_PCT[board_of(code)]
 
 
 def is_limit_up(code: str, name: str, change_pct: float,

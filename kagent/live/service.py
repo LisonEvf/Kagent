@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -62,6 +63,22 @@ def limit_pct(code: str, name: str) -> float:
     if c.startswith(("4", "8", "92")):
         return 30.0
     return 10.0
+
+
+# 涨停价判定容差（元）：交易所价格四舍五入到分，留半分容差防浮点误差
+_LIMIT_TOL = 0.005
+
+
+def _limit_up_price(code: str, name: str, pre_close: float) -> float:
+    """涨停价 = round(昨收 × (1 + 涨停幅), 2)，涨停幅用**真实**值（10/20/30/5）。"""
+    pct = limit_pct(code, name) / 100.0
+    return round(pre_close * (1 + pct), 2)
+
+
+def _limit_down_price(code: str, name: str, pre_close: float) -> float:
+    """跌停价 = round(昨收 × (1 - 涨停幅), 2)。"""
+    pct = limit_pct(code, name) / 100.0
+    return round(pre_close * (1 - pct), 2)
 
 
 def _f(v: Any, default: float = 0.0) -> float:
@@ -407,6 +424,13 @@ class LiveMarketService:
             name = str(m.get("name") or "").strip()
             chg = (close / pre - 1) * 100
             lp = limit_pct(code, name)
+            # 涨停/跌停用**涨停价**判定（收盘价是否 == round(pre*(1+涨停幅),2)），
+            # 而不是 chg >= lp*0.98 这种近似：
+            #  - 近似会在"差 1~2 分钱到涨停"时误判（尤其低价股，1 分钱就是 0.2%~0.5%）；
+            #  - 也不同源：chg 是浮点反推，价格才是交易所真实成交。
+            # N 字新股/次新没有涨跌幅限制，本来就不该算涨停（按 10% 判自然落空）。
+            is_up = close >= _limit_up_price(code, name, pre) - _LIMIT_TOL
+            is_down = close <= _limit_down_price(code, name, pre) + _LIMIT_TOL
             rows.append({
                 "code": code,
                 "name": name,
@@ -422,10 +446,12 @@ class LiveMarketService:
                 "turnover": _round(_f(m.get("turnover")), 2),
                 "vol_ratio": _round(_f(m.get("vol_ratio")), 2),
                 "main_net": _f(m.get("main_net_amount")),
-                "is_limit_up": chg >= lp * 0.98,
-                "is_limit_down": chg <= -lp * 0.98,
+                "is_limit_up": is_up,
+                "is_limit_down": is_down,
+                "limit_pct": round(lp, 2),
                 "is_st": is_st(name),
                 "is_bj": bare_code(code).startswith(("4", "8", "92")),
+                "is_new_listing": bool(re.match(r"^[NC]", name)),  # 新股/N 字无涨跌停限制
                 "mv_yi": _round(_f(m.get("total_market_cap_ab")) / 1e8, 1),
             })
 

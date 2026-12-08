@@ -74,9 +74,15 @@ STRONG_SEAL_RATIO = 0.10
 
 
 def limit_up_price(code: str, name: str, pre_close: float) -> float:
-    """按分板涨停幅算涨停价（与 ``is_limit_up`` 同一张阈值表，四舍五入到分）。"""
-    pct = LIMIT_PCT["ST"] if is_st(name) else LIMIT_PCT.get(_board_key(code), LIMIT_PCT["MAIN"])
-    return round(pre_close * (1 + pct), 2)
+    """按分板涨停幅算涨停价（四舍五入到分）。
+
+    ⚠️ 用**真实涨停幅度**（10%/5%/20%/30%），不是 ``LIMIT_PCT`` 里的执行阈值
+    （9.8%/4.8%/…）。用执行阈值算出来的价格偏低 3~5 分钱，会让"接近但未涨停"
+    被判成涨停——连板天数因此虚增。见 ``limit_rules.TRUE_LIMIT_PCT``。
+    """
+    from kagent.data.limit_rules import true_limit_pct
+
+    return round(pre_close * (1 + true_limit_pct(code, name)), 2)
 
 
 def _board_key(code: str) -> str:
