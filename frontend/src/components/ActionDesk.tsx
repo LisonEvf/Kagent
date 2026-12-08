@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { ActionPayload, AuctionPayload, DecisionAction, FillsAnalysis, PositionState, TradePlan } from '../types'
 import { pct, toneOf } from '../format'
+import { api, type FillRow } from '../api'
 import { useStore } from '../store/useStore'
 import { AuctionPanel } from './AuctionPanel'
 import type { ActionWindow } from '../types'
@@ -429,6 +430,66 @@ function PlanCard({
 
 function FillsView({ analysis, errors }: { analysis: FillsAnalysis; errors: Array<{ line: number; reason: string }> }) {
   const s = analysis.summary
+  const [fillsList, setFillsList] = useState<FillRow[]>([])
+  const [editing, setEditing] = useState<string | null>(null)
+  const [draft, setDraft] = useState<FillRow | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+
+  // 偏差分析的 rows 不带回单 key（key 是内容哈希），这里取原始回单做对齐，
+  // 才能对每一行给出「改 / 删」。取不到时只读展示，不会误删。
+  useEffect(() => {
+    api.fills().then((r) => setFillsList(r.items ?? [])).catch(() => setFillsList([]))
+  }, [analysis])
+
+  const findFillKey = (r: { date: string; code: string; side: string; price: number; shares: number; time?: string }) =>
+    fillsList.find((f) =>
+      f.code === r.code && f.date === r.date && f.side === (r.side === 'sell' ? 'sell' : 'buy') &&
+      Math.abs(Number(f.price) - Number(r.price)) < 1e-6 &&
+      Number(f.shares) === Number(r.shares) &&
+      (r.time ? f.time === r.time : true),
+    )?.key
+
+  const reload = () => {
+    api.fills().then((r) => setFillsList(r.items ?? [])).catch(() => undefined)
+  }
+
+  const save = async () => {
+    if (!draft?.key) return
+    setBusy(true)
+    try {
+      await api.fillUpdateOne(draft.key, {
+        date: draft.date, code: draft.code, side: draft.side,
+        price: Number(draft.price), shares: Number(draft.shares),
+        time: draft.time, name: draft.name, note: draft.note,
+      })
+      setEditing(null)
+      setDraft(null)
+      setMsg('已修改')
+      reload()
+      window.setTimeout(() => window.location.reload(), 400)
+    } catch (e) {
+      setMsg(String(e instanceof Error ? e.message : e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const del = async (key?: string) => {
+    if (!key) return
+    setBusy(true)
+    try {
+      await api.fillDeleteOne(key)
+      setMsg('已删除')
+      reload()
+      window.setTimeout(() => window.location.reload(), 400)
+    } catch (e) {
+      setMsg(String(e instanceof Error ? e.message : e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <div className="fills-view">
       <div className="fv-sum">
@@ -441,29 +502,82 @@ function FillsView({ analysis, errors }: { analysis: FillsAnalysis; errors: Arra
         <span className={s.below_stop ? 'bad' : ''}>买在止损下 <b>{s.below_stop}</b></span>
         <span className={s.not_executed ? 'bad' : ''}>未执行 <b>{s.not_executed}</b></span>
         {s.clean && <span className="ok">执行干净</span>}
+        {msg && <span className="faint">{msg}</span>}
       </div>
 
       <table className="fills-table">
         <thead>
-          <tr><th>日期</th><th>代码</th><th>名称</th><th>方向</th><th>价格</th><th>数量</th><th>金额</th><th>偏差 / 备注</th></tr>
+          <tr><th>日期</th><th>代码</th><th>名称</th><th>方向</th><th>价格</th><th>数量</th><th>金额</th><th>偏差 / 备注</th><th /></tr>
         </thead>
         <tbody>
-          {analysis.rows.map((r, i) => (
-            <tr key={`${r.code}-${r.time}-${i}`}>
-              <td className="mono">{r.date.slice(5)}</td>
-              <td className="mono">{r.code}</td>
-              <td>{r.name || r.plan || '—'}</td>
-              <td className={r.side === 'buy' ? 'up' : 'down'}>{r.side === 'buy' ? '买' : '卖'}</td>
-              <td className="mono">{r.price.toFixed(2)}</td>
-              <td className="mono">{r.shares}</td>
-              <td className="mono">{Math.round(r.amount).toLocaleString('zh-CN')}</td>
-              <td>
-                {r.issues.length === 0
-                  ? <span className="faint">按计划</span>
-                  : r.issues.map((x) => <span className="fv-issue" key={x.code} title={x.code}>{x.text}</span>)}
-              </td>
-            </tr>
-          ))}
+          {analysis.rows.map((r, i) => {
+            // analysis.rows 来自偏差分析，不带 key；回单的 key 是内容哈希，
+            // 直接由 fills 列表对齐（同 date+code+price+shares+time 即同一条）
+            const key = findFillKey(r)
+            const isEdit = key && editing === key
+            if (isEdit && draft) {
+              return (
+                <tr key={key} className="fv-editing">
+                  <td><input className="fv-in" type="date" value={draft.date}
+                    onChange={(e) => setDraft({ ...draft, date: e.target.value })} /></td>
+                  <td><input className="fv-in mono" value={draft.code}
+                    onChange={(e) => setDraft({ ...draft, code: e.target.value })} /></td>
+                  <td className="faint">—</td>
+                  <td>
+                    <select className="fv-in" value={draft.side === 'sell' ? 'sell' : 'buy'}
+                      onChange={(e) => setDraft({ ...draft, side: e.target.value })}>
+                      <option value="buy">买</option>
+                      <option value="sell">卖</option>
+                    </select>
+                  </td>
+                  <td><input className="fv-in mono" value={draft.price}
+                    onChange={(e) => setDraft({ ...draft, price: e.target.value as never })} /></td>
+                  <td><input className="fv-in mono" value={draft.shares}
+                    onChange={(e) => setDraft({ ...draft, shares: e.target.value as never })} /></td>
+                  <td className="faint">—</td>
+                  <td colSpan={2} className="fv-ops">
+                    <button className="jbtn accept" disabled={busy} onClick={() => void save()}>保存</button>
+                    <button className="jbtn" disabled={busy}
+                      onClick={() => { setEditing(null); setDraft(null) }}>取消</button>
+                  </td>
+                </tr>
+              )
+            }
+            return (
+              <tr key={`${r.code}-${r.time}-${i}`}>
+                <td className="mono">{r.date.slice(5)}</td>
+                <td className="mono">{r.code}</td>
+                <td>{r.name || r.plan || '—'}</td>
+                <td className={r.side === 'buy' ? 'up' : 'down'}>{r.side === 'buy' ? '买' : '卖'}</td>
+                <td className="mono">{r.price.toFixed(2)}</td>
+                <td className="mono">{r.shares}</td>
+                <td className="mono">{Math.round(r.amount).toLocaleString('zh-CN')}</td>
+                <td>
+                  {r.issues.length === 0
+                    ? <span className="faint">按计划</span>
+                    : r.issues.map((x) => <span className="fv-issue" key={x.code} title={x.code}>{x.text}</span>)}
+                </td>
+                <td className="fv-ops">
+                  {key ? (
+                    <>
+                      <button className="jlink" disabled={busy}
+                        onClick={() => {
+                          setEditing(key)
+                          setDraft({
+                            key, date: r.date, code: r.code,
+                            side: r.side, price: r.price as never,
+                            shares: r.shares as never, time: r.time,
+                            name: r.name || undefined,
+                          })
+                        }}>改</button>
+                      <button className="jlink bad" disabled={busy}
+                        onClick={() => void del(key)}>删</button>
+                    </>
+                  ) : <span className="faint">—</span>}
+                </td>
+              </tr>
+            )
+          })}
         </tbody>
       </table>
 

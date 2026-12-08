@@ -16,6 +16,7 @@ import { useStore } from '../store/useStore'
 import { chartTheme, palette } from '../theme'
 import { ChipProfile } from './ChipProfile'
 import { AnalysisTimeline, StockAnalysisCard } from './StockAnalysisCard'
+import { QuickFillEntry } from './QuickFillEntry'
 import { TracePanel } from './TracePanel'
 import { pct, toneOf, yi } from '../format'
 import type { Judgement, StockAnalysis, StockDetail } from '../types'
@@ -122,6 +123,21 @@ export function VerificationPanel({
           <span className="vp-hint">
             {watched ? '持续观察中（异动触发复算）' : '加入自选后才会持续监听'}
           </span>
+        </div>
+
+        {/* 快速录入：看着盘面顺手把刚成交的这一笔记下来（不用切到行动台写 CSV） */}
+        <div className="vp-quick">
+          <div className="vp-quick-head">
+            <b>快速录入成交</b>
+            <span className="faint">
+              回车即记账 · 重复的成交会被识别并提示
+            </span>
+          </div>
+          <QuickFillEntry
+            code={code}
+            name={verify.name || stock?.name}
+            defaultPrice={stock?.quote?.close}
+          />
         </div>
 
         <div className="vp-body">

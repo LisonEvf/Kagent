@@ -123,6 +123,30 @@ export interface WeightAudit {
   after?: Record<string, number>
 }
 
+/** 单条成交回单（快速录入 / 编辑）。 */
+export interface FillRow {
+  date: string
+  code: string
+  side: 'buy' | 'sell' | string
+  price: number
+  shares: number
+  time?: string
+  name?: string
+  fee?: number
+  note?: string
+  key?: string
+}
+
+export interface FillMutationResult {
+  ok: boolean
+  duplicate?: boolean
+  added?: number
+  record?: FillRow
+  removed?: FillRow
+  items?: FillRow[]
+  analysis?: unknown
+}
+
 /** 预置顾问（一套参数包，不是新代码）。 */
 export interface AdvisorInfo {
   id: string
@@ -508,6 +532,29 @@ export const api = {
   },
   advisorHistory(): Promise<{ ok: boolean; n: number; items: Array<Record<string, unknown>> }> {
     return request('/api/v2/advisor/history')
+  },
+
+  // ── 成交回单：单条增删改（快速录入 / 纠错 / 补记）──
+  fills(): Promise<{ items: FillRow[]; analysis?: unknown }> {
+    return request('/api/v2/fills')
+  },
+  fillAddOne(row: FillRow): Promise<FillMutationResult> {
+    return request('/api/v2/fills/one', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(row),
+    })
+  },
+  fillUpdateOne(key: string, row: FillRow): Promise<FillMutationResult> {
+    return request(`/api/v2/fills/one/${encodeURIComponent(key)}`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(row),
+    })
+  },
+  fillDeleteOne(key: string): Promise<FillMutationResult> {
+    return request(`/api/v2/fills/one/${encodeURIComponent(key)}`, { method: 'DELETE' })
+  },
+  fillClear(): Promise<{ ok: boolean }> {
+    return request('/api/v2/fills', { method: 'DELETE' })
   },
 
   // ── 自选（持续观察）──

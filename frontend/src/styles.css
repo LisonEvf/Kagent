@@ -306,6 +306,57 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
   .deck { grid-template-columns: 1fr; }
 }
 
+/* ───────────── 个股快速录入成交 ───────────── */
+.vp-quick {
+  padding: 8px 16px 10px;
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--panel2);
+}
+.vp-quick-head {
+  display: flex; align-items: baseline; gap: 8px;
+  font-size: 11.5px; color: var(--text); margin-bottom: 6px;
+}
+.vp-quick-head .faint { font-size: 10px; }
+.qf { display: flex; flex-direction: column; gap: 6px; }
+.qf-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.qf-code { font-size: 12px; color: var(--text); }
+.qf-name { font-size: 12px; color: var(--dim); }
+.qf-side { display: flex; gap: 3px; }
+.qf-side button {
+  height: 24px; padding: 0 10px; font-size: 11px;
+  border: 1px solid var(--line); border-radius: var(--r-sm);
+  background: transparent; color: var(--dim);
+}
+.qf-side button.on.buy { color: var(--up); border-color: rgba(246,70,93,.5); background: rgba(246,70,93,.08); }
+.qf-side button.on.sell { color: var(--down); border-color: rgba(34,201,160,.5); background: rgba(34,201,160,.08); }
+.qf-in {
+  height: 26px; padding: 0 8px;
+  border: 1px solid var(--line); border-radius: var(--r-sm);
+  background: var(--bg); color: var(--text);
+  font-size: 11.5px; font-family: inherit;
+}
+.qf-in:focus { outline: none; border-color: var(--accent); }
+.qf-note { flex: 1; min-width: 120px; }
+.qf-submit {
+  height: 26px; padding: 0 14px; font-size: 11.5px;
+  border: 1px solid rgba(63,169,255,.45); border-radius: var(--r-sm);
+  background: rgba(63,169,255,.1); color: var(--accent);
+}
+.qf-submit:disabled { opacity: .5; }
+.qf-msg { font-size: 10.5px; color: var(--confirmed); }
+.qf-err { font-size: 10.5px; color: var(--falsified); }
+
+/* 回单表格的编辑 / 删除 */
+.fv-ops { white-space: nowrap; text-align: right; }
+.fv-in {
+  width: 100%; height: 22px; padding: 0 4px;
+  border: 1px solid var(--line); border-radius: 3px;
+  background: var(--bg); color: var(--text);
+  font-size: 11px; font-family: inherit;
+}
+.fv-in:focus { outline: none; border-color: var(--accent); }
+.fills-table tr.fv-editing { background: rgba(63,169,255,.06); }
+
 /* ───────────── 告警历史（可回顾，跨刷新保留） ───────────── */
 .ah-panel { width: min(900px, 94vw); }
 .ah-body { flex: 1; overflow-y: auto; padding: 8px 14px; min-height: 0; }
