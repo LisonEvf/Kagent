@@ -21,10 +21,12 @@ import { ActionDesk } from './components/ActionDesk'
 import { PlaybookCard } from './components/PlaybookCard'
 import { HistoryPage } from './components/HistoryPage'
 import { CollapsibleSection } from './components/CollapsibleSection'
+import { VerdictLedger } from './components/VerdictLedger'
 import { useStore } from './store/useStore'
 
 export default function App() {
   const [showHistory, setShowHistory] = useState(false)
+  const [showLedger, setShowLedger] = useState(false)
   const data = useStore((s) => s.data)
   const loading = useStore((s) => s.loading)
   const error = useStore((s) => s.error)
@@ -291,6 +293,10 @@ export default function App() {
               <button className="sb-btn" onClick={() => setShowHistory(true)} title="回顾历史市场与判断（Ctrl+H）">
                 历史记忆
               </button>
+              <button className="sb-btn" onClick={() => setShowLedger(true)}
+                title="每条判断怎么结案的：采信 / 证伪 / 归因，只追加可修正">
+                证伪档案
+              </button>
             </div>
           </div>
 
@@ -374,6 +380,8 @@ export default function App() {
       </div>
 
       <Timeline nodes={data.timeline} nextCheck={data.phase.next_check} />
+
+      {showLedger && <VerdictLedger onClose={() => setShowLedger(false)} />}
 
       {evidence && (
         <EvidenceDrawer

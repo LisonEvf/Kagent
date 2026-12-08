@@ -306,6 +306,88 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
   .deck { grid-template-columns: 1fr; }
 }
 
+/* ───────────── 证伪档案（每条判断怎么结案的） ───────────── */
+.vl-overlay {
+  position: fixed; inset: 0; z-index: 60;
+  display: grid; place-items: center;
+  background: rgba(4, 7, 12, .72);
+  backdrop-filter: blur(2px);
+}
+.vl-panel {
+  width: min(1080px, 94vw); max-height: 86vh;
+  display: flex; flex-direction: column;
+  background: var(--panel); border: 1px solid var(--line);
+  border-radius: var(--r-lg); box-shadow: 0 24px 64px rgba(0,0,0,.6);
+  overflow: hidden;
+}
+.vl-head {
+  display: flex; align-items: flex-start; gap: 12px;
+  padding: 13px 16px; border-bottom: 1px solid var(--line-soft);
+}
+.vl-head h3 { margin: 0 0 3px; font-size: 14px; color: var(--text); }
+.vl-head .hint { font-size: 10.5px; color: var(--faint); }
+.vl-head-right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.vl-hit { font-size: 11.5px; color: var(--dim); }
+.vl-hit b { color: var(--confirmed); font-size: 13px; }
+.vl-err { padding: 8px 16px; background: rgba(255,92,92,.1); color: var(--falsified); font-size: 11.5px; }
+.vl-body { flex: 1; display: grid; grid-template-columns: minmax(0,1fr) 280px; min-height: 0; }
+.vl-pending { overflow-y: auto; padding: 10px 14px; min-height: 0; }
+.vl-stats {
+  border-left: 1px solid var(--line-soft);
+  padding: 10px 14px; overflow-y: auto;
+  background: var(--panel2); min-height: 0;
+}
+.vl-sec-head {
+  display: flex; align-items: baseline; gap: 8px;
+  font-size: 12px; color: var(--text); margin-bottom: 8px;
+}
+.vl-sec-head .faint { font-size: 10.5px; }
+.vl-empty { font-size: 11.5px; color: var(--faint); padding: 8px 0; }
+.vl-item {
+  border: 1px solid var(--line-soft); border-radius: var(--r-md);
+  padding: 9px 11px; margin-bottom: 9px; background: var(--panel2);
+}
+.vl-title { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; flex-wrap: wrap; }
+.vl-title b { font-size: 12.5px; color: var(--text); }
+.vl-id { font-size: 10px; }
+.vl-cf {
+  font-size: 9.5px; padding: 0 4px; border-radius: 3px;
+  border: 1px solid var(--line); color: var(--dim); line-height: 14px;
+}
+.vl-cf.SUSPENDED { color: var(--pending); border-color: rgba(245,181,61,.4); }
+.vl-cf.CONFIRMED { color: var(--confirmed); border-color: rgba(34,201,160,.4); }
+.vl-cf.FALSIFIED { color: var(--falsified); border-color: rgba(255,92,92,.4); }
+.vl-claim { margin: 0 0 6px; font-size: 11.5px; color: var(--dim); line-height: 1.5; }
+.vl-falsify {
+  font-size: 11px; color: var(--faint);
+  padding: 5px 8px; border-radius: var(--r-sm);
+  background: rgba(245,181,61,.06); margin-bottom: 7px;
+}
+.vl-falsify .lb { color: var(--pending); margin-right: 6px; }
+.vl-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.vl-select, .vl-note {
+  height: 26px; border-radius: var(--r-sm);
+  border: 1px solid var(--line); background: var(--bg);
+  color: var(--dim); font-size: 11px; font-family: inherit;
+}
+.vl-select { padding: 0 6px; }
+.vl-note { flex: 1; min-width: 160px; padding: 0 8px; }
+.vl-note:focus, .vl-select:focus { outline: none; border-color: var(--accent); }
+.vl-btn {
+  height: 26px; padding: 0 10px; font-size: 11.5px;
+  border: 1px solid var(--line); border-radius: var(--r-sm);
+  background: transparent; color: var(--dim);
+}
+.vl-btn:hover:not(:disabled) { color: var(--text); border-color: var(--accent); }
+.vl-btn:disabled { opacity: .5; cursor: default; }
+.vl-btn.ok { color: var(--confirmed); border-color: rgba(34,201,160,.4); }
+.vl-btn.bad { color: var(--falsified); border-color: rgba(255,92,92,.4); }
+.vl-stat-row {
+  display: flex; justify-content: space-between; gap: 8px;
+  font-size: 11.5px; color: var(--dim); padding: 3px 0;
+}
+.vl-stat-row b { color: var(--text); font-weight: 600; text-align: right; }
+
 /* ───────────── 题材线（L2 按线分组，每条线各有龙头） ───────────── */
 .tl-group { border-bottom: 1px solid var(--line-soft); }
 .tl-group:last-child { border-bottom: 0; }

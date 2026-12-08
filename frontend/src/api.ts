@@ -54,6 +54,29 @@ export interface AnalysisSearchResult {
   items: AnalysisSummary[]
 }
 
+/** 证伪档案：待补录的一条判断。 */
+export interface VerdictPending {
+  card_id: string
+  as_of: string
+  theme: number
+  title: string
+  claim: string
+  falsify: string[]
+  status: string
+  confidence: number
+  due: string
+}
+
+export interface VerdictStats {
+  ok: boolean
+  total: number
+  settled: number
+  hit_rate: number | null
+  by_outcome: Record<string, number>
+  by_theme: Record<string, Record<string, number>>
+  by_cause: Record<string, number>
+}
+
 export interface LlmModelsResponse {
   ok: boolean
   provider?: string
@@ -329,6 +352,39 @@ export const api = {
     if (params.only_with_action) sp.set('only_with_action', 'true')
     if (params.limit) sp.set('limit', String(params.limit))
     return request(`/api/v2/stock-analysis/search?${sp.toString()}`, undefined, ANALYSIS_TIMEOUT_MS)
+  },
+
+  // ── 证伪档案：每条判断怎么结案的（只追加，可补录/修正）──
+  verdictPending(): Promise<{ ok: boolean; as_of: string; n: number; items: VerdictPending[] }> {
+    return request('/api/v2/verdicts/ledger/pending')
+  },
+  verdictStats(since = ''): Promise<VerdictStats> {
+    return request(`/api/v2/verdicts/ledger/stats${since ? `?since=${since}` : ''}`)
+  },
+  verdictSeal(payload: {
+    card_id: string
+    as_of?: string
+    outcome: 'confirmed' | 'falsified' | 'expired'
+    cause?: string
+    note?: string
+    actual?: Record<string, unknown>
+  }): Promise<{ ok: boolean; record: Record<string, unknown> }> {
+    return request('/api/v2/verdicts/ledger/seal', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+  },
+  verdictAmend(payload: {
+    card_id: string
+    as_of?: string
+    outcome?: string
+    cause?: string
+    note?: string
+  }): Promise<{ ok: boolean; record: Record<string, unknown> }> {
+    return request('/api/v2/verdicts/ledger/amend', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
   },
 
   // ── 自选（持续观察）──

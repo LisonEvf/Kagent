@@ -124,7 +124,40 @@ def record(cards: list[dict], as_of: str, at: str | None = None,
             }
             fh.write(json.dumps(row, ensure_ascii=False) + "\n")
             written += 1
+            # 自动结案：卡一旦出了结论（CONFIRMED/FALSIFIED），就把这一条
+            # 追加进证伪档案。**只追加、不改写**，且同一 (card_id, as_of)
+            # 已有结案记录时不重复写（幂等）。
+            if str(c.get("status") or "") in ("CONFIRMED", "FALSIFIED"):
+                try:
+                    from kagent.live import verdict_ledger
+
+                    _seal_if_new(c, as_of, str(c.get("status")))
+                except Exception as exc:  # noqa: BLE001 - 档案失败不影响快照
+                    from kagent.runtime import faults
+
+                    faults.record("live.memory_mirror.seal", exc, kind="degraded")
     return written
+
+
+def _seal_if_new(card: dict, as_of: str, status: str) -> None:
+    """把一张已有结论的卡写进证伪档案（幂等）。"""
+    from kagent.live import verdict_ledger as vl
+
+    cid = str(card.get("id") or "")
+    if not cid:
+        return
+    existing = {str(r.get("card_id")) for r in vl.records(card_id=cid)}
+    if cid in existing:
+        return
+    outcome = (vl.OUTCOME_CONFIRMED if status == "CONFIRMED"
+               else vl.OUTCOME_FALSIFIED)
+    vl.seal(
+        card, as_of=as_of, outcome=outcome,
+        actual={"status": status,
+                "confidence": card.get("confidence"),
+                "verification": card.get("verification") or {}},
+        by="auto",
+    )
 
 
 def _read_all(limit: int | None = MAX_READ) -> list[dict]:
