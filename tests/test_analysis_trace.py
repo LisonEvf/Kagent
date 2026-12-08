@@ -163,7 +163,10 @@ def test_trace_records_all_attempts():
     a = make(bad)
     r = a.analyze("300308")
     tr = trace_memory.get(r.trace_id)
-    assert len(tr["attempts"]) == 2, "重试过一次就应有两条尝试记录"
+    # 现在每次 attempt 内部会"驳回→回灌→再问一次"，所以一次失败分析留下
+    # 多条轨迹（≥2：至少每个 attempt 一条 validate 失败）。这里只钉住**可观测性**：
+    # 每次失败都留痕、都能读出原因，而不是死抠条数。
+    assert len(tr["attempts"]) >= 2, "失败必须留痕（每次驳回/重试各一条）"
     assert all(a_["ok"] is False for a_ in tr["attempts"])
     assert "88.88" in tr["attempts"][0]["detail"]
 
@@ -189,7 +192,10 @@ def test_trace_on_truncated_output():
 @pytest.mark.parametrize("errs,kind", [
     (["数字不在事实表内（疑似编造）：88.88"], "numeric"),
     (["含禁止词：必涨"], "forbidden"),
-    (["输出不是 JSON：xxx"], "json"),
+    # 「输出不是 JSON」不再由错误文本判定：它是**格式问题**的一个子集，
+    # 到底是截断/拒答/工具循环，要看原始输出与 finish_reason。
+    # 这两条现在归 analysis_failures.classify_failure 管（见 test_analysis_failures.py）。
+    (["输出不是 JSON：xxx"], "other"),
     (["输出被 max_tokens 截断：调大"], "truncated"),
     (["模型返回空内容（推理模型…"], "empty"),
     (["LLM 调用失败：超时"], "provider"),
@@ -199,7 +205,7 @@ def test_trace_on_truncated_output():
     (["judgement 为空"], "schema"),
 ])
 def test_failure_classification(errs, kind):
-    """失败要能分类：'模型胡编' 与 '白名单太严' 的处置完全不同。"""
+    """校验类失败要能细分：'模型胡编' 与 '白名单太严' 的处置完全不同。"""
     assert _classify_failure(errs) == kind
 
 

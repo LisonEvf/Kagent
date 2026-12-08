@@ -34,9 +34,27 @@ from datetime import datetime
 from typing import Any
 
 from kagent.contracts.stock_analysis import StockAnalysis
-from kagent.llm.providers import ProviderError, build_provider
-from kagent.live.narrator import check_numbers, looks_truncated, _salvage_json
+from kagent.live.analysis_failures import (
+    KIND_EMPTY,
+    KIND_FORMAT,
+    KIND_REFUSAL,
+    KIND_TOOL_LOOP,
+    KIND_TRUNCATED,
+    classify_failure,
+    describe,
+    retry_feedback,
+    validate_failure_kind,
+)
+from kagent.live.analysis_submit import (
+    SUBMIT_TOOL,
+    parse_submit_args,
+    submit_rejected,
+    submit_tool,
+    submit_tool_choice,
+)
+from kagent.live.narrator import _salvage_json, check_numbers, looks_truncated
 from kagent.live.stock_facts import FactSheet, build_stock_facts
+from kagent.llm.providers import ProviderError, build_provider
 from kagent.prompts.stock_analysis import (
     FIELD_LIMITS,
     MAX_DONT_DO,
@@ -52,6 +70,10 @@ from kagent.prompts.stock_analysis import (
 )
 from kagent.rules.thresholds import threshold_config
 
+# 单次 attempt 内，校验驳回后最多再给几次机会。
+# 1 次是有意的：把"具体错在哪"回灌之后模型还不改，多问几轮只是在烧 token
+# （实测同一份坏输出会被原样重复）。外层 attempt（fresh 上下文）再兜一次。
+MAX_REJECTIONS_PER_ATTEMPT = 1
 
 # ---------------------------------------------------------------- 预算
 
@@ -170,34 +192,53 @@ def _tools_enabled() -> bool:
 
 
 def _classify_failure(errs: list[str]) -> str:
-    """把校验失败归类，供 UI 用不同颜色/文案提示。
+    """校验类失败的细分（兼容旧取值：numeric/forbidden/...）。
 
-    之前所有失败都只显示一句"数字不在事实表内"，用户无法区分
-    「是模型胡编」还是「我们的白名单太严」——这两者的处置完全不同。
+    这里只处理**内容不合格**；"是不是 JSON / 是不是被截断 / 是不是在绕工具循环"
+    由 :mod:`kagent.live.analysis_failures` 根据原始输出判定——两者不能混。
     """
-    joined = " ".join(errs or [])
-    if "编造" in joined or "数字不在事实表" in joined:
-        return "numeric"
-    if "禁止词" in joined:
-        return "forbidden"
-    if "不是 JSON" in joined or "JSON" in joined:
-        return "json"
-    if "截断" in joined:
-        return "truncated"
-    if "空内容" in joined:
-        return "empty"
-    if "超时" in joined or "调用失败" in joined or "网络" in joined:
-        return "provider"
-    if "不在事实表" in joined:
-        return "numeric"
-    for key, kind in (("action", "action"), ("falsify", "falsify"),
-                      ("confidence", "confidence"), ("p_bull", "consistency"),
-                      ("目标位", "consistency"), ("止损位", "consistency"),
-                      ("盈亏比", "consistency"), ("judgement", "schema"),
-                      ("verdict", "schema")):
-        if key in joined:
-            return kind
-    return "other"
+    return validate_failure_kind(errs)
+
+
+def _is_tools_unsupported(res: Any) -> bool:
+    """provider 是否明确表示"不支持函数调用"。
+
+    OpenAI 兼容端点通常直接回 400；``providers.py`` 会把这类错误包成
+    ``ProviderError``（文本含 ``unsupported_tools``），这里统一识别。
+    离线/网关 provider 没有 tool 能力，也走这条降级。
+    """
+    if res is None:
+        return False
+    flags = getattr(res, "flags", None)
+    if isinstance(flags, dict) and flags.get("tools_unsupported"):
+        return True
+    return "unsupported_tools" in str(getattr(res, "error", "") or "")
+
+
+def _final_failure_kind(errs: list[str], raw: str, finish_reason: str,
+                        tool_rounds: int) -> str:
+    """降级时的最终失败分类（把"格式"与"内容"两条判定链合并成一个稳定值）。
+
+    判定顺序（**先具体、后细分**）：
+
+    1. ``classify_failure`` 按**原始输出 + finish_reason** 给出具体类别
+       （truncated / refusal / tool_loop / format / empty / provider…）；
+    2. 只有它判成 ``validate`` 或 ``other``（即"结构没问题、说不出更具体的事"）
+       时，才用错误文本细分出 numeric / forbidden / action / falsify 等。
+
+    ⚠️ 曾经在细分前加了一道"错误里含『拒答』就不细分"的排除，但 `"拒答" in "模型拒答"`
+    对同一份文本天然成立，把 refusal 自己排除掉了 → 被误标成 validate。
+    现在靠 **classify 已给出的类别**决定要不要细分，不再用关键词重复判断。
+    """
+    kind = classify_failure(
+        errs, raw, finish_reason,
+        tool_rounds=tool_rounds, tool_calls_made=tool_rounds,
+    )
+    if kind in ("validate", "other"):
+        vk = validate_failure_kind(errs)
+        if vk != "other":
+            return vk
+    return kind
 
 
 def _f_close(stock: dict[str, Any] | None) -> float:
@@ -437,7 +478,6 @@ class StockAnalyst:
         from copy import copy
 
         from kagent.llm import settings_store
-        from kagent.llm.providers import build_provider
 
         # settings_store.effective() 返回 SimpleNamespace（**不是** dataclass），
         # 所以不能用 dataclasses.replace —— 用 copy + setattr 通用地覆盖单个字段。
@@ -508,6 +548,8 @@ class StockAnalyst:
         last_prompt_tokens = 0
         last_completion_tokens = 0
         last_reasoning_chars = 0
+        # 工具轮次（跨 attempt 保留最后一次，用于失败归类判断"是不是一直在查数据"）
+        tool_rounds = 0
         # 校验失败重试一次（与 LLMClient 同口径）。
         # **注意**：循环内只做 break/continue，绝不能在循环里 return ——
         # 曾经写成"校验失败 continue、循环结束后顺序执行到成功分支的返回"，
@@ -524,39 +566,75 @@ class StockAnalyst:
                 tool_reg = None
         tool_schemas = tool_reg.schemas() if tool_reg is not None else None
 
-        for attempt in range(2):          # noqa: B007 - attempt 仅用于日志语义
+        for attempt in range(2):
             # ---- 带工具的多轮对话 ----
-            # 模型可能先要求查数据，拿到结果后再要一次，直到给出结论。
-            # 有界：工具次数由 ToolRegistry 限死（默认 6 次），轮次上限 4 轮，
-            # 防止 v1 时期的"工具循环出不来结论"重演。
+            # 模型可能先要求查数据，拿到数据后再交结论。
+            # **结论也走工具**（submit_analysis，见 analysis_submit.py）：
+            # 这样"查数据"和"交结论"是同一套机制，不会再出现「最后一轮忘了输出 JSON」；
+            # 而且参数由协议层做 JSON 解析，语法类失败基本清零。
             msgs: list[dict[str, Any]] = [
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": user_prompt},
             ]
+            # 第二次 attempt 时把上一次的错误**具体地**回灌给模型。
+            # 函数调用模式下要求它重新调 submit_analysis，而不是"只输出 JSON 文本"
+            # （后者会和工具协议打架，模型会被带到文本路径上）。
+            if attempt > 0:
+                feedback = retry_feedback(
+                    last_errs, last_text, last_finish,
+                    mode="tool" if tool_schemas else "text")
+                if feedback:
+                    msgs.append({"role": "user", "content": feedback})
+
             res: Any = None
             call_error = ""
-            # 预算分配（踩过的坑）：如果每轮都给满 16000，工具轮次的推理模型
-            # 会把预算全花在思考上，等真正要出 JSON 时已经没有余量 → 空返回。
-            # 所以：**中间的工具轮次给较小预算**（够决定调什么工具即可），
-            # 最后一轮（不再给 tools）给满预算用于产出完整 JSON。
+            payload: dict[str, Any] | None = None
+            payload_echo: dict[str, Any] = {}   # 被驳回那次的原始参数（回灌用）
+            submit_via = ""          # "tool" | "text"，用于轨迹与排障
+            submit_call_id = ""      # submit_analysis 的 tool_call id（回灌必须对上）
+            submit_round = -1        # 实际交卷发生在第几轮（-1 = 从未交卷）
+            tool_rounds = 0
+            rejections = 0           # 本 attempt 内被校验驳回的次数（上限见 MAX_REJECTIONS_PER_ATTEMPT）
+            clean: dict[str, Any] = {}
+            errs: list[str] = []
+            # 轮次上限：数据轮给 3 次，之后强制造卷（第 4 轮只留 submit_analysis）
             for _round in range(4):
                 is_final_round = _round >= 3
-                # **每一轮都给满预算**。教训：
-                # 曾假设"给了 tools 的轮次只会返回短小的调用指令，用小预算即可"，
-                # 实测 completion_tokens 直接吃到 3000 上限、思考 7096 字符——
-                # 推理模型在任何一轮都可能先做长推理，小预算必然截断。
-                # 预算的意义是"防失控"，不是"省钱"；这里一律给满。
+                # **每一轮都给满预算**。教训：曾假设"给 tools 的轮次只会返回短小
+                # 调用指令、用小预算即可"，实测推理模型在任何一轮都可能先做长推理，
+                # 小预算必然截断。预算的意义是"防失控"，不是"省钱"。
                 budget = self._output_budget()
+                # 本轮给模型的工具集：
+                # - 数据轮：数据工具 + submit_analysis
+                # - 收口轮：**只给 submit_analysis**，且 tool_choice 强制指定
+                #   —— 逼它必须交卷，而不是再查一轮数据
+                round_tools: list[dict[str, Any]] | None = None
+                round_choice: str | dict[str, Any] | None = None
+                if tool_schemas:
+                    round_tools = [submit_tool()] if is_final_round else [*tool_schemas, submit_tool()]
+                    if is_final_round:
+                        round_choice = submit_tool_choice()
                 try:
                     res = provider.complete(
                         msgs,
                         temperature=float(threshold_config("stock_analysis.temperature", 0.6) or 0.6),
                         max_tokens=budget,
                         json_mode=True,
-                        tools=tool_schemas if (tool_schemas and not is_final_round) else None,
+                        tools=round_tools,
+                        tool_choice=round_choice,
                     )
-                except TypeError:
-                    # 老 provider 不支持 tools 参数 → 退回无工具调用
+                except TypeError as exc:
+                    # "不支持 tools 参数" 的判定必须严格：**只认签名不匹配**。
+                    # 早期实现裸 `except TypeError:`，会把 provider 内部任何 TypeError
+                    # （构造参数错、字段缺省…）都误当成"不支持 tools"，然后静默重跑一次，
+                    # 把真正的 bug 掩盖成"模型异常"。这里先看错误文本再决定。
+                    if "tool" not in str(exc).lower():
+                        call_error = f"LLM 异常：TypeError: {exc}"
+                        break
+                    # 老 provider 不支持 tools 参数 → 退回纯文本 JSON 模式（P2 降级）
+                    trace_attempts.append({"attempt": attempt + 1, "stage": "tools",
+                                           "ok": False,
+                                           "detail": "provider 不接受 tools 参数，改用纯文本 JSON 模式"})
                     try:
                         res = provider.complete(
                             msgs,
@@ -578,38 +656,131 @@ class StockAnalyst:
                     call_error = f"LLM 异常：{type(exc).__name__}: {exc}"
                     break
 
-                if not getattr(res, "tool_calls", None):
-                    break
-                # 模型要求调工具：执行 → 以 role=tool 回灌 → 再问一次
-                msgs.append({
-                    "role": "assistant",
-                    "content": res.text or "",
-                    "tool_calls": [{"id": tc.get("id") or f"call_{i}",
-                                    "type": "function",
-                                    "function": {"name": tc.get("name", ""),
-                                                 "arguments": json.dumps(
-                                                     tc.get("arguments", {}), ensure_ascii=False)}}
-                                   for i, tc in enumerate(res.tool_calls)],
-                })
-                for i, tc in enumerate(res.tool_calls):
-                    result_text = (
-                        tool_reg.execute(tc.get("name", ""), tc.get("arguments", {}))
-                        if tool_reg is not None
-                        else json.dumps({"error": "NO_TOOLS"}, ensure_ascii=False)
-                    )
-                    msgs.append({"role": "tool",
-                                 "tool_call_id": tc.get("id") or f"call_{i}",
-                                 "content": result_text})
-                if tool_reg is not None and tool_reg.exhausted:
-                    # 工具次数用尽：要求模型就地收口，不再继续查
-                    msgs.append({"role": "user",
-                                 "content": "工具调用次数已达上限，请基于现有信息立即给出最终 JSON 结论。"})
-                    break
-                if _round >= 2:
-                    # 已用掉 3 轮查数据：也必须收口了，否则预算与时间都不够
-                    msgs.append({"role": "user",
-                                 "content": "请立即基于以上全部信息给出最终 JSON 结论，不要再调用工具。"})
-                    break
+                if _is_tools_unsupported(res):
+                    # provider 明确表示不支持 tools → 本轮弃用工具，走纯文本 JSON
+                    tool_schemas = None
+                    trace_attempts.append({"attempt": attempt + 1, "stage": "tools",
+                                           "ok": False,
+                                           "detail": "provider 不支持函数调用，已降级为纯文本 JSON 模式"})
+                    try:
+                        res = provider.complete(
+                            msgs, temperature=float(
+                                threshold_config("stock_analysis.temperature", 0.6) or 0.6),
+                            max_tokens=budget, json_mode=True)
+                    except Exception as exc:  # noqa: BLE001
+                        call_error = f"LLM 调用失败：{exc}"
+                        break
+
+                calls = list(getattr(res, "tool_calls", None) or [])
+                # 本轮响应的原始字段（内层循环里校验驳回时要写进轨迹，所以在这里取）
+                text = str(getattr(res, "text", "") or "")
+                latency = int(getattr(res, "latency_ms", 0) or 0)
+                model = str(getattr(res, "model", "") or "")
+                last_text = text
+                last_finish = str(getattr(res, "finish_reason", "") or "")
+                last_prompt_tokens = int(getattr(res, "prompt_tokens", 0) or 0)
+                last_completion_tokens = int(getattr(res, "completion_tokens", 0) or 0)
+                last_reasoning_chars = len(str(getattr(res, "reasoning_text", "") or ""))
+                # ① 模型交卷了：submit_analysis 的参数就是结论
+                submitted = next(
+                    (tc for tc in calls if str(tc.get("name")) == SUBMIT_TOOL), None)
+                if submitted is not None:
+                    payload = parse_submit_args(submitted.get("arguments"))
+                    payload_echo = dict(submitted.get("arguments") or {}) \
+                        if isinstance(submitted.get("arguments"), dict) else {}
+                    submit_via = "tool"
+                    submit_call_id = str(submitted.get("id") or "call_submit")
+                    submit_round = _round
+                    if payload is None:
+                        # 参数解析失败也要按协议回灌，否则下一轮请求非法
+                        msg = f"submit_analysis 参数无法解析：{str(submitted.get('raw_arguments'))[:120]}"
+                        last_errs = [msg]
+                        trace_attempts.append({"attempt": attempt + 1, "stage": "submit",
+                                               "ok": False, "detail": msg})
+                        msgs.extend(submit_rejected(
+                            submit_call_id, "参数不是合法 JSON", [msg], payload_echo))
+                        continue
+                    # ⚠️ 解析成功时**跳过分支①②**，直接落到下面的统一校验块。
+                    # 否则会掉进 `if calls:` —— 又一次把同一个 submit 当数据工具执行，
+                    # 然后把 payload 覆盖成 None（实测表现为连续 4 次同样请求）。
+                elif calls:
+                    tool_rounds += 1
+                    msgs.append({
+                        "role": "assistant",
+                        "content": res.text or "",
+                        "tool_calls": [{"id": tc.get("id") or f"call_{i}",
+                                        "type": "function",
+                                        "function": {"name": tc.get("name", ""),
+                                                     "arguments": json.dumps(
+                                                         tc.get("arguments", {}), ensure_ascii=False)}}
+                                       for i, tc in enumerate(calls)],
+                    })
+                    for i, tc in enumerate(calls):
+                        result_text = (
+                            tool_reg.execute(tc.get("name", ""), tc.get("arguments", {}))
+                            if tool_reg is not None
+                            else json.dumps({"error": "NO_TOOLS"}, ensure_ascii=False)
+                        )
+                        msgs.append({"role": "tool",
+                                     "tool_call_id": tc.get("id") or f"call_{i}",
+                                     "content": result_text})
+                    if is_final_round:
+                        # 收口轮还在调数据工具 = 它没听指令。下一圈强制交卷。
+                        last_errs = ["工具调用轮次用尽仍未交出结论（模型持续查数据）"]
+                        trace_attempts.append({"attempt": attempt + 1, "stage": "tool_loop",
+                                               "ok": False, "detail": last_errs[0]})
+                        continue
+                    continue
+
+                # ③ 既没交卷也没调工具：模型用文字回复了，尝试从文本里抽取 JSON
+                if payload is None:
+                    payload = _extract_json(str(getattr(res, "text", "") or ""))
+                    if payload is not None:
+                        submit_via = "text"
+
+                # ---- 交卷即校验（tool 与 text 两条通道共用）----
+                # 踩过的坑：校验失败原本直接跳到下一个 attempt（全新 messages），
+                # 模型看不到自己的提交错在哪，只能原地重复同一个错
+                # （实测 600519 连续两次"数字编造"）。现在在同一 attempt 内闭环：
+                #   驳回 → 按 tool 协议回灌 → 再问一次
+                if payload is not None:
+                    clean, errs = validate_payload(payload, facts.allowed,
+                                                   close=_f_close(stock),
+                                                   facts_lines=facts.lines)
+                    if not errs:
+                        last_errs = []              # 清掉上一轮的残留，避免外层误判为"失败"
+                        break                       # 通过
+                    last_errs = errs
+                    rejections += 1
+                    trace_attempts.append({"attempt": attempt + 1, "stage": "validate",
+                                           "ok": False, "detail": "；".join(errs)[:400],
+                                           "chars": len(text), "submit_via": submit_via,
+                                           "submit_round": submit_round})
+                    if submit_via == "tool":
+                        verdict = describe(
+                            _final_failure_kind(errs, text, last_finish, tool_rounds),
+                            errs).label
+                        # 按 tool 协议回灌：assistant 复述 + tool 驳回理由。
+                        # 不回灌的话模型以为自己"还没提交"，会再调一次同名工具。
+                        msgs.extend(submit_rejected(
+                            str(submit_call_id or "call_submit"), verdict, errs,
+                            payload_echo))
+                    else:
+                        fb = retry_feedback(errs, last_text, last_finish, mode="text")
+                        if fb:
+                            msgs.append({"role": "user", "content": fb})
+                    payload = None
+                    # 同一个错误同一份反馈已经贴进去了：答案不会再变，重问无意义。
+                    # （"最多 4 轮"是给**工具**用的预算——模型要查数据时才有意义；
+                    #   校验驳回只再给一次机会，还不改就说明它做不到。）
+                    # 注意：要**回到内层循环再问一次**（continue），不是 break——
+                    # break 会让外层把 payload=None 判成"输出不是 JSON"，
+                    # 把真实的校验错误（编造数字/禁止词）覆盖掉。
+                    if rejections >= MAX_REJECTIONS_PER_ATTEMPT:
+                        break
+                    continue
+
+            # ---- 出内层循环：要么拿到通过校验的结论，要么有 last_errs ----
 
             if call_error or res is None:
                 last_errs = [call_error or "LLM 未返回响应"]
@@ -629,39 +800,64 @@ class StockAnalyst:
             # 推理模型把预算花在思考上 → content 为空；截断 → JSON 不完整。
             # 这两种都不是"模型给了个坏 JSON"，要明确区分，否则用户换模型的动机都看不清。
             if getattr(res, "empty_content", False):
-                last_errs = ["模型返回空内容（推理模型可能把预算花在思考上）："
-                             "检查 llm_max_output_tokens 或换更强的模型"]
+                last_errs = [
+                    "模型返回空内容（推理模型可能把预算花在思考上）："
+                    + "检查 llm_max_output_tokens 或换更强的模型",
+                ]
                 trace_attempts.append({"attempt": attempt + 1, "stage": "content",
                                        "ok": False, "detail": last_errs[0]})
                 break
+            # 截断判定放在"抽 JSON"之前：一旦被截断，任何抽取结果都不可信
+            # （``_salvage_json`` 会截到最后一个 ``}``，把半截 JSON 伪装成完整）。
+            # ``looks_truncated`` 已修成先剥围栏再判断，``{```json`` 开头也能识别。
             if getattr(res, "truncated", False) or looks_truncated(text):
                 last_errs = ["输出被 max_tokens 截断：调大 llm_max_output_tokens"]
-                trace_attempts.append({"attempt": attempt + 1, "stage": "content",
+                trace_attempts.append({"attempt": attempt + 1, "stage": "truncated",
                                        "ok": False, "detail": last_errs[0],
-                                       "chars": len(text)})
+                                       "chars": len(text), "finish": last_finish})
                 continue
 
-            payload = _extract_json(text)
-            if payload is None:
-                last_errs = [f"输出不是 JSON：{text[:80]}"]
-                trace_attempts.append({"attempt": attempt + 1, "stage": "json",
-                                       "ok": False, "detail": last_errs[0],
-                                       "chars": len(text)})
-                continue
-
-            clean, errs = validate_payload(payload, facts.allowed, close=_f_close(stock),
-                                                 facts_lines=facts.lines)
             if errs:
+                # 校验没过（驳回次数用尽）：**保留真实错误**，不要被下面的
+                # "没拿到 payload"分支覆盖成"输出不是 JSON"。这是踩过的坑——
+                # 驳回后把 payload 复位成 None，下一轮外层会把真实原因
+                # （编造数字/禁止词）洗成一句无用的"不是 JSON"。
                 last_errs = errs
                 trace_attempts.append({"attempt": attempt + 1, "stage": "validate",
                                        "ok": False, "detail": "；".join(errs)[:400],
                                        "chars": len(text)})
                 continue
 
+            if payload is None:
+                # 走到这里说明这一轮既没交卷、也没抽出 JSON。按**证据**细分原因，
+                # 而不是一律报「输出不是 JSON」——截断/拒答/工具循环的修法完全不同。
+                kind = classify_failure(
+                    ["输出不是 JSON"], text, last_finish,
+                    tool_rounds=tool_rounds, tool_calls_made=tool_rounds)
+                if kind == KIND_TRUNCATED:
+                    last_errs = ["输出被 max_tokens 截断：调大 llm_max_output_tokens"]
+                elif kind == KIND_REFUSAL:
+                    last_errs = [f"模型拒答（没有给出结论）：{text[:80]}"]
+                elif kind == KIND_TOOL_LOOP:
+                    last_errs = ["工具调用轮次用尽仍未交出结论（收口轮也未调用 submit_analysis）"]
+                elif kind == KIND_EMPTY:
+                    last_errs = ["模型返回空内容"]
+                else:
+                    last_errs = [f"输出不是 JSON：{text[:80]}"]
+                trace_attempts.append({"attempt": attempt + 1,
+                                       "stage": "json" if kind == KIND_FORMAT else kind,
+                                       "ok": False, "detail": last_errs[0],
+                                       "chars": len(text), "finish": last_finish})
+                if kind == KIND_EMPTY:
+                    # 空内容重试无意义（同一模型同一预算只会再空一次）
+                    break
+                continue
+
             self.budget.record(code)
             self.total_ok += 1
             trace_attempts.append({"attempt": attempt + 1, "stage": "validate",
-                                   "ok": True, "detail": "通过", "chars": len(text)})
+                                   "ok": True, "detail": f"通过（结论来自{submit_via}）",
+                                   "chars": len(text), "submit_via": submit_via})
             from kagent.contracts.stock_analysis import AnalysisPlan
 
             rec_id = self._next_id(code)
@@ -672,6 +868,7 @@ class StockAnalyst:
                 reasoning_chars=last_reasoning_chars, attempts=trace_attempts,
                 final_source="llm", failure_kind="", model=model, latency_ms=latency,
                 stock=stock, tool_runs=(tool_reg.runs if tool_reg is not None else []),
+                submit_via=submit_via,
             )
             return StockAnalysis(
                 id=rec_id,
@@ -703,17 +900,26 @@ class StockAnalyst:
         self.last_error = "；".join(last_errs)[:300] or "LLM 未产出可用结果"
         rec = self._fallback(code, name, self.last_error, trigger=trigger,
                              stock=stock, facts=facts)
+        fail_kind = _final_failure_kind(last_errs, last_text, last_finish, tool_rounds)
+        # 失败分类直接写进返回对象：UI 不用再从 error 文本里猜"到底是哪种错"。
+        # ⚠️ 赋值必须针对 pydantic 模型里**已声明**的字段，否则 pydantic 默认
+        # 会静默忽略（不报错、字段仍是默认值）——排查过一次才发现的坑。
+        rec = rec.model_copy(update={
+            "failure_kind": fail_kind,
+            "failure_hint": describe(fail_kind, last_errs).to_dict(),
+        })
         # 失败也必须留轨迹：这是排查"为什么降级"的唯一抓手
         self._emit_trace(
             trace_id=rec.id, code=code, user_prompt=user_prompt, facts=facts,
             raw_response=last_text, parsed_ok=False, finish_reason=last_finish,
             prompt_tokens=last_prompt_tokens, completion_tokens=last_completion_tokens,
             reasoning_chars=last_reasoning_chars, attempts=trace_attempts,
-            final_source="rules", failure_kind=_classify_failure(last_errs),
+            final_source="rules", failure_kind=fail_kind,
             model=model, latency_ms=latency, stock=stock,
             tool_runs=(tool_reg.runs if tool_reg is not None else []),
         )
-        rec.trace_id = rec.id
+        # trace_id 同样走 model_copy（原因同上：直接赋值会被 pydantic 静默忽略）
+        rec = rec.model_copy(update={"trace_id": rec.id})
         return rec
 
     # ---- 轨迹 ----
@@ -723,7 +929,8 @@ class StockAnalyst:
                     attempts: list[dict[str, Any]], final_source: str, failure_kind: str,
                     model: str, latency_ms: int, stock: dict | None,
                     tool_runs: list[Any] | None = None,
-                    final_prompt: str = "") -> None:
+                    final_prompt: str = "",
+                    submit_via: str = "") -> None:
         """生成并落盘轨迹。**永不抛异常**——轨迹失败不能影响分析结果返回。"""
         try:
             from kagent.contracts.analysis_trace import AnalysisTrace, ToolCallRecord
@@ -748,6 +955,15 @@ class StockAnalyst:
                     latency_ms=int(r.latency_ms or 0), bytes=int(r.result_chars or 0),
                     note=("命中缓存，未重复查询" if getattr(r, "cached", False)
                           else (r.error or "模型主动查询")),
+                ))
+            # ③ 结论交付方式：工具通道 = 调用了 submit_analysis（属于正常路径，不额外记一条"查询"）；
+            # 只有**文本兜底**值得单独留痕——它意味着模型没遵守函数调用约定，
+            # 排查"为什么有时走 tool、有时走 text"时要能看见。
+            if submit_via == "text":
+                calls.append(ToolCallRecord(
+                    name="submit_via_text",
+                    args={"via": "text"}, ok=False,
+                    note="模型用文本回复，结论由程序从文本中抽取（未调用 submit_analysis）",
                 ))
             trace = AnalysisTrace.build(
                 trace_id=trace_id, code=code,

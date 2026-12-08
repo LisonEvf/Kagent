@@ -144,6 +144,14 @@ class StockAnalysis(BaseModel):
     prompt_version: str = "v1.0"
     trace_id: str = Field(
         default="", description="对应 AnalysisTrace.id，供 UI 打开「分析轨迹」；空=无轨迹")
+    failure_kind: str = Field(
+        default="",
+        description="降级原因分类：truncated/refusal/tool_loop/format/numeric/forbidden/"
+                    "action/falsify/confidence/provider/empty/unsupported/other。"
+                    "不同类别修法完全不同，UI 据此给不同提示")
+    failure_hint: dict[str, str] = Field(
+        default_factory=dict,
+        description="{'kind','label','hint'}：给人看的一句话原因 + 该怎么修")
 
     @field_validator("falsify")
     @classmethod

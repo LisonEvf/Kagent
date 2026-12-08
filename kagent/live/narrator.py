@@ -222,11 +222,44 @@ def _salvage_json(raw: str) -> str | None:
 
 
 def looks_truncated(raw: str) -> bool:
-    """判断输出是否被 max_tokens 截断（JSON 不完整且末尾没有闭合括号）。"""
+    """判断输出是否被 max_tokens 截断（JSON 不完整且末尾没有闭合括号）。
+
+    ## 为什么不能只看"是否以 { 开头"
+
+    旧实现要求 ``raw.strip().startswith("{")``，于是模型用 markdown 围栏输出时：
+
+        ```json
+        {"action": "watch", "confide      ← 被截断
+
+    开头是 ``` 而不是 {，判定失败 → 这个"被截断"的样本被归类成「输出不是 JSON」。
+    而这两类失败的处置**完全相反**（截断要加预算，格式问题才改提示词），
+    误分类直接把排查方向带偏。所以这里先剥掉围栏/前后说明，再看有没有 JSON 结构。
+
+    判定很保守：只认"看起来像 JSON 但括号没闭合"。宁可漏报（当成格式问题），
+    也不要把一段正常文字误报成截断。
+    """
     if not raw:
         return False
     t = raw.strip()
-    return t.startswith("{") and not t.rstrip().endswith("}")
+    # 去掉 markdown 围栏（保留围栏里的内容）
+    if "```" in t:
+        chunks = [c.strip() for c in t.split("```") if c.strip()]
+        if chunks:
+            chunk = chunks[0]
+            if chunk.lower().startswith("json"):
+                chunk = chunk[4:].strip()
+            if chunk[:1] in "{[":
+                t = chunk
+    # 从第一个 { / [ 开始找 JSON 结构（允许前面有"分析如下："这类废话）
+    start = min([i for i in (t.find("{"), t.find("[")) if i >= 0], default=-1)
+    if start < 0:
+        return False
+    body = t[start:].rstrip()
+    if not body:
+        return False
+    head = body[0]
+    tail = {"{": "}", "[": "]"}[head]
+    return not body.endswith(tail)
 
 
 def _history_text() -> str:

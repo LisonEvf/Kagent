@@ -174,7 +174,9 @@ def test_allowed_numbers_blocks_fabrication():
         (payload(falsify=[]), "falsify"),
         (payload(reason="必涨，稳赚"), "禁止词"),
         (payload(confidence=1.7), "confidence"),
-        ("抱歉，我无法分析。", "JSON"),
+        # 从「不是 JSON」改成「拒答」：模型只回一句"无法分析"属于拒答，
+        # 修法是换模型；而格式问题才要改提示词。混成一句会把排查方向带偏。
+        ("抱歉，我无法分析。", "拒答"),
         ('{"action":"watch","confidence":0.6,"struct', "截断"),
     ],
 )

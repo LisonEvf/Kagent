@@ -46,6 +46,14 @@ class ProviderResult:
     finish_reason: str = ""
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    # 扩展标记：比如 ``tools_unsupported=True`` 表示端点明确拒绝 tools 参数。
+    # 调用方据此**降级到纯文本 JSON 模式**，而不是把这次失败算成模型的问题。
+    flags: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def tools_unsupported(self) -> bool:
+        """端点是否明确表示不支持 tools / 函数调用。"""
+        return bool(self.flags.get("tools_unsupported"))
 
     @property
     def empty_content(self) -> bool:
@@ -253,6 +261,21 @@ class OpenAICompatibleProvider:
                     payload.pop("response_format", None)
                     payload.pop("enable_thinking", None)
                     resp = client.post(self._endpoint(), json=payload, headers=headers)
+
+                # P2 降级：端点明确拒绝 tools / 函数调用。
+                # 不把这次当成"模型失败"，而是降级成纯文本 JSON 模式再问一次——
+                # 否则一个不支持 tools 的网关会让所有分析都降级到规则模板。
+                flags: dict[str, Any] = {}
+                if resp.status_code in (400, 404, 422, 501) and tools:
+                    low = resp.text.lower()
+                    if any(k in low for k in ("tool", "function", "unsupported", "not support")):
+                        flags["tools_unsupported"] = True
+                        payload.pop("tools", None)
+                        payload.pop("tool_choice", None)
+                        # 撤掉工具后恢复 JSON 模式（之前为了兼容 tools 主动关掉了它）
+                        if json_mode:
+                            payload["response_format"] = {"type": "json_object"}
+                        resp = client.post(self._endpoint(), json=payload, headers=headers)
                 resp.raise_for_status()
                 body = resp.json()
         except httpx.TimeoutException as exc:
@@ -312,6 +335,7 @@ class OpenAICompatibleProvider:
             prompt_tokens=int(usage.get("prompt_tokens") or 0),
             completion_tokens=int(usage.get("completion_tokens") or 0),
             tool_calls=tool_calls,
+            flags=flags,
         )
 
 
