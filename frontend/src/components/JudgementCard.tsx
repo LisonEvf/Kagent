@@ -22,6 +22,14 @@ const STANCE_LABEL: Record<string, string> = {
   OBSERVE: '观察',
 }
 
+/** 盘内验证点的结果文案。**未到时间/缺数据都不是证伪。** */
+const RESULT_LABEL: Record<string, string> = {
+  hit: '成立',
+  miss: '证伪',
+  pending: '缺数据',
+  skipped: '未到',
+}
+
 export function JudgementCard({
   j,
   decision,
@@ -117,6 +125,47 @@ export function JudgementCard({
             {showBreak ? '收起打分分解' : '打分分解 ▾'}
           </button>
         </div>
+
+        {/* 盘内验证点：让判断在**当前阶段**就能被检验，而不是都等次日 */}
+        {(j.intraday_points?.length ?? 0) > 0 && (
+          <div className="jintraday">
+            <div className="ji-head">
+              <span className="lb">盘内验证</span>
+              <span className="faint">{j.intraday_phase_label}</span>
+              {j.intraday_summary && (
+                <span className={`ji-sum ${j.intraday_summary.miss > 0 ? 'bad' : 'ok'}`}>
+                  {j.intraday_summary.note}
+                </span>
+              )}
+            </div>
+            {j.intraday_points!.map((p) => (
+              <div className={`ji-row ${p.result ?? ''}`} key={p.at + p.label}
+                title={`判据：${p.criterion}`}>
+                <span className="ji-at mono">{p.at}</span>
+                <span className={`ji-res ${p.result ?? ''}`}>
+                  {RESULT_LABEL[p.result ?? ''] ?? '—'}
+                </span>
+                <span className="ji-label">{p.label}</span>
+                <span className="ji-note faint">{p.note ?? p.criterion}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* 基于复盘：这张判断的同类历史表现 */}
+        {j.review_context && (j.review_context.settled_total > 0 || j.review_context.own_flips > 0) && (
+          <div className="jreview">
+            <span className="lb">复盘先验</span>
+            <span className="faint">{j.review_context.prior_note}</span>
+            {j.review_context.own_flips > 0 && (
+              <span className="jr-flip" title={j.review_context.recent_flips.map((f) => `${f.cause}：${f.lesson}`).join('\n')}>
+                同类曾证实后证伪 {j.review_context.own_flips} 次
+                {j.review_context.own_flip_causes.length > 0 &&
+                  `（${j.review_context.own_flip_causes.join('/')}）`}
+              </span>
+            )}
+          </div>
+        )}
 
         {showBreak && (
           <div className="jbreak">

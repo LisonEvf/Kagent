@@ -291,6 +291,19 @@ export interface MetricChip {
   tone: Tone
 }
 
+/** 盘内验证点：一个带明确时刻与判据的可检验断言。 */
+export interface IntradayPoint {
+  at: string
+  phase: string
+  label: string
+  criterion: string
+  refs: string[]
+  strict: boolean
+  /** hit / miss / pending / skipped —— 未到时间与缺数据都不算证伪 */
+  result?: string
+  note?: string
+}
+
 export interface Judgement {
   id: string
   seq: number
@@ -318,6 +331,25 @@ export interface Judgement {
   concepts: string[]
   next_check: string
   horizon: string
+  /** 盘内可验证的时间点（09:26 / 10:00 / 13:30 / 14:45），到点即求值。
+   *  与次日验证并存：盘内抓到问题当场证伪，盘中确认只是"当前阶段成立"。 */
+  intraday_points?: IntradayPoint[]
+  intraday_phase?: string
+  intraday_phase_label?: string
+  intraday_summary?: { hit: number; miss: number; pending: number; note: string }
+  /** 基于历史复盘的先验：同类判断过去被结算成什么结果。 */
+  review_context?: {
+    settled_total: number
+    hit: number
+    miss: number
+    changed: number
+    accuracy: number | null
+    prior_note: string
+    /** 该判断自己曾经被证实后证伪过多少次（最该警惕） */
+    own_flips: number
+    own_flip_causes: string[]
+    recent_flips: Array<{ title: string; cause: string; lesson: string; at: string }>
+  }
   narrative_source: 'template' | 'llm'
   fallback_used: boolean
   /** A5（D7-25）：同轴对立面。confidence = 1 − 主卡置信度。 */

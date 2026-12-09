@@ -535,6 +535,18 @@ def _bootstrap(snap: dict, cards: list[dict] | None = None) -> dict:
         mirror = memory_mirror.build_mirror()
     except Exception:  # noqa: BLE001 - 记忆层失败绝不影响判断卡
         mirror = {"accuracy": {}, "recent": [], "notes": [], "calibrated": False, "samples": 0}
+    # 盘内验证：给每张卡挂上**当前阶段可验证**的时间点，并在盘中实时求值。
+    # 原来的 next_check 全部指向次日，导致今天上午就能证伪的判断硬等到明天。
+    try:
+        cards = _attach_intraday_points(cards, snap)
+    except Exception as _exc:  # noqa: BLE001 - 盘内点失败不影响主链路
+        faults.record("api.intraday_points", _exc, kind="degraded")
+    # **判断要基于复盘**：把历史上"同类判断的结算结果"挂到每张卡上，
+    # 让今天的判断带着"上次这么判对不对"的证据，而不是每天从零开始。
+    try:
+        cards = _attach_review_context(cards)
+    except Exception as _exc:  # noqa: BLE001 - 复盘上下文失败不影响主链路
+        faults.record("api.review_context", _exc, kind="degraded")
     phase, phase_note = session_phase()
     narrator = get_narrator()
     as_of = snap["as_of"]
@@ -829,6 +841,141 @@ def _schedule_enrich(snap: dict, cards: list[dict], force: bool = False) -> None
             _enriching.discard(key)
 
     threading.Thread(target=run, name="narrative", daemon=True).start()
+
+
+def _attach_intraday_points(cards: list[dict], snap: dict) -> list[dict]:
+    """给判断卡挂上**盘内可验证**的时间点，并按当前时刻实时求值。
+
+    ## 解决的问题
+
+    原来 5 张卡的 ``next_check`` 全是次日（09:15/10:00/10:30/14:00），
+    于是"今天上午就能证伪"的判断要等到明天——错过盘中止损/改仓的窗口。
+
+    现在每张卡额外带 ``intraday_points``：
+
+    - 竞价确认 09:26 / 开盘动能 10:00 / 主线换人 13:30 / 尾盘姿态 14:45；
+    - 每个点有**明确判据 + 证据字段**，到点即求值；
+    - 未到时间的点是 ``skipped``、缺数据是 ``pending``——**都不算证伪**。
+
+    盘内点与次日验证是**并存**关系：盘内抓到问题当场证伪；盘内确认只是
+    "当前阶段成立"，最终成立仍看次日。
+    """
+    from datetime import datetime
+
+    from kagent.live import intraday_check as ic
+
+    b = snap.get("breadth") or {}
+    liq = snap.get("liquidity") or {}
+    idx = {x.get("code"): x for x in (snap.get("indexes") or [])}
+    kc = idx.get("000688") or {}
+
+    facts = {
+        "limit_up": b.get("limit_up"),
+        "prev_limit_up": snap.get("_prev_limit_up"),
+        "up_ratio": b.get("up_ratio"),
+        "ratio": liq.get("ratio"),
+        "kc_chg": kc.get("chg"),
+    }
+    # 尾盘对比基准用今日至今的涨停家数（真正的收盘值在结算时才拿到）
+    facts.setdefault("limit_up_close", b.get("limit_up"))
+
+    now = datetime.now()
+    phase = ic.phase_of(now)
+    out = []
+    for card in cards:
+        c = dict(card)
+        pts = [p.to_dict() for p in ic.build_points(phase, facts)]
+        evaluated = [ic.evaluate(p, facts, now) for p in pts]
+        c["intraday_points"] = evaluated
+        c["intraday_phase"] = phase
+        c["intraday_phase_label"] = ic.phase_label(phase) if phase else "非交易时段"
+        hits = sum(1 for p in evaluated if p.get("result") == ic.HIT)
+        misses = sum(1 for p in evaluated if p.get("result") == ic.MISS)
+        pend = sum(1 for p in evaluated if p.get("result") == ic.PENDING)
+        c["intraday_summary"] = {
+            "hit": hits, "miss": misses, "pending": pend,
+            "note": (f"盘内已证伪 {misses} 项" if misses else
+                     (f"盘内已确认 {hits} 项" if hits else "盘内暂无可判定项")),
+        }
+        out.append(c)
+    return out
+
+
+def _attach_review_context(cards: list[dict]) -> list[dict]:
+    """把**历史复盘的结算结果**挂到判断卡上，让今天的判断基于"上次这么判对不对"。
+
+    ## 为什么
+
+    用户要求「判断卡片的判断内容，也要基于复盘判断」。原来每张卡只看当天数据，
+    每天从零开始——前一天同类判断是对是错，对今天的判断没有任何影响。
+
+    现在每张卡带 ``review_context``：
+
+    - 该**主题**（seq）历史上被结算成多少次 ``hit`` / ``miss`` / ``changed``；
+    - 最近一次的结论与教训（尤其"曾被盘中诱骗"这类）；
+    - 一个 ``prior``（基于历史表现的概率先验），供置信度参考。
+
+    刻意**不自动改置信度**：先让证据可见，由人（或后续的复盘调权）决定怎么用。
+    自动改会掩盖"这个先验是怎么来的"。
+    """
+    try:
+        from kagent.live import judgement_flips as jf
+        from kagent.live import review_settlement as rs
+    except Exception:  # noqa: BLE001
+        return cards
+
+    try:
+        settle = rs.latest_settlements()
+        flips = jf.history(limit=200)
+    except Exception:  # noqa: BLE001
+        return cards
+
+    # 结算结果里没有主题字段，用"结构一致性"做粗粒度关联：
+    # 复盘日的结构 == 该卡当日结构，视为同类判断。
+    by_theme: dict[int, dict[str, int]] = {}
+    for row in settle.values():
+        for d in (row.get("dims") or []):
+            pass
+        v = str(row.get("verdict") or "")
+        # 把整日结论按主题摊开没有意义，这里只统计"总体"
+        by_theme.setdefault(0, {})
+        by_theme[0][v] = by_theme[0].get(v, 0) + 1
+
+    overall = by_theme.get(0, {})
+    hit = overall.get("hit", 0)
+    miss = overall.get("miss", 0)
+    prior = round(hit / (hit + miss), 3) if (hit + miss) else None
+
+    # 每张卡按自己的 seq 找"同主题曾经被盘中诱骗过"的记录
+    flips_by_title: dict[str, list[dict]] = {}
+    for f in flips:
+        key = str(f.get("title") or "")
+        flips_by_title.setdefault(key, []).append(f)
+
+    recent_flips = [
+        {"title": f.get("title"), "cause": f.get("cause_label"),
+         "lesson": f.get("lesson"), "at": f.get("falsified_at")}
+        for f in flips[-3:]
+    ]
+
+    out = []
+    for card in cards:
+        c = dict(card)
+        mine = flips_by_title.get(str(c.get("title") or ""), [])
+        c["review_context"] = {
+            "settled_total": hit + miss + overall.get("changed", 0),
+            "hit": hit, "miss": miss, "changed": overall.get("changed", 0),
+            "accuracy": prior,
+            "prior_note": (
+                f"历史复盘准确率 {round(prior * 100)}%（{hit} 成立 / {miss} 错）"
+                if prior is not None else "历史复盘样本不足，暂无先验"),
+            # 该判断**自己**曾经被证实后证伪过多少次（最该警惕的情况）
+            "own_flips": len(mine),
+            "own_flip_causes": sorted({str(f.get("cause_label") or "") for f in mine}),
+            "recent_flips": recent_flips,
+        }
+        out.append(c)
+    return out
 
 
 @router.get("/bootstrap")

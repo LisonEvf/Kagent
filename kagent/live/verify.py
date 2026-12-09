@@ -294,6 +294,29 @@ class VerificationEngine:
                     "at": now,
                     "hits": [p for p in points if p["result"] == "hit"],
                 }
+                # **证实后又证伪**：曾经 CONFIRMED、现在 FALSIFIED。
+                # 这是最有价值的一类样本，必须当场记录并判定成因
+                # （市场变了 vs 盘中诱骗），而不是等事后再想。
+                if prev_status == CONFIRMED and new_status == FALSIFIED:
+                    try:
+                        from kagent.live import judgement_flips as flips
+
+                        flips.record_flip(
+                            cid, as_of=now[:10],
+                            title=str(card.get("title") or ""),
+                            confirmed_at=str(prev.get("since") or ""),
+                            confirmed_by=[p.get("label", p.get("key", ""))
+                                          for p in (prev.get("points") or [])
+                                          if p.get("result") == "hit"],
+                            falsified_at=now,
+                            falsified_by=[p.get("label", p.get("key", ""))
+                                          for p in points if p.get("result") == "hit"],
+                            env_change=card.get("_env_change"),
+                        )
+                    except Exception as _exc:  # noqa: BLE001 - 记录失败不影响验证
+                        from kagent.runtime import faults
+
+                        faults.record("live.verify.flip", _exc, kind="degraded")
         return changed
 
     def apply(self, cards: list[dict]) -> list[dict]:

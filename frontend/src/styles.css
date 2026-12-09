@@ -306,7 +306,47 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
   .deck { grid-template-columns: 1fr; }
 }
 
-/* 结算结果 */
+/* ───────────── 判断卡：盘内验证点 + 复盘先验 ───────────── */
+.jintraday {
+  margin-top: 8px;
+  padding: 7px 9px;
+  border-radius: var(--r-sm);
+  background: rgba(63,169,255,.05);
+  border: 1px solid rgba(63,169,255,.2);
+}
+.ji-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }
+.ji-head .lb { font-size: 10px; color: var(--accent); }
+.ji-sum { font-size: 10.5px; margin-left: auto; }
+.ji-sum.ok { color: var(--confirmed); }
+.ji-sum.bad { color: var(--falsified); }
+.ji-row {
+  display: grid;
+  grid-template-columns: 44px 48px 96px minmax(0, 1fr);
+  gap: 6px; align-items: baseline;
+  font-size: 10.5px; padding: 2px 0;
+}
+.ji-at { color: var(--faint); }
+.ji-res {
+  font-size: 9.5px; padding: 0 4px; border-radius: 3px; line-height: 13px;
+  border: 1px solid var(--line); color: var(--faint); text-align: center;
+}
+.ji-res.hit { color: var(--confirmed); border-color: rgba(34,201,160,.45); }
+.ji-res.miss { color: var(--falsified); border-color: rgba(255,92,92,.45); }
+.ji-res.pending { color: var(--pending); border-color: rgba(245,181,61,.35); }
+.ji-label { color: var(--dim); }
+.ji-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.jreview {
+  display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;
+  margin-top: 6px; font-size: 10.5px;
+}
+.jreview .lb { font-size: 10px; color: var(--pending); }
+.jr-flip {
+  color: var(--falsified); font-size: 10px;
+  border: 1px solid rgba(255,92,92,.35); border-radius: 3px; padding: 0 4px;
+}
+
+/* ───────────── 历史复盘：结算结果 ───────────── */
 .rv-acc {
   display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap;
   padding: 8px 12px; margin-bottom: 12px;
