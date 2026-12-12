@@ -74,12 +74,13 @@ export function ChipProfile({
       <text x={10} y={height - 6} fontSize={8.5} fill={palette.faint}>近 60 日收盘（对数轴）</text>
 
       {/* 筹码柱：从右边界向左生长 */}
-      {bins.map((b) => {
+      {bins.map((b, i) => {
         const bw = (b.weight / maxW) * (w - splitX - 12)
         const yy = y(b.price)
         const bh = Math.max(1.2, (h / bins.length) * 0.74)
         return (
-          <rect key={b.price}
+          // key 用下标：价格是浮点分档边界，同价分档会撞 key（见 ChipRail 的说明）
+          <rect key={i}
             x={w - bw} y={yy - bh / 2}
             width={Math.max(bw, 0.5)} height={bh}
             fill={b.profit ? 'rgba(246,70,93,0.55)' : 'rgba(14,203,129,0.4)'}

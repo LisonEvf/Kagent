@@ -1,6 +1,8 @@
 /** 状态条：阶段 / 结构判定 / 基调 / 仓位 / 风控 / 数据质量 / 全员挂起计数。 */
 
 import { useEffect, useState } from 'react'
+import { api } from '../api'
+import type { IvCoverage } from '../types'
 import type { Bootstrap } from '../types'
 import { clock } from '../format'
 import { useStore } from '../store/useStore'
@@ -27,6 +29,7 @@ export function StatusBar({
   unseenAlerts,
   onBell,
   onCheckAlerts,
+  onOpenIvScan,
 }: {
   data: Bootstrap
   onRefresh: () => void
@@ -35,6 +38,7 @@ export function StatusBar({
   unseenAlerts: number
   onBell: () => void
   onCheckAlerts: () => void
+  onOpenIvScan?: () => void
 }) {
   const lastSync = useStore((s) => s.lastSync)
   const pulse = useStore((s) => s.pulse)
@@ -43,6 +47,20 @@ export function StatusBar({
   useEffect(() => {
     const t = window.setInterval(() => setNow(new Date()), 1000)
     return () => window.clearInterval(t)
+  }, [])
+
+  // 区间通道覆盖：5 分钟轮询一次（回补是小时级的，不需要更密）
+  const [ivCoverage, setIvCoverage] = useState<IvCoverage | null>(null)
+  useEffect(() => {
+    let alive = true
+    const load = () => {
+      api.ivStatus()
+        .then((r) => { if (alive) setIvCoverage(r.coverage) })
+        .catch(() => { if (alive) setIvCoverage(null) })
+    }
+    load()
+    const t = window.setInterval(load, 5 * 60 * 1000)
+    return () => { alive = false; window.clearInterval(t) }
   }, [])
 
   const { market, meta, phase, risk, judgements } = data
@@ -194,6 +212,29 @@ export function StatusBar({
       )}
 
       <span className="sb-spacer" />
+
+      {/* 区间通道数据覆盖（融合方案 C7 / G1）：分时不够时扫描会降级，必须让人看见 */}
+      {ivCoverage && (
+        <span
+          className="sb-chip clickable"
+          onClick={onOpenIvScan || (() => {})}
+          title={
+            `区间扫描：历史分时 ${ivCoverage.hdays_available}/${ivCoverage.hdays_required} 个交易日\n` +
+            (ivCoverage.status === 'ok'
+              ? '覆盖充足，同时点基线可用'
+              : ivCoverage.status === 'backfilling'
+                ? '回补进行中，基线样本会逐步成熟'
+                : '覆盖不足：部分区间只能输出「待定」，不会猜')
+          }
+          style={ivCoverage.status === 'ok' ? undefined : {
+            color: 'var(--pending)', borderColor: 'rgba(245,181,61,.3)',
+            background: 'rgba(245,181,61,.06)',
+          }}
+        >
+          区间数据 <b>{ivCoverage.hdays_available}</b>/{ivCoverage.hdays_required}
+          {ivCoverage.status === 'backfilling' ? ' ⟳' : ''}
+        </span>
+      )}
 
       <span className="sb-chip" style={{ color: 'var(--pending)', borderColor: 'rgba(245,181,61,.3)', background: 'rgba(245,181,61,.06)' }}
         title="判断结论挂起，等待下一交易日验证">

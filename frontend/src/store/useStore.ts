@@ -57,6 +57,8 @@ interface UiState {
 
   // 个股单票分析（P_STOCK_01）
   stockAnalysis: StockAnalysis | null
+  /** 当前 stockAnalysis 属于哪只票（防止串标的） */
+  stockAnalysisCode: string
   /** 分析存档摘要（新→旧），不含 facts 正文 */
   stockAnalysisHistory: AnalysisSummary[]
   /** 点击存档条目后展开的完整记录 */
@@ -173,6 +175,7 @@ export const useStore = create<UiState>((set, get) => ({
   stockCache: {},
 
   stockAnalysis: null,
+  stockAnalysisCode: '',
   stockAnalysisHistory: [],
   archiveRecord: null,
   archiveLoading: false,
@@ -418,8 +421,11 @@ export const useStore = create<UiState>((set, get) => ({
         api.analysisCompare(code, 12).catch(() => ({ code, n: 0, items: [], action_changes: [] })),
       ])
       // 打开面板时如果正在跑，保持「进行中」状态，避免把旧结论当成本次结果
+      // ⚠ 不能用 `?? get().stockAnalysis`：新标的没有分析时会**保留上一只的结论**，
+      //   于是 A 的分析显示在 B 上（用户实测到的问题）。
       set({
-        stockAnalysis: latest.analysis ?? get().stockAnalysis,
+        stockAnalysis: latest.analysis ?? null,
+        stockAnalysisCode: code,
         stockAnalysisHistory: cmp.items ?? [],
         analysisRunning: latest.state === 'running',
       })

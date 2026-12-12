@@ -46,11 +46,17 @@ export function DiscussionFlow({
   analysis,
   onRunAnalysis,
   onEvidence,
+  hideHead = false,
 }: {
   data: Bootstrap
   analysis: AnalysisState | null
   onRunAnalysis: () => void
   onEvidence: (cardId: string | null) => void
+  /**
+   * 藏在看板右栏里时传 true：外层 `bcol-head` 已经给了标题，
+   * 这里再画一个 `.feed-head` 就是同一屏两个「团队讨论」（旧版被审计抓到的重复标题）。
+   */
+  hideHead?: boolean
 }) {
   const [filter, setFilter] = useState<FilterId>('all')
   const { discussion, risk } = data
@@ -66,10 +72,12 @@ export function DiscussionFlow({
 
   return (
     <aside className="rightrail">
-      <div className="feed-head">
-        <h3>团队讨论</h3>
-        <span className="live"><i />讨论中 · {discussion.length} 条</span>
-      </div>
+      {!hideHead && (
+        <div className="feed-head">
+          <h3>团队讨论</h3>
+          <span className="live"><i />讨论中 · {discussion.length} 条</span>
+        </div>
+      )}
 
       <div className="feed-filters">
         {FILTERS.map((f) => (

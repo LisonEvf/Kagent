@@ -38,10 +38,10 @@ export function MarketPulse({
                 <div className="pxrow">
                   <div className="px num">{ix.close.toFixed(2)}</div>
                   <Sparkline data={ix.spark ?? []} width={52} height={20}
-                    color={ix.chg >= 0 ? palette.up : palette.down} fill={false} strokeWidth={1} />
+                    color={(ix.chg ?? 0) >= 0 ? palette.up : palette.down} fill={false} strokeWidth={1} />
                 </div>
-                <div className={`ch num ${toneOf(ix.chg)}`}>
-                  {pct(ix.chg)}
+                <div className={`ch num ${toneOf(ix.chg ?? 0)}`}>
+                  {ix.chg == null ? '待开盘' : pct(ix.chg)}
                   {typeof ix.dev_ma20 === 'number' && (
                     <span className="faint" style={{ marginLeft: 6, fontSize: 9.5 }}>
                       MA20 {pct(ix.dev_ma20)}

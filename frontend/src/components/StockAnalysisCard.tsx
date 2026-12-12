@@ -25,6 +25,22 @@ const ACTION_META: Record<StockAction, { label: string; color: string; hint: str
   watch: { label: '继续观察', color: palette.pending, hint: '还没到动手时候' },
 }
 
+/** 持仓票的同一 action 读法完全不同：avoid = 不加仓（不是卖掉），buy = 加仓。 */
+const ACTION_META_HELD: Record<StockAction, { label: string; color: string; hint: string }> = {
+  buy: { label: '加仓', color: palette.up, hint: '右侧确认后加仓' },
+  sell: { label: '减仓/离场', color: palette.block, hint: '手里这笔应当退出' },
+  avoid: { label: '不加仓', color: palette.block, hint: '维持原仓，不加不减' },
+  watch: { label: '持有观察', color: palette.pending, hint: '继续拿着，按止损管理' },
+}
+
+const STANCE_COLOR: Record<string, string> = {
+  hold: palette.up,
+  tighten: palette.pending,
+  exit: palette.block,
+  locked: palette.dim,
+  none: palette.dim,
+}
+
 const TRIGGER_LABEL: Record<string, string> = {
   manual: '你触发的',
   watch: '自选定时复算',
@@ -32,8 +48,10 @@ const TRIGGER_LABEL: Record<string, string> = {
   schedule: '定时兜底',
 }
 
-const actionMeta = (a: string) =>
-  ACTION_META[a as StockAction] ?? { label: a, color: palette.dim, hint: '' }
+const actionMeta = (a: string, held = false) => {
+  const table = held ? ACTION_META_HELD : ACTION_META
+  return table[a as StockAction] ?? { label: a, color: palette.dim, hint: '' }
+}
 
 /** 可折叠小节 */
 function Fold({
@@ -89,7 +107,10 @@ export function StockAnalysisCard({
     )
   }
 
-  const meta = actionMeta(analysis.action)
+  const meta = actionMeta(analysis.action, !!analysis.holding?.held)
+  const held = analysis.holding
+  const stance = held?.stance ?? 'none'
+  const stanceColor = STANCE_COLOR[stance] ?? palette.dim
   const degraded = analysis.source !== 'llm'
   const plan = analysis.plan
   const hasPlan = plan && (plan.target_price > 0 || plan.stop_loss > 0 || plan.entry)
@@ -128,6 +149,53 @@ export function StockAnalysisCard({
       {degraded && analysis.failed_checks.length > 0 && (
         <div className="sa-fail">
           <b>这不是模型结论</b>：{analysis.failed_checks[0]}
+        </div>
+      )}
+
+      {/* ②-pre 持仓条：持有这笔仓位时，最重要的四个数先给出来 */}
+      {held?.held && (
+        <div className="sa-position" style={{ borderLeftColor: stanceColor }}>
+          <div className="sa-pos-top">
+            <span className="sa-pos-tag" style={{ color: stanceColor, borderColor: stanceColor }}>
+              {held.stance_label ?? '持仓'}
+            </span>
+            {held.t1_label && <span className="sa-pos-t1">{held.t1_label}</span>}
+            {held.sellable === false && (
+              <span className="sa-pos-lock">T+1 今日不可卖</span>
+            )}
+            {held.trail_armed && <span className="sa-pos-trail">浮盈已过止盈线</span>}
+          </div>
+          <div className="sa-kpis">
+            <div className="sa-kpi">
+              <i>成本</i><b className="num">{held.cost != null ? held.cost.toFixed(3) : '—'}</b>
+            </div>
+            <div className="sa-kpi">
+              <i>浮盈</i>
+              <b className={`num ${(held.pnl_pct ?? 0) >= 0 ? 'up' : 'down'}`}>
+                {held.pnl_pct != null ? `${held.pnl_pct > 0 ? '+' : ''}${held.pnl_pct.toFixed(2)}%` : '—'}
+              </b>
+            </div>
+            <div className="sa-kpi">
+              <i>规则止损</i>
+              <b className="num down">{held.stop != null ? held.stop.toFixed(2) : '—'}</b>
+            </div>
+            <div className="sa-kpi">
+              <i>距止损</i>
+              <b className={`num ${(held.dist_stop_pct ?? 0) <= 1 ? 'down' : ''}`}>
+                {held.dist_stop_pct != null
+                  ? `${held.dist_stop_pct > 0 ? '+' : ''}${held.dist_stop_pct.toFixed(2)}%`
+                  : '—'}
+              </b>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ②-pre2 调仓落地：把 action 翻译成「对你这个仓位意味着什么」 */}
+      {(analysis.position_view?.length ?? 0) > 0 && (
+        <div className="sa-position-view">
+          <div className="h">对你这笔仓位</div>
+          {analysis.position_view!.map((v) => <div className="pv" key={v}>{v}</div>)}
         </div>
       )}
 

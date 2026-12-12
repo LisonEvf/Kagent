@@ -26,6 +26,8 @@ import { WeightPanel } from './components/WeightPanel'
 import { AlertHistory } from './components/AlertHistory'
 import { AdvisorPanel } from './components/AdvisorPanel'
 import { ReviewPanel } from './components/ReviewPanel'
+import { IvScanPage } from './components/IvScanPage'
+import { IvChartPage } from './components/IvChartPage'
 import {
   loadSeen,
   markPopped,
@@ -41,6 +43,21 @@ export default function App() {
   const [showAdvisors, setShowAdvisors] = useState(false)
   const [showAlertHistory, setShowAlertHistory] = useState(false)
   const [showReview, setShowReview] = useState(false)
+  const [showIvScan, setShowIvScan] = useState(false)
+  const [showIvChart, setShowIvChart] = useState(false)
+  // Ctrl/⌘ + K：打开分时分析（K = K 线）；Esc 关闭由页面自己处理
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setIvChartCode('')
+        setShowIvChart(true)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+  const [ivChartCode, setIvChartCode] = useState('')
   const data = useStore((s) => s.data)
   const loading = useStore((s) => s.loading)
   const error = useStore((s) => s.error)
@@ -305,6 +322,7 @@ export default function App() {
       <StatusBar data={data} onRefresh={() => void refresh()} refreshing={refreshing}
         onOpenSettings={() => void openSettings()} unseenAlerts={unseenAlerts}
         onBell={() => setShowAlertHistory(true)}
+        onOpenIvScan={() => setShowIvScan(true)}
         onCheckAlerts={() => void checkAlerts()} />
 
       <div className="body">
@@ -347,6 +365,14 @@ export default function App() {
               <button className="sb-btn" onClick={() => setShowReview(true)}
                 title="复核历史档案数据 → 判断今日延续还是变化 → 提炼可操作结论">
                 历史复盘
+              </button>
+              <button className="sb-btn" onClick={() => setShowIvScan(true)}
+                title="scanner 的区间量价判断：全市场命中、按规则/标的可查可回顾，不做有效性过滤">
+                区间扫描
+              </button>
+              <button className="sb-btn" onClick={() => { setIvChartCode(''); setShowIvChart(true) }}
+                title="分时分析：周期 1/5/15/30/60 分钟、可看历史交易日、量价筹码竞价与规则标注">
+                分时分析
               </button>
               <button className="sb-btn" onClick={() => setShowLedger(true)}
                 title="每条判断怎么结案的：采信 / 证伪 / 归因，只追加可修正">
@@ -448,6 +474,8 @@ export default function App() {
       {showWeights && <WeightPanel onClose={() => setShowWeights(false)} />}
       {showAdvisors && <AdvisorPanel onClose={() => setShowAdvisors(false)} />}
       {showReview && <ReviewPanel onClose={() => setShowReview(false)} />}
+      {showIvScan && <IvScanPage onClose={() => setShowIvScan(false)} />}
+      {showIvChart && <IvChartPage initialCode={ivChartCode} onClose={() => setShowIvChart(false)} />}
       {showAlertHistory && (
         <AlertHistory
           onClose={() => setShowAlertHistory(false)}
@@ -481,6 +509,7 @@ export default function App() {
           onTab={setEvidenceTab}
           onClose={closeEvidence}
           onDecide={(action) => void decide(evidence.judgement.id, action)}
+          onOpenChart={(c) => { setIvChartCode(c); setShowIvChart(true) }}
         />
       )}
 

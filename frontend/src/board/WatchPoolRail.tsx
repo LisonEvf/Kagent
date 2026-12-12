@@ -1,0 +1,211 @@
+/**
+ * 观察池（看板左栏，240px，常驻可收起）。
+ *
+ * ## 为什么重排
+ *
+ * 旧左栏 300px 里每只票占两行 22px + 子行 14px，一屏只放得下 11 条；
+ * 而它承担的其实只有两个动作：**扫一眼强弱**、**点进去看分时/日K**。
+ *
+ * 重排原则：
+ *   - 一行一票、两行 36px：`名称 [角色]  涨跌` / `代码 · 额 · 止损位`；
+ *   - L2 题材线只展开「龙头 + 中军」（其余折叠成 `+n`），因为盯盘时真正
+ *     要看的是"谁在带头、中军跟不跟"；
+ *   - 宽度 240（≥1920 自动 280），点 `«` 可收起到 48px 图标条；
+ *   - 点击整行 → 主舞台切到该票（PR2 接主图，PR1 先打开核验面板）。
+ */
+
+import { useEffect, useState } from 'react'
+import type { Bootstrap, WatchItem } from '../types'
+import { pct, toneOf } from '../format'
+import { WatchListCard } from '../components/WatchListCard'
+import { prefetchStocks } from './useStockCache'
+
+function Row({
+  code, name, chg, sub, role, roleTone, active, onClick, title,
+}: {
+  code: string
+  name: string
+  chg?: number
+  sub?: React.ReactNode
+  role?: string
+  roleTone?: 'lu' | 'warn'
+  active?: boolean
+  onClick?: () => void
+  title?: string
+}) {
+  return (
+    <div className={`wrow${active ? ' on' : ''}`} onClick={onClick} title={title}>
+      <span className="l1">
+        <span className="nm">{name}</span>
+        {role && <span className={`role ${roleTone ?? ''}`}>{role}</span>}
+      </span>
+      <span className={`px ${chg === undefined || chg === null ? '' : toneOf(chg)}`}>
+        {chg === undefined || chg === null ? '' : pct(chg)}
+      </span>
+      <span className="l2">
+        <span>{code}</span>
+        {sub}
+      </span>
+    </div>
+  )
+}
+
+function GroupHead({ label, extra }: { label: string; extra?: string }) {
+  return (
+    <div className="grp-h">
+      <b>{label}</b>
+      <span className="ln" />
+      {extra && <span style={{ fontSize: 9.5 }}>{extra}</span>}
+    </div>
+  )
+}
+
+export function WatchPoolRail({
+  data,
+  watchItems,
+  watchLimit,
+  onOpenStock,
+  onRemoveWatch,
+  activeCode,
+}: {
+  data: Bootstrap
+  watchItems: WatchItem[]
+  watchLimit: number
+  onOpenStock: (code: string, name: string) => void
+  onRemoveWatch: (code: string) => void
+  activeCode?: string
+}) {
+  const { watchlist, alerts } = data
+  const alertCodes = new Set(alerts.filter((a) => a.code).map((a) => a.code))
+  const tl = data.market.theme_lines
+  const lines = (tl?.available ? tl.lines : []) || []
+  // 只看龙头：线多的时候（>3 条）默认开启，一屏内保住自选与持仓
+  const [onlyLeaders, setOnlyLeaders] = useState(() => lines.length > 3)
+  const [sortBy, setSortBy] = useState<'hot' | 'chg' | 'stable'>('hot')
+  // 排序只影响展示顺序：后端给的原始顺序仍作为并列时的次序
+  const sortedLines = [...lines].sort((a, b) => {
+    if (sortBy === 'chg') return b.chg - a.chg
+    if (sortBy === 'stable') return b.stability - a.stability
+    return b.limit_up_n - a.limit_up_n || b.chg - a.chg
+  })
+  const [collapsedLines, setCollapsedLines] = useState<Record<string, boolean>>({})
+  const toggleLine = (id: string) =>
+    setCollapsedLines((prev) => ({ ...prev, [id]: !prev[id] }))
+  // 观察池里露出的票（题材线龙头/中军）提前取日K：点进去就不用转圈
+  const codes = lines.flatMap((l) => l.roles.filter((r) => r.role === '龙头' || r.role === '中军').map((r) => r.code)).join(',')
+  useEffect(() => { prefetchStocks(codes.split(',').filter(Boolean)) }, [codes])
+
+  return (
+    <div className="grp" style={{ paddingTop: 0 }}>
+      <div className="grp" style={{ padding: '4px 0 2px' }}>
+        <GroupHead label="L1 大盘" />
+        {watchlist.L1.map((it) =>
+          it.kind === 'index' ? (
+            <Row key={it.code} code={it.code} name={it.name} chg={it.chg} sub={<span>{it.value}</span>} />
+          ) : (
+            <Row key={it.code} code={it.code} name={it.name} sub={<span>{it.value}</span>} />
+          ),
+        )}
+      </div>
+
+      <div className="grp-h">
+        <b>L2 题材线</b>
+        <span className="ln" />
+        <button
+          className={`wp-toggle${onlyLeaders ? ' on' : ''}`}
+          onClick={() => setOnlyLeaders((v) => !v)}
+          title={onlyLeaders ? '显示每条线的全部成员（龙头+中军）' : '只显示每条线的龙头，节省纵向空间'}
+        >
+          {onlyLeaders ? '只看龙头 ✓' : '全部成员'}
+        </button>
+        <select
+          className="wp-sort"
+          value={sortBy}
+          onChange={(e) => setSortBy(e.target.value as 'hot' | 'chg' | 'stable')}
+          title="题材线排序"
+        >
+          <option value="hot">按涨停</option>
+          <option value="chg">按涨幅</option>
+          <option value="stable">按稳定性</option>
+        </select>
+      </div>
+      {lines.length > 0 ? (
+        sortedLines.map((ln) => {
+          const lead = ln.roles.filter((r) => r.role === '龙头' || r.role === '中军')
+          const rest = ln.roles.length - lead.length
+          return (
+            <div className="grp" key={ln.line_id} style={{ padding: '2px 0' }}>
+              <div className="grp-h grp-h-clickable" title={`凝聚 ${ln.cohesion.toFixed(2)} · ${ln.stability_note}（点击折叠/展开）`}
+                onClick={() => toggleLine(ln.line_id)}
+              >
+                <span className="fold">{collapsedLines[ln.line_id] ? '▸' : '▾'}</span>
+                <span
+                  style={{
+                    width: 7, height: 7, borderRadius: 2, display: 'inline-block',
+                    background: ln.chg >= 0 ? 'var(--up)' : 'var(--down)', flex: '0 0 7px',
+                  }}
+                />
+                <b>{ln.name}</b>
+                <span className="ln" />
+                <span className={`mono ${toneOf(ln.chg)}`} style={{ fontSize: 10 }}>{pct(ln.chg)}</span>
+                {ln.limit_up_n > 0 && <span className="tline-lu">涨停{ln.limit_up_n}</span>}
+                {ln.max_boards >= 2 && <span style={{ fontSize: 9.5, color: 'var(--up)' }}>{ln.max_boards}板</span>}
+                {ln.stability < 0.5 && <span className="role warn">待确认</span>}
+              </div>
+              {(collapsedLines[ln.line_id] ? [] : (onlyLeaders ? lead.filter((r) => r.role === '龙头') : lead)).map((r) => (
+                <Row
+                  key={`${ln.line_id}-${r.code}`}
+                  code={r.code}
+                  name={r.name}
+                  chg={r.chg}
+                  role={r.role}
+                  roleTone={r.is_limit_up ? 'lu' : undefined}
+                  active={activeCode === r.code}
+                  onClick={() => onOpenStock(r.code, r.name)}
+                  title={`${r.reason}\n${alertCodes.has(r.code) ? '有告警 · ' : ''}点击看分时/日K`}
+                  sub={
+                    <>
+                      <span>额 {r.amount_yi?.toFixed(1)}亿</span>
+                      {r.boards >= 2 && <span>{r.boards}板</span>}
+                    </>
+                  }
+                />
+              ))}
+              {rest > 0 && (
+                <div
+                  className="wrow"
+                  style={{ gridTemplateRows: '14px', padding: '0 4px', color: 'var(--faint)', fontSize: 10 }}
+                  onClick={() => onOpenStock(ln.leader?.code ?? '', ln.leader?.name ?? '')}
+                >
+                  <span className="l1" style={{ fontSize: 10 }}>+{rest} 只同线（点看龙头）</span>
+                </div>
+              )}
+            </div>
+          )
+        })
+      ) : (
+        watchlist.L2.map((it) => (
+          <Row
+            key={it.code}
+            code={it.code}
+            name={it.name}
+            chg={it.chg}
+            role={it.role}
+            active={activeCode === it.code}
+            onClick={() => onOpenStock(it.code, it.name)}
+            sub={<span>{it.sector}</span>}
+          />
+        ))
+      )}
+
+      <div style={{ marginTop: 4 }}>
+        <WatchListCard
+          items={watchItems}
+          limit={watchLimit}
+          onOpenStock={onOpenStock}
+          onRemove={(code) => onRemoveWatch(code)}
+        />
+      </div>
+    </div>
+  )
+}

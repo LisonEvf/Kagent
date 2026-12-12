@@ -1,6 +1,6 @@
 /** 后端 API 客户端（/api/v2，经 Vite proxy 到 FastAPI）。 */
 
-import type { ActionPayload, AnalysisState, AuctionPayload, Bootstrap, DecisionAction, FillsResponse, HistoryDayDetail, HistoryStats, HistoryTimeline, Judgement, MarketSlice, PaperAccount, AnalysisSummary, AnalysisTrace, StockAnalysis, StockAnalysisJob, StockAnalysisLatest, StockDetail, TickPayload, TradeTypesPayload, WatchList } from './types'
+import type { ActionPayload, AnalysisState, AuctionPayload, Bootstrap, DecisionAction, FillsResponse, HistoryDayDetail, HistoryStats, HistoryTimeline, Judgement, MarketSlice, PaperAccount, AnalysisSummary, AnalysisTrace, StockAnalysis, StockAnalysisJob, StockAnalysisLatest, StockDetail, TickPayload, TradeTypesPayload, WatchList, IvDayResponse, IvStockResponse, IvStatusResponse, IvScanMetaResponse, IvChartResponse, IvInferResponse } from './types'
 
 const TIMEOUT_MS = 20000
 // 个股分析相关请求走更长的超时：它们是**轮询**而不是长调用，
@@ -323,6 +323,14 @@ export interface LlmTestResponse {
 }
 
 export const api = {
+  /** 全市场搜索（代码或名称，快照驱动，不额外取数） */
+  searchSymbols(q: string, limit = 20): Promise<{
+    q: string
+    total: number
+    items: Array<{ code: string; name: string; chg: number | null; close: number | null; amount_yi: number | null; is_limit_up: boolean; sector: string }>
+  }> {
+    return request(`/api/v2/search?q=${encodeURIComponent(q)}&limit=${limit}`)
+  },
   bootstrap(force = false): Promise<Bootstrap> {
     return request<Bootstrap>(`/api/v2/bootstrap${force ? '?force=true' : ''}`)
   },
@@ -334,8 +342,10 @@ export const api = {
   }> {
     return request('/api/v2/judgements')
   },
-  stock(code: string): Promise<StockDetail> {
-    return request<StockDetail>(`/api/v2/stock/${encodeURIComponent(code)}`)
+  /** 个股详情。chipWindow = 筹码分布参与计算的日线根数（1/5/20/60/120） */
+  stock(code: string, chipWindow?: number): Promise<StockDetail> {
+    const q = chipWindow ? `?chip_window=${chipWindow}` : ''
+    return request<StockDetail>(`/api/v2/stock/${encodeURIComponent(code)}${q}`)
   },
   decide(payload: {
     target: string
@@ -670,5 +680,143 @@ export const api = {
   },
   watchRemove(code: string): Promise<{ ok: boolean; n: number; items: unknown[] }> {
     return request(`/api/v2/watch/${encodeURIComponent(code)}`, { method: 'DELETE' })
+  },
+
+  // ── 区间扫描（融合方案 C4–C7）──
+  // 一律只读；后端保证「不过滤」，任何筛选都由前端显式发起并提示。
+  ivStatus(): Promise<IvStatusResponse> {
+    return request('/api/v2/iv/status')
+  },
+  ivDay(hday: string, opts: { iv?: string; rule?: string } = {}): Promise<IvDayResponse> {
+    const q = new URLSearchParams()
+    if (opts.iv) q.set('iv_code', opts.iv)
+    if (opts.rule) q.set('rule_id', opts.rule)
+    const qs = q.toString()
+    return request(`/api/v2/iv/day/${encodeURIComponent(hday)}${qs ? `?${qs}` : ''}`)
+  },
+  ivStock(code: string, days = 20): Promise<IvStockResponse> {
+    return request(`/api/v2/iv/stock/${encodeURIComponent(code)}?days=${days}`)
+  },
+  ivScanMeta(hday: string): Promise<IvScanMetaResponse> {
+    return request(`/api/v2/iv/scan/${encodeURIComponent(hday)}`)
+  },
+  ivBackfillStart(force = false): Promise<{ started: boolean; error?: string }> {
+    return request(`/api/v2/iv/backfill/start?force=${force}`, { method: 'POST' })
+  },
+  // 分时分析：周期切换 / 历史 / 量价筹码竞价 / 规则标注
+  ivChart(code: string, day?: string, period = 1): Promise<IvChartResponse> {
+    const q = new URLSearchParams({ period: String(period) })
+    if (day) q.set('day', day)
+    return request(`/api/v2/iv/chart/${encodeURIComponent(code)}?${q.toString()}`)
+  },
+  /** 多日推演：连续多日规则变化 + 位置 → 资金意图与博弈点（只读，不出买卖） */
+  ivInfer(code: string, days = 10, end?: string): Promise<IvInferResponse> {
+    const q = new URLSearchParams({ days: String(days) })
+    if (end) q.set('end', end)
+    return request(`/api/v2/iv/infer/${encodeURIComponent(code)}?${q.toString()}`)
+  },
+  /** 题材线资金流聚合（/api/v2/flow/themes）：资金流模式的数据源 */
+  flowThemes(): Promise<{
+    available: boolean
+    basis?: 'theme' | 'concept' | 'none'
+    lines: Array<{
+      line_id: string
+      name: string
+      chg: number | null
+      limit_up_n: number
+      amount_yi: number
+      cohesion: number | null
+      main_net_yi: number
+      inflow_yi: number
+      outflow_yi: number
+      leader_net_yi: number
+      top3_share: number
+      members: Array<{ code: string; name: string; role: string; chg: number | null; main_net_yi: number; amount_yi: number }>
+    }>
+    total_net_yi: number
+    note: string
+    as_of?: string
+    generated_at?: string
+  }> {
+    return request('/api/v2/flow/themes')
+  },
+  /** 概念线跨日对比：与前一交易日比成员增减 / 热度变化 */
+  ivThemeLinesCompare(date: string): Promise<unknown> {
+    return request(`/api/v2/iv/theme-lines/${encodeURIComponent(date)}?compare=true`)
+  },
+
+  /** 竞价逐笔（09:15–09:25 每笔撮合）：价格 / 累计撮合量 / 未匹配量 */
+  ivAuctionDetail(code: string): Promise<{
+    available: boolean
+    items: Array<{ t: string; price: number; matched: number; unmatched: number }>
+    n?: number
+    open_price?: number
+    final_matched?: number
+    final_unmatched?: number
+    tone?: 'buy' | 'sell' | 'flat'
+    price_high?: number
+    price_low?: number
+    note?: string
+    reason?: string
+  }> {
+    return request(`/api/v2/iv/auction/${encodeURIComponent(code)}`)
+  },
+  /** 分时筹码：days=1 当日分钟成交；days=5 最近 5 个交易日的分时成交合并 */
+  ivChipIntraday(code: string, days = 1, day?: string): Promise<{
+    available: boolean
+    reason?: string
+    bins: Array<{ price: number; weight: number; profit: boolean }>
+    avg_cost: number
+    profit_ratio: number
+    range90: [number, number]
+    peak: number
+    last_close: number
+    bars_used: number
+    method: string
+    derived: boolean
+    basis?: 'absolute' | 'relative'
+    window?: string
+    days?: string[]
+  }> {
+    const q = new URLSearchParams({ days: String(days) })
+    if (day) q.set('day', day)
+    return request(`/api/v2/iv/chip/${encodeURIComponent(code)}?${q.toString()}`)
+  },
+
+  /** 分钟 K 线翻页：before=HH:MM 返回更早的 bar */
+  ivBarsPage(code: string, opts: { period?: number; before?: string; day?: string; limit?: number } = {}): Promise<{
+    code: string
+    day: string
+    period: number
+    bars: Array<{ t: string; o: number | null; h: number | null; l: number | null; c: number | null; v: number; avg: number | null }>
+    has_more: boolean
+    next_before: string | null
+    /** 下一页所属交易日（跨日时与 day 不同） */
+    next_day?: string | null
+    /** 翻到底时的原因（如 no-earlier-data） */
+    stop_reason?: string | null
+    /** 本地分钟数据最早交易日 */
+    earliest?: string | null
+    prev_day: string | null
+  }> {
+    const q = new URLSearchParams({ period: String(opts.period ?? 5) })
+    if (opts.before) q.set('before', opts.before)
+    if (opts.day) q.set('day', opts.day)
+    if (opts.limit) q.set('limit', String(opts.limit))
+    return request(`/api/v2/iv/bars/${encodeURIComponent(code)}?${q.toString()}`)
+  },
+
+  ivChartDays(code: string, limit = 30): Promise<{
+    code: string
+    days: string[]
+    n: number
+    /** 本地分钟数据总天数 */
+    count?: number
+    /** 本地分钟数据最早 / 最新交易日 */
+    earliest?: string | null
+    latest?: string | null
+    coverage_note?: string
+  }> {
+    return request(`/api/v2/iv/chart/${encodeURIComponent(code)}/days?limit=${limit}`)
   },
 }

@@ -2685,6 +2685,41 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
 .sa-kpi b.up { color: var(--up); }
 .sa-kpi b.down { color: var(--down); }
 
+/* 持仓条（P_STOCK_04）：持有这笔仓位时最该先看到的四个数 */
+.sa-position {
+  margin-top: 9px; padding: 9px 11px; border-radius: var(--r-md);
+  border-left: 3px solid var(--faint);
+  background: var(--panel); border-top: 1px solid var(--line);
+  border-right: 1px solid var(--line); border-bottom: 1px solid var(--line);
+}
+.sa-pos-top { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-bottom: 7px; }
+.sa-pos-tag {
+  font-size: 10px; font-weight: 700; padding: 1px 7px; border-radius: 999px;
+  border: 1px solid currentColor;
+}
+.sa-pos-t1 { font-size: 10px; color: var(--dim); }
+.sa-pos-lock {
+  font-size: 10px; font-weight: 600; color: var(--falsified);
+  padding: 1px 6px; border-radius: 4px; background: rgba(255,92,92,.12);
+}
+.sa-pos-trail {
+  font-size: 10px; font-weight: 600; color: var(--pending);
+  padding: 1px 6px; border-radius: 4px; background: rgba(255,193,92,.12);
+}
+.sa-position .sa-kpis { margin-top: 0; padding: 0; background: none; border: none; }
+
+/* 调仓落地：把 action 翻译成「对你这个仓位意味着什么」 */
+.sa-position-view {
+  margin-top: 9px; padding: 9px 11px; border-radius: var(--r-md);
+  background: rgba(92,160,255,.06); border: 1px solid rgba(92,160,255,.22);
+}
+.sa-position-view .h { font-size: 10.5px; color: var(--accent, #5ca0ff); font-weight: 600; margin-bottom: 5px; }
+.sa-position-view .pv {
+  font-size: 11px; line-height: 1.65; color: var(--text);
+  padding-left: 10px; position: relative;
+}
+.sa-position-view .pv::before { content: '→'; position: absolute; left: 0; opacity: .7; }
+
 /* 不该做 */
 .sa-dontdo { margin-top: 9px; padding: 9px 11px; border-radius: var(--r-md);
   background: rgba(255,92,92,.06); border: 1px solid rgba(255,92,92,.22); }
@@ -2721,3 +2756,142 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
 /* 结果卡内的旧样式收敛：保留 .sa-sec 行式布局 */
 .sa-card { display: block; }
 .sa-card .sa-top { display: none; }
+
+
+/* ───────────── 区间扫描（融合方案 C4–C7）─────────────
+   原则：只做信息呈现，不引入新的视觉语言；复用 vl-panel / ss-tabs / sb-btn。
+   「已进 Kagent」用最轻的灰色标记，避免让人误以为未标记的命中「没用」。 */
+.iv-panel { width: min(1080px, 94vw); max-height: 88vh; display: flex; flex-direction: column; }
+.iv-body { overflow-y: auto; padding: 4px 2px 16px; }
+.iv-dim { color: var(--faint, #8a8f98); font-size: 11.5px; }
+.iv-loading { padding: 8px 4px; }
+.iv-err { background: rgba(220, 90, 90, .12); border: 1px solid rgba(220, 90, 90, .35);
+  color: #e88; padding: 6px 10px; border-radius: 6px; margin: 6px 4px; font-size: 12px; }
+.iv-notice { background: rgba(200, 160, 60, .10); border: 1px solid rgba(200, 160, 60, .35);
+  padding: 8px 10px; border-radius: 6px; margin: 8px 4px; display: flex; flex-direction: column;
+  gap: 3px; font-size: 12px; }
+.iv-sec { margin: 10px 4px; border: 1px solid var(--line, #2a2f38); border-radius: 8px; overflow: hidden; }
+.iv-sec-head { display: flex; align-items: center; gap: 8px; padding: 6px 10px;
+  background: var(--panel-2, rgba(255,255,255,.03)); font-size: 12px; }
+.iv-sec-head b { font-size: 12.5px; }
+.ivhit { border-top: 1px solid var(--line, #23272f); }
+.ivhit-row { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 10px;
+  background: none; border: 0; color: inherit; cursor: pointer; text-align: left; font-size: 12px; }
+.ivhit-row:hover { background: rgba(255,255,255,.03); }
+.ivhit-code { font-family: ui-monospace, monospace; }
+.ivhit-dot { color: #555; }
+.ivhit-iv { color: var(--accent, #6cb6ff); font-weight: 600; }
+.ivhit-rule { font-weight: 600; }
+.ivhit-name { color: var(--faint, #8a8f98); }
+.ivhit-str { margin-left: auto; color: var(--faint, #8a8f98); }
+.ivhit-lvl { padding: 0 5px; border-radius: 4px; background: rgba(255,255,255,.08); font-size: 10.5px; }
+.ivhit-used { padding: 0 5px; border-radius: 4px; background: rgba(108,182,255,.18);
+  color: #6cb6ff; font-size: 10.5px; }
+.ivhit-warn { padding: 0 5px; border-radius: 4px; background: rgba(220,160,60,.18);
+  color: #d9a441; font-size: 10.5px; }
+.ivdir { padding: 0 5px; border-radius: 4px; font-size: 10.5px; }
+.ivdir.bullish { background: rgba(220, 90, 90, .18); color: #e07070; }
+.ivdir.bearish { background: rgba(90, 170, 120, .18); color: #5fae78; }
+.ivdir.neutral { background: rgba(255,255,255,.08); color: var(--faint, #8a8f98); }
+.ivdir.faking { background: rgba(200, 120, 220, .20); color: #c07ad8; }
+.ivhit-detail { padding: 6px 10px 10px 26px; background: rgba(0,0,0,.15); font-size: 11.5px; }
+.ivhit-basis { margin-bottom: 6px; }
+.ivhit-grid { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.ivhit-grid span { color: var(--faint, #8a8f98); }
+.ivhit-note { margin-top: 6px; color: var(--faint, #8a8f98); font-size: 10.5px; }
+.iv-rulelist { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 4px; }
+.iv-rulechip { padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line, #2a2f38);
+  background: none; color: inherit; cursor: pointer; font-size: 11.5px; }
+.iv-rulechip.on { border-color: var(--accent, #6cb6ff); background: rgba(108,182,255,.12); }
+.iv-search { display: flex; gap: 8px; margin: 8px 4px; }
+.iv-search input, .iv-date { padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line, #2a2f38);
+  background: var(--input-bg, rgba(255,255,255,.04)); color: inherit; font-size: 12px; }
+.iv-search input { flex: 1; }
+.iv-cov { display: flex; align-items: center; gap: 10px; padding: 8px 10px; }
+.iv-cov-bar { flex: 1; height: 8px; border-radius: 4px; background: rgba(255,255,255,.08); overflow: hidden; }
+.iv-cov-fill { height: 100%; background: var(--accent, #6cb6ff); }
+.iv-badge { margin-left: 6px; padding: 0 6px; border-radius: 4px; font-size: 10.5px; }
+.iv-badge.ok { background: rgba(90,170,120,.18); color: #5fae78; }
+.iv-badge.backfilling { background: rgba(108,182,255,.18); color: #6cb6ff; }
+.iv-badge.insufficient { background: rgba(220,160,60,.18); color: #d9a441; }
+.iv-missing { margin: 6px 10px; font-size: 11px; color: #d9a441; word-break: break-all; }
+
+
+/* ───────────── 分时分析（周期 / 历史 / 量价筹码竞价 / 规则标注） ───────────── */
+.ivc-panel { width: min(1120px, 96vw); max-height: 92vh; display: flex; flex-direction: column; overflow-y: auto; }
+.ivc-code { width: 110px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line, #2a2f38);
+  background: var(--input-bg, rgba(255,255,255,.04)); color: inherit; font-size: 12px;
+  font-family: ui-monospace, monospace; }
+.ivc-sel { padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line, #2a2f38);
+  background: var(--input-bg, rgba(255,255,255,.04)); color: inherit; font-size: 12px; }
+.ivc-toolbar { display: flex; align-items: center; gap: 10px; padding: 4px 10px 0; font-size: 11.5px; }
+.ivc-wrap { padding: 4px 8px; }
+.ivc-svg { display: block; background: rgba(0,0,0,.12); border-radius: 8px; }
+.ivc-detail { margin-top: 6px; padding: 6px 10px; border-radius: 6px; background: rgba(0,0,0,.18); }
+.ivc-markrow { display: flex; align-items: center; gap: 6px; font-size: 11.5px; padding: 2px 0; flex-wrap: wrap; }
+.ivc-facts { display: flex; gap: 18px; flex-wrap: wrap; padding: 6px 12px; font-size: 11.5px;
+  border-top: 1px solid var(--line, #23272f); border-bottom: 1px solid var(--line, #23272f); }
+.ivc-facts b { color: var(--accent, #6cb6ff); }
+.ivc-hitlist { padding: 4px 8px 14px; }
+.ivc-hitlist .ivhit-row { border-top: 1px solid var(--line, #23272f); }
+
+/* ───────────── 分时图规则色带明细（点击色带展开） ───────────── */
+.iv-mark-detail { margin: 6px 10px 0; padding: 8px 10px; border-radius: 8px;
+  background: rgba(0,0,0,.22); border: 1px solid var(--line, #23272f); font-size: 11.5px; }
+.iv-md-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.iv-md-head .icobtn { margin-left: auto; }
+.iv-md-dir { padding: 0 6px; border-radius: 4px; font-size: 10.5px; }
+.iv-md-dir.bullish { background: rgba(224,84,84,.18); color: #e05454; }
+.iv-md-dir.bearish { background: rgba(74,168,110,.18); color: #4aa86e; }
+.iv-md-dir.neutral { background: rgba(140,148,160,.18); color: #8c94a0; }
+.iv-md-dir.faking { background: rgba(190,110,210,.18); color: #be6ed2; }
+.iv-md-rule { font-weight: 600; }
+.iv-md-basis { margin: 4px 0; color: var(--text, #d6dae1); }
+.iv-md-nums { display: flex; gap: 14px; color: var(--faint, #8a8f98); font-family: ui-monospace, monospace; }
+.iv-md-cond { margin-top: 4px; padding: 3px 6px; border-radius: 4px; }
+.iv-md-cond b { margin-right: 6px; }
+.iv-md-cond.ok { background: rgba(90,170,120,.10); }
+.iv-md-cond.ok b { color: #5fae78; }
+.iv-md-cond.bad { background: rgba(220,120,80,.10); }
+.iv-md-cond.bad b { color: #d97a4a; }
+
+/* ───────────── 多日推演（规则变化 + 位置 → 意图与博弈点） ───────────── */
+.iv-infer { display: flex; flex-direction: column; gap: 10px; padding: 4px 2px 10px; }
+.iv-infer-head { padding: 10px 12px; border-radius: 8px; border-left: 3px solid var(--line, #2a2f38);
+  background: rgba(0,0,0,.16); }
+.iv-infer-head.up { border-left-color: #e05454; }
+.iv-infer-head.down { border-left-color: #4aa86e; }
+.iv-infer-head.pending { border-left-color: #d9a441; }
+.iv-infer-title { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.iv-infer-title b { font-size: 14px; }
+.iv-infer-dir { padding: 1px 7px; border-radius: 4px; font-size: 11px; }
+.iv-infer-dir.up { background: rgba(224,84,84,.18); color: #e05454; }
+.iv-infer-dir.down { background: rgba(74,168,110,.18); color: #4aa86e; }
+.iv-infer-dir.flat { background: rgba(140,148,160,.18); color: #8c94a0; }
+.iv-infer-dir.pending { background: rgba(217,164,65,.20); color: #d9a441; }
+.iv-infer-summary { margin-top: 6px; font-size: 12.5px; line-height: 1.6; color: var(--text, #d6dae1); }
+.iv-infer-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.iv-infer-card { padding: 8px 10px; border-radius: 8px; background: rgba(0,0,0,.14);
+  border: 1px solid var(--line, #23272f); }
+.iv-infer-card h4 { margin: 0 0 6px; font-size: 11px; font-weight: 600; color: var(--faint, #8a8f98); }
+.iv-infer-big { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+.iv-infer-levels { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; }
+.iv-infer-levels > div { display: flex; justify-content: space-between; }
+.iv-infer-levels b { font-family: ui-monospace, monospace; }
+.iv-infer-levels .dim { color: var(--faint, #8a8f98); }
+.iv-infer-seq h4, .iv-infer-evidence h4 { margin: 0 0 6px; font-size: 11px; font-weight: 600; color: var(--faint, #8a8f98); }
+.iv-infer-days { display: flex; align-items: flex-end; gap: 6px; height: 96px; padding: 4px 6px;
+  border-radius: 8px; background: rgba(0,0,0,.14); }
+.iv-infer-day { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end;
+  align-items: center; height: 100%; gap: 2px; }
+.iv-infer-bar { width: 100%; border-radius: 3px 3px 0 0; min-height: 4px; }
+.iv-infer-bar.up { background: rgba(224,84,84,.55); }
+.iv-infer-bar.down { background: rgba(74,168,110,.55); }
+.iv-infer-bar.flat { background: rgba(140,148,160,.45); }
+.iv-infer-daylabel { font-size: 9.5px; color: var(--faint, #8a8f98); font-family: ui-monospace, monospace; }
+.iv-infer-grp { font-size: 9px; color: #6b7583; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.iv-infer-evidence { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.iv-infer-ev { font-size: 11.5px; padding: 2px 0; color: var(--text, #d6dae1); }
+.iv-infer-fal { font-size: 11.5px; padding: 2px 0; color: #d97a4a; }
+.iv-infer-note { font-size: 10.5px; color: var(--faint, #8a8f98); border-top: 1px dashed var(--line, #23272f);
+  padding-top: 6px; }

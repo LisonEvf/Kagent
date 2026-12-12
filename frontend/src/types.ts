@@ -3,7 +3,7 @@
 export type Stance = 'ATTACK' | 'DEFEND' | 'OBSERVE'
 export type JudgementStatus = 'SUSPENDED' | 'CONFIRMED' | 'FALSIFIED' | 'REVISED' | 'PENDING'
 export type Tone = 'up' | 'down' | 'flat'
-export type EvidenceTab = 'input' | 'llm' | 'rules' | 'verify'
+export type EvidenceTab = 'input' | 'llm' | 'rules' | 'verify' | 'iv'
 export type DecisionAction = 'accept' | 'doubt' | 'ignore' | 'confirm'
 
 export interface Meta {
@@ -40,7 +40,10 @@ export interface IndexQuote {
   name: string
   close: number
   pre_close: number
-  chg: number
+  /** 盘前无报价时为 null（不是 0，更不是 -100） */
+  chg: number | null
+  /** 盘前该指数还没有报价 */
+  no_quote?: boolean
   amount_yi: number
   high: number
   low: number
@@ -180,6 +183,27 @@ export interface ThemeLine {
   stability: number
   stability_note: string
   roles: ThemeRole[]
+  /** 该线**全部**成分（含未入选角色的），按涨幅降序；UI 成员列表用 */
+  members?: ThemeRole[]
+  /** concept = 概念内共动线（与判断对齐）；market = 全市场共动线 */
+  kind?: 'concept' | 'market'
+  /** 概念线的概念标识 */
+  concept?: { name: string; code: string }
+  /** 概念热度（涨停×3 + 涨幅 + 成交额分位 + 上涨占比×2） */
+  heat?: number
+  /** 同概念内的主组 */
+  primary?: boolean
+  /** 子群指回主组 */
+  sibling_of?: string
+  concept_groups?: number
+  concept_heat?: number
+  up_ratio?: number
+  /** 上一次采样的热度与差值（分钟级趋势） */
+  heat_prev?: number
+  heat_delta?: number
+  heat_trend?: 'up' | 'down' | 'flat' | 'new'
+  /** 热度采样序列（用于 sparkline） */
+  heat_hist?: number[]
   leader: ThemeRole | null
 }
 
@@ -329,6 +353,9 @@ export interface Judgement {
   confirm: string[]
   codes: string[]
   concepts: string[]
+  /** 关联题材线（后端按全量成员反查；可能为空） */
+  line_ids?: string[]
+  line_names?: string[]
   next_check: string
   horizon: string
   /** 盘内可验证的时间点（09:26 / 10:00 / 13:30 / 14:45），到点即求值。
@@ -480,8 +507,10 @@ export interface TimelineNode {
   time: string
   label: string
   phase: string
-  state: 'done' | 'next' | 'todo'
+  state: 'done' | 'now' | 'next' | 'todo'
   date: string
+  /** 该阶段该关注什么（时间轴悬停注释） */
+  focus?: string
 }
 
 export interface RiskBlock {
@@ -541,6 +570,9 @@ export interface ChipData {
   bars_used: number
   method: string
   derived: boolean
+  /** 参与计算的日线根数（后端 chip_window 回显） */
+  window?: number
+  window_src?: 'request' | 'default'
 }
 
 export interface KeyLevel {
@@ -1310,6 +1342,29 @@ export interface HistoryRef {
   text: string
 }
 
+/** 持仓上下文（P_STOCK_04）：没有持仓时后端返回 {held:false}。 */
+export interface AnalysisHolding {
+  held: boolean
+  /** 建议档：none 未持仓 / hold 持有 / tighten 收紧 / exit 离场 / locked T+1 锁定 */
+  stance: 'none' | 'hold' | 'tighten' | 'exit' | 'locked'
+  stance_label?: string
+  cost?: number
+  shares?: number
+  pnl_pct?: number
+  pnl_amt?: number
+  /** 规则止损位（与盘中告警同一口径） */
+  stop?: number
+  dist_stop_pct?: number
+  ma20?: number
+  above_ma20?: boolean
+  trail_armed?: boolean
+  bought_at?: string
+  /** False = 当日建仓 T+1 锁定，今日不可卖 */
+  sellable?: boolean | null
+  t1_state?: string
+  t1_label?: string
+}
+
 export interface StockAnalysis {
   id: string
   code: string
@@ -1345,6 +1400,10 @@ export interface StockAnalysis {
   falsify: string[]
   /** 本次引用的历史判定，供 UI 做"前后对照" */
   history_used: HistoryRef[]
+  /** 持仓上下文（成本/浮盈/规则止损/T+1）；空或 held=false 表示未持仓 */
+  holding?: AnalysisHolding | null
+  /** 调仓落地说明：把 action 翻译成「对你这个仓位意味着什么」 */
+  position_view?: string[]
   facts: FactRef[]
   facts_text: string[]
   /** llm = 模型结论；rules = 规则兜底（UI 必须明示） */
@@ -1470,4 +1529,242 @@ export interface AnalysisTrace {
   failure_kind: string
   model: string
   latency_ms: number
+}
+
+
+// ───────────────────────── 区间扫描（融合方案 C4–C7）─────────────────────────
+// 来源：/api/v2/iv/*（scanner 的区间判断，只读、不过滤、可回顾）
+
+export type IvEvidenceLevel = 'O' | 'O1' | 'M1' | 'M2'
+export type IvDirection = 'bullish' | 'bearish' | 'neutral' | 'faking'
+
+/** 一条区间命中。``rule_id`` 为空表示「该标的在该区间没有触发任何规则」的向量快照行。 */
+export interface IvHit {
+  hday: string
+  iv_idx: number
+  iv_code: string
+  sym: string
+  rule_id: string
+  rule_name: string
+  direction: IvDirection
+  strength: number
+  evidence_level: IvEvidenceLevel
+  /** 是否被 Kagent 决策链采用。**只作标记，不参与过滤**（G3） */
+  entered_kagent: boolean
+  basis: string
+  z_pts: number | null
+  pctl120: number | null
+  close_pos: number | null
+  upper_shadow: number | null
+  lower_shadow: number | null
+  body_ratio: number | null
+  iv_ret: number | null
+  suppressed_extreme: boolean
+  pending_missing: boolean
+  illiquid: boolean
+  triggered_at: string
+}
+
+export interface IvDayResponse {
+  hday: string
+  available: boolean
+  n_hits: number
+  hits: IvHit[]
+  /** 后端是否对结果做过筛选（一旦有筛选必须为 true，前端要显式提示） */
+  filtered: boolean
+  error?: string
+}
+
+export interface IvStockResponse {
+  code: string
+  available: boolean
+  n_hits: number
+  hits: IvHit[]
+  error?: string
+}
+
+export interface IvCoverage {
+  hdays_required: number
+  hdays_available: number
+  coverage_ratio: number
+  recent_hdays: string[]
+  missing_hdays: string[]
+  status: 'ok' | 'backfilling' | 'insufficient'
+}
+
+export interface IvBackfillStatus {
+  running: boolean
+  started_at: string | null
+  finished_at: string | null
+  target_hdays: string[]
+  done_hdays: string[]
+  current: string | null
+  done_symbols: number
+  total_symbols: number
+  failed_symbols: number
+  last_error: string | null
+}
+
+export interface IvStatusResponse {
+  coverage: IvCoverage | null
+  backfill: IvBackfillStatus | null
+  intraday_dir?: string
+  error?: string
+}
+
+/** 某区间的一次扫描元信息：区分「没命中」与「没跑」 */
+export interface IvIntervalMeta {
+  hday: string
+  iv_idx: number
+  iv_code: string
+  status: 'ok' | 'backend_missing' | 'error'
+  /** ok = 正常；degraded = 快照不可用/横截面为空。**必须让用户看见** */
+  quality?: 'ok' | 'degraded'
+  note?: string
+  error?: string
+  n_hits?: number
+  n_symbols?: number
+  elapsed_ms?: number
+  triggered_at?: string
+}
+
+export interface IvScanMetaResponse {
+  hday: string
+  available: boolean
+  intervals?: Record<string, IvIntervalMeta>
+  error?: string
+}
+
+
+// ───────────────────────── 分时分析（周期 / 历史 / 量价筹码竞价 / 规则标注） ─────────────────────────
+export interface IvChartBar {
+  t: string          // HH:MM
+  o: number | null
+  h: number | null
+  l: number | null
+  c: number | null
+  v: number          // 成交量（手）
+  avg: number | null // 累计均价
+}
+
+export interface IvChartAuction {
+  t: string
+  vol: number
+  price: number | null
+  ratio_of_day: number
+  note: string
+}
+
+export interface IvChartChips {
+  bins: Array<{ price: number; weight: number }>
+  avg_cost: number
+  profit_ratio: number
+  range90: [number, number] | number[]
+  peak: number
+  last_close: number
+  bars_used: number
+  method: string
+  derived: boolean
+  as_of: string
+}
+
+export interface IvChartMark {
+  iv_code: string
+  iv_idx: number
+  x0: number
+  x1: number
+  rule_id: string
+  rule_name: string
+  direction: IvDirection
+  evidence_level: IvEvidenceLevel
+  strength: number
+  basis: string
+  z_pts: number | null
+  close_pos: number | null
+  /** 规则自带的确认条件（人用来跟踪后续） */
+  confirm?: string[]
+  /** 规则自带的否证条件（被打脸时立即作废） */
+  falsify?: string[]
+}
+
+/** 多日推演：连续多日的规则变化 + 位置 → 资金意图与博弈点。 */
+export interface IvInferSequenceDay {
+  hday: string
+  groups: Record<string, number>
+  directions: Record<string, number>
+  rules: Record<string, number>
+  max_z: number | null
+  avg_z: number | null
+  close: number | null
+  high: number | null
+  low: number | null
+  close_pos: number | null
+  n_hits: number
+}
+
+export interface IvInferTransition {
+  status: 'ok' | 'insufficient'
+  label: string
+  direction: 'bullish' | 'bearish' | 'neutral'
+  from_intent?: string
+  to_intent?: string
+  churn?: number | null
+  note: string
+  window?: string[]
+  source?: string
+}
+
+export interface IvInferIntent {
+  label: string
+  direction: 'bullish' | 'bearish' | 'neutral' | 'unclear'
+  summary: string
+  dominant_group?: string
+  group_intent?: string
+  evidence: string[]
+  falsify: string[]
+  source: string
+}
+
+export interface IvInferBattle {
+  available: boolean
+  note?: string
+  pivot?: number | null
+  support?: number | null
+  resistance?: number | null
+  invalidate_long?: number | null
+  invalidate_short?: number | null
+  window_days?: string[]
+  basis?: string
+  intraday_close_pos?: number | null
+  source?: string
+}
+
+export interface IvInferResponse {
+  code: string
+  status: 'ok' | 'no_data' | 'error'
+  window?: string[]
+  n_days?: number
+  sequence: IvInferSequenceDay[]
+  transition: IvInferTransition | null
+  position: { position: string; trend: string; phase: string; pos120: number | null; label: string }
+  battle: IvInferBattle
+  intent: IvInferIntent | null
+  falsify: string[]
+  disclaimer?: string
+  error?: string
+}
+
+export interface IvChartResponse {
+  code: string
+  day: string
+  period: number
+  is_today: boolean
+  bars: IvChartBar[]
+  auction: IvChartAuction | null
+  chips: IvChartChips | null
+  /** 集合竞价逐笔（仅当日） */
+  auction_ticks?: Array<{ t: string; price: number; matched: number; unmatched: number }>
+  iv_marks: IvChartMark[]
+  quality: 'ok' | 'degraded' | 'missing'
+  source?: string
 }

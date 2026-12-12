@@ -7,7 +7,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useDismiss } from '../useDismiss'
 import type { Alert, DecisionAction, Judgement, StockDetail } from '../types'
-import { MiniIntraday, MiniKline } from './MiniChart'
 import { pct, toneOf } from '../format'
 
 export function AttentionModal({
@@ -41,6 +40,8 @@ export function AttentionModal({
   const chip = stock?.chip
   const q = stock?.quote
   const chg = q?.chg ?? 0
+  const [whyAll, setWhyAll] = useState(false)
+
   const profit = chip ? chip.profit_ratio * 100 : null
 
   const chipPeak = useMemo(() => {
@@ -81,10 +82,30 @@ export function AttentionModal({
 
           <div className="m-body">
             <div className="m-left">
+              {/* 先给"该做什么"，再给"为什么"：决策顺序与阅读顺序一致 */}
+              {alert.actions && alert.actions.length > 0 && (
+                <div className="m-block m-act-first">
+                  <h5>动作建议</h5>
+                  <div className="m-act-line">{alert.actions[0]}</div>
+                  {alert.actions.length > 1 && (
+                    <div className="faint" style={{ fontSize: 10.5 }}>
+                      另有 {alert.actions.length - 1} 条：{alert.actions.slice(1, 3).join('；')}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="m-block">
-                <h5>为什么弹出来</h5>
+                <h5>
+                  为什么弹出来
+                  {alert.why.length > 2 && (
+                    <button className="m-why-more" onClick={() => setWhyAll((v) => !v)}>
+                      {whyAll ? '收起' : `展开全部 (${alert.why.length})`}
+                    </button>
+                  )}
+                </h5>
                 <ul className="m-why">
-                  {alert.why.map((w) => <li key={w}>{w}</li>)}
+                  {(whyAll ? alert.why : alert.why.slice(0, 2)).map((w) => <li key={w}>{w}</li>)}
                 </ul>
               </div>
 
@@ -170,19 +191,32 @@ export function AttentionModal({
               )}
               {stock && (
                 <>
-                  <div className="mini">
-                    <div className="mh">
-                      <b>日 K</b><span>近 60 日 · QFQ</span>
-                      <span className="leg">{stock.kline.length} 根 · 关键位虚线</span>
+                  <div className="quickquote">
+                    <div className="qq-head">
+                      <b>{stock.name || alert.name}</b>
+                      <span className="cd">{stock.code}</span>
+                      <span className={`px ${stock.quote.chg >= 0 ? 'up' : 'down'}`}>
+                        {stock.quote.close.toFixed(2)}
+                      </span>
+                      <span className={`ch ${stock.quote.chg >= 0 ? 'up' : 'down'}`}>
+                        {stock.quote.chg >= 0 ? '+' : ''}{stock.quote.chg.toFixed(2)}%
+                      </span>
                     </div>
-                    <MiniKline bars={stock.kline} levels={stock.key_levels} height={170} maxBars={70} />
-                  </div>
-                  <div className="mini">
-                    <div className="mh">
-                      <b>分时</b><span>1 分钟</span>
-                      <span className="leg">黄线=均价</span>
+                    <div className="qq-grid">
+                      <div><span>开</span><b>{stock.quote.open?.toFixed(2) ?? '—'}</b></div>
+                      <div><span>高</span><b>{stock.quote.high?.toFixed(2) ?? '—'}</b></div>
+                      <div><span>低</span><b>{stock.quote.low?.toFixed(2) ?? '—'}</b></div>
+                      <div><span>昨收</span><b>{stock.quote.pre_close?.toFixed(2) ?? '—'}</b></div>
+                      <div><span>量比</span><b>{stock.quote.vol_ratio?.toFixed(2) ?? '—'}</b></div>
+                      <div><span>换手</span><b>{stock.quote.turnover != null ? `${stock.quote.turnover.toFixed(1)}%` : '—'}</b></div>
+                      <div><span>额</span><b>{stock.quote.amount_yi != null ? `${stock.quote.amount_yi.toFixed(1)}亿` : '—'}</b></div>
+                      <div><span>主净</span><b className={(stock.quote.main_net_yi ?? 0) >= 0 ? 'up' : 'down'}>
+                        {(stock.quote.main_net_yi ?? 0) >= 0 ? '+' : ''}{(stock.quote.main_net_yi ?? 0).toFixed(2)}亿
+                      </b></div>
                     </div>
-                    <MiniIntraday points={stock.intraday} preClose={stock.quote.pre_close} height={126} />
+                    <div className="qq-foot">
+                      缩略图在这个尺寸下读不出东西，直接看完整图形 ↓
+                    </div>
                   </div>
                   <div className="chip-legend">
                     <span><i style={{ background: 'var(--up)' }} />获利盘 {profit !== null ? `${profit.toFixed(0)}%` : '—'}</span>

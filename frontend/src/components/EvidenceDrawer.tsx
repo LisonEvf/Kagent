@@ -4,13 +4,15 @@
  */
 
 import { useEffect, useMemo, useState } from 'react'
-import type { EvidenceTab, Judgement, VerificationPlan } from '../types'
+import { api } from '../api'
+import type { EvidenceTab, IvHit, Judgement, VerificationPlan } from '../types'
 
 const TABS: Array<{ id: EvidenceTab; label: string }> = [
   { id: 'input', label: '自动输入' },
   { id: 'llm', label: '推理链' },
   { id: 'rules', label: '规则命中' },
   { id: 'verify', label: '验证记录' },
+  { id: 'iv', label: '区间扫描' },
 ]
 
 export function EvidenceDrawer({
@@ -20,6 +22,7 @@ export function EvidenceDrawer({
   onTab,
   onClose,
   onDecide,
+  onOpenChart,
 }: {
   judgement: Judgement
   tab: EvidenceTab
@@ -27,6 +30,8 @@ export function EvidenceDrawer({
   onTab: (t: EvidenceTab) => void
   onClose: () => void
   onDecide: (action: 'doubt') => void
+  /** 打开该标的的分时分析（跳转） */
+  onOpenChart?: (code: string) => void
 }) {
   const [showRaw, setShowRaw] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -53,6 +58,8 @@ export function EvidenceDrawer({
     llm: judgement.breakdown.length + 1,
     rules: judgement.rules.length,
     verify: verification.stages.reduce((s, st) => s + st.points.length, 0),
+    // 区间扫描条数是异步查的（按标的跨 20 日），打开 TAB 时才加载，角标不预取
+    iv: 0,
   }
 
   return (
@@ -85,6 +92,9 @@ export function EvidenceDrawer({
           {tab === 'llm' && <LlmTab j={judgement} />}
           {tab === 'rules' && <RulesTab j={judgement} />}
           {tab === 'verify' && <VerifyTab plan={verification} />}
+          {tab === 'iv' && (
+            <IvTab code={(judgement.codes && judgement.codes[0]) || ''} onOpenChart={onOpenChart} />
+          )}
 
           {showRaw && (
             <div style={{ marginTop: 12 }}>
@@ -254,6 +264,69 @@ function VerifyTab({ plan }: { plan: VerificationPlan }) {
       <div className="llm-meta">
         徽章只由验证 Agent 写入（AuctionAgent / Open30Agent / Sentinel）；
         证伪不覆盖原卡，追加 verification_record 并保留原结论（plan §4 硬约束）。
+      </div>
+    </>
+  )
+}
+
+/**
+ * 区间扫描（融合方案 C5）：该标的在近 20 个交易日的区间命中历史。
+ *
+ * 与「规则命中」TAB 的区别：那个是**这张判断卡**引用了哪些规则；
+ * 这个是该标的在 scanner 的 9 个区间里**被判定成什么**——不管本卡引没引用。
+ */
+function IvTab({ code, onOpenChart }: { code: string; onOpenChart?: (c: string) => void }) {
+  const [rows, setRows] = useState<IvHit[] | null>(null)
+  const [err, setErr] = useState('')
+  useEffect(() => {
+    if (!code) return
+    let alive = true
+    api.ivStock(code, 20)
+      .then((r) => { if (alive) setRows(r.hits || []) })
+      .catch((e) => { if (alive) { setErr(String(e)); setRows([]) } })
+    return () => { alive = false }
+  }, [code])
+
+  if (!code) return <div className="vl-empty">这张卡没有绑定个股代码。</div>
+  if (err) return <div className="iv-err">{err}</div>
+  if (rows === null) return <div className="iv-dim">加载中…</div>
+  if (rows.length === 0) {
+    return (
+      <div className="vl-empty">
+        {code} 近 20 个交易日没有区间命中记录。
+        <div className="iv-dim">也可能是这段时间区间扫描没跑（计算层未就绪），两者在「区间扫描 → 数据覆盖」里可以区分。</div>
+      </div>
+    )
+  }
+  return (
+    <>
+      <div className="faint" style={{ fontSize: 10.5, marginBottom: 8 }}>
+        {code} · 近 20 个交易日 · {rows.length} 条 · 含未进入本卡决策的命中
+        {onOpenChart && (
+          <button
+            className="sb-btn"
+            style={{ marginLeft: 8 }}
+            onClick={() => onOpenChart(code)}
+            title="打开该标的的分时分析：周期切换 / 历史 / 量价筹码竞价 / 规则标注"
+          >
+            看分时 →
+          </button>
+        )}
+      </div>
+      <div className="iv-body">
+        {rows.map((h, i) => (
+          <div className="ivhit" key={`${h.hday}-${h.iv_idx}-${h.rule_id}-${i}`}>
+            <div className="ivhit-row">
+              <span className="ivhit-iv">{h.hday} {h.iv_code}</span>
+              <span className={`ivdir ${h.direction}`}>{h.direction}</span>
+              <span className="ivhit-rule">{h.rule_id || '向量快照'}</span>
+              {h.rule_name ? <span className="ivhit-name">{h.rule_name}</span> : null}
+              <span className="ivhit-str">z {h.z_pts === null ? '—' : h.z_pts.toFixed(2)}</span>
+              <span className="ivhit-lvl">{h.evidence_level}</span>
+              {h.entered_kagent ? <span className="ivhit-used">已进 Kagent</span> : null}
+            </div>
+          </div>
+        ))}
       </div>
     </>
   )

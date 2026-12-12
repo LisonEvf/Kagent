@@ -47,7 +47,8 @@ export function QuickFillEntry({
   const [date, setDate] = useState(today())
   const [side, setSide] = useState<'buy' | 'sell'>('buy')
   const [price, setPrice] = useState('')
-  const [shares, setShares] = useState('')
+  // A 股买入必须 100 股整数倍；默认给 100，省掉一次输入
+  const [shares, setShares] = useState('100')
   const [time, setTime] = useState(nowTime())
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
@@ -66,6 +67,8 @@ export function QuickFillEntry({
     const s = Number(shares)
     if (!(p > 0)) { setErr('请填成交价'); return }
     if (!(s > 0) || !Number.isInteger(s)) { setErr('请填整数股数'); return }
+    if (side === 'buy' && s < 100) { setErr('买入至少 100 股'); return }
+    if (side === 'buy' && s % 100 !== 0) { setErr('买入数量必须是 100 的整数倍'); return }
     setBusy(true)
     setErr('')
     try {
@@ -108,7 +111,10 @@ export function QuickFillEntry({
         <input className="qf-in mono" placeholder="价格" inputMode="decimal"
           value={price} onChange={(e) => setPrice(e.target.value)} aria-label="成交价" />
         <input className="qf-in mono" placeholder="股数" inputMode="numeric"
-          value={shares} onChange={(e) => setShares(e.target.value)} aria-label="成交数量" />
+          step={100} value={shares} onChange={(e) => setShares(e.target.value)}
+          onFocus={() => { if (!shares) setShares('100') }} aria-label="成交数量" />
+        <button className="qf-step" onClick={() => setShares(String(Math.max(100, (Number(shares) || 0) + 100)))} title="加 100 股">+100</button>
+        <button className="qf-now" onClick={() => setTime(nowTime())} title="用当前时间">现在</button>
         <input className="qf-in qf-note" placeholder="备注（可选）"
           value={note} onChange={(e) => setNote(e.target.value)} aria-label="备注" />
         <button className="qf-submit" disabled={busy} onClick={() => void submit()}>
