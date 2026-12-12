@@ -124,25 +124,58 @@ def _build_checks(card: dict, snap: dict) -> list[dict]:
             {"op": "lt", "path": "breadth.median", "value": 0.0})
 
     elif seq == 3:
-        # J3 流动性：量能倍数是唯一方向信号
-        add("falsify", "j3_expand",
-            "量能放大到 1.15x 以上，收缩判断证伪",
-            {"op": "gte", "path": "liquidity.ratio", "value": 1.15})
-        add("confirm", "j3_contract",
-            "量能跌破 0.85x，收缩得到确认",
-            {"op": "lte", "path": "liquidity.ratio", "value": 0.85})
+        # J3 流动性：量能倍数是唯一方向信号。
+        # ⚠ 验证点必须与卡片标题同向：标题按 收缩/持平/扩张 分支生成，
+        #   这里也要按同一分支生成，否则「持平」的卡配上「收缩才确认」→ 结论必然错。
+        if ratio <= 0.85:                                   # 收缩
+            add("falsify", "j3_expand",
+                "量能放大到 1.15x 以上，收缩判断证伪",
+                {"op": "gte", "path": "liquidity.ratio", "value": 1.15})
+            add("confirm", "j3_contract",
+                "量能维持 0.85x 以下，收缩得到确认",
+                {"op": "lte", "path": "liquidity.ratio", "value": 0.85})
+        elif ratio >= 1.15:                                 # 扩张
+            add("falsify", "j3_contract",
+                "量能回落到 0.85x 以下，扩张判断证伪",
+                {"op": "lte", "path": "liquidity.ratio", "value": 0.85})
+            add("confirm", "j3_expand",
+                "量能维持 1.15x 以上，扩张得到确认",
+                {"op": "gte", "path": "liquidity.ratio", "value": 1.15})
+        else:                                               # 持平
+            add("falsify", "j3_breakout",
+                "量能跳出 0.85–1.15x 区间，持平判断证伪",
+                {"op": "any", "subs": [
+                    {"op": "lte", "path": "liquidity.ratio", "value": 0.85},
+                    {"op": "gte", "path": "liquidity.ratio", "value": 1.15},
+                ]})
+            add("confirm", "j3_stay",
+                "量能维持在 0.85–1.15x 区间内，持平得到确认",
+                {"op": "range", "path": "liquidity.ratio", "min": 0.85, "max": 1.15})
 
     elif seq == 4:
         # J4 大小盘风格：价差。
-        # 证伪 = 价差**收敛**到 ±0.5pct 内，即 |spread| < 0.5。
-        # 注意：不能用 diff_gte（那是"≥"，语义相反，会把 +1.40 判成收敛）。
-        add("falsify", "j4_converge",
-            "中证1000 − 上证50 价差收敛到 ±0.5pct 内",
-            {"op": "abs_diff_lt", "a": "indexes[000852].chg",
-             "b": "indexes[000016].chg", "value": 0.5})
-        add("confirm", "j4_diverged",
-            "价差扩大到 1pct 以上",
-            {"op": "abs_gte", "path": "size_bias.spread", "value": 1.0})
+        # ⚠ 同上：标题在「分化 / 均衡」两支之间切换，验证点也必须同向。
+        sb = snap.get("size_bias") or {}
+        try:
+            spread = abs(float(sb.get("spread") or 0.0))
+        except (TypeError, ValueError):
+            spread = 0.0
+        if spread >= 1.0:                                   # 分化
+            add("falsify", "j4_converge",
+                "中证1000 − 上证50 价差收敛到 ±0.5pct 内，分化判断证伪",
+                {"op": "abs_diff_lt", "a": "indexes[000852].chg",
+                 "b": "indexes[000016].chg", "value": 0.5})
+            add("confirm", "j4_diverged",
+                "价差维持 1pct 以上，分化得到确认",
+                {"op": "abs_gte", "path": "size_bias.spread", "value": 1.0})
+        else:                                               # 均衡
+            add("falsify", "j4_diverged",
+                "价差扩大到 1pct 以上，均衡判断证伪",
+                {"op": "abs_gte", "path": "size_bias.spread", "value": 1.0})
+            add("confirm", "j4_converge",
+                "价差收敛在 ±0.5pct 内，均衡得到确认",
+                {"op": "abs_diff_lt", "a": "indexes[000852].chg",
+                 "b": "indexes[000016].chg", "value": 0.5})
 
     elif seq == 5 and rot.get("available"):
         # J5 板块轮动：两极的涨停/资金方向

@@ -53,6 +53,19 @@ _DEFAULTS: dict[str, float | int] = {
     # 允许模型在分析中调用工具补数据（1=开）。v1 因小模型工具循环禁用，
     # deepseek-flash 实测支持良好，v3.1 起默认开启。
     "stock_analysis.enable_tools": 1,
+    # ---- 持仓级主动预警（P_STOCK_04）----
+    # 接近止损：剩余空间 ≤ 止损地板的这个比例 → 提前预警（0.5 = 半个止损幅度）
+    "monitor.holding.near_stop_frac": 0.5,
+    # 浮盈回撤：曾达到止盈线后回吐超过「最高浮盈」的这个比例 → 止盈纪律提醒
+    "monitor.holding.profit_giveback_frac": 1 / 3,
+    # 浮盈回撤：日内高点回撤达到此值（%）才提醒（避免刚回撤 1% 就响）
+    "monitor.holding.profit_giveback_drawdown_pct": 3.0,
+    # 加仓过热：当日涨幅 ≥ 延伸线的这个倍数时提示「不许追着加仓」
+    "monitor.holding.add_overheat_ratio": 1.0,
+    # 板块退潮：所属板块涨跌 ≤ 此值（%）且个股未破位 → 预警
+    "monitor.holding.sector_retreat_pct": -3.0,
+    # 尾盘决策窗起始时刻（HH:MM）：之后满足减半条件且可卖 → 提醒当日最后一次机会
+    "monitor.holding.tail_window": "14:30",
 }
 
 # 同步缓存：由 async store 在读取前 populate；测试可直接写入

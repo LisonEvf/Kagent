@@ -21,6 +21,14 @@ from typing import Any
 from kagent.live import theme_lines as tl
 from kagent.live.service import MARKET, PERIOD, bare_code, market_of
 
+# 候选池上限：相关性矩阵 O(n²)，320 只约 10 万对，仍在秒级
+POOL_N_MAX = 320
+
+# 收益序列缓存：概念内聚类会跨概念重复取同一批票
+_RET_CACHE: dict[tuple[str, int], tuple[float, list[float]]] = {}
+_RET_LOCK = threading.Lock()
+RET_TTL_S = 900
+
 _LOCK = threading.RLock()
 _CACHE: dict[str, dict] = {}          # as_of -> {lines, at}
 _NAME_CACHE: dict[str, dict] = {}     # fingerprint -> {name, by}
@@ -37,18 +45,45 @@ def _fingerprint(names: list[str]) -> str:
 
 def _fetch_returns(svc, codes: list[str], window: int) -> dict[str, list[float]]:
     """取 window+1 根日线 → 对数收益（去市场均值由调用方做）。"""
+    # ① 缓存命中：概念之间成员重叠很严重（同一只票属于多个概念），
+    #    没有缓存就会对同一只票反复拉日线。
+    now = time.time()
     out: dict[str, list[float]] = {}
+    todo: list[str] = []
+    with _RET_LOCK:
+        for code in codes:
+            hit = _RET_CACHE.get((code, window))
+            if hit and now - hit[0] < RET_TTL_S:
+                out[code] = hit[1]
+            else:
+                todo.append(code)
+    if not todo:
+        return out
+
+    # ② 串行取数（**不要改成并发**）：opentdx 客户端共享同一个 socket，
+    #    并发调用会互相打断（send error WinError 10038），重试后比串行慢一个数量级，
+    #    实测把 bootstrap 从 ~40s 拖到 >300s 超时。
     client = svc.client()
-    for code in codes:
+    results: list[tuple[str, list[float] | None]] = []
+    for code in todo:
         try:
             kl = client.stock_kline(market_of(code), code, PERIOD.DAILY,
                                     start=0, count=window + 1)
         except Exception:  # noqa: BLE001 - 单只失败不影响整体
+            results.append((code, None))
             continue
         arr = [float(k.get("close") or 0) for k in (kl or [])]
         if len(arr) < window + 1 or any(v <= 0 for v in arr):
+            results.append((code, None))
             continue
-        out[code] = [(arr[i] / arr[i - 1] - 1) for i in range(1, len(arr))]
+        results.append((code, [(arr[i] / arr[i - 1] - 1) for i in range(1, len(arr))]))
+
+    with _RET_LOCK:
+        for code, ret in results:
+            if ret is None:
+                continue
+            out[code] = ret
+            _RET_CACHE[(code, window)] = (time.time(), ret)
     return out
 
 
@@ -161,8 +196,48 @@ def build_lines(
                 return hit["data"]
 
     rows_by_code = {str(r.get("code")): r for r in rows if r.get("code")}
-    pool = sorted(rows_by_code.values(), key=lambda r: -(r.get("amount") or 0))[:pool_n]
+
+    # ① 成交额前 N（原有行为：大盘共动结构）
+    by_amount = sorted(rows_by_code.values(), key=lambda r: -(r.get("amount") or 0))[:pool_n]
+    picked: dict[str, dict] = {str(r["code"]): r for r in by_amount}
+
+    # ② 今日涨停（非 ST / 非 BJ）：判断引用的就是这批票，必须进池，
+    #    否则题材线的成员永远和判断 codes 零交集。
+    limit_up_added = 0
+    for r in rows_by_code.values():
+        code = str(r["code"])
+        if code in picked:
+            continue
+        if not r.get("is_limit_up") or r.get("is_st") or r.get("is_bj"):
+            continue
+        picked[code] = r
+        limit_up_added += 1
+
+    # ③ 换手率前列（成交额不够但换手极高的小盘活跃股）
+    turnover_added = 0
+    try:
+        actives = sorted(
+            (r for r in rows_by_code.values()
+             if str(r["code"]) not in picked and not r.get("is_st") and not r.get("is_bj")),
+            key=lambda r: -(float(r.get("turnover") or 0)),
+        )
+        for r in actives[:60]:
+            if float(r.get("turnover") or 0) < 8.0:      # 换手 <8% 不算活跃
+                break
+            picked[str(r["code"])] = r
+            turnover_added += 1
+    except Exception:  # noqa: BLE001 - 换手字段缺失就跳过这一段
+        pass
+
+    # ④ 上限保护：相关性矩阵 O(n²)，超过就只保留成交额最大的那部分
+    pool = sorted(picked.values(), key=lambda r: -(r.get("amount") or 0))[:POOL_N_MAX]
     codes = [str(r["code"]) for r in pool]
+    pool_stats = {
+        "amount_n": len(by_amount),
+        "limit_up_added": limit_up_added,
+        "turnover_added": turnover_added,
+        "final_n": len(codes),
+    }
 
     raw = _fetch_returns(svc, codes, window)
     resid = _demean(raw)
@@ -195,12 +270,31 @@ def build_lines(
         rep = roles[0].code
         stability, note = tl.compute_stability(hist[:-1], rep)
 
+        # 全部成分的行情（含未入选角色的）：给前端成员列表用。
+        # 按涨幅降序，取不到行情的跳过；上限 60 防止单线过宽。
+        all_members = sorted(
+            (tl.Role(
+                code=c,
+                name=str(rows_by_code[c].get("name") or c),
+                role="成员",
+                chg=float(rows_by_code[c].get("chg") or 0),
+                amount_yi=float(rows_by_code[c].get("amount_yi") or 0),
+                boards=int(boards_by_code.get(c, 0) or 0),
+                is_limit_up=bool(rows_by_code[c].get("is_limit_up")),
+                mv_yi=0.0,
+                first_seal="",
+                reason="线内成分",
+             ) for c in members if c in rows_by_code),
+            key=lambda r: r.chg, reverse=True,
+        )[:60]
+
         line = tl.ThemeLine(
             line_id=f"TL-{i + 1:02d}",
             codes=members,
             chg=chg, limit_up_n=len(ups), amount_yi=amt,
             max_boards=max_boards, cohesion=cohesion,
-            roles=roles, stability=stability, stability_note=note,
+            roles=roles, members=all_members,
+            stability=stability, stability_note=note,
         )
         # 命名只给「够格当主线」的线，避免给碎片线也烧一次 LLM
         if line.limit_up_n >= 2 or line.chg >= 2.0:
@@ -225,6 +319,8 @@ def build_lines(
             "elapsed_ms": int((time.time() - t0) * 1000),
             "window": window, "min_corr": min_corr,
             "size_range": [min_size, max_size],
+            # 池子构成：成交额前 N + 涨停追加 + 换手追加
+            "pool_stats": pool_stats,
         },
     }
     if use_cache:
@@ -241,3 +337,265 @@ def clear_cache() -> None:
 
 
 __all__ = ["build_lines", "clear_cache", "name_line"]
+
+
+# ───────────────────── 方案 A：概念内聚类 ─────────────────────
+CONCEPT_TOP = 8          # 最多处理多少个热点概念
+CONCEPT_MAX = 60         # 每个概念最多取多少只成分（相关性矩阵 O(n²)）
+CONCEPT_MIN_CORR = 0.35  # 概念内的切边阈值（比全市场小：概念内已共享题材因子）
+
+
+def build_concept_lines(
+    svc,
+    hot_concepts: list[dict],
+    *,
+    window: int = None,
+    min_corr: float | None = None,
+    min_size: int = 3,
+    max_size: int = int(20),
+    as_of: str = "",
+) -> dict:
+    """对每个热点概念在**概念内部**做共动聚类，产出与判断天然对齐的题材线。
+
+    `hot_concepts` 形如 ``[{name, code, codes, limit_ups, ...}]``；
+    这里用 ``code`` 拉**全部成分**（而不是只拿涨停的那几只），因为主题内的
+    中军/跟风股恰恰是资金轮动的载体。
+
+    返回 ``{as_of, lines, stats}``，每条线带 ``kind="concept"`` 与 ``concept``。
+    """
+    import time
+
+    t0 = time.time()
+    window = window or tl.WINDOW
+    # 概念内成员本身同属一个题材，残差相关天然弱于"全市场大盘样本"；
+    # 实测 0.45 在概念内几乎切不出组，0.35 能切出 3 组且覆盖判断引用的票。
+    min_corr = CONCEPT_MIN_CORR if min_corr is None else min_corr
+
+    lines: list[dict] = []
+    stats = {"concepts_tried": 0, "concepts_ok": 0, "groups": 0, "codes_total": 0}
+
+    for hc in (hot_concepts or [])[:CONCEPT_TOP]:
+        cname = str(hc.get("name") or "").strip()
+        ccode = str(hc.get("code") or "").strip()
+        if not cname or not ccode:
+            continue
+        stats["concepts_tried"] += 1
+        try:
+            rows = svc.board_members(ccode, count=CONCEPT_MAX) or []
+        except Exception:  # noqa: BLE001 - 单个概念失败不影响其它
+            continue
+        # 只保留有量的（停牌/无成交剔除），按成交额降序截断
+        rows = [r for r in rows if float(r.get("amount") or 0) > 0]
+        rows = sorted(rows, key=lambda r: -(float(r.get("amount") or 0)))[:CONCEPT_MAX]
+        codes = [str(r.get("code")) for r in rows if r.get("code")]
+        if len(codes) < min_size:
+            continue
+        stats["codes_total"] += len(codes)
+
+        raw = _fetch_returns(svc, codes, window)
+        if len(raw) < min_size:
+            continue
+        resid = _demean(raw)
+        groups = tl.cluster_codes(
+            resid, min_corr=min_corr,
+            min_size=min_size, max_size=max_size,
+            # 概念内聚类的簇内相关天然更低，默认 MIN_COHESION 会把它们全丢掉
+            min_cohesion=0.1,
+        )
+        if not groups:
+            continue
+        stats["concepts_ok"] += 1
+
+        byc = {str(r.get("code")): r for r in rows if r.get("code")}
+        for gi, (members, cohesion) in enumerate(groups):
+            if len(members) < min_size:
+                continue
+            stats["groups"] += 1
+            ups = [byc[c] for c in members
+                   if c in byc and float(byc[c].get("close") or 0) >= float(byc[c].get("high") or 0) * 0.999]
+            chg = sum(float(byc[c].get("close") or 0) / max(1e-9, float(byc[c].get("pre_close") or 1)) - 1
+                      for c in members if c in byc) / max(1, len(members)) * 100
+            amt = sum(float(byc[c].get("amount") or 0) for c in members if c in byc) / 1e8
+            # 角色：按成交额排，最大的当龙头（概念内最受资金关注）
+            ordered = sorted((byc[c] for c in members if c in byc),
+                             key=lambda r: -(float(r.get("amount") or 0)))
+            roles = []
+            for i, r in enumerate(ordered[:2]):
+                roles.append(tl.Role(
+                    code=str(r["code"]), name=str(r.get("name") or r["code"]),
+                    role="龙头" if i == 0 else "中军",
+                    chg=round((float(r.get("close") or 0) / max(1e-9, float(r.get("pre_close") or 1)) - 1) * 100, 2),
+                    amount_yi=round(float(r.get("amount") or 0) / 1e8, 2),
+                    boards=0, is_limit_up=False, mv_yi=0.0, first_seal="",
+                    reason=f"概念内成交额第 {i + 1}",
+                ))
+            members_all = [tl.Role(
+                code=str(r["code"]), name=str(r.get("name") or r["code"]), role="成员",
+                chg=round((float(r.get("close") or 0) / max(1e-9, float(r.get("pre_close") or 1)) - 1) * 100, 2),
+                amount_yi=round(float(r.get("amount") or 0) / 1e8, 2),
+                boards=0, is_limit_up=False, mv_yi=0.0, first_seal="", reason="概念内成分",
+            ) for r in ordered]
+            members_all.sort(key=lambda r: r.chg, reverse=True)
+
+            lines.append({
+                "line_id": f"CV-{ccode}-{gi + 1:02d}",
+                "name": f"{cname} · " + "·".join(r.name for r in roles[:2]) if roles else cname,
+                "named_by": "concept",
+                "kind": "concept",
+                "concept": {"name": cname, "code": ccode},
+                "codes": members,
+                "chg": round(chg, 2),
+                "limit_up_n": len(ups),
+                "amount_yi": round(amt, 2),
+                "max_boards": 0,
+                "cohesion": round(cohesion, 3),
+                "stability": 1.0,
+                "stability_note": f"概念「{cname}」内共动（{len(members)} 只）",
+                "roles": [r.to_dict() for r in roles],
+                "members": [m.to_dict() for m in members_all],
+                "leader": roles[0].to_dict() if roles else None,
+            })
+
+    # ── 热度：多维度加权，避免只看涨停数 ──
+    #   涨停数×3  ：情绪强度（最直接的"热"）
+    #   平均涨幅   ：整体方向
+    #   成交额分位 ：资金规模（用分位而不是绝对值，避免被权重股碾压）
+    #   上涨占比×2 ：普涨程度（"这条线是不是整体在动"）
+    max_amt = max((l["amount_yi"] for l in lines), default=1.0) or 1.0
+    for ln in lines:
+        up_ratio = 0.0
+        mem = ln.get("members") or []
+        if mem:
+            up_ratio = sum(1 for m in mem if float(m.get("chg") or 0) > 0) / len(mem)
+        heat = (
+            ln["limit_up_n"] * 3.0
+            + float(ln["chg"])
+            + (ln["amount_yi"] / max_amt) * 5.0
+            + up_ratio * 2.0
+        )
+        ln["heat"] = round(heat, 2)
+        ln["up_ratio"] = round(up_ratio, 3)
+
+    # ── 层级化：同一概念的多组，热度最高的是主组 ──
+    by_concept: dict[str, list[dict]] = {}
+    for ln in lines:
+        cn = (ln.get("concept") or {}).get("name") or ""
+        by_concept.setdefault(cn, []).append(ln)
+    for cn, group in by_concept.items():
+        group.sort(key=lambda l: l["heat"], reverse=True)
+        for i, ln in enumerate(group):
+            ln["primary"] = i == 0
+            if i > 0:
+                ln["sibling_of"] = group[0]["line_id"]
+                ln["name"] = f"{ln['name']} ·子群{i + 1}"
+        # 概念级汇总：一个概念的总热度，供选择器排序
+        for ln in group:
+            ln["concept_heat"] = group[0]["heat"]
+            ln["concept_groups"] = len(group)
+
+    # 排序：主组优先（按概念热度），子群紧跟其后
+    lines.sort(key=lambda l: (
+        0 if l.get("primary") else 1,
+        -float(l.get("concept_heat") or l["heat"]),
+    ))
+    for i, ln in enumerate(lines):
+        ln["line_id"] = f"CV-{i + 1:02d}"
+    return {
+        "as_of": as_of,
+        "lines": lines,
+        "stats": {**stats, "elapsed_ms": int((time.time() - t0) * 1000)},
+    }
+
+
+# ───────────────────── 概念线：后台预热 + 只读缓存 ─────────────────────
+_CONCEPT_CACHE: dict = {"key": "", "lines": [], "stats": {}, "at": 0.0, "warming": False}
+
+# 概念热度历史：(概念名) -> [heat,...]，最多 40 个采样点（进程内，分钟级趋势）
+_HEAT_HISTORY: dict[str, list[float]] = {}
+HEAT_MAX_SAMPLES = 40
+HEAT_FLAT_EPS = 1.0
+
+
+def _apply_heat_trend(lines: list[dict]) -> None:
+    """给每条概念线补 heat_prev / heat_delta / heat_trend，并记录本次采样。"""
+    for ln in lines:
+        cname = (ln.get("concept") or {}).get("name") or ""
+        if not cname or not ln.get("primary"):
+            continue
+        hist = _HEAT_HISTORY.setdefault(cname, [])
+        cur = float(ln.get("heat") or 0.0)
+        if hist:
+            prev = hist[-1]
+            ln["heat_prev"] = round(prev, 2)
+            ln["heat_delta"] = round(cur - prev, 2)
+            ln["heat_trend"] = (
+                "up" if cur - prev > HEAT_FLAT_EPS
+                else "down" if cur - prev < -HEAT_FLAT_EPS
+                else "flat"
+            )
+        else:
+            ln["heat_trend"] = "new"
+        hist.append(cur)
+        del hist[:-HEAT_MAX_SAMPLES]
+        # 暴露采样序列给前端画 sparkline（只在主组上）
+        ln["heat_hist"] = [round(v, 2) for v in hist]
+_CONCEPT_LOCK = threading.Lock()
+CONCEPT_REFRESH_S = 300.0       # 5 分钟刷一次
+
+
+def concept_lines_cached() -> tuple[list[dict], dict]:
+    """**只读**缓存：绝不在这里做取数（会被快照构建路径调用）。"""
+    with _CONCEPT_LOCK:
+        return (
+            list(_CONCEPT_CACHE["lines"]),
+            {**_CONCEPT_CACHE["stats"], "warming": _CONCEPT_CACHE["warming"],
+             "age_s": int(time.time() - _CONCEPT_CACHE["at"]) if _CONCEPT_CACHE["at"] else None},
+        )
+
+
+def refresh_concept_lines(svc, hot_concepts: list[dict], as_of: str = "") -> dict:
+    """真正做聚类并写缓存。由后台线程调用，**不在请求路径上**。"""
+    with _CONCEPT_LOCK:
+        if _CONCEPT_CACHE["warming"]:
+            return _CONCEPT_CACHE["stats"]
+        _CONCEPT_CACHE["warming"] = True
+    try:
+        data = build_concept_lines(svc, hot_concepts, as_of=as_of)
+        _apply_heat_trend(data.get("lines") or [])
+        with _CONCEPT_LOCK:
+            _CONCEPT_CACHE.update({
+                "lines": data.get("lines") or [],
+                "stats": data.get("stats") or {},
+                "at": time.time(),
+                "warming": False,
+            })
+        # 快照里还是"没有概念线"的旧版本 → 主动失效，让下次请求重建时带上
+        try:
+            drop = getattr(svc, "invalidate_snapshot", None)
+            if callable(drop):
+                drop()
+        except Exception:  # noqa: BLE001 - 失效失败不影响概念线本身
+            pass
+        return data.get("stats") or {}
+    finally:
+        with _CONCEPT_LOCK:
+            _CONCEPT_CACHE["warming"] = False
+
+
+def start_concept_warmer(svc, hot_provider) -> None:
+    """启动一个守护线程：立刻预热一次，之后每 CONCEPT_REFRESH_S 刷新。"""
+    def _loop() -> None:
+        while True:
+            ok = False
+            try:
+                hot = hot_provider() or []
+                if hot:
+                    refresh_concept_lines(svc, hot)
+                    ok = True
+            except Exception:  # noqa: BLE001 - 预热失败不影响服务
+                pass
+            # 拿不到概念池（快照还没建好）时快速重试，别一睡就是 5 分钟
+            time.sleep(CONCEPT_REFRESH_S if ok else 15.0)
+
+    th = threading.Thread(target=_loop, name="concept-warmer", daemon=True)
+    th.start()

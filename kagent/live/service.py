@@ -1,3 +1,4 @@
+
 """真实行情服务（opentdx 0.2.4，与 MCP local server 同源）。
 
 职责：
@@ -9,14 +10,24 @@
 红线（plan §1.2 / §16）：本模块只做**数据**，不做判断；判断在 ``judgements.py``。
 所有输出带 ``source`` / ``collected_at`` / ``quality`` / ``derived``。
 """
-
 from __future__ import annotations
+
+import logging
+
+# 快照结构版本：**任何改变快照字段布局的改动都要 +1**。
+# 磁盘缓存会记录该版本，不匹配时自动丢弃并重建（见 _read_disk）。
+#   1 -> 2：theme_lines 增加 concept/members/kind/heat/primary 等字段
+SNAPSHOT_SCHEMA = 2
+
+log = logging.getLogger(__name__)
 
 import json
 import math
 import re
 import threading
 import time
+
+CONCEPT_TIMEOUT_S = 8.0
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -37,7 +48,8 @@ _SHIFT_LOCK = threading.RLock()
 
 
 def _theme_lines_block(svc: "LiveMarketService", rows: list[dict], trade_date: str,
-                       degrade_reasons: list[str]) -> dict:
+                       degrade_reasons: list[str],
+                       concept_pool: list[dict] | None = None) -> dict:
     """题材线 + 风格切换（可选增强：失败一律降级，不影响快照主链路）。
 
     ## 为什么放在这一层
@@ -77,8 +89,43 @@ def _theme_lines_block(svc: "LiveMarketService", rows: list[dict], trade_date: s
         # ② 题材线（provider=None：命名走 fallback，避免快照里调 LLM 拖慢首屏）
         data = theme_lines_source.build_lines(
             svc, rows, as_of=trade_date, boards_by_code=boards)
-        out["lines"] = data.get("lines") or []
+        market_lines = data.get("lines") or []
+        for ln in market_lines:
+            ln.setdefault("kind", "market")
         out["stats"] = data.get("stats") or {}
+
+        # ③ 方案 A：概念内聚类（与判断天然对齐）。
+        #     慢（冷启动 ~20s，之后走 _RET_CACHE），且属于增强项：
+        #     任何失败都退回"只有市场线"，绝不影响快照。
+        concept_lines: list[dict] = []
+        # 复用快照里已经算好的概念清单（不要重新枚举全市场板块）
+        hot = concept_pool or []
+        if hot:
+            # ⚠ 这个调用在 warm_live() 里，**端口开放前**执行。
+            #   串行取数要 20s+，必须设硬超时，否则整个后端起不来。
+            #   超时只是"这次没有概念线"，快照照常返回。
+            try:
+                # **只读缓存**：真正的聚类在后台线程里做（见 start_concept_warmer），
+                # 这条路径在 warm_live() 里、端口开放前执行，绝不能等待取数。
+                concept_lines, cstats = theme_lines_source.concept_lines_cached()
+                out["concept_stats"] = cstats
+                if not concept_lines and cstats.get("warming"):
+                    out["concept_stats"]["note"] = "概念线预热中，稍后刷新自动带上"
+            except Exception as exc:  # noqa: BLE001
+                from kagent.runtime import faults
+
+                faults.record("live.theme_lines.concept", exc, kind="read_failed")
+                out["concept_stats"] = {"error": str(exc)[:120]}
+
+        out["lines"] = concept_lines + market_lines
+        # 概念线跨日摘要：落盘当日快照（同日只写一次），供次日对比与回看
+        if concept_lines:
+            try:
+                from kagent.live import theme_lines_history
+
+                theme_lines_history.save(trade_date, concept_lines)
+            except Exception:  # noqa: BLE001 - 归档失败不影响快照
+                pass
 
         # ③ 风格切换：按交易日累积排名历史
         with _SHIFT_LOCK:
@@ -201,6 +248,17 @@ def _round(v: float, n: int = 2) -> float:
     return float(f"{v:.{n}f}")
 
 
+def _chgnum(ix: dict | None) -> float | None:
+    """指数的 chg；盘前无行情时为 None（**不要**当成 0 或 -100 参与计算）。"""
+    if not ix:
+        return None
+    v = ix.get("chg")
+    try:
+        return float(v) if v is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
 def _norm_index_quotes(client) -> list[dict]:
     specs = [
         (MARKET.SH, "000001", "上证指数"),
@@ -219,12 +277,17 @@ def _norm_index_quotes(client) -> list[dict]:
             info = {}
         pre = _f(info.get("pre_close"))
         close = _f(info.get("close"))
+        # 盘前（或该指数当日尚无撮合）时行情源给 close=0、pre_close 仍是昨收：
+        # 直接算 (close/pre-1) 会得到 -100%，在盯盘台上一眼就是"市场崩了"。
+        # 这里明确区分"没有行情"和"跌了 100%"，前端据此显示「待开盘」。
+        no_quote = close <= 0
         out.append({
             "code": code,
             "name": name,
             "close": _round(close, 2),
             "pre_close": _round(pre, 2),
-            "chg": _round((close / pre - 1) * 100, 2) if pre else 0.0,
+            "chg": None if no_quote else (_round((close / pre - 1) * 100, 2) if pre else 0.0),
+            "no_quote": no_quote,
             "amount_yi": _round(_f(info.get("amount")) / 1e8, 1),
             "high": _round(_f(info.get("high")), 2),
             "low": _round(_f(info.get("low")), 2),
@@ -363,14 +426,33 @@ class LiveMarketService:
         if not p.exists():
             return None
         try:
-            return json.loads(p.read_text(encoding="utf-8"))
+            raw = json.loads(p.read_text(encoding="utf-8"))
         except Exception:  # noqa: BLE001
             return None
+        # 结构版本校验：旧快照的字段布局可能已经变了，读出来只会制造"空数据"假象。
+        if isinstance(raw, dict):
+            got = raw.get("_schema")
+            if got != SNAPSHOT_SCHEMA:
+                log.warning("[cache] %s 结构版本不符（%s != %s），丢弃磁盘缓存",
+                            key, got, SNAPSHOT_SCHEMA)
+                try:
+                    p.unlink(missing_ok=True)
+                except Exception:  # noqa: BLE001
+                    pass
+                with self._lock:
+                    self._mem.pop(key, None)
+                return None
+            return raw.get("value")
+        return raw
 
     def _write_disk(self, key: str, value: Any) -> None:
         try:
             p = self._disk_path(key)
-            p.write_text(json.dumps(value, ensure_ascii=False, default=str), encoding="utf-8")
+            p.write_text(
+                json.dumps({"_schema": SNAPSHOT_SCHEMA, "value": value},
+                           ensure_ascii=False, default=str),
+                encoding="utf-8",
+            )
         except Exception:  # noqa: BLE001
             pass
 
@@ -456,15 +538,40 @@ class LiveMarketService:
             return 120
         return max(self.ttl_s, 300)
 
+    def invalidate_snapshot(self) -> None:
+        """让内存快照失效，下次请求重建。
+
+        用于"某个增强块（如概念线）后算好了，但快照里还是旧版本"的场景：
+        IDLE 阶段快照 TTL 是 5 分钟，不失效就要等满 5 分钟才看得到新数据。
+        **只清内存，不动磁盘**——磁盘缓存负责离线降级。
+        """
+        with self._lock:
+            self._mem.pop("market_snapshot", None)
+
     def snapshot_peek(self) -> dict | None:
         """只读内存快照（不触发构建），供 1s 逐笔层避免被全 A 取数阻塞。"""
         with self._lock:
             hit = self._mem.get("market_snapshot")
             return hit[1] if hit else None
 
-    def market_snapshot(self, force: bool = False) -> dict:
+    def market_snapshot(self, force: bool = False, *, require_fresh: bool = False) -> dict:
+        """全 A 市场快照。
+
+        ``require_fresh=True``（融合方案 A4 / 硬约束 C3）：**跳过磁盘缓存与内存
+        缓存**，直接现取一次。区间边界做横截面时必须这样取——否则会用到最多
+        60 秒前的旧快照，导致不同标的落在不同时刻，横截面 z 分失真。
+
+        注意：``require_fresh`` 不写入磁盘缓存（避免把边界时刻的快照当「当日
+        快照」喂给首屏）；但它会写内存缓存，所以在同一个 tick 内的连续调用
+        共享同一次取数。
+        """
         key = "market_snapshot"
         ttl = self._snap_ttl()
+        if require_fresh:
+            with self._lock:
+                self._mem.pop(key, None)
+            # disk=False：边界时刻的快照不落盘，避免覆盖「当日收盘快照」
+            return self.cached(key, ttl, self._build_snapshot, disk=False)
         if force:
             with self._lock:
                 self._mem.pop(key, None)
@@ -682,6 +789,10 @@ class LiveMarketService:
 
         hot_concepts = sorted(concept_hits.values(), key=lambda x: (x["count"], x["limit_ups"]),
                               reverse=True)[:6]
+        # 概念内聚类要的概念清单（比 hot_concepts 多取一些，聚类会自己筛）
+        concept_pool = sorted(concept_hits.values(),
+                              key=lambda x: (x["limit_ups"], x["count"], x["amount_yi"]),
+                              reverse=True)[:12]
         top_concept_names = {x["name"] for x in hot_concepts[:3]}
 
         leaders = []
@@ -748,16 +859,21 @@ class LiveMarketService:
         # 大小盘
         zz = next((x for x in indexes if x["code"] == "000852"), {"chg": 0.0})
         s50 = next((x for x in indexes if x["code"] == "000016"), {"chg": 0.0})
-        spread = _round(zz["chg"] - s50["chg"], 2)
-        size_state = "SMALL_HOT" if spread >= 1.0 else ("LARGE_HOT" if spread <= -1.0 else "BALANCED")
+        _zz_c, _s50_c = _chgnum(zz), _chgnum(s50)
+        spread = (_round(_zz_c - _s50_c, 2)
+                  if _zz_c is not None and _s50_c is not None else None)
+        size_state = ("UNKNOWN" if spread is None
+                      else "SMALL_HOT" if spread >= 1.0
+                      else "LARGE_HOT" if spread <= -1.0 else "BALANCED")
 
         # 结构判定（规则引擎，plan §6.1）
         # A2（D7-23）：补科技强度与昨日涨停家数，才能命名「高潮退潮 / 高位杀跌」
         tech_chg = None
         _kc = next((x for x in indexes if x["code"] == "000688"), None)
         _cyb = next((x for x in indexes if x["code"] == "399006"), None)
-        if _kc is not None and _cyb is not None:
-            tech_chg = _round(0.6 * _kc["chg"] + 0.4 * _cyb["chg"], 2)
+        _kc_c, _cyb_c = _chgnum(_kc), _chgnum(_cyb)
+        if _kc_c is not None and _cyb_c is not None:
+            tech_chg = _round(0.6 * _kc_c + 0.4 * _cyb_c, 2)
         _prev_lu: int | None = None
         try:
             _pd, _prows = pool_store.prev_limit_up(trade_date)
@@ -798,7 +914,8 @@ class LiveMarketService:
             "rotation": rotation,
             "hot_concepts": hot_concepts,
             "leaders": leaders,
-            "theme_lines": _theme_lines_block(self, rows, trade_date, degrade_reasons),
+            "theme_lines": _theme_lines_block(self, rows, trade_date, degrade_reasons,
+                                              concept_pool=concept_pool),
             "top_list": top,
             "bottom_list": bottom,
             "liquidity": {
@@ -808,7 +925,7 @@ class LiveMarketService:
                 "main_net_yi": breadth["main_net_yi"],
             },
             "size_bias": {"spread": spread, "state": size_state,
-                          "small": zz["chg"], "large": s50["chg"]},
+                          "small": _zz_c, "large": _s50_c},
             "structure": {"type": structure, "reasons": structure_reasons,
                           "decided_by": "rules:R_STRUCT_01..06",
                           # D11-06：全部命中标签（多标签）+ 阈值口径（ratio/absolute）
@@ -853,17 +970,18 @@ class LiveMarketService:
         return snap
 
     # ---- 个股
-    def stock(self, code: str) -> dict:
+    def stock(self, code: str, chip_window: int | None = None) -> dict:
         code = bare_code(code)
-        key = f"stock_{code}"
+        # 筹码窗口进缓存键：不同周期各自缓存，互不覆盖
+        key = f"stock_{code}_w{chip_window or 0}"
         snap = self.market_snapshot()
         # D7-15：交易时段个股缓存收紧到 45s（止损/做 T 告警不能吃 5 分钟旧价）
         phase = session_phase()[0]
         ttl = 45 if phase in ("AUCTION", "OPEN_VERIFY", "INTRADAY_MONITOR", "T_WINDOW") \
             else max(self.ttl_s, 300)
-        return self.cached(key, ttl, lambda: self._build_stock(code, snap))
+        return self.cached(key, ttl, lambda: self._build_stock(code, snap, chip_window))
 
-    def _build_stock(self, code: str, snap: dict) -> dict:
+    def _build_stock(self, code: str, snap: dict, chip_window: int | None = None) -> dict:
         c = self.client()
         mk = market_of(code)
         try:
@@ -918,7 +1036,13 @@ class LiveMarketService:
 
         pre = _f(info.get("pre_close"))
         close = _f(info.get("close"))
-        chips = chip_distribution(bars, bins=56, window=120)
+        # 筹码窗口 = 参与计算的日线根数。
+        # 以前是写死 120，于是"分时/5分/日K"看到的是同一套筹码，界面上的周期标注是假的。
+        _win = int(chip_window) if chip_window else 120
+        _win = max(1, min(_win, max(len(bars), 1)))
+        chips = chip_distribution(bars, bins=56, window=_win)
+        chips["window"] = _win
+        chips["window_src"] = "request" if chip_window else "default"
 
         # 关键位（昨高/今开/20 日均/筹码峰）
         key_levels = []

@@ -123,6 +123,8 @@ class ThemeLine:
     name: str = ""                # LLM 自动命名，可被人工覆盖
     named_by: str = ""            # llm / fallback / manual
     roles: list[Role] = field(default_factory=list)
+    # 该线**全部**成分（含未入选角色的），按涨幅降序；UI 成员列表用
+    members: list[Role] = field(default_factory=list)
     stability: float = 0.0        # 稳定性 0~1（见 compute_stability）
     stability_note: str = ""
 
@@ -144,6 +146,7 @@ class ThemeLine:
             "stability": round(self.stability, 3),
             "stability_note": self.stability_note,
             "roles": [r.to_dict() for r in self.roles],
+            "members": [m.to_dict() for m in self.members],
             "leader": self.leader.to_dict() if self.leader else None,
         }
 

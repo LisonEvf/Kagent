@@ -8,6 +8,12 @@
 规则（全部来自 action/judgement 里已经公示过的阈值，不新增判断）：
 1. 持仓跌破止损 → danger ``HOLDING_STOP``；**当日建仓**（T+1 锁定）→ danger ``T1_TRAP``（被骗）
 2. 持仓跌破 MA20 → warn ``HOLDING_MA20``
+2.1 持仓级主动预警（P_STOCK_04，全部**早于**止损，给用户反应时间）：
+   - 现价距止损 ≤ 半个止损地板 → warn ``HOLDING_NEAR_STOP``
+   - 浮盈曾达分板止盈线、现已回吐 ≥ 1/3，且低于日内高点 3% → warn ``HOLDING_PROFIT_GIVEBACK``
+   - 浮盈 ≥ 止盈线且当日涨幅 ≥ 延伸线 → warn ``HOLDING_ADD_OVERHEAT``（**不许追着加仓**）
+   - 所属板块当日 ≤ −3% 而个股未跌破 MA20 → warn ``HOLDING_SECTOR_RETREAT``
+   - 14:30 后满足减半条件且当日可卖 → warn ``HOLDING_TAIL_EXIT``（最后一次执行机会）
 3. 分时偏离 ≥ 分板阈值且量能衰减 → warn ``T_OVERHEAT``（反T 机会）
 4. 分时偏离 ≤ −分板阈值且量能衰减 → warn ``T_OVERSOLD``（正T 机会）
 5. 上涨占比 <30% → danger ``BREADTH_COLLAPSE``
@@ -35,7 +41,9 @@ from kagent.data.limit_rules import (
     board_label,
     chase_open_max,
     cost_stop_pct,
+    extend_line_pct,
     t_dev_pct,
+    trail_profit_pct,
 )
 from kagent.data.limit_rules import (
     is_limit_up as _is_limit_up,
@@ -44,6 +52,7 @@ from kagent.live import entry_gate
 from kagent.live.auction import intraday_t
 from kagent.live.service import session_phase
 from kagent.live.t1 import TODAY, position_state, sell_gate
+from kagent.rules.thresholds import threshold_config
 
 
 def gate_advice(gate) -> dict:
@@ -62,6 +71,12 @@ def gate_advice(gate) -> dict:
 DEDUP_WINDOWS: dict[str, int] = {
     "HOLDING_STOP": 1 * 60,       # 持仓止损需即时响应
     "T1_TRAP": 1 * 60,            # T+1 被骗紧急处置
+    # P_STOCK_04 新增的持仓级预警（都早于止损，属于「还有时间反应」的窗口）
+    "HOLDING_NEAR_STOP": 8 * 60,      # 接近止损：提醒但不轰炸
+    "HOLDING_PROFIT_GIVEBACK": 20 * 60,  # 浮盈回撤：止盈纪律，慢频
+    "HOLDING_ADD_OVERHEAT": 15 * 60,  # 加仓过热：拦住"涨了就追着加"
+    "HOLDING_SECTOR_RETREAT": 20 * 60,  # 板块退潮：中频
+    "HOLDING_TAIL_EXIT": 10 * 60,     # 尾盘决策窗：当日最后一次执行机会
     "BREADTH_COLLAPSE": 5 * 60,   # 全市场风险预警
     "T_OVERHEAT": 5 * 60,         # 做T过热
     "T_OVERSOLD": 5 * 60,         # 做T超卖
@@ -106,13 +121,165 @@ def _mk(kind: str, level: str, code: str, name: str, title: str, subtitle: str,
     return alert
 
 
+def _sector_chg(stock: dict, snap: dict) -> float | None:
+    """个股所属板块的当日涨跌（%），取行业/概念中**最弱**的那个。
+
+    取最弱而不是最强：持仓预警关心的是"我这条线的逻辑是否正在塌"，
+    用户持有的是具体板块，最强的那个通常不是他押注的那条线。
+    拿不到板块数据时返回 ``None``（宁可少报，不误报）。
+    """
+    sec = (stock or {}).get("sector") or {}
+    names = set(str(x) for x in (sec.get("industry") or []))
+    names |= set(str(x) for x in (sec.get("concepts") or [])[:8])
+    if not names:
+        return None
+    worst: float | None = None
+    for key in ("industries", "concepts"):
+        for b in (snap or {}).get(key) or []:
+            nm = str(b.get("name") or "")
+            chg = b.get("chg")
+            if nm in names and chg is not None:
+                v = float(chg)
+                worst = v if worst is None else min(worst, v)
+    return worst
+
+
+def _holding_watch_alerts(*, code: str, name: str, h: dict, stock: dict, q: dict,
+                          cost: float, stop: float, c_stop: float, ma20: float,
+                          prev_low5: float, pos: dict, at_limit: bool,
+                          sector_retreat: float | None,
+                          now_hm: str | None = None) -> list[dict]:
+    """持仓级**主动性**预警（P_STOCK_04）——都是"还没到止损，但该动手了"的信号。
+
+    与既有的 ``HOLDING_STOP``（破了才响）互补：用户要的是"提前知道"，而不是
+    "跌穿了才收到消息"。全部按规则阈值判定，不做方向预测：
+
+    - ``HOLDING_NEAR_STOP``      距止损 ≤ 半个止损地板 → 提前想好怎么走
+    - ``HOLDING_PROFIT_GIVEBACK``浮盈曾达止盈线又回吐 → 止盈纪律（落袋/上移止损）
+    - ``HOLDING_ADD_OVERHEAT``   已浮盈且当日 rushing → **不许追着加仓**
+    - ``HOLDING_SECTOR_RETREAT`` 板块退潮而个股还没破位 → 提前减半
+    - ``HOLDING_TAIL_EXIT``      尾盘窗口内满足减半条件且可卖 → 当日最后机会
+
+    所有卖出侧建议统一经 :func:`sell_gate` 做 T+1 门控——当日建仓的票
+    无论信号多急，都只能变成「次日处置」话术。
+    """
+    out: list[dict] = []
+    close = float(q.get("close") or 0)
+    if close <= 0 or cost <= 0:
+        return out
+    pnl_pct = (close / cost - 1) * 100
+    trail_th = trail_profit_pct(code, name)
+    sellable = pos.get("sellable")
+    t1_note = "" if sellable is not False else "·当日建仓 T+1 锁定，以下为次日预案"
+
+    # ---- ① 接近止损（还没破，但空间不够了）----
+    if stop > 0 and close > stop:
+        room_pct = (close / stop - 1) * 100
+        near_frac = float(threshold_config("monitor.holding.near_stop_frac", 0.5) or 0.5)
+        if room_pct <= c_stop * near_frac:
+            gate = sell_gate("HOLDING_NEAR_STOP", pos)
+            out.append(_mk(
+                "HOLDING_NEAR_STOP", "warn", code, name,
+                f"{name} 距止损仅 {room_pct:.2f}%（止损 {stop:.2f}）{t1_note}",
+                f"现价 {close:.2f}（{q.get('chg', 0):+.2f}%）· 成本 {cost:.2f} · "
+                f"浮盈 {pnl_pct:+.1f}% · {gate['headline']}",
+                [f"止损位 {stop:.2f}（成本 −{c_stop:g}% 与 5 日低点取高者）",
+                 f"剩余空间 {room_pct:.2f}% ≤ 止损地板的 {near_frac:g} 倍（{c_stop * near_frac:g}%）",
+                 "现在决定：是跌破就走（把离场价写下来），还是先减半降风险",
+                 *gate["advice"][:2]],
+                0.8, need_confirm=(sellable is not False), t1=gate,
+            ))
+
+    # ---- ② 浮盈回吐（止盈纪律）----
+    if pnl_pct >= trail_th:
+        bars = stock.get("kline") or []
+        hi_today = float(q.get("high") or 0)
+        prev_highs = [float(b.get("h") or 0) for b in bars[-10:]]
+        peak_pnl = max([pnl_pct] + [(h_ / cost - 1) * 100 for h_ in prev_highs if h_ > 0])
+        give_frac = float(threshold_config("monitor.holding.profit_giveback_frac",
+                                           1 / 3) or 1 / 3)
+        drawdown_pct = float(threshold_config(
+            "monitor.holding.profit_giveback_drawdown_pct", 3.0) or 3.0)
+        given_back = peak_pnl - pnl_pct
+        dd = ((hi_today - close) / hi_today * 100) if hi_today > close else 0.0
+        if peak_pnl > 0 and given_back >= peak_pnl * give_frac and dd >= drawdown_pct:
+            gate = sell_gate("HOLDING_PROFIT_GIVEBACK", pos)
+            out.append(_mk(
+                "HOLDING_PROFIT_GIVEBACK", "warn", code, name,
+                f"{name} 浮盈回吐：{peak_pnl:+.1f}% → {pnl_pct:+.1f}%{t1_note}",
+                f"现价 {close:.2f} · 日内高 {hi_today:.2f}（回撤 {dd:.1f}%）· 成本 {cost:.2f}",
+                [f"最高浮盈 {peak_pnl:+.1f}%（已超止盈线 {trail_th:g}%）",
+                 f"已回吐 {given_back:.1f} 个百分点 ≥ 峰值的 {give_frac:.0%}，"
+                 f"且距日内高点回撤 {dd:.1f}%",
+                 "按纪律：止损上移到成本（至少保住不亏），或减半锁住利润",
+                 *gate["advice"][:2]],
+                0.75, need_confirm=(sellable is not False), t1=gate,
+            ))
+
+    # ---- ③ 加仓过热（涨了就追着加 = 最典型的亏钱动作）----
+    if pnl_pct > 0 and not at_limit:
+        chg = float(q.get("chg") or 0)
+        ext = extend_line_pct(code, name)
+        ratio = float(threshold_config("monitor.holding.add_overheat_ratio", 1.0) or 1.0)
+        if ext > 0 and chg >= ext * ratio and close >= ma20 >= 0:
+            gate = sell_gate("HOLDING_ADD_OVERHEAT", pos)
+            out.append(_mk(
+                "HOLDING_ADD_OVERHEAT", "warn", code, name,
+                f"{name} 已浮盈 {pnl_pct:+.1f}% 且当日 {chg:+.2f}%：不要追着加仓",
+                f"现价 {close:.2f} · 延伸线 {ext:g}% · 成本 {cost:.2f}",
+                [f"当日涨幅 {chg:+.2f}% ≥ {board_label(code, name)}延伸线 {ext:g}%",
+                 f"已有浮盈 {pnl_pct:+.1f}%：继续加仓会把成本抬到现价附近，"
+                 f"一旦回落，浮盈先被吃掉、止损又踩着成本",
+                 "要加只加在回踩不破的关键位，不在这里追",
+                 *gate["advice"][:1]],
+                0.7, need_confirm=False, t1=gate,
+            ))
+
+    # ---- ④ 板块退潮（个股还没破位，但逻辑在塌）----
+    if sector_retreat is not None:
+        th = float(threshold_config("monitor.holding.sector_retreat_pct", -3.0) or -3.0)
+        if sector_retreat <= th and pnl_pct < trail_th and (not ma20 or close >= ma20):
+            gate = sell_gate("HOLDING_SECTOR_RETREAT", pos)
+            out.append(_mk(
+                "HOLDING_SECTOR_RETREAT", "warn", code, name,
+                f"{name} 所属板块退潮（{sector_retreat:+.2f}%），个股尚未破位{t1_note}",
+                f"现价 {close:.2f}（{q.get('chg', 0):+.2f}%）· 浮盈 {pnl_pct:+.1f}%",
+                [f"所属板块当日 {sector_retreat:+.2f}% ≤ {th:g}%",
+                 "个股暂未跌破 MA20/止损，但持仓的**逻辑前提**在走坏",
+                 "先减半降低暴露；板块回暖再考虑接回",
+                 *gate["advice"][:2]],
+                0.65, need_confirm=(sellable is not False), t1=gate,
+            ))
+
+    # ---- ⑤ 尾盘决策窗（当日最后一次可执行机会）----
+    tail = str(threshold_config("monitor.holding.tail_window", "14:30") or "14:30")
+    hm = now_hm or datetime.now().strftime("%H:%M")
+    if hm >= tail and sellable is True:
+        tighten = (ma20 and close < ma20) or (prev_low5 > 0 and close < prev_low5)
+        if tighten:
+            gate = sell_gate("HOLDING_TAIL_EXIT", pos)
+            out.append(_mk(
+                "HOLDING_TAIL_EXIT", "warn", code, name,
+                f"{name} 尾盘决策窗（{hm}）：趋势已转弱，今日最后一次执行机会",
+                f"现价 {close:.2f} · MA20 {ma20:.2f} · 浮盈 {pnl_pct:+.1f}%",
+                [f"已跌破 {'MA20 ' + format(ma20, '.2f') if ma20 and close < ma20 else ''}"
+                 f"{'前5日低点 ' + format(prev_low5, '.2f') if prev_low5 > 0 and close < prev_low5 else ''}",
+                 f"当前 {tail} 之后：今天还能卖，明天可能直接低开",
+                 "要减就现在减；不减就把止损写下来，明天按价执行",
+                 *gate["advice"][:1]],
+                0.7, need_confirm=True, t1=gate,
+            ))
+    return out
+
+
 def evaluate(snap: dict, cards: list[dict], holdings: list[dict], stock_fn,
              auction_t: dict[str, dict] | None = None,
              plans: list[dict] | None = None,
              prev_limit_up_n: int | None = None,
              fills: list[dict] | None = None,
              as_of: str | None = None,
-             entry_tracker: "entry_gate.EntryTracker | None" = None) -> list[dict]:
+             entry_tracker: "entry_gate.EntryTracker | None" = None,
+             now_hm: str | None = None) -> list[dict]:
     """返回当前时点的告警列表（纯函数，不写任何全局状态）。
 
     :param plans: 行动台标的计划（含 ``stop.price`` / ``chase_max``），用于
@@ -121,6 +288,7 @@ def evaluate(snap: dict, cards: list[dict], holdings: list[dict], stock_fn,
     :param as_of: 当前交易日（缺省取快照 ``as_of``，再退化为今天）。
     :param entry_tracker: 建仓确认状态机（D11-29）。给出时启用「连续站稳确认」；
         缺省时按 ``confirm_ticks=1`` 退化（保持旧的单次行为，仅为兼容既有调用方）。
+    :param now_hm: 当前时刻 ``HH:MM``（仅用于尾盘决策窗判定）；缺省取系统时间。
 
     D11-29：``entry_tracker`` 由调用方（脉冲线程）持有并跨脉冲复用——
     它记录每只票「连续几次站在买点区间内」。**纯函数的边界没有破坏**：
@@ -258,6 +426,16 @@ def evaluate(snap: dict, cards: list[dict], holdings: list[dict], stock_fn,
                  *(["当日建仓 T+1 锁定：今日无法减半，明日开盘再执行"] if pos["state"] == TODAY else []),
                  *(["已涨停：价格可能失真，仅记录供盘后复盘"] if at_limit else [])],
                 0.7, need_confirm=ma_confirm, t1=gate,
+            ))
+
+        # P_STOCK_04：持仓级主动预警（接近止损 / 浮盈回吐 / 加仓过热 / 板块退潮 / 尾盘窗）
+        # 放在止损与 MA20 之后：破了止损的票已经有更重的告警，不必再叠四层提示。
+        if q["close"] > stop:
+            out.extend(_holding_watch_alerts(
+                code=code, name=name, h=h, stock=stock, q=q, cost=cost, stop=stop,
+                c_stop=c_stop, ma20=ma20, prev_low5=prev_low5, pos=pos,
+                at_limit=at_limit, sector_retreat=_sector_chg(stock, snap),
+                now_hm=now_hm,
             ))
 
         t = (auction_t or {}).get(code) or intraday_t(stock.get("intraday") or [],

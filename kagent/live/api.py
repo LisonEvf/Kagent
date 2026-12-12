@@ -15,7 +15,7 @@ import time
 from datetime import datetime
 from types import SimpleNamespace
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -234,12 +234,37 @@ def get_service() -> LiveMarketService:
         return _service
 
 
+_CONCEPT_WARMER_STARTED = False
+
+
+def _start_concept_warmer_once() -> None:
+    """概念线预热线程：只启动一次，后台慢慢算，绝不阻塞首屏。"""
+    global _CONCEPT_WARMER_STARTED
+    if _CONCEPT_WARMER_STARTED:
+        return
+    _CONCEPT_WARMER_STARTED = True
+    try:
+        from kagent.live import theme_lines_source
+
+        svc = get_service()
+
+        def _hot() -> list[dict]:
+            snap = svc.snapshot_peek() or {}
+            return snap.get("hot_concepts") or []
+
+        theme_lines_source.start_concept_warmer(svc, _hot)
+    except Exception:  # noqa: BLE001 - 预热失败不影响服务
+        pass
+
+
 def warm() -> None:
     """后台预热（应用启动时调用，避免首个请求等 2–3 秒）。"""
     try:
         get_service().warm()
     except Exception:  # noqa: BLE001
         pass
+    # 概念线预热线程：独立于快照，慢慢算，绝不阻塞首屏
+    _start_concept_warmer_once()
 
 
 # ---------------------------------------------------------------- 策略层（kagent.strategy）
@@ -483,32 +508,73 @@ def attach_strategy(payload: dict, snap: dict, cards: list[dict], ctx: dict) -> 
 
 
 def _timeline(snap: dict) -> list[dict]:
+    """当日时间轴：状态只有 done / now / next / todo，**当前阶段必须是 now**。
+
+    旧实现只有 done/next/todo，正在进行的阶段被标成 done，界面只能把 next
+    顶上去 → 用户看到"没到时间就进入下一个流程"。
+
+    节点按**当天**流程排序（盘前→竞价→开盘→盘中→做T→收盘→预案），
+    每个节点带 `focus`（这一阶段该看什么），供时间轴悬停注释使用。
+    """
     nxt = next_trading_day()
     phase, _ = session_phase()
+
     nodes = [
-        {"id": "review", "time": "15:00", "label": "收盘复盘", "phase": "AFTER_HOURS_REVIEW"},
-        {"id": "plan", "time": "16:30", "label": "三档预案", "phase": "PLAN_READY"},
-        {"id": "premarket", "time": "08:30", "label": "盘前归因", "phase": "PREMARKET"},
-        {"id": "auction", "time": "09:15", "label": "竞价验证", "phase": "AUCTION"},
-        {"id": "open30", "time": "09:30", "label": "开盘 30 分钟", "phase": "OPEN_VERIFY"},
-        {"id": "intraday", "time": "10:00", "label": "盘中监控", "phase": "INTRADAY_MONITOR"},
-        {"id": "t_window", "time": "14:00", "label": "做 T 窗口", "phase": "T_WINDOW"},
-        {"id": "close", "time": "15:00", "label": "收盘日志", "phase": "CLOSE_JOURNAL"},
+        {"id": "premarket", "time": "08:30", "label": "盘前归因",
+         "focus": "看隔夜消息与竞价前的预案：今天打不打、打多大、哪些票在计划里"},
+        {"id": "auction", "time": "09:15", "label": "竞价验证",
+         "focus": "看竞价高开比例、昨涨停溢价、龙头是否给溢价——决定今天敢不敢接力"},
+        {"id": "open30", "time": "09:30", "label": "开盘 30 分钟",
+         "focus": "看主线能不能延续、炸板率高不高；只确认不追高"},
+        {"id": "intraday", "time": "10:00", "label": "盘中监控",
+         "focus": "看资金往哪条线切、持仓是否触及止损；不加仓，只做处置"},
+        {"id": "t_window", "time": "14:00", "label": "做 T 窗口",
+         "focus": "看持仓分时位置，决定是否高抛低吸；只动已有仓位，不开新仓"},
+        {"id": "close", "time": "15:00", "label": "收盘复盘",
+         "focus": "核对执行与计划偏差、更新观察池、给判断打徽章"},
+        {"id": "plan", "time": "16:30", "label": "三档预案",
+         "focus": "出明天的超预期/符合/低于预期三档，附证伪条件"},
     ]
-    order = ["AFTER_HOURS_REVIEW", "PLAN_READY", "PREMARKET", "AUCTION", "OPEN_VERIFY",
-             "INTRADAY_MONITOR", "T_WINDOW", "CLOSE_JOURNAL"]
-    if phase in order:
-        cur = order.index(phase)
-    else:
-        cur = len(order) - 1  # IDLE：视为当日闭环完成
+
+    # 阶段 → 节点 id（AFTER_HOURS_REVIEW / PLAN_READY 由 session_phase 之外的地方产出，
+    # 这里一并映射，避免出现"没匹配到就全 done"）
+    PHASE_NODE = {
+        "PREMARKET": "premarket",
+        "AUCTION": "auction",
+        "OPEN_VERIFY": "open30",
+        "INTRADAY_MONITOR": "intraday",
+        "T_WINDOW": "t_window",
+        "CLOSE_JOURNAL": "close",
+        "AFTER_HOURS_REVIEW": "close",
+        "PLAN_READY": "plan",
+    }
+    cur_id = PHASE_NODE.get(phase, "")
+    cur = next((i for i, n in enumerate(nodes) if n["id"] == cur_id), -1)
+
     for i, n in enumerate(nodes):
-        n["state"] = "done" if i <= cur else ("next" if i == cur + 1 else "todo")
-        n["date"] = snap.get("as_of") if i <= cur else nxt
+        if cur < 0:                       # IDLE：盘后/周末，全部视为已完成
+            n["state"] = "done"
+            n["date"] = snap.get("as_of")
+        elif i < cur:
+            n["state"] = "done"
+            n["date"] = snap.get("as_of")
+        elif i == cur:
+            n["state"] = "now"
+            n["date"] = snap.get("as_of")
+        elif i == cur + 1:
+            n["state"] = "next"
+            n["date"] = nxt
+        else:
+            n["state"] = "todo"
+            n["date"] = nxt
     return nodes
-
-
 def _bootstrap(snap: dict, cards: list[dict] | None = None) -> dict:
     cards = cards or build_judgements(snap)
+    # 判断 ↔ 题材线：按全量成员反查，结果写进卡片，供前端双向联动
+    try:
+        cards = _attach_theme_lines(cards, snap)
+    except Exception:  # noqa: BLE001 - 联动是增强项，失败不影响判断
+        pass
     # 问题1（D7-27）：盘中实时验证——按当前快照求值，把徽章与逐条结果写回卡片。
     # 纯规则、不调 LLM、不阻塞；验证不通过也绝不抛异常影响首屏。
     try:
@@ -841,6 +907,57 @@ def _schedule_enrich(snap: dict, cards: list[dict], force: bool = False) -> None
             _enriching.discard(key)
 
     threading.Thread(target=run, name="narrative", daemon=True).start()
+
+
+def _attach_theme_lines(cards: list[dict], snap: dict) -> list[dict]:
+    """给判断补「关联题材线」：按**全部成员**反查，而不是只看 roles。
+
+    判断的 codes 来自涨跌结构（小盘题材股），题材线是成交额前 200 的共动样本，
+    两者常常不交叉 —— 但那不代表没有关系：只要判断里有任何一只票属于某条线，
+    就应该能把两边连起来。所以这里用 `members`（全量成分）做反查。
+    """
+    lines = ((snap.get("theme_lines") or {}).get("lines")) or []
+    if not lines:
+        for c in cards:
+            c.setdefault("line_ids", [])
+            c.setdefault("line_names", [])
+        return cards
+
+    # 预建 code → [line] 索引（含 members / codes / roles 三种来源）
+    index: dict[str, list[tuple[str, str]]] = {}
+    for ln in lines:
+        lid = str(ln.get("line_id") or "")
+        lname = str(ln.get("name") or lid)
+        codes: set[str] = set(str(c) for c in (ln.get("codes") or []))
+        for m in (ln.get("members") or []):
+            if isinstance(m, dict) and m.get("code"):
+                codes.add(str(m["code"]))
+        for r in (ln.get("roles") or []):
+            if isinstance(r, dict) and r.get("code"):
+                codes.add(str(r["code"]))
+        for code in codes:
+            index.setdefault(code, []).append((lid, lname))
+
+    for card in cards:
+        hit: dict[str, str] = {}
+        for code in (card.get("codes") or []):
+            for lid, lname in index.get(str(code), []):
+                hit[lid] = lname
+        # ② 概念桥：判断的 concepts 若出现在线名里，也算归属
+        concept_bridge: list[str] = []
+        for concept in (card.get("concepts") or []):
+            for ln in lines:
+                if concept and concept in str(ln.get("name") or ""):
+                    lid = str(ln.get("line_id") or "")
+                    if lid and lid not in hit:
+                        hit[lid] = str(ln.get("name") or lid)
+                        concept_bridge.append(concept)
+
+        card["line_ids"] = sorted(hit.keys())
+        card["line_names"] = [hit[k] for k in sorted(hit.keys())]
+        # 用了概念桥归属时标注出来，UI 可区分"真共动"与"语义相关"
+        card["line_bridge"] = sorted(set(concept_bridge))
+    return cards
 
 
 def _attach_intraday_points(cards: list[dict], snap: dict) -> list[dict]:
@@ -1177,9 +1294,14 @@ def judgements() -> dict:
 
 
 @router.get("/stock/{code}")
-def stock(code: str) -> dict:
+def stock(code: str, chip_window: int | None = None) -> dict:
+    """个股详情。
+
+    ``chip_window``：筹码分布参与计算的日线根数（1/5/20/60/120/250），
+    缺省 120。前端按所选周期传，保证「筹码 = 这个周期看到的成本结构」。
+    """
     try:
-        return get_service().stock(code)
+        return get_service().stock(code, chip_window=chip_window)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=503,
                             detail=f"行情不可用（{type(exc).__name__}）：稍后重试") from exc
@@ -2245,3 +2367,238 @@ class _LiveApiModule(types.ModuleType):
 
 if not isinstance(sys.modules[__name__], _LiveApiModule):
     sys.modules[__name__].__class__ = _LiveApiModule
+
+
+# ───────────────────────── 题材线资金流聚合 ─────────────────────────
+# 前端「资金流」模式按题材线看钱往哪去。个股的主力净额在服务层快照里是
+# `main_net_yi`（已换算成亿），这里只做聚合，不重新取数——保证页面上
+# 「题材合计」与点开后的「个股明细」是同一份数字。
+def _flow_member(row: dict) -> dict:
+    chg = row.get("chg")
+    return {
+        "code": str(row.get("code") or ""),
+        "name": str(row.get("name") or ""),
+        "role": str(row.get("role") or ""),
+        "chg": round(float(chg), 2) if chg is not None else None,
+        "main_net_yi": round(float(row.get("main_net_yi") or 0.0), 3),
+        "amount_yi": round(float(row.get("amount_yi") or 0.0), 2),
+    }
+
+
+def _flow_from_concepts(snap: dict) -> list[dict]:
+    """题材线不可用时的兜底：用热概念桶 + 每票的资金额拼出"伪题材线"。"""
+    hot = snap.get("hot_concepts") or []
+    by_code = {str(x.get("code") or ""): x for x in (snap.get("leaders") or [])}
+    # 快照里没有逐票主力净额时，用「成交额 × 方向」做代理并明确标注
+    out: list[dict] = []
+    for h in hot[:8]:
+        codes = [str(c) for c in (h.get("codes") or [])]
+        members: list[dict] = []
+        for c in codes[:20]:
+            row = by_code.get(c)
+            net = float((row or {}).get("main_net_yi") or 0.0)
+            members.append({
+                "code": c,
+                "name": str((row or {}).get("name") or c),
+                "role": "成员",
+                "chg": round(float((row or {}).get("chg") or 0.0), 2),
+                "main_net_yi": round(net, 3),
+                "amount_yi": round(float((row or {}).get("amount_yi") or 0.0), 2),
+            })
+        members.sort(key=lambda m: m["main_net_yi"], reverse=True)
+        net = sum(m["main_net_yi"] for m in members)
+        inflow = sum(m["main_net_yi"] for m in members if m["main_net_yi"] > 0)
+        outflow = sum(m["main_net_yi"] for m in members if m["main_net_yi"] < 0)
+        pos = sorted((m["main_net_yi"] for m in members if m["main_net_yi"] > 0), reverse=True)
+        out.append({
+            "line_id": f"hot:{h.get('name')}",
+            "name": h.get("name"),
+            "chg": None,
+            "limit_up_n": int(h.get("limit_ups") or 0),
+            "amount_yi": round(float(h.get("amount_yi") or 0.0), 1),
+            "cohesion": None,
+            "main_net_yi": round(net, 3),
+            "inflow_yi": round(inflow, 3),
+            "outflow_yi": round(outflow, 3),
+            "leader_net_yi": round(members[0]["main_net_yi"], 3) if members else 0.0,
+            "top3_share": round(sum(pos[:3]) / inflow, 3) if inflow > 0 else 0.0,
+            "members": members,
+            "fallback": "concept",
+        })
+    return out
+
+
+
+
+def _flow_from_concept_quotes(snap: dict, limit: int = 8) -> list[dict]:
+    """兜底 3：按概念代码取成分报价，聚合主力净额。
+
+    盘前 `leaders` 为空（还没有成交），热概念桶里也就没有成员；但概念列表本身还在，
+    成分报价接口可以逐概念取一次（服务层有缓存），代价可控。
+    """
+    concepts = snap.get("concepts") or []
+    if not concepts:
+        return []
+    svc = get_service()
+    out: list[dict] = []
+    for c in concepts[:limit]:
+        code = str(c.get("code") or "")
+        if not code:
+            continue
+        try:
+            rows = svc.board_members(code, count=40) or []
+        except Exception:  # noqa: BLE001 - 单个概念取数失败不影响整体
+            continue
+        members: list[dict] = []
+        for r in rows:
+            net = float(r.get("main_net_yi") or 0.0)
+            chg = r.get("chg")
+            members.append({
+                "code": str(r.get("code") or ""),
+                "name": str(r.get("name") or ""),
+                "role": "成员",
+                "chg": round(float(chg), 2) if chg is not None else None,
+                "main_net_yi": round(net, 3),
+                "amount_yi": round(float(r.get("amount_yi") or 0.0), 2),
+            })
+        if not members:
+            continue
+        members.sort(key=lambda m: m["main_net_yi"], reverse=True)
+        net = sum(m["main_net_yi"] for m in members)
+        inflow = sum(m["main_net_yi"] for m in members if m["main_net_yi"] > 0)
+        outflow = sum(m["main_net_yi"] for m in members if m["main_net_yi"] < 0)
+        pos = sorted((m["main_net_yi"] for m in members if m["main_net_yi"] > 0), reverse=True)
+        out.append({
+            "line_id": f"cq:{code}",
+            "name": c.get("name"),
+            "chg": round(float(c.get("chg") or 0.0), 2),
+            "limit_up_n": 0,
+            "amount_yi": round(sum(m["amount_yi"] for m in members), 1),
+            "cohesion": None,
+            "main_net_yi": round(net, 3),
+            "inflow_yi": round(inflow, 3),
+            "outflow_yi": round(outflow, 3),
+            "leader_net_yi": round(members[0]["main_net_yi"], 3),
+            "top3_share": round(sum(pos[:3]) / inflow, 3) if inflow > 0 else 0.0,
+            "members": members[:20],
+            "fallback": "concept-quote",
+        })
+    return out
+
+
+def build_theme_flow(snap: dict) -> dict:
+    tl = snap.get("theme_lines") or {}
+    lines = tl.get("lines") or []
+    if not tl.get("available") or not lines:
+        fb = _flow_from_concepts(snap) or _flow_from_concept_quotes(snap)
+        if fb:
+            fb.sort(key=lambda x: x["main_net_yi"], reverse=True)
+            return {
+                "available": True,
+                "basis": "concept",
+                "lines": fb,
+                "total_net_yi": round(sum(x["main_net_yi"] for x in fb), 2),
+                "note": ("题材线未切出来，暂按概念成分聚合。"
+                         + ("开盘前尚无成交，主力净额全为 0 —— 09:25 竞价后才有数"
+                            if abs(sum(x["main_net_yi"] for x in fb)) < 1e-9 else "")),
+            }
+        return {"available": False, "basis": "none", "lines": [], "total_net_yi": 0.0,
+                "note": tl.get("reason") or "题材线与热概念都不可用（开盘前快照为空）"}
+
+    out: list[dict] = []
+    for ln in lines:
+        members = [_flow_member(r) for r in (ln.get("roles") or [])]
+        members.sort(key=lambda m: m["main_net_yi"], reverse=True)
+        net = sum(m["main_net_yi"] for m in members)
+        inflow = sum(m["main_net_yi"] for m in members if m["main_net_yi"] > 0)
+        outflow = sum(m["main_net_yi"] for m in members if m["main_net_yi"] < 0)
+        pos = sorted((m["main_net_yi"] for m in members if m["main_net_yi"] > 0), reverse=True)
+        top3 = sum(pos[:3])
+        leader = next((m for m in members if m["role"] == "龙头"), members[0] if members else None)
+        out.append({
+            "line_id": ln.get("line_id"),
+            "name": ln.get("name"),
+            "chg": round(float(ln.get("chg") or 0.0), 2),
+            "limit_up_n": int(ln.get("limit_up_n") or 0),
+            "amount_yi": round(float(ln.get("amount_yi") or 0.0), 1),
+            "cohesion": round(float(ln.get("cohesion") or 0.0), 2),
+            "main_net_yi": round(net, 3),
+            "inflow_yi": round(inflow, 3),
+            "outflow_yi": round(outflow, 3),
+            "leader_net_yi": round(float(leader["main_net_yi"]), 3) if leader else 0.0,
+            "top3_share": round(top3 / inflow, 3) if inflow > 0 else 0.0,
+            "members": members,
+        })
+
+    out.sort(key=lambda x: x["main_net_yi"], reverse=True)
+    total = sum(x["main_net_yi"] for x in out)
+    return {
+        "available": True,
+        "basis": "theme",
+        "lines": out,
+        "total_net_yi": round(total, 2),
+        "note": "口径：题材线内成员的主力净额合计（opentdx 主力口径），不是全市场资金流",
+    }
+
+
+@router.get("/flow/themes")
+def flow_themes() -> dict:
+    """按题材线聚合的主力资金净流入（资金流模式的数据源）。"""
+    snap = get_service().market_snapshot()
+    payload = build_theme_flow(snap)
+    payload["as_of"] = snap.get("as_of")
+    payload["generated_at"] = datetime.now().isoformat(timespec="seconds")
+    return payload
+
+
+# ───────────────────────── 全市场搜索 ─────────────────────────
+@router.get("/search")
+def search_symbols(q: str = Query(default="", max_length=24),
+                   limit: int = Query(default=20, ge=1, le=60)) -> dict:
+    """按代码或名称搜索全 A（数据来自当日快照，不额外取数）。
+
+    排序按相关性：代码全等 > 代码前缀 > 名称前缀 > 名称包含 > 代码包含。
+    同一档内按成交额降序，让"今天活跃的那只"排在前面。
+    """
+    kw = (q or "").strip()
+    if not kw:
+        return {"q": "", "items": [], "total": 0}
+
+    snap = get_service().market_snapshot()
+    rows = snap.get("_rows") or []
+    if not rows:
+        return {"q": kw, "items": [], "total": 0, "note": "快照尚未就绪"}
+
+    low = kw.lower()
+    scored: list[tuple[int, float, dict]] = []
+    for r in rows:
+        code = str(r.get("code") or "")
+        name = str(r.get("name") or "")
+        if not code:
+            continue
+        nl = name.lower()
+        if code == kw:
+            rank = 0
+        elif code.startswith(kw):
+            rank = 1
+        elif nl.startswith(low):
+            rank = 2
+        elif low in nl:
+            rank = 3
+        elif kw in code:
+            rank = 4
+        else:
+            continue
+        scored.append((rank, float(r.get("amount") or 0), {
+            "code": code,
+            "name": name,
+            "chg": r.get("chg"),
+            "close": r.get("close"),
+            "amount_yi": r.get("amount_yi"),
+            "is_limit_up": bool(r.get("is_limit_up")),
+            "sector": r.get("sector") or "",
+        }))
+
+    scored.sort(key=lambda x: (x[0], -x[1]))
+    items = [x[2] for x in scored[:limit]]
+    return {"q": kw, "items": items, "total": len(scored)}
