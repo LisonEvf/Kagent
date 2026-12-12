@@ -44,6 +44,15 @@ ACTION_LABEL: dict[str, str] = {
     "sell": "减仓/离场",
 }
 
+# 持仓票的 action 语义（P_STOCK_04）：同一张卡，持仓与未持仓读法不同。
+# 未持仓时 sell 不可执行（没有股份），校验层会拦；持仓时 avoid 只是"不加仓"。
+ACTION_LABEL_HELD: dict[str, str] = {
+    "buy": "加仓",
+    "watch": "持有观察",
+    "avoid": "不加仓",
+    "sell": "减仓/离场",
+}
+
 # 动作 → 严重度（决定告警级别；不是买卖指令，只是"这条结论有多需要你看一眼"）
 ACTION_URGENCY: dict[str, str] = {
     "buy": "warn",
@@ -126,6 +135,15 @@ class StockAnalysis(BaseModel):
     history_used: list[dict] = Field(
         default_factory=list, description="本次分析引用的历史判定（date/text），供 UI 展示对照")
 
+    # ---- 持仓视角（P_STOCK_04）----
+    holding: dict = Field(
+        default_factory=dict,
+        description="持仓上下文（成本/浮盈/规则止损/距止损/T+1/建议档 stance）；空=未持仓")
+    position_view: list[str] = Field(
+        default_factory=list,
+        description="调仓落地说明：把 action 翻译成「对你这个仓位意味着什么」"
+                    "（如「T+1 锁定：今日只能等，不补仓不做 T」）")
+
     # ---- 事实层 ----
     facts: list[FactRef] = Field(default_factory=list)
     facts_text: list[str] = Field(default_factory=list,
@@ -171,6 +189,17 @@ class StockAnalysis(BaseModel):
         return ACTION_LABEL.get(self.action, self.action)
 
     @property
+    def held(self) -> bool:
+        """该票是否为持仓标的（决定 action 的读法与 UI 徽章文案）。"""
+        return bool((self.holding or {}).get("held"))
+
+    @property
+    def label_for_holder(self) -> str:
+        """按持仓与否给出徽章文案：持仓票「可考虑」→「加仓」，「回避」→「不加仓」。"""
+        table = ACTION_LABEL_HELD if self.held else ACTION_LABEL
+        return table.get(self.action, self.action)
+
+    @property
     def urgency(self) -> str:
         return ACTION_URGENCY.get(self.action, "info")
 
@@ -208,6 +237,7 @@ class WatchItem(BaseModel):
 
 __all__ = [
     "ACTION_LABEL",
+    "ACTION_LABEL_HELD",
     "ACTION_URGENCY",
     "AnalysisPlan",
     "AnalysisTrigger",

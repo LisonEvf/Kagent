@@ -52,6 +52,7 @@ from kagent.live.analysis_submit import (
     submit_tool,
     submit_tool_choice,
 )
+from kagent.live.holdings_ctx import adjust_view
 from kagent.live.narrator import _salvage_json, check_numbers, looks_truncated
 from kagent.live.stock_facts import FactSheet, build_stock_facts
 from kagent.llm.providers import ProviderError, build_provider
@@ -272,9 +273,76 @@ def _split_by_unit(text: str) -> list[tuple[bool, str]]:
     return out or [(False, text)]
 
 
+def _holding_brief(ctx: dict[str, Any] | None) -> dict:
+    """落档用的持仓摘要（**剔除** position 子字典里的实现细节，保持稳定）。"""
+    if not ctx or not ctx.get("held"):
+        return {"held": False, "stance": "none", "stance_label": "未持仓"} if ctx else {}
+    pos = ctx.get("position") or {}
+    return {
+        "held": True,
+        "cost": ctx.get("cost"), "shares": ctx.get("shares"),
+        "pnl_pct": ctx.get("pnl_pct"), "pnl_amt": ctx.get("pnl_amt"),
+        "stop": ctx.get("stop"), "dist_stop_pct": ctx.get("dist_stop_pct"),
+        "ma20": ctx.get("ma20"), "above_ma20": ctx.get("above_ma20"),
+        "trail_armed": ctx.get("trail_armed"),
+        "bought_at": ctx.get("bought_at"),
+        "sellable": ctx.get("sellable"),
+        "t1_state": pos.get("state"), "t1_label": pos.get("label"),
+        "stance": ctx.get("stance"), "stance_label": ctx.get("stance_label"),
+    }
+
+
+def _holding_action_errors(action: str, clean: dict[str, Any],
+                           ctx: dict[str, Any]) -> list[str]:
+    """action 与持仓事实的一致性（P_STOCK_04）。**只拦不成立的组合**。
+
+    规则（都来自"这个建议能不能执行"这一条物理约束，不是投资观点）：
+
+    1. 未持仓却给 ``sell`` → 拦。没有股份，卖不了；转弱应该是 ``avoid``。
+    2. 已持仓且**现价已在规则止损位之下**却给 ``buy`` → 拦。在止损位下方加仓
+       与"跌破止损按纪律离场"直接矛盾；要么先离场再看，要么给 sell。
+    3. 已持仓、``buy``（= 加仓）但多头概率不足 → 拦。加仓是唯一会**放大**已有
+       风险仓位的动作，它的门槛必须比首次开仓更严，不能拿低置信度去加。
+    4. 当日建仓（T+1 锁定）却给 ``sell`` + 明确「今日」字样的即时指令 → 拦。
+       今日卖不掉，写"今天止损"是给了个无法执行的指令；应写成次日处置。
+    """
+    errs: list[str] = []
+    held = bool(ctx.get("held"))
+    if not held:
+        if action == "sell":
+            errs.append(
+                "action=sell 但该票**未持仓**（没有可卖股份）：盘面转弱请用 avoid，"
+                "并说明等什么条件下才考虑接回")
+        return errs
+
+    stop = float(ctx.get("stop") or 0)
+    close = float(ctx.get("close") or 0)
+    if action == "buy":
+        if stop and close and close <= stop:
+            errs.append(
+                f"action=buy 但现价 {close:.2f} 已在规则止损位 {stop:.2f} 之下："
+                f"跌破止损还加仓与纪律矛盾，请改用 sell（离场）或 watch（先看反弹力度）")
+        p_bull = float(clean.get("p_bull") or 0)
+        if p_bull < 0.5:
+            errs.append(
+                f"action=buy（加仓）但 p_bull={p_bull:.2f} < 0.50：加仓会放大已有仓位的风险，"
+                f"门槛高于首次开仓，请改用 watch 并说明加仓需要满足什么条件")
+
+    if action == "sell" and ctx.get("sellable") is False:
+        text = " ".join([str(clean.get("verdict") or ""), str(clean.get("judgement") or ""),
+                         " ".join(clean.get("dont_do") or [])])
+        if "今日" in text or "今天" in text:
+            errs.append(
+                "当日建仓 T+1 锁定，今日不可卖：不要写「今日/今天卖出」的即时指令，"
+                "请改成「次日开盘…」的处置预案（今日只监控、不补仓、不做 T）")
+    return errs
+
+
 def validate_payload(payload: dict[str, Any], allowed: set[str],
                      close: float = 0.0,
-                     facts_lines: list[str] | None = None) -> tuple[dict[str, Any], list[str]]:
+                     facts_lines: list[str] | None = None,
+                     ctx: dict[str, Any] | None = None
+                     ) -> tuple[dict[str, Any], list[str]]:
     """字段校验 + 数字三色治理 + 禁止词 + 一致性。返回 (清洗后的字段, 错误列表)。
 
     ## 数字三色
@@ -435,6 +503,15 @@ def validate_payload(payload: dict[str, Any], allowed: set[str],
             f"数字不在事实表内（疑似编造）：{', '.join(sorted(set(bad_all)))}"
             + (f" —— 出现在 {detail}" if detail else "")
         )
+
+    # ---- action × 持仓 一致性（P_STOCK_04）----
+    #
+    # 旧实现完全不看持仓：对一只**已持仓**的票，模型常输出 "avoid（回避）"——
+    # 用户手里拿着，看到"回避"不知道该干嘛；反过来对未持仓的票输出 "sell"，
+    # 则是一个根本无法执行的建议（没有可卖的股份）。
+    # 这里只拦**逻辑上不成立**的组合，不替模型做判断：
+    if ctx:
+        errs.extend(_holding_action_errors(action, clean, ctx))
 
     return clean, errs
 
@@ -746,7 +823,8 @@ class StockAnalyst:
                 if payload is not None:
                     clean, errs = validate_payload(payload, facts.allowed,
                                                    close=_f_close(stock),
-                                                   facts_lines=facts.lines)
+                                                   facts_lines=facts.lines,
+                                                   ctx=facts.holding_ctx)
                     if not errs:
                         last_errs = []              # 清掉上一轮的残留，避免外层误判为"失败"
                         break                       # 通过
@@ -887,6 +965,8 @@ class StockAnalyst:
                 dont_do=clean.get("dont_do", []),
                 reason=clean["reason"], falsify=clean["falsify"],
                 history_used=[{"date": r["date"], "text": r["text"]} for r in hermes_rows],
+                holding=_holding_brief(facts.holding_ctx),
+                position_view=adjust_view(facts.holding_ctx, clean["action"]),
                 facts=facts.refs, facts_text=facts.lines,
                 source="llm", fallback_used=False, failed_checks=[],
                 plan_notes=clean.get("plan_notes", []),
@@ -1011,18 +1091,36 @@ class StockAnalyst:
             history = stock_memory.history_lines(stock.get("code", ""))
         except Exception:  # noqa: BLE001 - 记忆不可用不影响分析
             history = []
+        # 全部持仓 + 回单：T+1 判定（当日建仓卖不掉）依赖它们，不能只看本票单条
+        holdings: list[dict] = []
+        fills: list[dict] = []
+        try:
+            from kagent.live import fills_store, holdings_store
+
+            holdings = holdings_store.list_holdings()
+            fills = fills_store.list_fills()
+        except Exception:  # noqa: BLE001 - 持仓不可用退化为单条判定
+            holdings = [holding] if holding else []
         return build_stock_facts(
             stock, snap, holding,
             as_of=str(snap.get("as_of") or stock.get("as_of") or ""),
             collected_at=str((stock.get("data_quality") or {}).get("collected_at") or ""),
             history=history,
             hermes_history=hermes_history,
+            holdings=holdings,
+            fills=fills,
         )
 
     @staticmethod
     def _user_prompt(facts: FactSheet, trigger: str) -> str:
-        prompt = build_user_prompt(facts.text)
+        from kagent.live.holdings_ctx import role_block
+
+        prompt = build_user_prompt(facts.text, role=role_block(facts.holding_ctx))
         hint = hint_for(trigger)
+        if facts.holding_ctx.get("held"):
+            # 持仓票：无论什么触发来源，都要回答"这笔仓位怎么办"
+            hint = (hint + " " if hint else "") + \
+                "该标的在你持仓中：请直接回答这笔仓位该持有、减仓、离场还是加仓。"
         return f"{prompt}\n\n{hint}" if hint else prompt
 
     def _output_budget(self) -> int:
@@ -1083,6 +1181,13 @@ class StockAnalyst:
         chg = float(quote.get("chg") or 0)
         close = float(quote.get("close") or 0)
         fact_note = f"现价 {close:.2f}（{chg:+.2f}%）" if close else "行情缺失"
+        ctx = (facts.holding_ctx if facts else {}) or {}
+        # 降级也要如实披露持仓事实：用户拿着这笔仓位，最需要的是「止损在哪、今天能不能卖」，
+        # 而不是一句"未生成结构判断"。动作仍是不给方向的 watch（不编判断）。
+        held_note = ""
+        if ctx.get("held"):
+            held_note = (f"；持仓 {ctx.get('shares')} 股 成本 {ctx.get('cost')} "
+                         f"浮盈 {ctx.get('pnl_pct'):+.2f}% 规则止损 {ctx.get('stop')}")
         return StockAnalysis(
             id=self._next_id(code),
             code=code, name=name,
@@ -1094,8 +1199,10 @@ class StockAnalyst:
             structure="（规则兜底）未生成结构判断",
             sentiment="（规则兜底）市场结构见事实表",
             money=fact_note,
-            reason=f"（规则兜底·{why[:160]}）{fact_note}；本条不是 LLM 结论",
+            reason=f"（规则兜底·{why[:160]}）{fact_note}{held_note}；本条不是 LLM 结论",
             falsify=["跌破 MA20", "主力净额转负"],
+            holding=_holding_brief(ctx),
+            position_view=adjust_view(ctx, "watch"),
             facts=(facts.refs if facts else []),
             facts_text=(facts.lines if facts else []),
             source="rules", fallback_used=True,

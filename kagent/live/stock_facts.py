@@ -29,6 +29,7 @@ from __future__ import annotations
 from typing import Any
 
 from kagent.contracts.stock_analysis import FactRef
+from kagent.live.holdings_ctx import build_holding_context
 
 # 事实表的条目上限（防单个字段把上下文吃满）
 # 默认 30 根：允许更长上下文后，让模型能看到完整的整理/反转形态。
@@ -81,6 +82,9 @@ class FactSheet:
         self.collected_at = collected_at
         self.lines: list[str] = []
         self.refs: list[FactRef] = []
+        # 持仓上下文（``holdings_ctx.build_holding_context`` 的输出）。
+        # 由 ``build_stock_facts`` 填；分析器据此做 action × 持仓 的一致性校验。
+        self.holding_ctx: dict[str, Any] = {}
 
     def add(self, line: str, field: str, value: str, source: str,
             derived: bool = False, quality: str = "ok") -> None:
@@ -271,17 +275,41 @@ def _add_market(sheet: FactSheet, snap: dict[str, Any]) -> None:
 
 
 def _add_holding(sheet: FactSheet, holding: dict[str, Any] | None,
-                 stock: dict[str, Any]) -> None:
+                 stock: dict[str, Any], ctx: dict[str, Any] | None = None) -> None:
+    """持仓段（P_STOCK_04）：成本/浮盈/**规则止损位**/T+1/仓位占比。
+
+    只给一行"持有 N 股，浮盈 X%"是不够的——模型没法据此回答"这笔该怎么处理"。
+    现在把规则止损位（与盘中告警同一口径）、距止损距离、T+1 能否卖出、
+    仓位占账户比例一起给出，模型才能给出**调仓**结论而不是笼统的"观望"。
+    """
     if not holding:
         sheet.section("持仓")
-        sheet.add("非持仓标的", "holding", "无", SOURCE_HOLDING)
+        sheet.add("非持仓标的：按「买不买 / 等什么」给结论，不涉及减仓",
+                  "holding", "无", SOURCE_HOLDING)
         return
+
+    ctx = ctx or {}
+    sheet.section("持仓（规则口径，与你账户实际持仓一致）")
+    if ctx and ctx.get("held"):
+        from kagent.live.holdings_ctx import to_lines
+
+        # 首行是成本/股数/浮盈（事实），必须带 ``cost`` 引用——UI 与校验都靠它回溯
+        sheet.add(
+            f"持有 {ctx['shares']} 股，成本 {ctx['cost']:.3f}，现价 {ctx['close']:.2f}，"
+            f"浮盈 {ctx['pnl_pct']:+.2f}%（约 {ctx['pnl_amt']:+.0f} 元）",
+            "cost", f"{ctx['cost']:.3f}", SOURCE_HOLDING, quality="ok")
+        sheet.add(f"持仓浮盈 {ctx['pnl_pct']:+.2f}%", "pnl_pct", f"{ctx['pnl_pct']:+.2f}%",
+                  SOURCE_DERIVED, derived=True)
+        for line in to_lines(ctx)[1:]:
+            sheet.add(line, "holding", line[:80], SOURCE_DERIVED, derived=True)
+        return
+
+    # 退化路径（未传 ctx）：保持原始最小事实，保证旧调用方仍可用
     cost = _f(holding.get("cost"))
     shares = int(_f(holding.get("shares")))
     close = _f((stock.get("quote") or {}).get("close"))
     pnl = (close / cost - 1) * 100 if cost else 0.0
     bought = str(holding.get("bought_at") or "未记录")
-    sheet.section("持仓")
     sheet.add(
         f"持有 {shares} 股，成本 {cost:.3f}，浮盈 {_pct(pnl)}，建仓日 {bought}",
         "cost", f"{cost:.3f}", SOURCE_HOLDING)
@@ -449,6 +477,9 @@ def build_stock_facts(
     history: list[str] | None = None,
     with_layers: bool = True,
     hermes_history: list[str] | None = None,
+    holdings: list[dict[str, Any]] | None = None,
+    fills: list[dict[str, Any]] | None = None,
+    account_value: float = 0.0,
 ) -> FactSheet:
     """把 ``service.stock()`` + 市场快照 + 持仓 压成事实表。
 
@@ -456,6 +487,9 @@ def build_stock_facts(
         放在末尾且**不进数字白名单之外的语义**——它同样会被 ``build_allowed_numbers``
         扫描，因此历史上出现过的数字也会被"合法化"。这是有意的：
         让模型能引用"上次说过什么"，同时不放开任意数字。
+    :param holdings: 全部持仓（T+1 判定用；缺省退化为本票单条）。
+    :param fills: 成交回单（``bought_at`` 缺失时的 T+1 兜底依据）。
+    :param account_value: 账户总资产（>0 时给出仓位占比）。
     """
     quality = str(((stock or {}).get("data_quality") or {}).get("quality") or "ok")
     sheet = FactSheet(as_of=as_of, collected_at=collected_at)
@@ -475,7 +509,15 @@ def build_stock_facts(
     _add_chip(sheet, stock, quality)
     _add_sector(sheet, stock, snap or {}, quality)
     _add_market(sheet, snap or {})
-    _add_holding(sheet, holding, stock)
+
+    # 持仓上下文（P_STOCK_04）：成本/浮盈/规则止损/T+1/仓位占比，一次算清
+    ctx = build_holding_context(
+        code, name, (stock or {}).get("quote") or {}, (stock or {}).get("kline") or [],
+        holding, as_of=as_of, holdings=holdings, fills=fills,
+        account_value=account_value,
+    )
+    _add_holding(sheet, holding, stock, ctx)
+    sheet.holding_ctx = ctx
 
     if history:
         sheet.section("近期结论（本系统对该票此前的判断）")
