@@ -37,7 +37,17 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
     leaders = snap.get("leaders") or []
     ratio = float(liq.get("ratio") or 1.0)
     spread = float(snap["size_bias"].get("spread") or 0.0)
-    tech = round(0.6 * float(kc["chg"]) + 0.4 * float(cyb["chg"]), 2)
+    # 盘前部分指数还没有报价（chg=None）：不要 float(None) 炸掉整张卡。
+    # 缺一项用另一项，两项都缺记 None（下游按「数据不足」处理）。
+    _kc_c, _cyb_c = kc.get("chg"), cyb.get("chg")
+    if _kc_c is None and _cyb_c is None:
+        tech = None
+    elif _kc_c is None:
+        tech = round(float(_cyb_c), 2)
+    elif _cyb_c is None:
+        tech = round(float(_kc_c), 2)
+    else:
+        tech = round(0.6 * float(_kc_c) + 0.4 * float(_cyb_c), 2)
 
     lead = leaders[0] if leaders else {"name": "—", "code": "", "chg": 0.0, "main_net_yi": 0.0,
                                       "concepts": []}

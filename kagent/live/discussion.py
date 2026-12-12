@@ -72,6 +72,7 @@ def build_discussion(snap: dict, cards: list[dict], now: datetime | None = None)
     concept = hot[0]["name"] if hot else "科技"
     concept2 = hot[1]["name"] if len(hot) > 1 else concept
     spread = snap["size_bias"]["spread"]
+    _kc_txt = (f"{kc['chg']:+.2f}%" if kc.get("chg") is not None else "待开盘")
     ratio = liq["ratio"]
     nxt = next_trading_day()
     j1, j2 = (cards[0] if cards else {}), (cards[1] if len(cards) > 1 else {})
@@ -88,7 +89,7 @@ def build_discussion(snap: dict, cards: list[dict], now: datetime | None = None)
            f"等 {nxt} 竞价验证。",
            refs=[{"label": "涨停家数", "value": f"{b['limit_up']} 家", "field": "breadth.limit_up"},
                  {"label": "上涨占比", "value": f"{b['up_ratio']:.1%}", "field": "breadth.up_ratio"},
-                 {"label": "科创50", "value": f"{kc['chg']:+.2f}%", "field": "indexes.科创50.chg"}],
+            {"label": "科创50", "value": (f"{kc['chg']:+.2f}%" if kc.get("chg") is not None else "待开盘"), "field": "indexes.科创50.chg"}],
            card_id=j1.get("id"), tag="结构判定"),
         _m(2, date, "FlowAgent", "资金", t[1],
            f"资金口径交叉：两市成交 {liq['amount_yi']:,.0f} 亿（{ratio:.2f}x 五日均），"
@@ -100,7 +101,7 @@ def build_discussion(snap: dict, cards: list[dict], now: datetime | None = None)
            card_id=j3.get("id"), tag="仅标注"),
         _m(3, date, "IntradaySentinel", "监控", t[2],
            f"风格维度：中证1000 {zz['chg']:+.2f}% vs 上证50 {s50['chg']:+.2f}%，价差 {spread:+.2f}pct；"
-           f"科创50 {kc['chg']:+.2f}%。资金买弹性不买确定性。按 §6.2，风格判断要双维度 + 持续 30 分钟，"
+           f"科创50 {_kc_txt}。资金买弹性不买确定性。按 §6.2，风格判断要双维度 + 持续 30 分钟，"
            f"现在只有结构维度，我先给「{j4.get('title', '')}」挂起，置信度 {j4.get('confidence', 0):.2f}。",
            refs=[{"label": "价差", "value": f"{spread:+.2f}pct", "field": "size_bias.spread"}],
            card_id=j4.get("id"), tag="双维度待满足"),

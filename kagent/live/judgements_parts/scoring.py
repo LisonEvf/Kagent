@@ -71,7 +71,11 @@ def _stance_of(direction: float, conf: float | None = None,
     return "OBSERVE"
 
 
-def _pct(x: float, sign: bool = True) -> str:
+def _pct(x: float | None, sign: bool = True) -> str:
+    """百分比格式化：``None`` 表示"此刻没有行情"（盘前指数/个股无成交），
+    显示「待开盘」而不是崩掉或显示 -100%。"""
+    if x is None:
+        return "待开盘"
     return f"{x:+.2f}%" if sign else f"{x:.2f}%"
 
 

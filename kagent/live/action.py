@@ -312,7 +312,10 @@ def build_holding(h: dict, stock: dict) -> dict:
     ma20 = _ma(closes, 20)
     action, reason = _holding_action(h, q, prev_low5, ma20)
     cost, shares = h["cost"], h["shares"]
-    pnl_pct = (q["close"] / cost - 1) * 100 if cost else 0.0
+    # 盘前行情源给 close=0：此时算 (0/cost-1) = -100%，持仓会显示"浮亏 -100%"。
+    # 没有行情 ≠ 归零，这里保持 0 并用 no_quote 标出来，前端显示「待开盘」。
+    no_quote = q["close"] <= 0
+    pnl_pct = (q["close"] / cost - 1) * 100 if (cost and not no_quote) else 0.0
     c_stop = cost_stop_pct(str(h.get("code", "")), str(h.get("name", "")))
     return {
         "code": h["code"],
@@ -321,6 +324,7 @@ def build_holding(h: dict, stock: dict) -> dict:
         "shares": shares,
         "close": q["close"],
         "pnl_pct": round(pnl_pct, 2),
+        "no_quote": no_quote,
         "pnl_amount": round((q["close"] - cost) * shares, 2),
         "value": round(q["close"] * shares, 2),
         "stop": round(max(cost * (1 - c_stop / 100), prev_low5 * 0.995), 2),
