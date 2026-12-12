@@ -60,12 +60,34 @@ async def lifespan(app: FastAPI):
     global _scheduler_instance
     threading.Thread(target=warm_live, name="live-warm", daemon=True).start()
     start_monitor()
+    # 区间通道：覆盖自检 + 静默回补（融合方案 B3 / G1）。
+    # 放在最前面且同步执行——自检只读本地文件，实测 <1 秒；
+    # 回补本身是异步线程，不等它。
+    _iv_startup()
 
     # L1+L2: 启动 APScheduler（misfire_grace_time=300 自动生效）
     from kagent.runtime.scheduler import TradeScheduler
     store = getattr(app.state, "store", None)
     scheduler = TradeScheduler(store=store)
     scheduler.register_defaults()
+    # 区间扫描（融合方案 C2）：每个评估区间边界跑一次，与既有 9 个 job 并列
+    try:
+        from kagent.ivchannel.clock import default_clock
+        from kagent.ivchannel.scan import make_job_handler
+        from kagent.runtime.scheduler import JobSpec
+
+        _ivc = default_clock()
+        scheduler.register(
+            JobSpec(
+                "iv_scan", 0, 0, make_job_handler(),
+                idempotency_key="ivscan",
+                intraday_boundaries=_ivc.boundary_jobs(),
+            )
+        )
+    except Exception as exc:  # noqa: BLE001 - 区间扫描接不上不影响 Kagent 启动
+        import logging
+
+        logging.getLogger("kagent.iv").warning("[iv] 区间扫描 job 注册失败：%s", exc)
     await scheduler.start()
     _scheduler_instance = scheduler
 
@@ -105,8 +127,36 @@ async def lifespan(app: FastAPI):
     yield
 
     # 关闭
+    _iv_shutdown()
     await scheduler.stop()
     _scheduler_instance = None
+
+
+def _iv_shutdown() -> None:
+    """区间通道收尾（融合方案 B3）：停回补线程、释放独立连接。"""
+    try:
+        from kagent.ivchannel import backfill, datasource
+
+        backfill.worker().stop()
+        datasource.close()
+    except Exception:  # noqa: BLE001 - 收尾失败不影响主进程退出
+        pass
+
+
+def _iv_startup() -> None:
+    """区间通道启动自检（融合方案 B3 / G1）。
+
+    **必须 ≤2 秒返回**：只做本地文件检查（实测 4–600 ms），不足则**异步**拉起
+    后台回补，绝不阻塞启动；不弹窗、不刷 SSE，只写一行日志（C5）。
+    """
+    try:
+        from kagent.ivchannel import backfill
+
+        backfill.startup_check()
+    except Exception as exc:  # noqa: BLE001 - 区间通道不可用不得影响 Kagent 启动
+        import logging
+
+        logging.getLogger("kagent.iv").warning("[iv] 启动自检失败（不影响主链路）：%s", exc)
 
 
 def create_app(store: MemoryStore, event_bus: EventBus) -> FastAPI:
@@ -147,6 +197,14 @@ def create_app(store: MemoryStore, event_bus: EventBus) -> FastAPI:
     app.include_router(advisors_router)
     # 历史复盘：复核旧档案 → 与今日对比 → 变化与结论
     app.include_router(review_router)
+    # 区间扫描（融合方案 C3）：scanner 的判断，只读、不过滤、可回顾
+    from kagent.live.api_iv import router as iv_router
+
+    app.include_router(iv_router)
+    # 分时分析：周期切换 / 历史分时 / 量价筹码竞价 / 规则标注
+    from kagent.live.api_iv_chart import router as iv_chart_router
+
+    app.include_router(iv_chart_router)
 
     # ---------- 健康 / 状态 ----------
 
