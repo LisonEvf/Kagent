@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>KAGENT 盯盘作战室 — 布局原型 v3</title>
+<style>
+:root{
+  --bg:#070a0f; --panel:#0c1118; --panel2:#111823; --head:#141c28;
+  --line:#1e2836; --line2:#28344a;
+  --txt:#e9eef6; --dim:#94a3b8; --faint:#5b6b80;
+  --up:#f6465d; --dn:#0ecb81; --amber:#f5b53d; --cyan:#22c9a0; --blue:#3fa9ff; --violet:#b57bff;
+  --h-top:34px; --h-nav:38px; --h-tl:34px; --w-watch:240px; --w-judge:290px; --w-feed:300px;
+  --mono:'JetBrains Mono','Cascadia Mono',Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--txt);font:12px/1.5 -apple-system,'Segoe UI','Microsoft YaHei',sans-serif;overflow:hidden}
+.app{display:grid;grid-template-rows:var(--h-top) var(--h-nav) minmax(0,1fr) var(--h-tl);height:100vh}
+
+/* ── 1 顶栏：8 个数字，不滚动 ── */
+.topbar{display:flex;align-items:center;gap:6px;padding:0 10px;background:linear-gradient(180deg,#0d141d,#0a0f16);border-bottom:1px solid var(--line)}
+.brand{font-weight:800;letter-spacing:1.2px;font-size:13px;margin-right:6px;color:#e9eef6}
+.chip{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 8px;border-radius:4px;background:var(--panel2);border:1px solid var(--line);color:var(--dim);white-space:nowrap;font-size:11px}
+.chip b{color:var(--txt);font-weight:600}
+.chip.hot{border-color:rgba(245,181,61,.4);background:rgba(245,181,61,.08);color:var(--amber)}
+.chip.warn{border-color:rgba(245,181,61,.35);color:var(--amber)}
+.chip.ok{border-color:rgba(34,201,160,.3);color:var(--cyan)}
+.chip.k{color:var(--faint)}
+.grow{flex:1}
+
+/* ── 2 导航 ── */
+.nav{display:flex;align-items:center;gap:4px;padding:0 10px;background:#0a0f16;border-bottom:1px solid var(--line)}
+.tab{height:26px;padding:0 12px;border-radius:5px;border:1px solid transparent;color:var(--dim);font-size:12px;cursor:pointer;background:none}
+.tab:hover{background:var(--panel2);color:var(--txt)}
+.tab.on{background:rgba(63,169,255,.12);border-color:rgba(63,169,255,.45);color:#bcdcff;font-weight:600}
+
+/* ── 3 四栏 ── */
+.body{display:grid;grid-template-columns:var(--w-watch) minmax(0,1fr) var(--w-judge) var(--w-feed);min-height:0}
+.col{min-height:0;overflow:auto;border-right:1px solid var(--line)}
+.col:last-child{border-right:0}
+.colhead{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:6px;height:30px;padding:0 10px;background:#0b121b;border-bottom:1px solid var(--line);font-size:11px;color:var(--dim)}
+.colhead b{font-size:12px;color:var(--txt)}
+.colhead .n{margin-left:auto;color:var(--faint)}
+
+/* 观察池 */
+.grp{padding:6px 8px 2px}
+.grp h5{margin:0 0 2px;font-size:10px;letter-spacing:.8px;color:var(--faint);font-weight:600}
+.line{display:flex;align-items:center;gap:6px;padding:0 6px;height:22px;color:var(--dim);font-size:11px}
+.line b{color:var(--txt);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lead{display:grid;grid-template-columns:auto 1fr auto;grid-template-rows:auto auto;column-gap:6px;padding:3px 6px;border-radius:5px;cursor:pointer;border:1px solid transparent}
+.lead:hover{background:var(--panel2);border-color:var(--line2)}
+.lead .nm{grid-column:1/3;display:flex;align-items:center;gap:4px;font-size:12px;white-space:nowrap}
+.lead .nm s{color:var(--faint);font-size:10px}
+.lead .px{grid-column:3;text-align:right;font-family:var(--mono);font-size:12px;font-weight:600}
+.lead .sub{grid-column:1/4;display:flex;gap:8px;font-size:10px;color:var(--faint);font-family:var(--mono)}
+.ld{background:linear-gradient(90deg,rgba(246,70,93,.12),transparent)}
+.ld s{color:var(--blue);text-decoration:none;font-size:10px;border:1px solid rgba(63,169,255,.35);border-radius:3px;padding:0 3px}
+.tag{border-radius:3px;padding:0 3px;font-size:9.5px;border:1px solid var(--line2);color:var(--faint)}
+.tag.lu{border-color:rgba(246,70,93,.45);color:var(--up)}
+.tag.warn{border-color:rgba(245,181,61,.45);color:var(--amber)}
+
+/* 主舞台 */
+.stage{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line)}
+.focusbar{display:flex;align-items:center;gap:6px;padding:5px 10px;border-bottom:1px solid var(--line);background:#0b121b;white-space:nowrap;overflow:hidden}
+.mode{height:22px;padding:0 8px;border-radius:4px;border:1px solid var(--line);background:var(--panel2);color:var(--dim);font-size:11px;cursor:pointer}
+.mode.on{background:rgba(63,169,255,.12);border-color:rgba(63,169,255,.45);color:#bcdcff}
+.mode .why{color:var(--faint);font-size:10px;margin-left:4px}
+.chartwrap{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 150px;position:relative}
+.mainchart{border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.mhd{display:flex;align-items:baseline;gap:10px;padding:6px 10px;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden}
+.mhd .nm{font-size:14px;font-weight:700}
+.mhd .cd{font-family:var(--mono);font-size:11px;color:var(--faint)}
+.mhd .px{font-family:var(--mono);font-size:17px;font-weight:700}
+.mhd .ch{font-family:var(--mono);font-size:11px}
+.mhd .kpi{font-family:var(--mono);font-size:11px;color:var(--dim)}
+.canvas{flex:1;min-height:0;position:relative}
+.canvas svg{display:block;width:100%;height:100%}
+.anchor{position:absolute;display:flex;align-items:center;gap:6px;padding:3px 8px;border-radius:4px;font-size:11px;font-weight:600;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.5);border:1px solid;background:#0f1720}
+.anchor .dot{width:6px;height:6px;border-radius:50%;background:currentColor}
+.anchor .conf{font-family:var(--mono);font-weight:600;opacity:.85}
+.anchor .lbl{color:var(--txt);font-weight:600}
+.anchor.a-amber{border-color:rgba(245,181,61,.7);color:var(--amber)}
+.anchor.a-dn{border-color:rgba(14,203,129,.7);color:var(--dn)}
+.anchor.a-up{border-color:rgba(246,70,93,.75);color:var(--up)}
+.anchor.a-cyan{border-color:rgba(34,201,160,.7);color:var(--cyan)}
+.anchor.a-violet{border-color:rgba(181,123,255,.75);color:var(--violet)}
+.anchor::after{content:'';position:absolute;left:-14px;top:50%;width:14px;height:1px;background:currentColor;opacity:.7}
+.anchor.a-amber::after,.anchor.a-dn::after,.anchor.a-up::after,.anchor.a-cyan::after,.anchor.a-violet::after{content:''}
+.axis-r{border-left:1px solid var(--line);padding:8px 8px;font-family:var(--mono);font-size:10px;color:var(--faint)}
+.axis-r .row{display:flex;justify-content:space-between}
+.axis-r h6{margin:8px 0 3px;font-size:10px;color:var(--dim);font-family:inherit;letter-spacing:.5px}
+.chipsbar{display:flex;align-items:center;gap:10px;padding:4px 10px;border-top:1px solid var(--line);font-size:10.5px;color:var(--faint);font-family:var(--mono)}
+.pane{display:grid;grid-template-rows:auto minmax(0,1fr);border-top:1px solid var(--line)}
+.pane h6{margin:0;padding:4px 10px;font-size:10.5px;color:var(--dim);font-weight:600;letter-spacing:.4px;border-bottom:1px solid var(--line);display:flex;gap:8px;align-items:center}
+.legend{display:flex;gap:8px;font-size:10px;color:var(--faint);font-family:var(--mono)}
+.legend i{display:inline-block;width:10px;height:2px;vertical-align:middle;margin-right:3px}
+.tlinedot{width:8px;height:8px;border-radius:2px;display:inline-block;vertical-align:middle;margin-right:4px}
+
+/* 判断条 */
+.jk{display:grid;grid-template-columns:auto 1fr;gap:2px 8px;padding:6px 8px;border-bottom:1px solid #141c27;cursor:pointer}
+.jk:hover{background:var(--panel2)}
+.jk .st{grid-row:1/3;align-self:center;width:4px;border-radius:2px}
+.jk .t{font-size:11.5px;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.jk .m{display:flex;gap:6px;font-size:10px;color:var(--faint);font-family:var(--mono)}
+.jk .m em{font-style:normal;color:var(--dim)}
+.jk.amber .st{background:var(--amber)} .jk.dn .st{background:var(--dn)} .jk.up .st{background:var(--up)}
+.jk.cyan .st{background:var(--cyan)} .jk.violet .st{background:var(--violet)}
+
+/* 讨论 + 风控 */
+.msg{padding:7px 10px;border-bottom:1px solid #141c27}
+.msg .h{display:flex;gap:6px;align-items:center;font-size:10.5px;color:var(--faint)}
+.msg .h b{color:var(--blue);font-weight:600}
+.msg p{margin:3px 0 0;color:var(--dim);font-size:11.5px;line-height:1.55}
+.msg p em{font-style:normal;color:var(--amber)}
+.risk{margin:8px;padding:8px;border:1px solid var(--line2);border-radius:6px;background:#0b1219}
+.risk .h{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--txt);font-weight:600}
+.risk .h .lamp{width:7px;height:7px;border-radius:50%;background:var(--cyan);box-shadow:0 0 8px var(--cyan)}
+.risk ul{margin:5px 0 0;padding-left:14px;color:var(--dim);font-size:11px}
+.risk ul li{margin:2px 0}
+.cap{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:10.5px;color:var(--faint);font-family:var(--mono)}
+.cap .bar{flex:1;height:4px;background:#1a2330;border-radius:2px;overflow:hidden}
+.cap .bar i{display:block;height:100%;background:var(--amber)}
+
+/* 时间轴 */
+.timeline{display:flex;align-items:center;gap:0;padding:0 10px;border-top:1px solid var(--line);background:#0a0f16}
+.tl{display:flex;flex-direction:column;justify-content:center;padding:0 10px;height:100%;border-right:1px solid #141c27;cursor:pointer;position:relative}
+.tl .t{font-family:var(--mono);font-size:9.5px;color:var(--faint)}
+.tl .l{font-size:11px;color:var(--faint);white-space:nowrap}
+.tl.done .l{color:#8797ab}
+.tl.now{background:rgba(63,169,255,.10)}
+.tl.now .l{color:#bcdcff;font-weight:600}
+.tl.next .l{color:var(--amber)}
+.tl.next::after{content:'';position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--amber)}
+.tl-count{margin-left:auto;display:flex;gap:8px;align-items:center;font-size:11px;color:var(--faint);white-space:nowrap}
+.tl-count b{color:var(--txt);font-family:var(--mono)}
+h4.s{padding:0 10px 4px;margin:4px 0 0;font-size:10px;letter-spacing:.8px;color:var(--faint);font-weight:600}
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- 1 顶栏：8 个数字，任何时候不裁切 -->
+  <header class="topbar">
+    <span class="brand">KAGENT</span>
+    <span class="chip">收盘复盘 <b>12-10</b></span>
+    <span class="chip">涨停 <b>60</b> · 涨占 <b>84%</b> · 跌停 <b>2</b></span>
+    <span class="chip k">量能 <b>1.02x</b> · 中位 <b>+1.28%</b></span>
+    <span class="chip hot">仓位 <b>0%</b> / 60%</span>
+    <span class="chip warn">风控 <b>WARN</b></span>
+    <span class="chip ok">● 行情 168s</span>
+    <span class="grow"></span>
+    <span class="chip">下一验证 <b>12-11 09:15</b></span>
+    <span class="chip hot">🔔 <b>2</b></span>
+    <span class="chip">21:58 <b>取数</b></span>
+  </header>
+
+  <!-- 2 导航：当前在哪一页 -->
+  <nav class="nav">
+    <button class="tab on">今日决策</button>
+    <button class="tab">观察池</button>
+    <button class="tab">团队讨论</button>
+    <button class="tab">市场脉冲</button>
+    <button class="tab">验证清单</button>
+    <span class="grow"></span>
+    <button class="tab">工具 ▾</button>
+    <button class="tab">模型 ⚙</button>
+  </nav>
+
+  <div class="body">
+
+    <!-- A 观察池常驻 -->
+    <aside class="col">
+      <div class="colhead"><b>观察池</b><span class="n">3 线 · 11 票</span></div>
+
+      <h4 class="s">L1 大盘</h4>
+      <div class="line"><b>上证指数</b><span style="margin-left:auto;font-family:var(--mono);color:var(--up)">+0.49%</span></div>
+      <div class="line"><b>创业板指</b><span style="margin-left:auto;font-family:var(--mono);color:var(--up)">+1.52%</span></div>
+      <div class="line"><b>科创50</b><span style="margin-left:auto;font-family:var(--mono);color:var(--up)">+0.44%</span></div>
+
+      <h4 class="s">L2 题材线 · 各线龙头</h4>
+
+      <div class="grp">
+        <div class="line"><span class="tlinedot" style="background:var(--up)"></span><b>北方华创 芯片</b>
+          <span style="margin-left:auto;color:var(--up);font-family:var(--mono)">+3.19%</span></div>
+        <div class="lead ld"><span class="nm">臻宝科技 <span class="tag lu">20cm</span></span><span class="px up" style="color:var(--up)">+20.00%</span>
+          <span class="sub"><span>688797</span><span>额 17.5亿</span><span>龙头</span></span></div>
+        <div class="lead ld"><span class="nm">北方华创 <span class="tag">中军</span></span><span class="px" style="color:var(--up)">+4.24%</span>
+          <span class="sub"><span>002371</span><span>额 101亿</span><span>止 58.13</span></span></div>
+        <div class="lead ld"><span class="nm">中际旭创 <span class="tag">先锋</span></span><span class="px" style="color:var(--up)">+2.51%</span>
+          <span class="sub"><span>300308</span><span>额 59.3亿</span><span>止 68.19</span></span></div>
+      </div>
+
+      <div class="grp">
+        <div class="line"><span class="tlinedot" style="background:var(--up)"></span><b>中际旭创 光模块</b>
+          <span style="margin-left:auto;color:var(--up);font-family:var(--mono)">+5.06%</span></div>
+        <div class="lead"><span class="nm">源杰科技 <span class="tag warn">待确认</span></span><span class="px" style="color:var(--up)">+5.06%</span>
+          <span class="sub"><span>688498</span><span>额 23.1亿</span><span>龙头</span></span></div>
+        <div class="lead"><span class="nm">中际旭创 <span class="tag">中军</span></span><span class="px" style="color:var(--up)">+2.23%</span>
+          <span class="sub"><span>300308</span><span>额 161亿</span><span>止 68.19</span></span></div>
+      </div>
+
+      <div class="grp">
+        <div class="line"><span class="tlinedot" style="background:var(--up)"></span><b>生益科技 算力硬件</b>
+          <span style="margin-left:auto;color:var(--up);font-family:var(--mono)">+2.13%</span></div>
+        <div class="lead"><span class="nm">德福科技</span><span class="px" style="color:var(--up)">+7.93%</span>
+          <span class="sub"><span>301511</span><span>额 7.3亿</span><span>龙头</span></span></div>
+        <div class="lead"><span class="nm">生益科技</span><span class="px" style="color:var(--up)">+1.19%</span>
+          <span class="sub"><span>600183</span><span>额 400亿</span><span>中军</span></span></div>
+      </div>
+
+      <h4 class="s">自选 · 持续观察</h4>
+      <div class="lead"><span class="nm">香农芯创</span><span class="px">0.30</span><span class="sub"><span>300475</span><span>置信 0.30 · 即将复算</span></span></div>
+      <div class="lead"><span class="nm">慧博云通</span><span class="px">0.58</span><span class="sub"><span>301316</span><span>置信 0.58 · 即将复算</span></span></div>
+    </aside>
+
+    <!-- B 主舞台：关注图 + 悬浮判断 -->
+    <main class="stage">
+      <div class="focusbar">
+        <span style="font-size:10.5px;color:var(--faint);letter-spacing:.6px">重点关注</span>
+        <button class="mode on">龙头对比<span class="why">今日收盘 · 不自动跳</span></button>
+        <button class="mode">大盘</button>
+        <button class="mode">资金流</button>
+      </div>
+
+      <div class="chartwrap">
+        <div class="mainchart">
+          <div class="mhd">
+            <span class="nm">芯片线 · 龙头对比（归一）</span>
+            <span class="cd">4 只 · 收盘</span>
+            <span class="px" style="color:var(--up)">+4.11%</span>
+            <span class="ch" style="color:var(--faint)">vs 上证50 −0.03%</span>
+            <span class="kpi">量比 1.34</span>
+            <span class="kpi">额 17.5亿</span>
+            <span class="kpi">主力 +2.87亿</span>
+          </div>
+
+          <div class="canvas">
+            <svg viewBox="0 0 700 300">
+              <defs>
+                <linearGradient id="g1" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="rgba(246,70,93,.18)"/><stop offset="1" stop-color="rgba(246,70,93,0)"/>
+                </linearGradient>
+              </defs>
+              <!-- 网格 -->
+              <g stroke="#151d29" stroke-width="1">
+                <line x1="0" y1="50" x2="700" y2="50"/><line x1="0" y1="100" x2="700" y2="100"/>
+                <line x1="0" y1="150" x2="700" y2="150"/><line x1="0" y1="200" x2="700" y2="200"/>
+                <line x1="0" y1="250" x2="700" y2="250"/>
+                <line x1="175" y1="0" x2="175" y2="300"/><line x1="350" y1="0" x2="350" y2="300"/><line x1="525" y1="0" x2="525" y2="300"/>
+              </g>
+              <!-- 基准线 0% -->
+              <line x1="0" y1="180" x2="700" y2="180" stroke="#3a4759" stroke-dasharray="4 4"/>
+              <text x="6" y="175" fill="#5b6b80" font-size="9">0%</text>
+              <!-- 上证50（弱） -->
+              <polyline fill="none" stroke="#5b6b80" stroke-width="1.2"
+                points="0,182 60,178 120,190 180,186 240,196 300,192 360,200 420,198 480,206 540,202 600,210 700,214"/>
+              <!-- 甄宝/龙头（强） -->
+              <polyline fill="none" stroke="#f6465d" stroke-width="1.8"
+                points="0,178 50,168 100,158 150,150 200,142 250,128 300,118 350,110 400,104 450,96 500,88 550,80 600,74 700,66"/>
+              <polyline fill="url(#g1)" stroke="none"
+                points="0,178 50,168 100,158 150,150 200,142 250,128 300,118 350,110 400,104 450,96 500,88 550,80 600,74 700,66 700,300 0,300"/>
+              <!-- 北方华创 -->
+              <polyline fill="none" stroke="#e8a33d" stroke-width="1.4"
+                points="0,176 50,172 100,168 150,162 200,166 250,158 300,152 350,146 400,150 450,142 500,138 550,134 600,130 700,126"/>
+              <!-- 中际旭创 -->
+              <polyline fill="none" stroke="#3fa9ff" stroke-width="1.4"
+                points="0,180 50,182 100,178 150,184 200,180 250,176 300,180 350,174 400,170 450,174 500,168 550,164 600,160 700,156"/>
+              <!-- 关卡位 -->
+              <line x1="0" y1="96" x2="700" y2="96" stroke="rgba(245,181,61,.5)" stroke-dasharray="2 4"/>
+              <text x="604" y="92" fill="#f5b53d" font-size="9">关卡 14.62</text>
+              <!-- 均线 -->
+              <polyline fill="none" stroke="#b57bff" stroke-width="1" stroke-dasharray="3 3"
+                points="0,186 100,180 200,172 300,164 400,156 500,150 600,144 700,138"/>
+              <text x="6" y="160" fill="#b57bff" font-size="9">MA5</text>
+            </svg>
+
+            <!-- 悬停判断（常驻） -->
+            <div class="anchor a-up" style="left:58%;top:16%">
+              <span class="dot"></span><span class="lbl">随时准备动手</span><span class="conf">0.62</span>
+            </div>
+            <div class="anchor a-dn" style="left:24%;top:62%">
+              <span class="dot"></span><span class="lbl">随时准备撤退</span><span class="conf">0.41</span>
+            </div>
+            <div class="anchor a-amber" style="left:8%;top:34%">
+              <span class="dot"></span><span class="lbl">观望 · 待确认</span><span class="conf">0.35</span>
+            </div>
+          </div>
+
+          <div class="chipsbar">
+            <span>均价 13.13</span><span>获利盘 100%</span><span>90%区间 10.77–13.94</span>
+            <span style="margin-left:auto">主力净流入 +2.87亿（占成交 14.5%）</span>
+          </div>
+        </div>
+
+        <div class="axis-r">
+          <h6>价格轴</h6>
+          <div class="row"><span>14.94</span><span>高</span></div>
+          <div class="row"><span>14.62</span><span>关卡</span></div>
+          <div class="row" style="color:var(--up)"><span>14.01</span><span>现</span></div>
+          <div class="row"><span>13.13</span><span>均</span></div>
+          <div class="row"><span>12.74</span><span>昨</span></div>
+          <h6>主力净流入</h6>
+          <div class="row"><span style="color:var(--up)">+2.87亿</span></div>
+          <div class="row"><span>5日 +9.94亿</span></div>
+          <h6>板块</h6>
+          <div class="row"><span>涨停 60</span><span>跌停 2</span></div>
+        </div>
+      </div>
+
+      <div class="pane" style="height:74px">
+        <h6>成交量 <span class="legend"><i style="background:var(--up)"></i>红柱=收涨 <i style="background:var(--dn)"></i>绿柱=收跌</span></h6>
+        <div class="canvas" style="padding:0 10px">
+          <svg viewBox="0 0 680 40">
+            <g>
+              <rect x="4" y="22" width="10" height="16" fill="#f6465d" opacity=".8"/><rect x="20" y="14" width="10" height="24" fill="#f6465d" opacity=".8"/>
+              <rect x="36" y="8" width="10" height="30" fill="#f6465d" opacity=".8"/><rect x="52" y="20" width="10" height="18" fill="#0ecb81" opacity=".8"/>
+              <rect x="68" y="12" width="10" height="26" fill="#f6465d" opacity=".8"/><rect x="84" y="18" width="10" height="20" fill="#f6465d" opacity=".8"/>
+              <rect x="100" y="6" width="10" height="32" fill="#f6465d" opacity=".8"/><rect x="116" y="22" width="10" height="16" fill="#f6465d" opacity=".8"/>
+            </g>
+            <line x1="0" y1="38" x2="680" y2="38" stroke="#1e2836"/>
+          </svg>
+        </div>
+      </div>
+
+      <div class="pane" style="height:90px">
+        <h6>当日资金流向 <span class="legend" style="color:var(--up)">净流入 +2.87亿</span>
+          <span style="margin-left:auto;font-size:10px;color:var(--faint);font-family:var(--mono)">主买 4.92 · 主卖 2.05</span></h6>
+        <div class="canvas" style="padding:0 10px">
+          <svg viewBox="0 0 680 50">
+            <line x1="0" y1="25" x2="680" y2="25" stroke="#2a3648"/>
+            <g fill="#f6465d" opacity=".55">
+              <rect x="6" y="16" width="56" height="9"/><rect x="70" y="13" width="56" height="12"/>
+              <rect x="134" y="10" width="56" height="15"/><rect x="198" y="14" width="56" height="11"/>
+              <rect x="262" y="7" width="56" height="18"/><rect x="326" y="11" width="56" height="14"/>
+              <rect x="390" y="8" width="56" height="17"/><rect x="454" y="12" width="56" height="13"/>
+              <rect x="518" y="6" width="56" height="19"/><rect x="582" y="9" width="56" height="16"/>
+            </g>
+            <polyline fill="none" stroke="#f5b53d" stroke-width="1.4"
+              points="34,20 98,18 162,15 226,17 290,13 354,16 418,12 482,15 546,10 610,12"/>
+            <text x="620" y="14" fill="#f5b53d" font-size="9">累计</text>
+          </svg>
+        </div>
+      </div>
+    </main>
+
+    <!-- C 判断条（醒目但不占地） -->
+    <aside class="col">
+      <div class="colhead"><b>判断</b><span class="n">5 条 · 悬停看证据</span></div>
+
+      <div class="jk up"><span class="st"></span>
+        <span class="t">芯片主线未完，龙头封死可持有</span>
+        <span class="m"><em>随时准备动手</em><span>0.62</span><span>+0.04</span><span>今日收盘</span></span></div>
+
+      <div class="jk dn"><span class="st"></span>
+        <span class="t">情绪已到高温区，次日多分歧</span>
+        <span class="m"><em>随时准备撤退</em><span>0.41</span><span>-0.03</span><span>明日 09:15</span></span></div>
+
+      <div class="jk amber"><span class="st"></span>
+        <span class="t">两市放量 1.02x，增量资金待确认</span>
+        <span class="m"><em>观望 · 待确认</em><span>0.34</span><span>+0.01</span><span>明日 10:00</span></span></div>
+
+      <div class="jk violet"><span class="st"></span>
+        <span class="t">小盘/科技弹性 &gt; 权重，风格待验证</span>
+        <span class="m"><em>观望</em><span>0.39</span><span>—</span><span>明日 10:00</span></span></div>
+
+      <div class="jk cyan"><span class="st"></span>
+        <span class="t">目标方向验证 · 5/5 观察卡就绪</span>
+        <span class="m"><em>只做确认</em><span>0.35</span><span>—</span><span>已采信</span></span></div>
+
+      <h4 class="s">下一步</h4>
+      <div class="risk" style="margin:0 8px">
+        <div class="h"><span class="lamp"></span>只做确认 · 总仓 ≤7% · 单票 ≤5%</div>
+        <ul>
+          <li>明日开盘最多开 1 只（≤5%/只）</li>
+          <li>计划标的买不到 → 改看同主线可购候选</li>
+        </ul>
+      </div>
+    </aside>
+
+    <!-- D 团队讨论 + 风控 -->
+    <aside class="col">
+      <div class="colhead"><b>团队讨论</b><span class="n">仅分歧 2</span></div>
+
+      <div class="msg"><div class="h"><b>ReviewAgent</b><span>复盘</span><span>15:05</span><span class="tag">结构判定</span></div>
+        <p>全A 上涨 4711 / 下跌 786，涨停 60 家，中位数 +1.28%。规则判定<em>普涨</em>，理由：涨停家数 ≥3500 门槛外仍有 <em>60 家</em>，跌停仅 2 家。</p></div>
+
+      <div class="msg"><div class="h"><b>FlowAgent</b><span>资金</span><span>15:10</span><span class="tag">仅注</span></div>
+        <p>两市成交 16,787 亿（1.02x 五日均），主力净流入合计 +239.8 亿。<em>存量博弈待验证</em>，量能持平不等于放量。</p></div>
+
+      <div class="msg"><div class="h"><b>RiskAgent</b><span>风控</span><span>15:20</span><span class="tag">仓位上限</span></div>
+        <p>情绪高潮态仓位上限 60%，不允许满仓过夜；无持仓，做 T 不适用。</p></div>
+
+      <div class="msg"><div class="h"><b>PlanAgent</b><span>计划</span><span>15:25</span><span class="tag">预案待确认</span></div>
+        <p>@ReviewAgent 采纳你的结构假设，但不完全采信风控降级：观察卡 5/5（100% ≥ 60%）→ 只做确认。</p></div>
+
+      <div class="risk">
+        <div class="h"><span class="lamp"></span>风控裁决 · <span style="color:var(--amber)">WARN</span></div>
+        <ul>
+          <li>情绪高潮态仓位上限 60%（plan §6.3）</li>
+          <li>BLOCK 不可被 Agent 覆盖；人工复核需留理由</li>
+        </ul>
+        <div class="cap">仓位 <b style="color:var(--txt)">0%</b><div class="bar"><i style="width:0%"></i></div><span>上限 60%</span></div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- 时间轴 -->
+  <footer class="timeline">
+    <div class="tl done"><span class="t">08:30</span><span class="l">复盘</span></div>
+    <div class="tl done"><span class="t">09:15</span><span class="l">竞价</span></div>
+    <div class="tl done"><span class="t">09:30</span><span class="l">开盘 30 分</span></div>
+    <div class="tl done"><span class="t">10:00</span><span class="l">盘中</span></div>
+    <div class="tl done"><span class="t">14:00</span><span class="l">尾盘做T</span></div>
+    <div class="tl now"><span class="t">15:00</span><span class="l">收盘日志</span></div>
+    <div class="tl-count"><span>下一验证</span><b>2026-12-11 09:15</b><span>还有 11h16m</span></div>
+  </footer>
+</div>
+</body>
+</html>
