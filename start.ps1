@@ -1,0 +1,234 @@
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+    Kagent 一键启动：后端 (FastAPI/8000) + 前端 (Vite/5173)
+
+.DESCRIPTION
+    同时拉起前后端，并做前置检查：
+      - 端口占用检测（8000 / 5173），已在跑时不会重复启动
+      - Python / Node 依赖检查
+      - 分离窗口启动，任一进程崩溃不影响另一个，日志落到 logs/
+
+    前端必须由 Vite 提供（后端不托管静态文件），所以两个进程都要起。
+
+.PARAMETER Mode
+    dev  = Vite 开发服务器（热更新，改代码即时生效）—— 默认
+    prod = 构建后由 vite preview 提供静态产物（更接近真实部署，但无热更新）
+
+.PARAMETER NoBrowser
+    启动后不自动打开浏览器
+
+.PARAMETER Rebuild
+    prod 模式下强制重新构建前端
+
+.EXAMPLE
+    .\start.ps1                 # 开发模式，自动开浏览器
+    .\start.ps1 -Mode prod      # 构建 + 预览
+    .\start.ps1 -NoBrowser      # 只启动，不开浏览器
+#>
+[CmdletBinding()]
+param(
+    [ValidateSet('dev', 'prod')]
+    [string]$Mode = 'dev',
+    [switch]$NoBrowser,
+    [switch]$Rebuild
+)
+
+$ErrorActionPreference = 'Stop'
+$Root = $PSScriptRoot
+$LogDir = Join-Path $Root 'logs'
+$BackendScript = Join-Path $Root 'run_backend.py'
+$FrontendDir = Join-Path $Root 'frontend'
+
+$BackendPort = 8000
+$FrontendPort = if ($Mode -eq 'prod') { 4173 } else { 5173 }
+
+# ---------------------------------------------------------------- 工具函数
+
+function Write-Step($msg) { Write-Host "  $msg" -ForegroundColor DarkGray }
+function Write-Ok($msg)   { Write-Host "  [OK] $msg" -ForegroundColor Green }
+function Write-Warn($msg) { Write-Host "  [!]  $msg" -ForegroundColor Yellow }
+function Write-Fail($msg) { Write-Host "  [X]  $msg" -ForegroundColor Red }
+
+function Test-PortInUse([int]$Port) {
+    return [bool](Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue)
+}
+
+function Get-PortOwner([int]$Port) {
+    $c = Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $c) { return $null }
+    $p = Get-CimInstance Win32_Process -Filter "ProcessId=$($c.OwningProcess)" -ErrorAction SilentlyContinue
+    return [pscustomobject]@{
+        PID = $c.OwningProcess
+        Name = $p.Name
+        Cmd = if ($p.CommandLine) { $p.CommandLine } else { '' }
+    }
+}
+
+function Wait-HttpOk([string]$Url, [int]$TimeoutSec = 90) {
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    while ((Get-Date) -lt $deadline) {
+        try {
+            $r = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 5 -ErrorAction Stop
+            if ($r.StatusCode -eq 200) { return $true }
+        } catch { }
+        Start-Sleep -Milliseconds 800
+    }
+    return $false
+}
+
+# ---------------------------------------------------------------- 前置检查
+
+Write-Host "`n=== Kagent 启动 ($Mode) ===`n" -ForegroundColor Cyan
+
+Write-Step '检查运行环境…'
+try { $pyVersion = (& python --version 2>&1) -join ' ' } catch { Write-Fail '找不到 python，请确认已安装并加入 PATH'; exit 1 }
+Write-Ok "Python: $pyVersion"
+
+if ($Mode -eq 'dev' -or $Mode -eq 'prod') {
+    if (-not (Test-Path (Join-Path $FrontendDir 'node_modules'))) {
+        Write-Warn 'frontend/node_modules 不存在，正在安装依赖（首次较慢）…'
+        Push-Location $FrontendDir
+        try { & npm install --no-fund --no-audit } finally { Pop-Location }
+        if ($LASTEXITCODE -ne 0) { Write-Fail 'npm install 失败'; exit 1 }
+    }
+    Write-Ok '前端依赖已就绪'
+}
+
+try {
+    & python -c "import fastapi, uvicorn, opentdx" 2>$null
+    if ($LASTEXITCODE -ne 0) { throw 'missing' }
+    Write-Ok '后端依赖已就绪'
+} catch {
+    Write-Fail '后端依赖缺失（fastapi / uvicorn / opentdx），请先执行：pip install -e .'
+    exit 1
+}
+
+# ---------------------------------------------------------------- 端口检查
+
+Write-Step '检查端口占用…'
+$backendRunning = Test-PortInUse $BackendPort
+$frontendRunning = Test-PortInUse $FrontendPort
+
+if ($backendRunning) {
+    $owner = Get-PortOwner $BackendPort
+    if ($owner.Cmd -match 'run_backend') {
+        Write-Warn "后端已在运行 (PID $($owner.PID))，跳过启动"
+    } else {
+        Write-Fail "端口 $BackendPort 被其它程序占用：PID $($owner.PID) $($owner.Name)"
+        Write-Host "        $($owner.Cmd)" -ForegroundColor DarkGray
+        Write-Host '        请先关闭它，或修改 run_backend.py 的端口' -ForegroundColor DarkGray
+        exit 1
+    }
+} else {
+    Write-Ok "端口 $BackendPort 可用"
+}
+
+if ($frontendRunning) {
+    Write-Warn "端口 $FrontendPort 已占用（可能前端已在运行），跳过启动"
+}
+
+New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$backendLog = Join-Path $LogDir "backend-$stamp.log"
+$frontendLog = Join-Path $LogDir "frontend-$stamp.log"
+
+# ---------------------------------------------------------------- 启动后端
+
+if (-not $backendRunning) {
+    Write-Step "启动后端 (:$BackendPort)…"
+    # 独立窗口 + 输出重定向：进程崩溃时日志仍保留，便于排查
+    $bArgs = @{
+        FilePath         = 'python'
+        ArgumentList     = @('-u', 'run_backend.py', "$BackendPort")
+        WorkingDirectory = $Root
+        RedirectStandardOutput = $backendLog
+        RedirectStandardError  = "$backendLog.err"
+        NoNewWindow      = $true
+        PassThru         = $true
+    }
+    $backendProc = Start-Process @bArgs
+    Write-Ok "后端已启动 (PID $($backendProc.Id))"
+
+    Write-Step '等待后端就绪…'
+    if (Wait-HttpOk "http://127.0.0.1:$BackendPort/api/v2/pulse" 120) {
+        Write-Ok '后端就绪'
+    } else {
+        Write-Fail "后端启动超时。日志：$backendLog"
+        if (Test-Path "$backendLog.err") { Get-Content "$backendLog.err" -Tail 20 | ForEach-Object { "        $_" } }
+        exit 1
+    }
+}
+
+# ---------------------------------------------------------------- 启动前端
+
+$frontendReady = $false
+if (-not $frontendRunning) {
+    if ($Mode -eq 'prod') {
+        $distIndex = Join-Path $FrontendDir 'dist\index.html'
+        if ($Rebuild -or -not (Test-Path $distIndex)) {
+            Write-Step '构建前端…'
+            Push-Location $FrontendDir
+            try {
+                & npm run build
+                if ($LASTEXITCODE -ne 0) { Write-Fail '前端构建失败'; exit 1 }
+            } finally { Pop-Location }
+            Write-Ok '前端构建完成'
+        }
+    }
+
+    Write-Step "启动前端 (:$FrontendPort)…"
+    # 用 node 直接执行 vite 的入口脚本，而不是 `npx vite` / `cmd /c vite`：
+    #   - npx 是 .cmd 包装脚本，Start-Process 不能直接执行（"%1 不是有效的 Win32 应用程序"）
+    #   - cmd /c vite 也找不到：vite 只在 node_modules/.bin 里，cmd 不解析该目录
+    # 直接给出 vite.js 路径最稳，且不依赖 PATH。
+    $viteJs = Join-Path $FrontendDir 'node_modules\vite\bin\vite.js'
+    if (-not (Test-Path $viteJs)) {
+        Write-Fail "找不到 $viteJs，请先在 frontend 目录执行 npm install"
+        exit 1
+    }
+    $viteArgs = if ($Mode -eq 'prod') {
+        @($viteJs, 'preview', '--port', "$FrontendPort", '--strictPort')
+    } else {
+        @($viteJs, '--port', "$FrontendPort", '--strictPort')
+    }
+    $fArgs = @{
+        FilePath         = 'node'
+        ArgumentList     = $viteArgs
+        WorkingDirectory = $FrontendDir
+        RedirectStandardOutput = $frontendLog
+        RedirectStandardError  = "$frontendLog.err"
+        NoNewWindow      = $true
+        PassThru         = $true
+    }
+    $frontendProc = Start-Process @fArgs
+    Write-Ok "前端已启动 (PID $($frontendProc.Id))"
+
+    Write-Step '等待前端就绪…'
+    # ⚠️ Vite 默认只绑定 localhost，在部分 Windows 上解析为 IPv6 (::1)，
+    # 此时用 http://127.0.0.1 探测会连不上（表现为"90s 超时"但端口其实是通的）。
+    # 所以两个地址都试，任一通即算就绪。
+    $frontendReady = (Wait-HttpOk "http://localhost:$FrontendPort/" 90) -or
+                     (Wait-HttpOk "http://127.0.0.1:$FrontendPort/" 10)
+    if ($frontendReady) { Write-Ok '前端就绪' }
+    else {
+        Write-Warn "前端未就绪，请检查日志：$frontendLog"
+        if (Test-Path "$frontendLog.err") {
+            Get-Content "$frontendLog.err" -Tail 10 | ForEach-Object { "        $_" }
+        }
+    }
+}
+
+# ---------------------------------------------------------------- 汇总
+
+$url = "http://localhost:$FrontendPort"
+Write-Host "`n=== 启动完成 ===" -ForegroundColor Cyan
+Write-Host "  看板    : $url" -ForegroundColor White
+Write-Host "  后端 API: http://localhost:$BackendPort/api/v2/pulse" -ForegroundColor DarkGray
+Write-Host "  日志目录: $LogDir" -ForegroundColor DarkGray
+Write-Host "  停止服务: .\stop.ps1" -ForegroundColor DarkGray
+Write-Host "`n  提示：浏览器若显示旧界面，按 Ctrl+F5 强制刷新`n" -ForegroundColor DarkGray
+
+if (-not $NoBrowser -and $frontendReady) {
+    Start-Process $url
+}
