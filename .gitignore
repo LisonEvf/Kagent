@@ -18,6 +18,11 @@ frontend/dist/
 
 # Logs
 *.log
+# 脚本/服务把 stdout 落到 logs/*.txt（-out.txt / -err.txt 不在 *.log 规则内）
+logs/
+
+# 运行时产物（区间通道快照 / shadow 回放 / 回补中间文件等，本地状态不入库）
+var/
 
 # OS
 .DS_Store
