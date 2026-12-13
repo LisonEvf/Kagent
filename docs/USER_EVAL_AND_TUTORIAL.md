@@ -27,8 +27,12 @@
 ## 0. 启动
 
 ```bash
-cd Kagent && python run_backend.py 8000     # 后端
-cd frontend && npx vite --port 5199          # 前端 → http://localhost:5199
+# 首选：一键起前后端（后端 8000 + 前端 5173，日志落 logs/）
+.\start.ps1
+
+# 或手动
+python run_backend.py 8000          # 后端
+cd frontend && npm run dev          # 前端 → http://localhost:5173
 ```
 
 首屏 15 秒内可用。概念线（题材）在后台另算，约 20–30 秒后自动出现，
