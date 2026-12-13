@@ -11,7 +11,8 @@
     "typecheck": "tsc -b --noEmit",
     "smoke": "node smoke-test.mjs",
     "perf": "node perf-test.mjs",
-    "perf:firstscreen": "node perf-firstscreen.mjs"
+    "perf:firstscreen": "node perf-firstscreen.mjs",
+    "shots:readme": "node scripts/readme-shots.mjs ../docs/ui-shots"
   },
   "dependencies": {
     "lightweight-charts": "^4.1.5",
