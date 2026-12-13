@@ -131,6 +131,23 @@ class IvScanner:
             "triggered_at": datetime.now().isoformat(timespec="seconds"),
         }
 
+        # getattr 保护：测试桩的 iv 对象可以只提供 idx/code/start/end，
+        # 不强制实现 is_logic_only（那是真实 Iv 的可选能力）。
+        if getattr(iv, "is_logic_only", False):
+            # PRE / POST 不产生区间向量（PRE 不在分钟网格里、POST 无 Bar）。
+            # 直接调到这里时给**明确原因**，而不是让计算层抛 KeyError: 'XXX'。
+            meta.update(
+                status="no_vector",
+                note=f"{iv.code} 不产生区间向量（不在 09:30–15:00 分钟网格内），无扫描意义",
+                n_hits=0,
+                elapsed_ms=round((time.perf_counter() - t0) * 1000, 1),
+            )
+            # ⚠ 不落盘：落一条 no_vector 的 meta 会让当天出现「1 个区间未产出结果」的
+            #   告警条（2026-12-13 实测：这天从未扫描，却因为一条 PRE 记录显示异常）。
+            #   **没跑**与**跑了但没向量**是两件事，前者不该在当天留下任何痕迹。
+            log.info("[iv] %s %s 跳过：%s", hday, iv.code, meta["note"])
+            return meta
+
         if backend is None:
             # **不静默**：明确记录「未就绪」，让 UI 能区分「没命中」与「没跑」
             meta.update(

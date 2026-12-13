@@ -58,8 +58,22 @@ from scanner_core.config import (  # noqa: E402
     load_sub_segments,
 )
 
-# POST：逻辑段，不产生 Bar、不产生边界事件
-LOGIC_ONLY_CODES = frozenset({"POST"})
+# 不产生**区间向量**的段，因此不出扫描边界。
+#
+# - ``POST``：``produces_bars: false``，收盘终裁用，不产生 Bar；
+# - ``PRE``（09:15–09:30 集合竞价）：虽然 scanner 配置**没有**给它
+#   ``produces_bars: false``，但分钟网格只有 ``09:30–11:30 + 13:00–15:00``
+#   （见 ``scanner_core.bars.TOTAL_MINUTES``），竞价时段**不在网格里**，
+#   ``interval_slices()`` 也明确「只含行情段（跳过 PRE/POST）」。
+#
+# 所以对 PRE 调扫描只会在 ``features_for_interval`` 里得到 ``KeyError: 'PRE'``
+# ——2026-12-13 跑产线时实测到这条失败，每天首个边界都报 error。
+# 竞价的信息走的是竞价面板（``/api/v2/auction``）与 ``chip_intraday``，
+# 不需要在这里再算一次区间向量。
+NO_VECTOR_CODES = frozenset({"PRE", "POST"})
+
+# 兼容旧名：此前只排除了 POST
+LOGIC_ONLY_CODES = NO_VECTOR_CODES
 
 
 @dataclass(frozen=True)
@@ -77,8 +91,8 @@ class Iv:
 
     @property
     def is_logic_only(self) -> bool:
-        """True = 逻辑段（POST），不产生 Bar / 不出边界事件。"""
-        return self.code in LOGIC_ONLY_CODES
+        """True = 不产生区间向量（PRE / POST），不出扫描边界。"""
+        return self.code in NO_VECTOR_CODES
 
 
 def _min_of(t: time) -> int:

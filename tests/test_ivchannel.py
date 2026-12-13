@@ -73,7 +73,45 @@ def test_A1_post_is_logic_only_and_has_no_boundary_job():
     assert clock.by_code("POST").is_logic_only is True
     codes = [c for _, _, c in clock.boundary_jobs()]
     assert "POST" not in codes
-    assert codes == ["PRE", "O1", "O2", "O3", "M1", "M2", "A1", "A2", "A3"]
+    assert codes == ["O1", "O2", "O3", "M1", "M2", "A1", "A2", "A3"]
+
+
+def test_A1_pre_has_no_boundary_job_because_it_has_no_minute_grid():
+    """PRE（09:15–09:30）不出扫描边界。
+
+    分钟网格只有 09:30–11:30 + 13:00–15:00，竞价时段**不在网格里**，
+    ``scanner_core.bars.interval_slices()`` 也明确跳过 PRE/POST。
+    曾经把 PRE 当边界，导致每天首个边界稳定报 ``KeyError: 'PRE'``
+    （2026-12-13 跑真实产线时实测），所以这里钉死：PRE 不进边界列表。
+    """
+    clock = default_clock()
+    assert clock.by_code("PRE").is_logic_only is True
+    codes = [c for _, _, c in clock.boundary_jobs()]
+    assert "PRE" not in codes
+    # 仍然是区间表成员（idx=0），只是不参与扫描
+    assert clock.by_code("PRE").idx == 0
+
+
+def test_A1_scan_boundary_on_pre_returns_no_vector_not_keyerror():
+    """直接对 PRE 调扫描时给明确原因，而不是抛 KeyError。
+
+    且**不落盘**：落一条 no_vector 会让当天 UI 出现「1 个区间未产出结果」的告警条，
+    而那天其实从未扫描过——「没跑」不该在当天留痕。
+    """
+    from kagent.ivchannel import store
+    from kagent.ivchannel.scan import IvScanner
+
+    clock = default_clock()
+    scanner = IvScanner(clock, backend=None)
+    day = "2026-01-05"          # 一个肯定没有落库的日期（周一，非交易日也无所谓）
+    before = store.read_scan_meta(day)
+
+    meta = scanner.scan_boundary(hday=day, boundary=(9, 30, "PRE"))
+    assert meta["status"] == "no_vector"
+    assert "PRE" in meta["note"]
+
+    after = store.read_scan_meta(day)
+    assert after == before, "PRE 跳过不应写入 meta（否则当天会显示未产出告警）"
 
 
 def test_A1_close_auction_sub_segment():
