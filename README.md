@@ -186,6 +186,13 @@ Kagent 把这些当成第一性原理，而不是「提示词里提一句」：
 ## 四、Agent 开发规范：主动式 Agent 到底难在哪
 
 > 完整规范见 [`docs/Agent开发规范.md`](docs/Agent开发规范.md)
+>
+> 其余文档：[`OPENTDX_CAPABILITY.md`](docs/OPENTDX_CAPABILITY.md)（数据源能力核查：委托队列不支持、五档/买卖比/竞价字段可用）·
+> [`USER_EVAL_AND_TUTORIAL.md`](docs/USER_EVAL_AND_TUTORIAL.md)（以用户身份走一遍完整流程）·
+> [`Kagent-教学评析.md`](docs/Kagent-教学评析.md)（设计取舍评析）·
+> [`contracts/`](docs/contracts/index.md)（自动导出的 JSON Schema 参考）。
+>
+> 已落实的设计方案与逐轮改造记录**不再保留**——它们要么已写进代码，要么已被后续实现取代，留档只会误导。
 
 做「有问必答」的助手，只要把 Prompt 调好。**做会主动找你的 Agent，难度是另一个量级**：
 
@@ -277,18 +284,19 @@ python run_backend.py 8000
 ## 六、界面一览
 
 > 界面本身就是「阶段驱动」的证据：**同一天不同时刻打开，看到的东西不一样。**
+> 以下截图均取自真实运行（真实行情 + 1920×1080），由 [`frontend/scripts/readme-shots.mjs`](frontend/scripts/readme-shots.mjs) 自动采集。
 
-| 盘中 · 阶段工作台（L1/L2 题材线 + 判断挂起台 + 智能体讨论） | 个股 · 分时 / 筹码 / 竞价 |
+| 阶段工作台：时间轴 + L1/L2 题材线 + 判断挂起台 + 团队讨论 | 判断卡展开：5 张卡同屏（挂起 / 已采信 / 已证伪） |
 |---|---|
-| ![工作台](docs/ui-shots/tour-01-overview.png) | ![个股](docs/ui-shots/final-stock-1920.png) |
-| **判断卡展开：WHY / HOW / 证伪 / 盘内验证** | **题材线资金流与个股对比** |
-| ![判断展开](docs/ui-shots/tour-02-judge.png) | ![资金流](docs/ui-shots/tour-04-flow.png) |
-| **竞价面板** | **纸面账户与亏损归因** |
-| ![竞价面板](docs/ui-shots/20-auction-panel.png) | ![纸面账户](docs/ui-shots/32-paper.png) |
+| ![工作台](docs/ui-shots/readme-board.png) | ![判断卡](docs/ui-shots/readme-judge.png) |
+| **证据抽屉：5 个 TAB，每个数字可回溯到字段路径** | **个股：周期切换 + 常驻筹码 / 竞价逐笔** |
+| ![证据抽屉](docs/ui-shots/readme-evidence.png) | ![个股](docs/ui-shots/readme-stock.png) |
+| **区间扫描：当日每个边界的规则命中（不过滤）** | **分时分析：多周期 / 历史日 / 筹码 / 规则标注** |
+| ![区间扫描](docs/ui-shots/readme-ivscan.png) | ![分时分析](docs/ui-shots/readme-ivchart.png) |
 
 右侧「团队讨论」里，**ReviewAgent / FlowAgent / IntradaySentinel / RiskAgent** 各自发言，每条都带 `已采信` / `仅推测` / `仅注` 的置信标记，底部写着 **「无聊天输入 · 判断只通过卡片按钮确认」**——**主动不等于独断**。
 
-> 更多截图见 [`docs/ui-shots/`](docs/ui-shots/)（120+ 张，含各分辨率审计与迭代记录）。
+> 截图随代码走：界面改动后用 `node scripts/readme-shots.mjs ../docs/ui-shots`（在 `frontend/` 下，需 Chrome CDP + 后端 8000）重新采集，脚本每一步都断言「真的点进去了」，不会产出假图。
 
 ---
 
