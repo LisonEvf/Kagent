@@ -1,0 +1,175 @@
+{
+ "intervals": {
+  "O3": {
+   "hday": "2026-12-09",
+   "iv_idx": 3,
+   "iv_code": "O3",
+   "triggered_at": "2026-12-13T15:52:53",
+   "status": "no_baseline",
+   "n_symbols": 1,
+   "n_hits": 1,
+   "quality": "ok",
+   "note": "分时已取到，但所有标的都缺同时点基线（历史不足或快照缺失）",
+   "feed": null,
+   "elapsed_ms": 188.6
+  },
+  "PRE": {
+   "hday": "2026-12-09",
+   "iv_idx": 0,
+   "iv_code": "PRE",
+   "triggered_at": "2026-12-13T14:56:00",
+   "status": "no_vector",
+   "note": "PRE 不产生区间向量（不在 09:30–15:00 分钟网格内），无扫描意义",
+   "n_hits": 0,
+   "elapsed_ms": 154.7
+  },
+  "O1": {
+   "hday": "2026-12-09",
+   "iv_idx": 1,
+   "iv_code": "O1",
+   "triggered_at": "2026-12-13T15:27:35",
+   "status": "ok",
+   "n_symbols": 5568,
+   "n_hits": 6585,
+   "quality": "ok",
+   "note": null,
+   "feed": {
+    "requested": 5568,
+    "ok": 5568,
+    "failed": 0,
+    "partial": false,
+    "truncated": false,
+    "elapsed_s": 88.81,
+    "end": "09:35"
+   },
+   "elapsed_ms": 94827.0
+  },
+  "O2": {
+   "hday": "2026-12-09",
+   "iv_idx": 2,
+   "iv_code": "O2",
+   "triggered_at": "2026-12-13T15:29:10",
+   "status": "ok",
+   "n_symbols": 5568,
+   "n_hits": 7102,
+   "quality": "ok",
+   "note": null,
+   "feed": {
+    "requested": 5568,
+    "ok": 5568,
+    "failed": 0,
+    "partial": false,
+    "truncated": false,
+    "elapsed_s": 89.13,
+    "end": "09:45"
+   },
+   "elapsed_ms": 95524.6
+  },
+  "M1": {
+   "hday": "2026-12-09",
+   "iv_idx": 4,
+   "iv_code": "M1",
+   "triggered_at": "2026-12-13T15:32:22",
+   "status": "ok",
+   "n_symbols": 5568,
+   "n_hits": 7071,
+   "quality": "ok",
+   "note": null,
+   "feed": {
+    "requested": 5568,
+    "ok": 5568,
+    "failed": 0,
+    "partial": false,
+    "truncated": false,
+    "elapsed_s": 89.81,
+    "end": "11:00"
+   },
+   "elapsed_ms": 96892.6
+  },
+  "M2": {
+   "hday": "2026-12-09",
+   "iv_idx": 5,
+   "iv_code": "M2",
+   "triggered_at": "2026-12-13T15:33:59",
+   "status": "ok",
+   "n_symbols": 5568,
+   "n_hits": 6952,
+   "quality": "ok",
+   "note": null,
+   "feed": {
+    "requested": 5568,
+    "ok": 5568,
+    "failed": 0,
+    "partial": false,
+    "truncated": false,
+    "elapsed_s": 90.42,
+    "end": "11:30"
+   },
+   "elapsed_ms": 97494.5
+  },
+  "A1": {
+   "hday": "2026-12-09",
+   "iv_idx": 6,
+   "iv_code": "A1",
+   "triggered_at": "2026-12-13T15:35:36",
+   "status": "ok",
+   "n_symbols": 5568,
+   "n_hits": 7366,
+   "quality": "ok",
+   "note": null,
+   "feed": {
+    "requested": 5568,
+    "ok": 5568,
+    "failed": 0,
+    "partial": false,
+    "truncated": false,
+    "elapsed_s": 90.05,
+    "end": "13:30"
+   },
+   "elapsed_ms": 97692.4
+  },
+  "A2": {
+   "hday": "2026-12-09",
+   "iv_idx": 7,
+   "iv_code": "A2",
+   "triggered_at": "2026-12-13T15:37:14",
+   "status": "ok",
+   "n_symbols": 5568,
+   "n_hits": 7612,
+   "quality": "ok",
+   "note": null,
+   "feed": {
+    "requested": 5568,
+    "ok": 5568,
+    "failed": 0,
+    "partial": false,
+    "truncated": false,
+    "elapsed_s": 90.76,
+    "end": "14:30"
+   },
+   "elapsed_ms": 103890.3
+  },
+  "A3": {
+   "hday": "2026-12-09",
+   "iv_idx": 8,
+   "iv_code": "A3",
+   "triggered_at": "2026-12-13T15:38:58",
+   "status": "ok",
+   "n_symbols": 5568,
+   "n_hits": 7049,
+   "quality": "ok",
+   "note": null,
+   "feed": {
+    "requested": 5568,
+    "ok": 5568,
+    "failed": 0,
+    "partial": false,
+    "truncated": false,
+    "elapsed_s": 91.39,
+    "end": "15:00"
+   },
+   "elapsed_ms": 99639.1
+  }
+ },
+ "hday": "2026-12-09"
+}
