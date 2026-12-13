@@ -147,10 +147,31 @@ await step('ivscan', async () => {
   if (!(await openMore())) return false
   await sleep(800)
   if (!(await pickMenu('区间扫描'))) return false
-  await sleep(3500)
+  await sleep(2000)
+  // 区间扫描页默认停在「今天」。周末 / 非交易时段当天没有扫描数据，
+  // 所以切到 SHOT_DAY 指定一个有**真实产线数据**的交易日。
+  // 没设 SHOT_DAY 就保持今天（此时断言会因空列表而失败，符合预期）。
+  if (process.env.SHOT_DAY) {
+    await evaluate(`(() => {
+      const inp = document.querySelector('.vl-panel input[type="date"], .vl-panel input');
+      if (!inp) return false;
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+      setter.call(inp, ${JSON.stringify(process.env.SHOT_DAY)});
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      inp.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()`)
+    await sleep(3000)
+  }
   await shot('readme-ivscan.png')
-  const t = await overlayText()
-  return t.includes('区间扫描')
+  // 硬断言：面板里**确实有命中条目**（不是「暂无命中记录」的空态）
+  return evaluate(`(() => {
+    const p = document.querySelector('.vl-panel');
+    if (!p) return false;
+    const t = p.textContent || '';
+    const hasHits = p.querySelectorAll('[class*="ivhit"], [class*="hit"], [class*="iv-"]').length > 0;
+    return hasHits && !/暂无命中记录|还没有扫描数据/.test(t);
+  })()`)
 })
 await esc()
 
