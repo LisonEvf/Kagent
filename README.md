@@ -8,7 +8,7 @@
 
 不问「你想知道什么」，只在「你应该知道的时候」，把该看的推到你面前
 
-[![Tests](https://img.shields.io/badge/tests-1740%20passed-brightgreen)]()
+[![Tests](https://img.shields.io/badge/tests-1754%20passed-brightgreen)]()
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)]()
 [![React](https://img.shields.io/badge/React-18-61dafb)]()
 [![License](https://img.shields.io/badge/usage-仅供学习-orange)]()
@@ -282,6 +282,33 @@ python tools/scan_iv.py --day 2026-12-11 --iv M1,O3   # 只补某天某几个区
 在 UI 上必须是两件事。（`PRE` 集合竞价不在 09:30–15:00 分钟网格内，本身不产生区间向量，
 因此不在扫描边界里。）
 
+### 内置样本：不装计算层也能看到真实命中
+
+仓库带了 **`data/iv_sample/`**（3 个交易日 · 11,316 行 · 539 KB），是从上面这份产线
+真实结果里裁出来的——**不是编的演示数据**：
+
+```bash
+# 让后端读样本目录，而不是默认的 var/iv
+set IV_OUT_DIR=data/iv_sample
+python run_backend.py 8000
+```
+
+裁剪规则是**按 (区间 × 规则) 分层取头部**，所以 14 条规则、8 个区间一个不少：
+
+| | 产线（一天） | 样本（一天） |
+|---|---|---|
+| 行数 | 55,965 | 3,723 |
+| 体积 | 2.8 MB | 179 KB |
+| 规则覆盖 | 14 条 | **14 条** |
+| 区间覆盖 | 8 个 | **8 个** |
+
+> 第一版按「每区间 strength 取前 N」采样，结果 14 条规则只剩 5 条——因为 `20`/`6★`/`19`
+> 这些规则的 strength 是固定值（0.35~0.45），被高强度规则整片挤掉。样本里看不见它们，
+> 「同一批股票在不同区间主导规则不同」这个结论就没了。现在由
+> [`tests/test_iv_sample.py`](tests/test_iv_sample.py) 守着：规则数 < 10 直接失败。
+
+重新生成样本：`python tools/export_iv_sample.py --days 3`（先跑过 `scan_iv.py`）。
+
 ### 接入你自己的模型（可选）
 
 任何 **OpenAI 兼容**接口都能接，换模型只改环境变量：
@@ -347,7 +374,7 @@ python run_backend.py 8000
 
 ## 工程质感
 
-- **1,740 项自动化测试通过**（`python -m pytest tests/ -q`）
+- **1,754 项自动化测试通过**（`python -m pytest tests/ -q`）
 - **契约零漂移**：pydantic v2 模型 → JSON Schema 自动导出，前后端类型同源
 - **决策全程留痕**：每张卡、每个阈值、每次人工确认都可回溯到具体字段
 - **矛盾不回避**：仓位达到上限时，界面直接写 `BLOCK 不可被 Agent 覆盖；人工复核可覆盖但需留理由`——**主动的 Agent 必须明说自己的边界**
