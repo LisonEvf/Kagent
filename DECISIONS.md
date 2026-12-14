@@ -347,3 +347,75 @@ J1 增加「上涨占比 <35%」、J2 增加「跌停 ≥40 家」。
 ④ 用 `strategy/history_dataset.py` 回测这两类模板，把拍脑袋的阈值
 （30 亿 / 2% / 1.2~3.0 / 3~12% / 0.8 / RR2）换成「样本≥50 且期望>0 的分位数」；
 之后再上 ②二线补涨 / ④首板次日半路 / ⑤分歧转一致 三类。
+
+---
+
+# Phase 15：复盘之后的第一次改造 —— 回测走真实决策链
+
+> 上游：[`docs/RETROSPECTIVE.md`](docs/RETROSPECTIVE.md)（复盘）
+> 与 [`docs/REMEDIATION_PLAN.md`](docs/REMEDIATION_PLAN.md)（P0-1）。
+> 起点提交：`cd3a1d7`，全量 `2045 passed, 2 deselected, 83.90s`。
+>
+> ⚠️ 自 Phase 15 起，`docs/plan.md` 已被删除（`f3fcd0f`），但代码里仍有约 350 处
+> `plan §X` 注释。恢复规格书属于 P1-5，本 Phase 不处理。
+
+## D15-01 为什么"回测跑通"不能推出"系统有效"
+
+现状（2026-12-14 实测）：
+
+| 事实 | 数值 | 位置 |
+|---|---|---|
+| 回测交易数 | 408 笔，胜率 51.96%，期望 0.0116R | `data/backtest_report.json` |
+| **标的从哪来** | `proxy_plans()`——涨停池连板≥N 且封死，次日买入 | `history_dataset.py:565` |
+| 系统自己的判断结案 | **26 条 / 9 个交易日**（CONFIRMED 仅 1 条） | `data/memory/judgement_history.jsonl` |
+| 因子权重可用样本 | 18 / 门槛 20 → **从未调整过** | `factor_weights.py:61` |
+| 校准样本 | **5 条，且 5 条完全相同** | `data/calibration.json` |
+
+**结论：回测的 408 笔和系统的 26 条判断，是两套不相交的东西。**
+所以「回测跑通」与「系统有效」之间没有通路，前者不能作为后者的证据。
+
+这不是某个 bug，而是**口径设计缺陷**：`build_days()` 直接调 `proxy_plans()`，
+数据里没有任何一处记录「这笔是不是 Kagent 的判断」，于是两类数字只能混在一起。
+
+## D15-02 修法：加一条"决策来源"轴，两套口径并存，绝不混用
+
+**不做的事**：不把 proxy 回测删掉或替换。它证明了
+「任何 T+1 开盘买涨停股次日行情的策略都只拿得到左尾」（封死买不进 +4.735%，
+能买到 −1.445%），**这是本项目最有价值的负结果之一**，必须保留。
+
+**做的事**：`kagent/strategy/plan_source.py` 引入 `PlanSource` 协议：
+
+| 实现 | `kind` | 说明 |
+|---|---|---|
+| `ProxySource` | `proxy` | 涨停池代理口径，`label` 里**明写**"与 Kagent 判断无关" |
+| `JudgementSource` | `judgement` | Kagent 自查（regime → playbook → entry_setups → 风控闸门） |
+
+三条硬约束（每条都有对应断言）：
+
+1. **`JudgementSource` 不得 import `kagent.live.*`** —— live 层拿的是"今天实时盘面"，
+   在回测里就是未来函数。用 AST 静态断言钉死（`test_plan_source_does_not_import_live`）。
+2. **决策侧只喂 `<= date` 的 bar** —— 复用已修好的 `backtest._bars_upto()`（`backtest.py:81`），
+   不发明第三套截断逻辑。
+3. **报告首页必须打口径标签**；`kind == "proxy"` 时加 `⚠️ PROXY 口径` 警告块，
+   且 `cost_model == "unmodeled"` 时再加一条"百分比为毛收益，不可外推"。
+
+## D15-03 成本模型：不加成本的百分比没有意义
+
+`run_backtest(..., cost_bps=0)` 默认 0 = **保持旧口径不变**（不破坏既有数字），
+但报告里会显式标 `cost_model: "unmodeled"`。
+显式传 `--cost-bps N` 后：
+
+- 买入价：`开盘价 × (1 + N/2 / 10000)`；卖出价：`收盘价 × (1 − N/2 / 10000)`
+- 佣金双边 `--commission-bps 3`；卖出印花税 `--stamp-bps 5`
+
+**为什么默认不开**：开了就与历史报告不可比。口径切换必须是一次**显式的、有记录的**动作，
+而不是悄悄改掉——这正是复盘里"把假数字换成真负数"那次修复留下的纪律。
+
+## D15-04 完成的定义
+
+不是"代码合并"，而是**产出 `n_judged`**：
+
+- `data/backtest_judgement.json` 里必须出现 `n_judged`（Kagent 自己给出的计划笔数）
+  与扣费后的期望 R；
+- **`n_judged` 很小是允许的结论**——它精确说明"系统今天还不具备被评价的样本量"，
+  比继续拿 408 笔 proxy 数字说话更诚实。
