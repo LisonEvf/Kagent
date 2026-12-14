@@ -279,8 +279,55 @@ def classify_fill(bar: dict, zone_hi: float, entry: float) -> tuple[str, str]:
         f"成交依赖排队位置，实际可能未成交")
 
 
+def _stop_price(row: dict) -> float:
+    """计划里的止损价；缺失返回 0（= 不参与止损判定，向后兼容既有账本行）。
+
+    两种写法都认：``{"stop": 9.4}``（回测/代理口径）与 ``{"stop": {"price": 9.4}}``
+    （行动台的计划契约）。
+    """
+    raw = row.get("stop")
+    if isinstance(raw, dict):
+        raw = raw.get("price")
+    try:
+        v = float(raw or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return v if v > 0 else 0.0
+
+
+def _limit_up_price(bar: dict, close_after: float) -> float:
+    """该日涨停价：有交易所字段就用，否则按**涨停日反推**（收盘 = 涨停价）。
+
+    反推口径是 ``收盘 / 1.10``——因为能走到这里，前提是调用方已经确认
+    「该日涨幅顶到了板」，此时收盘价**就是**涨停价，昨收才是它除以 1.10。
+    没有交易所字段时分辨不出「10% 板」与「碰巧涨了 10%」，所以调用方必须
+    再补一条「相对前一日涨幅 ≥9.5%」的条件（见 ``resolve_plan``）。
+    """
+    for key in ("limit_up_price", "buy_price_limit"):
+        try:
+            v = float(bar.get(key) or 0)
+        except (TypeError, ValueError):
+            v = 0.0
+        if v > 0:
+            return v
+    return round(close_after / 1.10, 2) if close_after > 0 else 0.0
+
+
 def resolve_plan(row: dict, bars_list: list[dict]) -> Outcome:
-    """回放一条交易计划：T+1 是否按买点成交 → T+1/3/5 收益。"""
+    """回放一条交易计划：T+1 是否按买点成交 → 是否被止损 → T+1/3/5 收益。
+
+    ## 口径（P0-1 修复后）
+
+    1. **成交**：``T+1 最低价 ≤ 买点上沿`` 且**不是涨停买不进**
+       （一字板、或收盘封死在涨停价——挂单排在板下，视为未成交）；
+    2. **止损**：给了止损价且 ``T+1 最低价 ≤ 止损价`` → 按止损价结算当天收益。
+       日线看不出「先止损后拉起」还是「先拉起后止损」的先后顺序，所以一律
+       按**先触止损**处理：这是对结论更不利的假设，宁可低估策略；
+    3. **未给止损价**的行维持原口径（收盘对收盘），既有账本行不受影响。
+
+    修这条之前只算收盘价，2026-12-14 实测 369 笔「成交」里 219 笔（43.6%）
+    在 T+1 盘中已经跌穿止损，却全被记成「拿到收盘」。
+    """
     from kagent.strategy import history_data as hd
 
     as_of = row.get("as_of") or ""
@@ -311,7 +358,44 @@ def resolve_plan(row: dict, bars_list: list[dict]) -> Outcome:
         out.status = "not_filled"
         out.note = f"T+1 最低 {bar1['l']:.2f} 高于买点上沿 {hi:.2f}，未成交"
         return out
-    entry = min(bar1["o"], hi) if bar1["o"] > 0 else hi
+
+    # 涨停买不进：一字板（开=高=低=收 都在涨停价）或收盘封在涨停价。
+    #
+    # 判断涨停价时用 **T+1 收盘对应的涨停价**（有交易所字段就优先用），
+    # 判定条件随之变成「该日涨幅确实顶到了板 + 收盘就在板上」，
+    # 不会把「买点上沿恰好设在涨停价之上」的普通日子误判成买不进。
+    b1_close = float(bar1.get("c") or 0)
+    b1_open = float(bar1.get("o") or 0)
+    b1_low = float(bar1.get("l") or 0)
+    # 昨日收盘（判「涨幅是否顶到板」用）：优先行内昨收，其次决策日线收盘。
+    # ⚠️ 不能用买点上沿兜底——上沿可能高于现价（回踩买点就是这样），
+    # 拿它当昨收会把涨停算成跌。
+    prev_close = float(row.get("pre_close") or 0)
+    if prev_close <= 0:
+        try:
+            prev_close = float(bars_list[i0].get("c") or 0)
+        except IndexError:
+            prev_close = 0.0
+    # 没有交易所涨停价字段时，先自己判「这天是不是涨停」：
+    #   涨幅顶到板（≥9.5%，覆盖 10% 主板；20cm/30cm 板同样成立）
+    #   且收盘 = 当日最高（封死）。
+    if _limit_up_price(bar1, b1_close) == round(b1_close / 1.10, 2) and b1_close > 0:
+        sealed = bool(b1_close >= float(bar1.get("h") or 0) - 0.011)
+        confirmed = bool(prev_close > 0 and b1_close / prev_close >= 1.095 and sealed)
+        lu = b1_close if confirmed else 0.0
+    else:
+        lu = _limit_up_price(bar1, b1_close)
+    at_limit = bool(lu > 0 and prev_close > 0 and b1_close >= lu - 0.011
+                    and b1_close / prev_close >= 1.095)
+    one_word = bool(at_limit and b1_open > 0 and b1_low > 0
+                    and abs(b1_open - lu) <= 0.011 and abs(b1_low - lu) <= 0.011)
+    if at_limit:                        # 一字板是 at_limit 的真子集，一起拦
+        out.status = "not_filled"
+        out.note = (f"T+1 {'一字' if one_word else '封死'}涨停买不进"
+                    f"（收盘 {b1_close:.2f}，涨停价 {lu:.2f}）")
+        return out
+
+    entry = min(b1_open, hi) if b1_open > 0 else hi
     out.status = "filled"
     out.entry_price = round(entry, 3)
     # D11-07：记录撮合假设的可信度，并量化「假设成交价 vs 当日均价」的偏差
@@ -319,6 +403,22 @@ def resolve_plan(row: dict, bars_list: list[dict]) -> Outcome:
     vwap = _vwap(bar1)
     if vwap:
         out.assumption_gap = round((entry / vwap - 1) * 100, 3)
+
+    # ---- 止损：T+1 盘中跌穿即离场，当天收益按止损价结算 ----
+    #
+    # 结算价取 ``min(止损价, 入场价)``：跳空低开到止损下方时，开盘即已破位，
+    # 按止损价成交属于乐观假设（真实只能卖在更低的价位）。取 min 保证结算价
+    # 不高于入场价，也不会凭空造出「止损后还赚钱」的一笔。
+    stop = _stop_price(row)
+    stopped = bool(stop > 0 and out.entry_price and b1_low <= stop)
+    if stopped:
+        settle = min(stop, out.entry_price)
+        out.returns[1] = round((settle / out.entry_price - 1) * 100, 3)
+        out.note = (f"T+1 盘中触及止损 {stop:.2f}（最低 {b1_low:.2f}），"
+                    f"按 {settle:.2f} 结算")
+        out.win = out.returns[1] > 0
+        return out
+
     for n in OFFSETS:
         if i0 + n >= len(days):
             continue

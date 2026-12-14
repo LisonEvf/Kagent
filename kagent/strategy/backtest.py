@@ -98,16 +98,38 @@ def _bars_for_resolution(bars: list[dict], date: str) -> list[dict]:
 
 
 def _signal_outcome(plan: dict, bars: list[dict], date: str) -> dict:
-    """按 ledger 口径判定这一笔：是否成交 + T+1/3/5 收益 + 撮合可信度。"""
+    """按 ledger 口径判定这一笔：是否成交 + 是否止损 + T+1/3/5 收益 + 撮合可信度。
+
+    ⚠️ 止损必须**一起传下去**（P0-1）：只传 ``zone`` 时 ``resolve_plan`` 没有
+    止损价，退化成「收盘对收盘」，盘中已经止损出局的票会被记成「拿到收盘」。
+    实测 257 个交易日里 219 笔（43.6%）的 T+1 最低价击穿止损，全被这样记成
+    胜/负——不传止损，回测的胜率与回撤都不成立。
+    """
     zone = ((plan.get("entry") or {}).get("zone") or [])
     try:
         zone = [float(x) for x in zone[:2]]
     except (TypeError, ValueError):
         zone = []
+    # 止损价：计划里可能写成 ``stop.price``（行动台契约）或直接 ``stop`` 数值
+    stop = plan.get("stop")
+    stop_price = 0.0
+    if isinstance(stop, dict):
+        stop_price = float(stop.get("price") or 0)
+        if stop_price <= 0 and zone:
+            pct = float(stop.get("pct") or 0)
+            if pct < 0:                       # pct 是负数（如 -8.0）
+                stop_price = round(zone[1] * (1 + pct / 100), 3)
+    elif stop is not None:
+        try:
+            stop_price = float(stop)
+        except (TypeError, ValueError):
+            stop_price = 0.0
     row = {
         "as_of": date, "ref_id": f"{plan.get('code')}:{date}",
         "code": plan.get("code"), "name": plan.get("name"),
         "zone": zone or None, "tradable": True,
+        "stop": stop_price or None,
+        "pre_close": plan.get("close"),      # 判「T+1 是不是涨停」用的昨收
         "exec_level": (plan.get("actionability") or {}).get("level"),
     }
     if len(zone) != 2:

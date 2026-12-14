@@ -37,6 +37,81 @@ FALSIFIED = "FALSIFIED"
 
 _PATH_TOKEN = re.compile(r"([^.\[\]]+)|\[(\d+|[\w\-]+)\]")
 
+# ---------------------------------------------------------------- 到期时点（P0-2）
+#
+# 病灶：卡片上的证伪/确认条件大多写着「次日竞价」「10:30」「全天成交」，但求值
+# 是**每个脉冲都跑**。于是「全天成交跌破 X」在 09:57 时因为只跑了一小段成交
+# 而必然成立，卡片当场被采信/证伪——2026-12-10 09:57 就是这样给 11-27 的四张
+# 卡结的案。这不是判断错，是**时间上根本不成立**。
+#
+# 现在给每条条件算一个「到期时点」，未到期一律 ``unknown``：
+#   - ``09:45`` / ``10:30`` 这类具体时刻 → 该时刻之后才判；
+#   - 「竞价」「开盘 30 分钟」→ 09:45（开盘动作的后果要到半小时后才看得清）；
+#   - 「全天」「收盘」→ 15:05（收盘集合竞价已结束）；
+#   - 没有时间词 → 不设门（原来怎么算还怎么算）。
+
+_SLOT_RE = re.compile(r"(?<!\d)(\d{1,2}):(\d{2})(?!\d)")
+_DATE_RE = re.compile(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})")
+
+SLOT_AUCTION = "auction"   # 竞价端：当作 09:45
+SLOT_EOD = "eod"           # 收盘端：15:05
+_TIME_AUCTION = "09:45"
+_TIME_EOD = "15:05"
+
+_AUCTION_HINTS = ("竞价", "开盘 30 分钟", "开盘30分钟")
+# 「全天」「收盘」优先于正文里的时刻：「全天成交跌破」说的是收盘后的总额，
+# 正文里若还写着「10:30 同比」，那是另一条的写法，不能让它把到期时点提前。
+_EOD_HINTS = ("全天", "收盘")
+
+
+def due_slot(text: str) -> str:
+    """从条件文案里读出**到期时点**：``"10:30"`` / ``"09:45"`` / ``"15:05"`` / ``""``。
+
+    ``""`` 表示「不设时间门」（纯结构性条件，如「炸板率 >25% 且跌停家数增加」）。
+    只认**文案**，不认表达式——条件文案是给人看的合同，表达式是给机器算的实现，
+    到期判断必须跟人读到的那句话一致。
+    """
+    s = str(text or "")
+    if any(h in s for h in _EOD_HINTS):
+        return _TIME_EOD
+    m = _SLOT_RE.search(s)
+    if m:
+        hh, mm = int(m.group(1)), int(m.group(2))
+        # 只在合法交易时段内采信：文案里的「1.0x」「±1pct」不是时刻，
+        # 冒号前限 1~2 位的正则已经挡住大部分，这里再卡一次时段。
+        if 9 <= hh <= 15 and 0 <= mm <= 59:
+            return f"{hh:02d}:{mm:02d}"
+    if any(h in s for h in _AUCTION_HINTS):
+        return _TIME_AUCTION
+    return ""
+
+
+def condition_date(text: str) -> str:
+    """条件里点名的日期（``YYYY-MM-DD``）；没写日期返回 ``""``。"""
+    m = _DATE_RE.search(str(text or ""))
+    if not m:
+        return ""
+    return f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+
+
+def is_due(text: str, now: datetime | None = None) -> tuple[bool, str]:
+    """条件是否**已到期**（可以求值）。返回 ``(due, 说明)``。
+
+    日期对不上（条件写的是别的交易日）也算未到期：那说明这条 check 不属于
+    今天这批快照，用今天的盘面去验证只会得到错误的命中。
+    """
+    now = now or datetime.now()
+    slot = due_slot(text)
+    day = condition_date(text)
+    if day and day != now.strftime("%Y-%m-%d"):
+        return False, f"条件日期 {day} 与当前 {now.strftime('%Y-%m-%d')} 不符"
+    if not slot:
+        return True, ""
+    cur = now.strftime("%H:%M")
+    if cur < slot:
+        return False, f"时点未到期（条件 {slot} 才成立，现在 {cur}）"
+    return True, ""
+
 
 def _is_index(tok: str) -> bool:
     """``[0]`` / ``[12]`` 视为下标；``[000688]`` / ``[300308]`` 视为代码。
@@ -98,18 +173,34 @@ def _num(v: Any) -> float | None:
         return None
 
 
-def evaluate_check(expr: dict, snap: dict) -> dict:
+def evaluate_check(expr: dict, snap: dict, *, now=None, text: str = "") -> dict:
     """在快照上求值一个 check 表达式。
 
+    :param now: 求值时刻（``datetime`` 或 ISO 字符串）；给出 ``text`` 时会先判
+        「条件是否到期」——未到期返回 ``unknown``，**不参与**采信/证伪判定。
+    :param text: 条件的人类可读文案（到期时点从它里面读，见 :func:`due_slot`）。
     :return: ``{"result": "hit"|"miss"|"unknown", "actual": ..., "detail": str}``
     """
     if not isinstance(expr, dict):
         return {"result": "unknown", "actual": None, "detail": "表达式非法"}
 
+    if text:
+        when = now
+        if isinstance(when, str):
+            try:
+                when = datetime.fromisoformat(when)
+            except ValueError:
+                when = None
+        due, why = is_due(text, when)
+        if not due:
+            return {"result": "unknown", "actual": None, "detail": why}
+
     op = str(expr.get("op") or "")
 
     if op in ("all", "any"):
         items = expr.get("items") or []
+        # 子条件的到期判断只由顶层文案负责：到期时点写在外层文本里，
+        # 把 text 继续往下传会让每条子条件都按同一句话再判一次。
         subs = [evaluate_check(e, snap) for e in items]
         if any(s["result"] == "unknown" for s in subs) and op == "all":
             # all 里有一个取不到 → 无法判定整体（但不误判为 miss）
@@ -218,7 +309,7 @@ class VerificationEngine:
     def reset(self) -> None:
         self._state.clear()
 
-    def run(self, snap: dict, cards: list[dict]) -> dict:
+    def run(self, snap: dict, cards: list[dict], now: datetime | str | None = None) -> dict:
         """对全部卡求值一次；返回 ``{card_id: 状态变化详情}``（只含**有变化**的）。
 
         幂等：同一份快照重复求值不会重复产生变更事件。
@@ -228,9 +319,20 @@ class VerificationEngine:
         求值可能晚到 10:52——此时数据早已满足条件，若当场判死，就等于
         「刚提出就被推翻」，看不到"变化"的过程，也失去了验证的意义。
         从第二次求值起，才根据**前后变化**给结论。
+
+        **到期规则（P0-2）**：每条条件按它自己文案里的时点判定是否到期
+        （见 :func:`is_due`），未到期一律 ``unknown``——「全天成交」在 09:57
+        不参与采信/证伪，否则卡片会在早上就被一句话结案。
         """
         changed: dict[str, dict] = {}
-        now = datetime.now().isoformat(timespec="seconds")
+        when = now
+        if isinstance(when, str):
+            try:
+                when = datetime.fromisoformat(when)
+            except ValueError:
+                when = None
+        when = when or datetime.now()
+        now = when.isoformat(timespec="seconds")
         for card in cards:
             cid = card.get("id")
             checks = card.get("checks") or []
@@ -239,7 +341,8 @@ class VerificationEngine:
 
             points: list[dict] = []
             for chk in checks:
-                res = evaluate_check(chk.get("expr") or {}, snap)
+                res = evaluate_check(chk.get("expr") or {}, snap,
+                                     now=when, text=str(chk.get("text") or ""))
                 points.append({
                     "key": chk.get("key"),
                     "kind": chk.get("kind"),          # falsify | confirm

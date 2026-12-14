@@ -1,8 +1,8 @@
 """区间扫描产线工具（tools/scan_iv.py）的参数与前置检查。
 
-这些测试只覆盖**不依赖 scanner_core 的部分**：区间过滤、未知区间报错、
-无分时数据时的处置。真实计算（scanner_core）不在 Kagent 仓库里，
-由 `tools/scan_iv.py --days N` 在装了 scanner 的环境里端到端验证。
+这些测试只覆盖**不依赖真实行情**的部分：区间过滤、未知区间报错、
+无分时数据时的处置。计算层（``kagent.scanner_core``）本身由
+``tests/scanner_test_*.py`` 与 ``tests/test_ivchannel.py`` 覆盖。
 
 为什么要测这些「边角」：
 产线脚本最容易犯的错是**参数错了却照常跑**——比如 `--iv M1` 拼成 `--iv m1`
@@ -77,5 +77,7 @@ def test_backend_missing_is_explicit(tool, monkeypatch, capsys):
 
     assert tool.main() == 2
     err = capsys.readouterr().err
-    assert "scanner_core" in err
-    assert "PYTHONPATH" in err
+    # 计算层在本仓库内（kagent/scanner_core），所以修复方式不再是「配 PYTHONPATH
+    # 指向外部 scanner 仓库」，而是「把本仓库装成可导入包」。
+    assert "kagent.scanner_core" in err
+    assert "pip install -e" in err

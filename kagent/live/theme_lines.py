@@ -248,9 +248,22 @@ def assign_roles(
     """在一条题材线内按**规则**判定角色（不按列表位置）。
 
     同一只票在不同线里可以是不同角色——这正是「多个龙头」的正确表达。
+
+    **输入回退（P0-3 修复）**：``boards_by_code`` / ``seal_by_code`` 是外部
+    补齐的事实，但它们**可能根本没被传**（概念线、测试、预热任务都可能不传）。
+    此前缺失时一律按「首板/无封板时间」处理，于是连板 2 的票被当成首板、
+    「先锋」永远退化成「涨幅次高」——2026-12-14 实测 5 只涨停股 boards 全 0、
+    first_seal 全空，角色于是又回到成交额序。现在优先用行内自带的事实，
+    外部字典只做覆盖；两边都没有时才如实降级。
     """
     boards_by_code = boards_by_code or {}
     seal_by_code = seal_by_code or {}
+
+    def _row_boards(key: str) -> int:
+        try:
+            return int(r.get(key) or 0)          # type: ignore[union-attr]
+        except (TypeError, ValueError):
+            return 0
 
     members: list[dict] = []
     for c in codes:
@@ -258,6 +271,15 @@ def assign_roles(
         if not r:
             continue
         is_up = bool(r.get("is_limit_up"))
+        if c in boards_by_code:
+            boards = int(boards_by_code.get(c) or 1)
+        else:
+            # 行内事实：涨停但没给连板 → 记首板(1)，不是「未涨停(0)」
+            boards = (_row_boards("boards") or 1) if is_up else 0
+        seal = seal_by_code.get(c) or str(r.get("first_seal") or "")
+        mv = r.get("mv_yi")
+        if mv is None and r.get("total_market_cap_ab") is not None:
+            mv = float(r.get("total_market_cap_ab") or 0) / 1e8
         members.append({
             "code": c,
             "name": str(r.get("name") or ""),
@@ -265,10 +287,10 @@ def assign_roles(
             "amount": float(r.get("amount") or 0),
             "amount_yi": float(r.get("amount_yi") or 0),
             "is_limit_up": is_up,
-            "mv_yi": float(r.get("mv_yi") or 0),
-            # 连板数：1=首板。未涨停记 0；涨停但没给连板数据时按首板算（1）
-            "boards": (int(boards_by_code.get(c, 1) or 1) if is_up else 0),
-            "first_seal": seal_by_code.get(c, ""),
+            "mv_yi": float(mv or 0),
+            # 连板数：1=首板。未涨停记 0；涨停就有至少 1 板。
+            "boards": boards if is_up else 0,
+            "first_seal": seal,
         })
     if not members:
         return []
