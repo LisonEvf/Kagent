@@ -2,7 +2,7 @@
 
 **职责边界（重要）**：本模块只负责「到点、取数、调计算层、落库」这条管道，
 **不实现任何量化计算**。差分 VWAP 重建、同时点基线、区间向量、规则匹配
-全部由 scanner 提供（``scanner_core.bars / baseline / features / rules``）。
+全部由 ``kagent.scanner_core`` 提供（``bars / baseline / features / rules``）。
 
 为什么不在 Kagent 里重写一遍计算：
 
@@ -11,8 +11,8 @@
 2. scanner 的 M1 任务就是这四个模块，重写等于白做；
 3. 计算层一旦分叉，``docs/06_EVIDENCE.md`` 里的实测数字就再也没法对上号。
 
-所以本模块定义**计算层契约**（:class:`ComputeBackend`），scanner 落地后
-实现一个 ``ScannerBackend`` 即可接入；在此之前扫描器**照常运行**，
+所以本模块定义**计算层契约**（:class:`ComputeBackend`），由
+``kagent.scanner_core.iv_backend.ScannerBackend`` 实现。计算层缺失时扫描器**照常运行**，
 但每次扫描都会落一条 ``backend_missing`` 元信息，UI 上明确显示
 「区间扫描尚未就绪」，而不是静默输出空结果——**空和不工作必须区分开**。
 """
@@ -56,32 +56,36 @@ class ComputeBackend(Protocol):
 
 
 def get_backend() -> ComputeBackend | None:
-    """探测可用的计算层。返回 None 表示 scanner 尚未就绪。
+    """探测可用的计算层。返回 None 表示计算层不可用。
 
-    探测方式：尝试 import scanner 的四个核心模块。任何一个缺失就返回 None，
-    **不降级到任何替代实现**。
+    探测方式：尝试 import ``kagent.scanner_core`` 的四个核心模块，
+    任何一个缺失就返回 None，**不降级到任何替代实现**。
+
+    探测的是**包内路径**而不是顶层 ``scanner_core``：后者曾要求把外部 scanner
+    仓库塞进 ``sys.path``（跨目录依赖）。现在 ``scanner_core`` 就在本仓库里，
+    只要装了 Kagent 就一定在。
     """
     try:
-        import scanner_core  # noqa: F401
+        import kagent.scanner_core  # noqa: F401
     except ImportError:
         return None
 
     missing = []
     for mod in ("bars", "baseline", "features", "rules"):
         try:
-            __import__(f"scanner_core.{mod}")
+            __import__(f"kagent.scanner_core.{mod}")
         except ImportError:
             missing.append(mod)
     if missing:
-        log.info("[iv] 计算层未就绪，缺少 scanner_core.%s", " / ".join(missing))
+        log.info("[iv] 计算层未就绪，缺少 kagent.scanner_core.%s", " / ".join(missing))
         return None
 
     try:
-        from scanner_core.iv_backend import ScannerBackend  # type: ignore
+        from kagent.scanner_core.iv_backend import ScannerBackend
 
         return ScannerBackend()
     except Exception as exc:  # noqa: BLE001
-        log.info("[iv] scanner 未提供 iv_backend：%s", exc)
+        log.info("[iv] scanner_core 未提供 iv_backend：%s", exc)
         return None
 
 
@@ -152,7 +156,7 @@ class IvScanner:
             # **不静默**：明确记录「未就绪」，让 UI 能区分「没命中」与「没跑」
             meta.update(
                 status="backend_missing",
-                note="计算层（scanner_core.bars/baseline/features/rules）尚未就绪",
+                note="计算层（kagent.scanner_core 的 bars/baseline/features/rules）尚未就绪",
                 n_hits=0,
                 elapsed_ms=round((time.perf_counter() - t0) * 1000, 1),
             )

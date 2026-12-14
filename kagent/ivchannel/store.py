@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import threading
 from datetime import date, timedelta
 from pathlib import Path
@@ -38,10 +37,10 @@ _write_lock = threading.Lock()
 
 
 def iv_dir() -> Path:
-    env = os.environ.get("IV_OUT_DIR")
-    if env:
-        return Path(env)
-    return Path(__file__).resolve().parents[2] / "var" / "iv"
+    """区间扫描落库目录（``IV_OUT_DIR`` 或 ``<repo>/var/iv``），见 :mod:`kagent.paths`。"""
+    from kagent import paths
+
+    return paths.iv_dir()
 
 
 # ───────────────────────── 写 ─────────────────────────

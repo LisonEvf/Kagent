@@ -179,7 +179,7 @@ def _load_kline_ctx(code: str) -> tuple[list[dict], dict | None]:
     try:
         import numpy as np
 
-        from scanner_core.features import compute_context  # type: ignore
+        from kagent.scanner_core.features import compute_context
 
         if len(kline) >= 20:
             past = kline[:-1] if len(kline) > 20 else kline
@@ -203,27 +203,21 @@ def _load_kline_ctx(code: str) -> tuple[list[dict], dict | None]:
 def _kline_from_warehouse(code: str) -> list[dict]:
     """从本地日线数仓读一只票的日线（按 symbol_key 精确匹配）。
 
-    数仓路径与 scanner 的 ``_repo_data()/fakt_kline/4/1`` 同源。
+    数仓路径与扫描计算层同源（:func:`kagent.paths.kline_dir`）。
 
     ⚠️ 文件名前缀与市场前缀**不是同一套编码**（``SH.600555`` 对应文件
     ``1_600555.parquet`` 还是 ``0_600555`` 并不固定），所以先按文件名末 6 位
     找候选，再读 ``symbol_key`` 列精确校验——**不能拿文件名当键**。
     """
     try:
-        import os
-        from pathlib import Path
-
         import pyarrow.parquet as pq
 
+        from kagent import paths
         from kagent.ivchannel.datasource import _warehouse_key
 
         code6 = "".join(ch for ch in str(code) if ch.isdigit())[-6:]
         key = _warehouse_key(code)
-        env = os.environ.get("SCANNER_KLINE_DIR")
-        if env:
-            root = Path(env)
-        else:
-            root = Path(__file__).resolve().parents[2].parent / "opentdx" / "db" / "data" / "fakt_kline" / "4" / "1"
+        root = paths.kline_dir()
         if not root.exists():
             return []
         cands = [p for p in root.glob(f"*_{code6}.parquet")]

@@ -39,20 +39,21 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 
 import numpy as np
 
+from kagent import paths
+from kagent.scanner_core.baseline import DEFAULT_MIN_VALID, Baseline
+
 SNAPSHOT_VERSION = 1
 
 
 def snapshot_dir() -> Path:
-    env = os.environ.get("IV_SNAPSHOT_DIR")
-    if env:
-        return Path(env)
-    return Path(__file__).resolve().parents[2] / "var" / "iv_snapshot"
+    """快照目录（``IV_SNAPSHOT_DIR`` 或 ``<repo>/var/iv_snapshot``）。"""
+    return paths.snapshot_dir()
 
 
 def snapshot_path(hday: str) -> Path:
@@ -79,34 +80,25 @@ class SnapshotInfo:
 
 
 @dataclass
-class SnapshotBaseline:
-    """基线的最小结构。
+class SnapshotBaseline(Baseline):
+    """基线的最小结构（快照读出来的那份，与 :class:`Baseline` 鸭子类型兼容）。
 
-    刻意**不 import** ``scanner_core.baseline.Baseline``：快照层要能在
-    Kagent 里独立跑（哪怕 scanner 没装）。字段名与 scanner 保持一致，
-    双方靠**鸭子类型**对接——``usable`` / ``z()`` 的语义也必须一致。
+    以前这里手写了一份 ``usable`` / ``z()``，和 ``scanner_core.baseline.Baseline``
+    是两套实现——``DEFAULT_MIN_VALID`` 一改，快照路径与原始明细路径就会用不同的
+    可用性判定，而且没人能发现。现在直接继承真身，语义只有一份。
+
+    ``iv_idx`` 默认 -1：快照矩阵只按 ``iv_code`` 取列，不带下标（扫描器也不会用它）。
+    ``kw_only`` 是必须的：``Baseline`` 已经有带默认值的 ``source`` / ``unit_warn``，
+    而 ``iv_idx`` 带默认值、字段顺序必须排在它们之后。
     """
 
     iv_code: str
     mu: float
     sigma: float
     n_valid: int
+    iv_idx: int = field(default=-1, kw_only=True)
     source: str = "snapshot"
     unit_warn: bool = False
-
-    def __post_init__(self) -> None:
-        # 与 scanner baseline.DEFAULT_MIN_VALID 保持同步
-        if self.n_valid < 5:
-            self.source = self.source
-
-    @property
-    def usable(self) -> bool:
-        return self.n_valid >= 5 and self.sigma > 0
-
-    def z(self, today_volume: float) -> float:
-        if not self.usable or not np.isfinite(today_volume):
-            return float("nan")
-        return (today_volume - self.mu) / self.sigma
 
 
 
@@ -122,9 +114,9 @@ def build_snapshot(
     用 ``vol_matrix`` 存：形状 ``(n_days, n_symbols, n_iv)``，外加 ``symbols`` 与 ``iv_codes``。
     这样 μ/σ/n_valid/pctl 都可以在读取时**即时从矩阵算**，既省空间又不丢灵活性。
     """
-    # build 需要 scanner 的区间切分；读快照不需要（所以只在这里 import）
-    from scanner_core.bars import build_day_bars, interval_slices
-    from scanner_core.config import load_interval_table
+    # build 需要区间切分；读快照不需要（所以只在这里 import）
+    from kagent.scanner_core.bars import build_day_bars, interval_slices
+    from kagent.scanner_core.config import load_interval_table
 
     src = intraday_dir or _default_intraday_dir()
     files = sorted(src.glob("*.parquet"))
@@ -209,10 +201,14 @@ def load_snapshot(hday: str) -> dict | None:
         return None
 
 
-def baselines_from_snapshot(snap: dict, iv_code: str, *, min_valid: int = 5) -> dict:
+def baselines_from_snapshot(
+    snap: dict, iv_code: str, *, min_valid: int = DEFAULT_MIN_VALID
+) -> dict:
     """从快照即时算出同时点基线 ``{sym: Baseline}``。
 
-    与 ``baseline.build_baseline`` 同口径：停牌（0）剔除、n_valid<5 不可用。
+    与 ``baseline.build_baseline`` 同口径：停牌（0）剔除、``n_valid`` 不足则
+    ``usable=False``（D3：不知道就不说）。``min_valid`` 只用于**记录**——
+    判定本身走 :class:`Baseline` 的 ``DEFAULT_MIN_VALID``，避免两处口径不一致。
     """
     codes = list(snap["iv_codes"])
     if iv_code not in codes:
@@ -229,16 +225,14 @@ def baselines_from_snapshot(snap: dict, iv_code: str, *, min_valid: int = 5) -> 
         mu = float(col.mean())
         sd = float(col.std(ddof=1)) if n >= 2 else 0.0
         out[sym] = SnapshotBaseline(
-            iv_code=iv_code, mu=mu, sigma=sd, n_valid=n
+            iv_code=iv_code, mu=mu, sigma=sd, n_valid=n,
         )
     return out
 
 
 def _default_intraday_dir() -> Path:
-    env = os.environ.get("IV_INTRADAY_DIR")
-    if env:
-        return Path(env)
-    return Path(__file__).resolve().parents[3] / "opentdx" / "db" / "data" / "intraday"
+    """分时日文件目录，与回补/扫描同源（:func:`kagent.paths.intraday_dir`）。"""
+    return paths.intraday_dir()
 
 
 def should_prune_raw() -> bool:

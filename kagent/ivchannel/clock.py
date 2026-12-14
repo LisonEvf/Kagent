@@ -6,7 +6,12 @@
 两者同名不同义，**禁止互相赋值**（融合方案 C2）。
 
 本模块的区间表**唯一来源**是 scanner 的 ``config/scanner.yaml``：
-``scanner_core.config.load_interval_table()``。这里只做时间索引，不重抄表。
+``kagent.scanner_core.config.load_interval_table()``。这里只做时间索引，不重抄表。
+
+``scanner_core`` 已并入本仓库（``kagent/scanner_core/``），所以这里就是**一条普通
+的包内导入**。改造前它靠 ``SCANNER_SRC`` / ``../opentdx/scanner`` 往 ``sys.path``
+里塞外部目录，那是一条跨目录依赖：换台机器、或只 checkout 本仓库时，
+``import kagent.ivchannel.clock`` 会在模块导入阶段直接抛 ImportError。
 
 约定（与 scanner docs/01 §3.2 一致）：
 
@@ -19,40 +24,10 @@
 
 from __future__ import annotations
 
-import sys
 from dataclasses import dataclass
 from datetime import datetime, time
-from pathlib import Path
 
-# ── scanner 区间表来源 ────────────────────────────────────────────
-# 候选顺序：环境变量 → 同级目录 ../opentdx/scanner → ~/opentdx/scanner。
-# 与 kagent/live/openkph_source.py 的「路径加载」做法保持一致：
-# 不把某个人的绝对路径写死，换机器只改 SCANNER_SRC。
-def _ensure_scanner_importable() -> None:
-    if "scanner_core" in sys.modules:
-        return
-    import os
-
-    env = os.environ.get("SCANNER_SRC")
-    root = Path(__file__).resolve().parents[2]  # …/Kagent
-    candidates = [
-        Path(env) if env else None,
-        root.parent / "opentdx" / "scanner",
-        Path.home() / "opentdx" / "scanner",
-    ]
-    for cand in candidates:
-        if cand and (cand / "scanner_core" / "config.py").exists():
-            if str(cand) not in sys.path:
-                sys.path.insert(0, str(cand))
-            return
-    raise ImportError(
-        "找不到 scanner 区间表（scanner_core）。设 SCANNER_SRC=「…/opentdx/scanner」后重试。"
-    )
-
-
-_ensure_scanner_importable()
-
-from scanner_core.config import (  # noqa: E402
+from kagent.scanner_core.config import (
     SubSegment,
     load_interval_table,
     load_sub_segments,
@@ -63,7 +38,7 @@ from scanner_core.config import (  # noqa: E402
 # - ``POST``：``produces_bars: false``，收盘终裁用，不产生 Bar；
 # - ``PRE``（09:15–09:30 集合竞价）：虽然 scanner 配置**没有**给它
 #   ``produces_bars: false``，但分钟网格只有 ``09:30–11:30 + 13:00–15:00``
-#   （见 ``scanner_core.bars.TOTAL_MINUTES``），竞价时段**不在网格里**，
+#   （见 ``kagent.scanner_core.bars.TOTAL_MINUTES``），竞价时段**不在网格里**，
 #   ``interval_slices()`` 也明确「只含行情段（跳过 PRE/POST）」。
 #
 # 所以对 PRE 调扫描只会在 ``features_for_interval`` 里得到 ``KeyError: 'PRE'``

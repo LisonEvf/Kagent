@@ -42,13 +42,12 @@ def _repo_root() -> Path:
 def intraday_dir() -> Path:
     """分时日文件目录。
 
-    优先环境变量 ``IV_INTRADAY_DIR``；否则沿用 opentdx 数仓约定
-    ``../opentdx/db/data/intraday``（scanner 的 research/common.py 同源）。
+    统一由 :func:`kagent.paths.intraday_dir` 解析（``IV_INTRADAY_DIR`` 或
+    ``<repo>/data/intraday``），与扫描计算层、回补、快照**同源**。
     """
-    env = os.environ.get("IV_INTRADAY_DIR")
-    if env:
-        return Path(env)
-    return _repo_root().parent / "opentdx" / "db" / "data" / "intraday"
+    from kagent import paths
+
+    return paths.intraday_dir()
 
 
 def expected_hdays(n: int = DEFAULT_HDAYS_REQUIRED, *, today: date | None = None) -> list[str]:

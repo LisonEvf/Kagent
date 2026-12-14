@@ -36,11 +36,10 @@ BINS = 56
 
 
 def _intraday_root() -> Path:
-    import os
+    """数仓根目录，统一由 :func:`kagent.paths.data_root` 解析（不再各自猜目录布局）。"""
+    from kagent import paths
 
-    env = os.environ.get("OPENTDX_DATA")
-    # 与 api_iv_chart._data_root 同一解析方式：仓库 的 opentdx/db/data
-    return Path(env) if env else Path(__file__).resolve().parents[2].parent / "opentdx" / "db" / "data"
+    return paths.data_root()
 
 
 def _load_minutes(code: str, day: str) -> list[dict]:

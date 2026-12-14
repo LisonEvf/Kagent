@@ -50,12 +50,10 @@ _CHART_LOCK = threading.Lock()
 
 
 def _data_root() -> Path:
-    import os
+    """数仓根目录，统一由 :func:`kagent.paths.data_root` 解析。"""
+    from kagent import paths
 
-    env = os.environ.get("OPENTDX_DATA")
-    if env:
-        return Path(env)
-    return Path(__file__).resolve().parents[2].parent / "opentdx" / "db" / "data"
+    return paths.data_root()
 
 
 def _bare(code: str) -> str:

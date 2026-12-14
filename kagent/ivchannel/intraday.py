@@ -5,7 +5,7 @@
 回放工具 ``tools/simulate_shadow.py`` 是**外部读盘**的：它从
 ``db/data/intraday/{hday}.parquet`` 读出整日分时，再传进 ``scan_boundary(intraday=...)``。
 而实盘调度器（``api/app.py`` 注册的 ``iv_scan`` job）**没有任何地方传 intraday**，
-于是 ``scanner_core`` 里的 ``_today_bars()`` 拿到空字典 → 返回 0 行 →
+于是 ``kagent.scanner_core`` 里的 ``_today_bars()`` 拿到空字典 → 返回 0 行 →
 ``features_for_interval()`` 返回 ``[]`` → 落库 0 行，但 ``status`` 仍然是 ``ok``。
 
 2026-12-10 / 12-11 线上落库为空，就是这个缺口（见 ``scan.py`` 的 ``no_data`` 判定）。

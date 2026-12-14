@@ -15,10 +15,9 @@ Kagent 的 ``iv_scan`` job 只在**盘中**到边界触发。跑历史日、补�
 
 ## 计算层从哪来
 
-``get_backend()`` 探测 ``scanner_core``（bars/baseline/features/rules/iv_backend）。
-它不在 Kagent 仓库里，需要把 scanner 目录加到 ``PYTHONPATH``：
-
-    set PYTHONPATH=C:\\...\\TRADE\\opentdx\\scanner;C:\\...\\TRADE\\Kagent
+``get_backend()`` 探测 ``kagent.scanner_core``（bars/baseline/features/rules/iv_backend），
+它**就在本仓库里**（``kagent/scanner_core/``），``pip install -e .`` 之后即可用，
+不需要再配 ``PYTHONPATH`` 指向外部 scanner 仓库。
 
 找不到时脚本**直接报错退出**，不会静默产出空结果——空结果与「没跑」在 UI 上
 必须能区分（见 scan.py 里 ``backend_missing`` 的设计）。
@@ -77,9 +76,10 @@ def main() -> int:
     backend = get_backend()
     if backend is None:
         print(
-            "[iv] 计算层不可用：找不到 scanner_core（bars/baseline/features/rules）。\n"
-            "     把 scanner 目录加进 PYTHONPATH 再试，例如：\n"
-            f"     set PYTHONPATH=C:\\...\\TRADE\\opentdx\\scanner;{ROOT}",
+            "[iv] 计算层不可用：找不到 kagent.scanner_core（bars/baseline/features/rules）。\n"
+            f"     计算层随本仓库发布（{ROOT / 'kagent' / 'scanner_core'}），"
+            "通常是没装成可导入包：\n"
+            f"     cd {ROOT} && pip install -e .",
             file=sys.stderr,
         )
         return 2

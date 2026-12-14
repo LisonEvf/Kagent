@@ -1,0 +1,86 @@
+# 区间与时钟配置 —— 唯一来源，代码中不得出现字面时间常量（DEC-10 / DEC-15）
+# 校验规则见 tests/test_interval_table.py：左闭右开、无重叠、覆盖 09:15–15:30
+
+version: 1
+timezone: Asia/Shanghai
+
+intervals:
+  - {idx: 0, code: PRE,  start: "09:15", end: "09:30", level: M1,  note: "集合竞价；09:15-09:20 可撤单段不计入量能"}
+  - {idx: 1, code: O1,   start: "09:30", end: "09:35", level: O1,  note: "开盘探路；09:30 bar 含竞价撮合量"}
+  - {idx: 2, code: O2,   start: "09:35", end: "09:45", level: O1}
+  - {idx: 3, code: O3,   start: "09:45", end: "10:00", level: O,   note: "10:00 = open30 验证点（O1-O3 共 30 分钟），首次允许 O 级"}
+  - {idx: 4, code: M1,   start: "10:00", end: "11:00", level: O}
+  - {idx: 5, code: M2,   start: "11:00", end: "11:30", level: M1,  note: "量密度最低（0.196%/min），只允许 M1"}
+  - {idx: 6, code: A1,   start: "13:00", end: "13:30", level: O1,  note: "午休 Gap 后新窗口，需重新积累证据"}
+  - {idx: 7, code: A2,   start: "13:30", end: "14:30", level: O}
+  - {idx: 8, code: A3,   start: "14:30", end: "15:00", level: O,   note: "尾盘独立情绪段；规则 35 主窗口；14:57-15:00 为 CLOSE_AUCTION 子段"}
+  - {idx: 9, code: POST, start: "15:00", end: "15:30", level: M1,  produces_bars: false,
+     note: "收盘后终裁（一页纸第 5-7 步）。逻辑段：不产生 Bar、不进量能基线"}
+
+gaps:                       # 机制断点，Gap 轨使用
+  - {code: GAP_OVERNIGHT, from: "POST", to: "PRE"}
+  - {code: GAP_LUNCH,     from: "M2",   to: "A1"}
+  - {code: GAP_AUCTION,   from: "PRE",  to: "O1"}
+
+sub_segments:               # 机制突变子段：从所属评估区间中剥离（DEC-61）
+  - {code: CLOSE_AUCTION, interval: A3, start: "14:57", end: "15:00",
+     exclude_from_baseline: true, exclude_from_rules: ["32", "33"],
+     note: "收盘集合竞价；收盘分钟量/日常中位 = 3.59x（EVT-66）"}
+
+price_series:               # 价格口径（DEC-58 / DEC-59 / DEC-60）
+  primary: diff_vwap        # diff_vwap | last_price
+  fallback: linear_interp   # 零成交分钟的处理
+  last_price_use: cross_check_only
+  extreme_min_vol_multiple: 1.0   # 带量极值：极值分钟量 >= k x 区间分钟量中位
+  min_interval_minutes: 5         # 最小评估区间（DEC-57）
+
+intervals_meta:
+  note: >
+    不采用拐点切分（DEC-56）：拐点不可事前定位（命中率 30.7% vs 随机 31.0%），
+    跨日标准差 29.9 分钟，切分后 CV 从 0.92 升到 1.17。
+
+clock:
+  tick_seconds: 30          # Tick 轨周期
+  nudge_seconds: 2          # 边界后延迟多少秒做横截面（等数据落地，仍属 b_i 之后）
+  stall_seconds: 180        # 超过这么久没拿到快照 → stall
+  clock_jump_tolerance_s: 3 # 与服务器时间偏差超过该值视为时钟跳变
+
+sub_windows:                # 评估区间内的触发子窗（只触发，不参与基线分母）
+  rule_35:
+    - {interval: M1, start_offset_min: 30, end_offset_min: 60, weight: 0.5}  # 10:30 起早期
+    - {interval: A2, start_offset_min: 30, end_offset_min: 60, weight: 0.8}  # 14:00 起
+    - {interval: A3, start_offset_min: 0,  end_offset_min: 30, weight: 1.0}  # 主窗口
+  sub_window_min_minutes: 3
+
+pools:
+  bench: []                 # 空 = 自动取指数 + 3 只全市值龙头
+  core_top_n: 800           # 按成交额前 N 逐只拉分时
+  sector_top_per_board: 10
+  watch: []
+
+bars:
+  intraday_bar_label: start # start | end —— 由 tools/calibrate_bar_label.py 写入（DEC-50）
+  minute_offset_map:        # 分钟标签 → 日程偏移（0 = 09:30；午休不计时）
+    morning_start: "09:30"
+    morning_end: "11:30"
+    afternoon_start: "13:00"
+    afternoon_end: "15:00"
+
+baseline:
+  n_days: 20                # 同时点基线回看日数
+  min_valid: 5              # n_valid 低于此值 → pending_missing（DEC-17）
+  n_days_history_pref: 60   # 百分位 pctl120 取数上限
+  source: prebuild          # prebuild | self_accumulate（同时使用，权重见 DEC-55）
+
+linkage:
+  enabled: true
+  max_hops: 1               # DEC-31
+  decay_tau: 2.0            # DEC-33；先验值，未校准（UNV-03）
+  interval_weight: {A2_TO_A3: 1.5}
+  interval_weight_enabled: false  # 实测 A2->A3 rho=+0.008（EVT-44），无证据支持 ×1.5；校准通过再开
+  cold_start: prior         # prior | off
+  min_obs_for_estimated: 60 # 边界对样本数达此值才从 prior 切到 estimated
+
+mode:
+  default: replay
+  live_poll_seconds: 30

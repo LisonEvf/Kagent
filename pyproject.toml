@@ -51,6 +51,12 @@ build-backend = "setuptools.build_meta"
 where = ["."]
 include = ["kagent*"]
 
+# 区间表与阈值表是 ``kagent/scanner_core/config/`` 里的**包内数据**：
+# 少了它们，``kagent.ivchannel.clock`` 在 import 阶段就会炸（找不到 scanner.yaml）。
+# 所以必须显式声明为包数据，否则 wheel / editable 之外的安装方式会丢文件。
+[tool.setuptools.package-data]
+"kagent.scanner_core" = ["config/*.yaml"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"

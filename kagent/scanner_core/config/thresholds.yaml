@@ -1,0 +1,108 @@
+# 阈值表 —— 唯一来源，代码中不得出现字面数字（DEC-21）
+# 约束：只允许网格点 {-2,-1,-0.8,-0.5,0,0.5,0.8,1,1.5,2,2.5}；同一参数跨规则必须一致
+# 所有数值均为**初始值**，必须经 docs/03_QUANT_SPEC.md §11 校准后覆盖
+
+version: 1
+calibration:
+  status: uncalibrated        # uncalibrated | calibrated
+  date: null
+  sample_window: null
+
+# ────────────────────────── 量能分档（DEC-20） ──────────────────────────
+volume:
+  z_bands:
+    extremely_low: {pctl_max: 0.05, z_max: -2.0}
+    weak:    {z_min: -2.0, z_max: -0.8}
+    neutral: {z_min: -0.8, z_max: 0.8}
+    strength: {z_min: 0.8, z_max: 2.0}
+    super:   {z_min: 2.0, z_max: null}
+  definitions:                 # 跨规则统一口径
+    "放量": {z_min: 1.5, pctl_min: 0.6}
+    "缩量": {z_max: -0.8, pctl_max: 0.4}
+    "超放量": {z_min: 2.0}
+    "巨量": {z_min: 2.5}
+  peak_ridge_threshold: 1.0    # 分钟 z 超过此为喷发
+  ridge_min_minutes: 3         # 连续 >=3 分钟喷发算量岭
+  accel_min_interval_minutes: 10
+  burst:                       # 30 秒快照轨，仅排序
+    window_snapshots: 3
+    trigger: 3.0
+
+# ────────────────────────── 价格形态 ──────────────────────────
+price:
+  body_long_min: 0.6           # 长实体
+  body_doji_max: 0.2           # 十字星 / 对倒
+  shadow_long_min: 0.5         # 长上/下影
+  shadow_flat_max: 0.1         # 近乎无影
+  close_pos_strong_min: 0.7
+  close_pos_weak_max: 0.3
+  stagnation_ret_over_range: 0.15
+  stagnation_z_min: 1.5
+  range_expand_min: 1.5        # 振幅扩张（ATR 归一）
+  range_expand_max_noise: 2.0  # 与量能同时越界 → high_vol_noise
+  drop_fast_pct_by_board:      # 「急跌」按板块分别设（主板/创业板科创 10cm/20cm）
+    main:    -0.015
+    gem:     -0.030
+    star:    -0.030
+    bj:      -0.030
+  limit_tolerance: 0.005       # 封板判定容差（元）
+
+# ────────────────────────── 语境门控（SPEC §1.2） ──────────────────────────
+context:
+  position:
+    low:  {pos120_max: 0.30, pos250_max: 0.40}
+    high: {pos120_min: 0.70, pos250_min: 0.60}
+  phase:
+    early_max_days: 3
+    late_max_dist_to_extreme: 0.05
+    late_min_gain: 0.25
+  vol_state:
+    high_min: 1.5              # ATR20/ATR60
+    low_max: 0.7
+
+# ────────────────────────── 横截面 ──────────────────────────
+cross:
+  market_temperature:
+    cold_max: 0.30             # 上涨家数占比低于此，禁止出偏多 O 级
+    hot_min: 0.70
+  sector_strength_arm_min: 0.30
+  breadth_min_peers: 20        # 同行有效标的少于此，连携武装失效
+
+# ────────────────────────── 连携 ──────────────────────────
+linkage:
+  leader_z_min: 2.0
+  leader_min_followers: 3
+  lagging_atr_mult: 1.0
+  faking_ret_sign: opposite    # 放量但方向与领先者相反
+  decay_tau: 2.0
+  arm_boost_levels: 1          # 解除一层 O 级封锁
+
+# ────────────────────────── 状态机 ──────────────────────────
+state_machine:
+  confirm_within_iv: 3
+  decay_tau: 2.0
+  ttl_by_rule:                 # 事件窗口类规则的分钟 TTL
+    "28": 60
+    "29": 60
+    "30": 60
+    "31": 60
+    "34": 45
+    "35": 30
+
+# ────────────────────────── 可执行性（SPEC §9） ──────────────────────────
+execution:
+  commission_bps: 2.5
+  stamp_duty_bps: 5.0
+  slippage_atr_mult: 0.1
+  slippage_illiquid_mult: 2.0
+  max_single_position: 0.02
+  max_sector_position: 0.20
+  min_adv_20d_amount: 30000000
+
+# ────────────────────────── 研究验收门槛（DEC-41） ──────────────────────────
+research_gate:
+  min_abs_rank_ic: 0.02
+  min_icir: 0.30
+  min_monotone_groups: 4        # 5 分组中至少 4 组单调
+  min_samples: 3000
+  sensitivity_threshold: 0.20   # 阈值 ±20% 时 IC 符号不变
