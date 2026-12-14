@@ -159,10 +159,52 @@ def check(*, scheduler_jobs: list[str] | None = None,
             f"OWNERS 把 {kind} 登记为 {meta.get('owner')} 负责，"
             "但调度器给的是空操作处理器——登记与实现不一致"))
 
+    # 3.2) **空转 job 一律入账**，包括标了 deferred 的（2026-12-15 修）
+    #
+    # 旧逻辑在 3.1 里把 deferred 直接 continue 掉了，于是 8 个空转 job
+    # 全部标 deferred 之后，``check()`` 返回 **0 条 findings** ——
+    # **「自检不报警」被当成了「没问题」**，这是比 deverted 标签本身更糟的事。
+    #
+    # 正确口径：deferred 说明的是「我知道它没接」，不说明「它不影响用户」。
+    # 所以 8 个空转 job 必须持续出现在 findings 里，直到真的接上 handler。
+    # 用独立的 kind（``noop_still_noop``）与 3.1 的「登记不一致」区分开：
+    # 前者是"已知待办"，后者是"声称已接却没接"。
+    for kind in _noop:
+        meta = OWNERS.get(kind)
+        if meta is not None and meta.get("owner") != "deferred":
+            continue          # 已在 3.1 报出，不重复
+        findings.append(Finding(
+            "noop_still_noop", kind,
+            "该 job 仍在使用空操作处理器：到点不会发生任何事。"
+            "deferred 只表示『已登记为未接线』，不表示『可以不管』"))
+
     # 4) 未登记任何触发类别却叫调度器 —— 由调用方保证非空
     if not by_kind:
         findings.append(Finding("ownerless", "*", "OWNERS 为空：没有任何触发归属"))
     return findings
+
+
+def summary(*, scheduler_jobs: list[str] | None = None,
+            noop_jobs: list[str] | None = None) -> dict:
+    """把自检结果压成一行可读摘要（给启动日志与 ``/pulse`` 用）。
+
+    为什么要这个：``check()`` 返回的是 list，``findings=0`` 既可能是
+    「全都接好了」，也可能是「压根没传参数」——这两种情况在日志里长得一样。
+    带上计数与 ``checked`` 标记后就能区分。
+    """
+    findings = check(scheduler_jobs=scheduler_jobs, noop_jobs=noop_jobs)
+    by_kind: dict[str, list[str]] = {}
+    for f in findings:
+        by_kind.setdefault(f.kind, []).append(f.subject)
+    return {
+        "checked": scheduler_jobs is not None or noop_jobs is not None,
+        "scheduler_jobs": len(scheduler_jobs or []),
+        "noop_jobs": sorted(noop_jobs or []),
+        "n_noop": len(noop_jobs or []),
+        "findings_n": len(findings),
+        "by_kind": by_kind,
+        "ok": not findings,
+    }
 
 
 def describe() -> dict:

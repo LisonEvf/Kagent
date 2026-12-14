@@ -169,7 +169,14 @@ def test_selfcheck_flags_inconsistent_owner(monkeypatch):
 
 
 def test_real_scheduler_registration_is_consistent():
-    """真实启动路径（app 用的这套）自检必须干净。"""
+    """真实启动路径（app 用的这套）自检必须**如实**报出空转 job。
+
+    ⚠️ 这条用例原先断言 ``findings == []``，即「自检干净」。
+    但当时 8 个 job 用的都是空操作处理器 —— 也就是说，
+    **「自检不报警」恰恰是被当成「没问题」的证据**，而实际上什么都没接。
+    2026-12-15 起口径改为：空转 job 必须持续出现在 findings 里
+    （kind=``noop_still_noop``），直到真的接上 handler。
+    """
     from kagent.runtime import trigger_owners
     from kagent.runtime.scheduler import TradeScheduler
 
@@ -179,7 +186,36 @@ def test_real_scheduler_registration_is_consistent():
         scheduler_jobs=[s.name for s in sched.specs()],
         noop_jobs=sched.noop_jobs(),
     )
-    assert findings == [], [f.to_dict() for f in findings]
+    # 不允许出现「登记为已接线、实际空转」这种更危险的不一致
+    bad = [f for f in findings if f.kind == "owner_without_handler"]
+    assert bad == [], f"登记与实现不一致：{[f.to_dict() for f in bad]}"
+    # 但空转本身必须被如实计数
+    noop = {f.subject for f in findings if f.kind == "noop_still_noop"}
+    assert noop == set(sched.noop_jobs()), (
+        f"空转 job 未被如实报出：应报 {sorted(sched.noop_jobs())}，实际 {sorted(noop)}")
+
+
+def test_selfcheck_summary_distinguishes_not_run_from_clean():
+    """``summary()`` 必须能区分「没跑自检」与「跑了且干净」。
+
+    只看 ``findings`` 是否为空，无法区分这两种情况 —— 实测踩到过：
+    直接调 ``check()`` 不传参数会返回 ``[]``，看起来像"全都接好了"。
+    """
+    from kagent.runtime import trigger_owners
+    from kagent.runtime.scheduler import TradeScheduler
+
+    not_run = trigger_owners.summary()
+    assert not_run["checked"] is False, "没传参数时必须标 checked=False"
+
+    sched = TradeScheduler()
+    sched.register_defaults()
+    ran = trigger_owners.summary(
+        scheduler_jobs=[s.name for s in sched.specs()],
+        noop_jobs=sched.noop_jobs())
+    assert ran["checked"] is True
+    assert ran["scheduler_jobs"] == len(sched.specs())
+    assert ran["n_noop"] == len(sched.noop_jobs())
+    assert ran["findings_n"] >= ran["n_noop"], "空转 job 必须计入 findings"
 
 
 def test_only_journal_is_both_registered_and_real():

@@ -70,6 +70,9 @@ async def lifespan(app: FastAPI):
     store = getattr(app.state, "store", None)
     scheduler = TradeScheduler(store=store)
     scheduler.register_defaults()
+    # 标记为「应用默认实例」，供 /pulse 的 triggers.selfcheck 读取
+    scheduler.is_default = True
+    app.state.trade_scheduler = scheduler
     # 区间扫描（融合方案 C2）：每个评估区间边界跑一次，与既有 9 个 job 并列
     try:
         from kagent.agents.iv_scan import make_graph_job_handler
@@ -108,17 +111,29 @@ async def lifespan(app: FastAPI):
     try:
         from kagent.runtime import trigger_owners
 
-        findings = trigger_owners.check(
-            scheduler_jobs=[s.name for s in scheduler.specs()],
+        # 2026-12-15：改用 summary()，它同时给出 checked / n_noop 两个计数——
+        # 只看 findings 是否为空，无法区分「全都接好了」与「压根没传参数」。
+        _job_names = [s.name for s in scheduler.specs()]
+        summary = trigger_owners.summary(
+            scheduler_jobs=_job_names,
             # D12-14：把「实际是空操作」的 job 也交给自检，
             # 否则「登记为 scheduler 负责、实际 _noop」永远不会被发现。
             noop_jobs=scheduler.noop_jobs(),
         )
+        findings = trigger_owners.check(
+            scheduler_jobs=_job_names, noop_jobs=scheduler.noop_jobs())
         if findings:
             import logging
 
             logging.getLogger("kagent.scheduler").warning(
-                "trigger_owners 自检：%s", [f.to_dict() for f in findings])
+                "trigger_owners 自检：%d 条问题 / %d 个 job 空转：%s",
+                len(findings), summary["n_noop"], [f.to_dict() for f in findings])
+        else:
+            import logging
+
+            logging.getLogger("kagent.scheduler").info(
+                "trigger_owners 自检：无问题（%d 个 job，其中空转 %d 个）",
+                summary["scheduler_jobs"], summary["n_noop"])
     except Exception as _exc:  # noqa: BLE001 - 自检失败不影响启动
         from kagent.runtime import faults
 

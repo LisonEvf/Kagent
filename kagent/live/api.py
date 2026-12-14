@@ -1915,6 +1915,33 @@ PULSE_STAGES: list[PulseStage] = [
 ]
 
 
+def _trigger_selfcheck() -> dict:
+    """两套调度的启动期自检摘要（供 ``/pulse`` 的 ``triggers.selfcheck``）。
+
+    为什么要在看板上暴露：``OWNERS`` 的归类只能说明「谁负责」，
+    说明不了「到点真的会发生什么」。实测：8 个 job 用的是空操作处理器，
+    其中 5 个曾被登记成"已接线"——**看板显示有人管，实际什么都没发生**。
+
+    读不到调度器实例时（例如单测里没起 app）返回 ``checked=False``，
+    而不是假装"没问题"。
+    """
+    try:
+        from kagent.runtime import trigger_owners
+
+        # 延迟 import：``api.app`` 会反过来 import 本模块（路由挂载），
+        # 在模块顶层引它会形成循环导入。函数体内 import 时两边都已初始化完毕。
+        from kagent.api.app import app as _app
+
+        sched = getattr(_app.state, "trade_scheduler", None)
+        if sched is None:
+            return {"checked": False, "note": "调度器未启动，自检未执行"}
+        return trigger_owners.summary(
+            scheduler_jobs=[s.name for s in sched.specs()],
+            noop_jobs=sched.noop_jobs())
+    except Exception as exc:  # noqa: BLE001 - 自检失败不能拖垮 /pulse
+        return {"checked": False, "note": f"自检失败：{type(exc).__name__}: {exc}"}
+
+
 def pulse_stages(ran: list[str] | None = None, *, is_open: bool | None = None) -> list[dict]:
     """列出脉冲阶段及其**本轮运行状态**（供 /pulse 与自检使用）。
 
@@ -2022,7 +2049,10 @@ def pulse_state() -> dict:
             "llm_allowed": llm_allowed(),
             "faults": faults.snapshot(),
             # D11-10：两套调度的职责边界（scheduler / pulse / request / deferred）
-            "triggers": trigger_owners.describe(),
+            # 2026-12-15：附上自检摘要 —— 只给 OWNERS 归类时，
+            # 看板看不出「有几个 job 其实到点什么都不做」。
+            "triggers": {**trigger_owners.describe(),
+                         "selfcheck": _trigger_selfcheck()},
             # D14-02：脉冲实际执行的阶段表（谁在跑、谁被开盘条件跳过、失败归哪个 scope）
             "stages": pulse_stages(st.get("ran_stages"), is_open=_is_open)}
 

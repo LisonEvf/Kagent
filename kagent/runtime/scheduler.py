@@ -109,6 +109,9 @@ class TradeScheduler:
         self._scheduler: AsyncIOScheduler | None = None
         # register_defaults() 会填充：哪些 job 实际是空操作（D12-14）
         self._noop_jobs: list[str] = []
+        #: 标记「这个是应用启动时那个实例」，供 ``/pulse`` 读取自检状态。
+        #: 不做成模块级单例函数，是为了让测试可以随便造实例而不互相干扰。
+        self.is_default = False
 
     # ---------- 注册 ----------
 
