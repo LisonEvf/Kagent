@@ -66,7 +66,7 @@ def intraday_trail(as_of: str) -> list[dict]:
 
 
 def record(cards: list[dict], as_of: str, at: str | None = None,
-           force: bool = False) -> int:
+           force: bool = False, eod: bool | None = None) -> int:
     """把当前这批卡的状态追加写入历史（**只追加**）。
 
     D12-04（2026-12-07 实测教训）：原实现按 ``(as_of, card_id)`` 去重，
@@ -80,9 +80,18 @@ def record(cards: list[dict], as_of: str, at: str | None = None,
     - ``force=True``：**盘中轨迹**，只要「姿态或置信度有可见变化」就写一行，
       变化门槛 ``TRAIL_MIN_DELTA``（置信度 0.05）防噪声刷屏。
 
+    **结案（P0-2）**：只有**日终快照**才把卡写进证伪档案（``verdict_log``）。
+    曾经盘中每一轮只要卡上带着 CONFIRMED/FALSIFIED 徽章就结案，于是
+    ``J-20261214-05`` 一天被结案 94 次、在 SUSPENDED 与 CONFIRMED 之间翻转 52 次，
+    ``stats().hit_rate`` 的分母直接被这种翻转撑大。盘中只记轨迹，签一次就够了。
+
+    :param force: 盘中轨迹模式
+    :param eod: 是否按日终快照处理；``None`` = 跟随 ``force``（``force=True`` 即非日终）
     :return: 实际写入的条数
     """
     _ensure_dir()
+    if eod is None:
+        eod = not force
     stamp = at or datetime.now().isoformat(timespec="seconds")
     existing = set()
     last_by_card: dict[str, dict] = {}
@@ -124,10 +133,13 @@ def record(cards: list[dict], as_of: str, at: str | None = None,
             }
             fh.write(json.dumps(row, ensure_ascii=False) + "\n")
             written += 1
-            # 自动结案：卡一旦出了结论（CONFIRMED/FALSIFIED），就把这一条
-            # 追加进证伪档案。**只追加、不改写**，且同一 (card_id, as_of)
+            # 自动结案：**日终**快照里卡一旦出了结论（CONFIRMED/FALSIFIED），
+            # 就把这一条追加进证伪档案。**只追加、不改写**，同一 (card_id, as_of)
             # 已有结案记录时不重复写（幂等）。
-            if str(c.get("status") or "") in ("CONFIRMED", "FALSIFIED"):
+            #
+            # ⚠️ 盘中（force=True）**不结案**：徽章在盘中被脉冲反复改写（实测
+            # 一张卡一天翻 52 次），拿它当「今天的答案」既不可信也无意义。
+            if eod and str(c.get("status") or "") in ("CONFIRMED", "FALSIFIED"):
                 try:
                     from kagent.live import verdict_ledger
 
@@ -158,6 +170,41 @@ def _seal_if_new(card: dict, as_of: str, status: str) -> None:
                 "verification": card.get("verification") or {}},
         by="auto",
     )
+    # D12-14：**置信度校准样本的写侧**（Area 3 闭环）。
+    #
+    # 此前 ``CalibrationStore.record()`` 在生产侧零调用，只有 ``shadow_run`` 在写，
+    # 于是 ``data/calibration.json`` 永远不增长、``status()`` 恒为「校准不足」——
+    # 读侧 ``review.py`` / ``sentinel.py`` 每天照常 ``calibrate()``，
+    # 但校准器永远没有样本，置信度也就永远是未校准的公式分。
+    #
+    # 现在在**自动结案**处补上写侧：卡一旦有 CONFIRMED/FALSIFIED 结论，
+    # 就用它的 (置信度, 是否正确) 记一个样本。``_seal_if_new`` 本身按 card_id
+    # 幂等，所以同一张卡不会被重复采样。
+    _record_calibration_sample(card, confirmed=(status == "CONFIRMED"))
+
+
+def _record_calibration_sample(card: dict, *, confirmed: bool) -> None:
+    """把一条已结案判断记为校准样本（失败只记故障，不影响结案）。
+
+    **口径必须与读侧一致**：``review.py`` 读的是 ``calibrators.calibrate("structure", x)``，
+    此处就写 ``"structure"`` 信号；置信度取卡片上的 ``confidence``
+    （即用户实际看到的那个数），正确性取结案结论。
+    """
+    try:
+        raw = card.get("confidence")
+        if raw is None:
+            return
+        raw_f = float(raw)
+        if not (0.0 <= raw_f <= 1.0):
+            return          # 异常值不入库，避免污染校准曲线
+        from kagent.agents.review import _calibrators
+
+        _calibrators.record("structure", raw_f, bool(confirmed))
+        _calibrators.save()
+    except Exception as exc:  # noqa: BLE001 - 校准失败不能影响结案
+        from kagent.runtime import faults
+
+        faults.record("live.memory_mirror.calibration", exc, kind="degraded")
 
 
 def _read_all(limit: int | None = MAX_READ) -> list[dict]:

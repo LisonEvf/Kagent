@@ -106,7 +106,8 @@ class Regime:
     state: str
     label: str
     desc: str
-    score: float                         # −1~+1，正 = 结构市
+    # −1~+1，正 = 结构市；``None`` = 分数无意义（证据不足，见 D12-14）
+    score: float | None
     confidence: float                    # 0~1
     factors: dict = field(default_factory=dict)
     evidence: list = field(default_factory=list)
@@ -243,10 +244,18 @@ def _defense_check(breadth: dict, prev_limit_up: int | None,
     limit_up = int(breadth.get("limit_up") or 0)
     up_ratio = float(breadth.get("up_ratio") or 0.0)
     limit_down = int(breadth.get("limit_down") or 0)
-    if up_ratio < 0.35 and (limit_down >= 40 or limit_down >= limit_up or limit_up < 40):
+    # D12-14：先确认宽度本身有数据。横截面为空时 ``up_ratio``/``limit_up``/
+    # ``limit_down`` 全是 0，会让下面每条判据都「碰巧成立」——
+    # 尤其 ``limit_down >= limit_up`` 在 0>=0 时恒真。空数据不是撤退的证据。
+    n_total = int(breadth.get("n") or 0) or (
+        int(breadth.get("up") or 0) + int(breadth.get("down") or 0)
+        + int(breadth.get("flat") or 0))
+    has_breadth = n_total > 0
+    if has_breadth and up_ratio < 0.35 and (
+            limit_down >= 40 or limit_down >= limit_up or limit_up < 40):
         reasons.append(
             f"上涨占比 {up_ratio:.0%} <35% 且跌停 {limit_down} 家 / 涨停 {limit_up} 家")
-    if limit_down >= 20 and limit_down > limit_up:
+    if has_breadth and limit_down >= 20 and limit_down > limit_up:
         reasons.append(f"跌停 {limit_down} 家 > 涨停 {limit_up} 家")
     if prev_limit_up is not None and prev_limit_up >= 60 and limit_up <= prev_limit_up * 0.4:
         reasons.append(f"涨停由 {prev_limit_up} 家腰斩至 {limit_up} 家")
@@ -363,12 +372,15 @@ def classify_regime(
 
     def make(state: str, desc: str | None = None, *, can_open: bool,
              max_total: float, conf: float | None = None, ev: list[str] | None = None,
-             fb: bool | None = None) -> Regime:
+             fb: bool | None = None, score_override: float | None | str = "") -> Regime:
+        """``score_override`` 传 ``None`` 表示「分数无意义」（如证据不足），
+        缺省哨兵 ``""`` 表示沿用 ``score``。"""
+        _score = score if score_override == "" else score_override
         return Regime(
             state=state,
             label=REGIME_LABEL[state],
             desc=desc or REGIME_DESC[state],
-            score=score,
+            score=_score,
             confidence=confidence if conf is None else round(conf, 3),
             factors=factors,
             evidence=evidence + (ev or []),
@@ -379,17 +391,31 @@ def classify_regime(
         )
 
     # ---- ① 防御优先：赚钱效应消失时，不谈结构 ----
+    #
+    # D12-14（实盘复现）：防御判据曾把「没有数据」误判成「市场在撤退」。
+    # 盘前全A横截面还没就绪时 ``up_ratio=0/limit_up=0/limit_down=0``，
+    # 命中 ``limit_down >= limit_up``（0>=0 恒真），于是每轮盘前都判 DEFENSE。
+    # 现在 ``_defense_check`` 内部要求宽度非空（见该函数），
+    # 空数据不再产生防御理由。
+    #
+    # 注意防御**不看因子数量**：指数破位/跌停成片是直接观测到的事实，
+    # 不需要概念持续度之类的因子来佐证（见 test_regime_defense_on_index_breakdown）。
     defense = _defense_check(breadth, prev_limit_up, index_drop)
     if defense:
         return make(REGIME_DEFENSE, can_open=False, max_total=0.0,
                     conf=max(confidence, 0.6), ev=defense)
 
-    # ---- ② 证据不足 ----
+    # ---- ② 证据不足：只拦「结构市/轮动」这类需要因子支撑的结论 ----
     if n_avail < _MIN_FACTORS:
+        # D12-14：``score`` 是「结构市程度」的合成分，因子不足时它主要由
+        # 缺失因子按 0 参与算出，本身没有意义。留着 −1.0 会被界面读成
+        # 「强烈看空」，与「证据不足」自相矛盾——这里显式置为 None，
+        # 让下游只能读到「不知道」，读不到一个假的方向。
         return make(
             REGIME_DATA_MISSING, can_open=False, max_total=REGIME_MAX_TOTAL[REGIME_DATA_MISSING],
             fb=True,
             ev=[f"可用因子仅 {n_avail} 个（<{_MIN_FACTORS}），不足以判定市场状态"],
+            score_override=None,
         )
 
     # ---- ③ 结构 / 轮动 ----

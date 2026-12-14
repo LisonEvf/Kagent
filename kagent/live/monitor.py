@@ -94,13 +94,22 @@ DEDUP_WINDOWS: dict[str, int] = {
     "accelerate": 10 * 60,        # 加速趋势判断
     "retreat": 10 * 60,           # 退潮趋势判断
     "style_shift": 30 * 60,       # 风格切换宏观判断
+    # 数据质量：快照降级说明「当前看到的可能是旧数据或残缺数据」，
+    # 这条必须持续可见（不随窗口消失），否则用户会把「没告警」读成「没风险」。
+    "DATA_DEGRADED": 10 * 60,
 }
 DEDUP_DEFAULT_S = 15 * 60  # 未注册类型的默认窗口
 
 
 def _mk(kind: str, level: str, code: str, name: str, title: str, subtitle: str,
         why: list[str], confidence: float, need_confirm: bool = True,
-        t1: dict | None = None) -> dict:
+        t1: dict | None = None, dedup_key: str = "") -> dict:
+    """构造一条告警。
+
+    :param dedup_key: 可选的去重标识（缺省用 ``kind:code``）。市场级告警没有
+        ``code``，多个同类告警（如 6 个指数各自破位）会挤进同一个 key 而只剩一条；
+        需要逐条区分的场景显式传入。
+    """
     alert = {
         "id": f"LA-{kind}-{code or 'MKT'}-{int(time.time())}",
         "level": level,
@@ -111,6 +120,7 @@ def _mk(kind: str, level: str, code: str, name: str, title: str, subtitle: str,
         "subtitle": subtitle,
         "why": why,
         "judgement_id": None,
+        "dedup_key": dedup_key or f"{kind}:{code or 'MKT'}",
         "confidence": round(confidence, 2),
         "need_confirm": need_confirm,
         "created_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
@@ -272,6 +282,23 @@ def _holding_watch_alerts(*, code: str, name: str, h: dict, stock: dict, q: dict
     return out
 
 
+def index_window_open(now: datetime | None = None) -> bool:
+    """指数破位告警的**评估窗口**：连续竞价 + 收盘集合竞价（09:30–15:00）。
+
+    为什么单独一个函数（P0-3e）：尾盘 14:57–15:00 是收盘集合竞价，指数在这三分钟
+    里还在撮合、还在定价，而「尾盘处置窗口」恰恰是系统最该说话的时候。
+    把评估窗口绑死在 ``market_open_now`` 上（或任何 14:30 就收工的口径），
+    尾盘破位就会**整段静默**——用户看到的是一份「下午一切正常」的假报告。
+    """
+    from kagent.data.calendar import is_trading_day
+
+    now = now or datetime.now()
+    if not is_trading_day(now):
+        return False
+    hm = now.hour * 60 + now.minute
+    return (570 <= hm < 690) or (780 <= hm < 900)
+
+
 def evaluate(snap: dict, cards: list[dict], holdings: list[dict], stock_fn,
              auction_t: dict[str, dict] | None = None,
              plans: list[dict] | None = None,
@@ -307,12 +334,35 @@ def evaluate(snap: dict, cards: list[dict], holdings: list[dict], stock_fn,
     _down = b.get("down", 0)
     _flat = b.get("flat", 0)
     _data_valid = (_n > 0) or ((_up + _down + _flat) > 0)
-    if not _data_valid:
-        # 取数失败：静默跳过所有市场级告警，仅保留持仓级告警（持仓数据独立获取）
-        # 不返回任何告警，避免「取数为 0 → 误判为宽度崩塌」的假阳性
-        pass
-    else:
-        pass  # 数据有效，继续下方告警评估
+
+    # D12-13：把「数据不可信」本身显式化成一条告警。
+    #
+    # 旧行为有两个静默缺口，都是监控系统最危险的失效方式——**它不报错，只是不响**：
+    #   ① 取数失败 → 市场级规则被跳过，用户看到的「0 条告警」既可能是
+    #      「今天没事」，也可能是「今天没数据」，两者无法区分；
+    #   ② 取数失败回退磁盘旧快照 → 快照自带 ``quality=degraded``，
+    #      但 ``evaluate`` 从来不读这个字段，旧数据被当成实时数据照常评估。
+    #
+    # 现在：只要快照不是 ``ok``（或横截面为空），就先发一条 danger 级
+    # ``DATA_DEGRADED``，并**继续**评估其余规则（能报的先报），
+    # 只是把不确定性明写进告警，而不是让它消失。
+    _quality = str(snap.get("quality") or "ok")
+    if _quality != "ok" or not _data_valid:
+        _reason = str(snap.get("quality_reason") or "").strip()
+        if not _data_valid:
+            _reason = "横截面为空（全A快照取数失败或返回 0 行）" + (
+                f"；{_reason}" if _reason else "")
+        out.append(_mk(
+            "DATA_DEGRADED", "danger", "", "数据质量",
+            "数据不可信：当前盘面数字可能是旧数据或残缺数据",
+            f"快照质量 {_quality}" + (f" · {_reason}" if _reason else ""),
+            [
+                "**本条不是行情判断，而是对判断本身的警告**",
+                "市场级告警可能因数据缺失而漏报——没看到告警 ≠ 没风险",
+                "所有开仓/确认类动作应按数据缺失处理（quality_gate 会拦截）",
+            ],
+            0.9, need_confirm=False,
+        ))
 
     # 5) 宽度崩塌（Fix #5: 仅在数据有效时评估）
     if _data_valid and b.get("up_ratio", 1.0) < 0.30:
@@ -347,16 +397,39 @@ def evaluate(snap: dict, cards: list[dict], holdings: list[dict], stock_fn,
             ))
 
     # 6) 指数回撤（Fix #5: 仅在数据有效时评估）
+    #
+    # D12-13：旧实现只看创业板指（399006）。上证破位、科创 50 杀跌、
+    # 小盘指数崩塌——只要创业板当天扛住就一条也不响。「大盘在跌、账户没感觉」
+    # 恰恰是最需要被提醒的场景，所以改成**逐指数评估**，每个触发的指数各发一条，
+    # 不再让某一个指数的平稳掩盖其它指数的破位。
     idx = {x["code"]: x for x in snap.get("indexes", [])}
-    cyb = idx.get("399006", {})
-    if _data_valid and cyb.get("chg", 0) <= -2.0:
-        out.append(_mk(
-            "INDEX_DROP", "warn", "", "创业板指",
-            f"创业板指 {cyb.get('chg', 0):+.2f}%，跌幅扩大",
-            f"现价 {cyb.get('close', 0):.2f}",
-            [f"创业板 {cyb.get('chg', 0):+.2f}% ≤ -2%", "持仓先减半、不开新仓"],
-            0.65, need_confirm=False,
-        ))
+    _IDX_NAMES = {
+        "000001": "上证指数", "399001": "深证成指", "399006": "创业板指",
+        "000688": "科创50", "000852": "中证1000", "000016": "上证50",
+    }
+    _IDX_TH = float(threshold_config("monitor.index_drop_pct", -2.0) or -2.0)
+    for _code, _label in _IDX_NAMES.items():
+        _ix = idx.get(_code) or {}
+        _chg = _ix.get("chg")
+        if not _data_valid or _chg is None:
+            continue
+        if float(_chg) <= _IDX_TH:
+            _dev = _ix.get("dev_ma20")
+            _broke_ma = _dev is not None and float(_dev) < 0
+            out.append(_mk(
+                "INDEX_DROP", "warn", "", _label,
+                f"{_label} {float(_chg):+.2f}%，跌幅扩大",
+                f"现价 {_ix.get('close', 0):.2f}"
+                + (f" · 偏离 MA20 {float(_dev):+.2f}%" if _dev is not None else ""),
+                [
+                    f"{_label} {float(_chg):+.2f}% ≤ {_IDX_TH:g}%",
+                    *([f"且已跌破 MA20（偏离 {float(_dev):+.2f}%），趋势与跌幅同向"]
+                      if _broke_ma else []),
+                    "持仓先减半、不开新仓",
+                ],
+                0.7 if _broke_ma else 0.65, need_confirm=False,
+                dedup_key=f"INDEX_DROP:{_code}",
+            ))
 
     # 1/2/3/4) 持仓相关
     held_codes = {str(h.get("code")) for h in holdings}
@@ -653,7 +726,9 @@ class AlertHub:
         now = time.time()
         with self._lock:
             for a in alerts:
-                key = f"{a['kind']}:{a.get('code') or 'MKT'}"
+                # dedup_key 允许同类告警逐条区分（如 6 个指数各发一条），
+                # 缺省仍退化为 kind:code 的旧口径。
+                key = str(a.get("dedup_key") or f"{a['kind']}:{a.get('code') or 'MKT'}")
                 # Area 7：按告警类型动态去重窗口
                 window = DEDUP_WINDOWS.get(a["kind"], DEDUP_DEFAULT_S)
                 if now - self._seen.get(key, 0) < window:
@@ -755,6 +830,7 @@ _AGENT_OF_KIND = {
     "BREADTH_DECAY": ("ReviewAgent", "复盘", "review", "warn"),
     "BREADTH_SURGE": ("ReviewAgent", "复盘", "review", "normal"),
     "INDEX_DROP": ("ReviewAgent", "复盘", "review", "warn"),
+    "DATA_DEGRADED": ("IntradaySentinel", "监控", "sentinel", "block"),
 }
 _DEFAULT_AGENT = ("IntradaySentinel", "监控", "sentinel", "normal")
 

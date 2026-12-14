@@ -74,6 +74,9 @@ def premium(date: str, today_rows: list[dict]) -> dict | None:
         return None
     by_code = {str(r["code"]): r for r in today_rows}
     opens, closes, hit = [], [], []
+    # 晋级率：昨日涨停 → 今日**仍然涨停**（不是「还在涨」）。
+    # 这是情绪周期最核心的持续性指标：晋级率崩 = 昨日最强的钱今天没接住。
+    promoted = 0
     for p in pool:
         r = by_code.get(p["code"])
         if not r:
@@ -87,6 +90,8 @@ def premium(date: str, today_rows: list[dict]) -> dict | None:
         c = (close_p / pre - 1) * 100 if close_p > 0 else 0.0
         opens.append(o)
         closes.append(c)
+        if r.get("is_limit_up"):
+            promoted += 1
         hit.append({"code": p["code"], "name": p.get("name") or r.get("name"),
                     "open_pct": round(o, 2), "close_pct": round(c, 2)})
     if not opens:
@@ -97,6 +102,10 @@ def premium(date: str, today_rows: list[dict]) -> dict | None:
         "matched_n": len(opens),
         "avg_open": round(sum(opens) / len(opens), 2),
         "avg_close": round(sum(closes) / len(closes), 2),
+        # 晋级率（%）：分母用**匹配上的**样本数，不是昨日池总数——
+        # 停牌/退市的票今天没有行情，算进分母会把晋级率系统性压低。
+        "promoted_n": promoted,
+        "promotion_rate": round(promoted / len(opens) * 100, 2),
         "positive": sum(opens) / len(opens) > 0,
         "samples": sorted(hit, key=lambda x: x["open_pct"], reverse=True)[:10],
     }
@@ -123,3 +132,30 @@ def prev_auction(date: str) -> dict[str, dict]:
     if not d:
         return {}
     return {str(r["code"]): r for r in (_read("auction", d) or [])}
+
+
+# ---------------------------------------------------------------- 板块排名
+
+def save_sector_ranking(date: str, sectors: list[dict]) -> None:
+    """存当日板块涨跌幅榜（供次日比较轮动）。
+
+    只存 ``name`` + ``chg`` + ``chg_source``：轮动只需要「排名与涨跌」，
+    多存会让文件变大且引入与当日无关的字段，次日口径容易对不上。
+    **只收官方口径**（``chg_source == "tdx"``）——探针均值不是板块涨跌幅，
+    拿它当轮动依据会造成与 ``_build_rotation`` 里记录过的同一类失真。
+    """
+    items = [
+        {"name": str(s["name"]), "chg": round(float(s.get("chg") or 0), 2)}
+        for s in sectors
+        if s.get("name") and s.get("chg_source") == "tdx"
+    ]
+    if not items:
+        return
+    with _LOCK:
+        _write("sector_rank", date, items)
+
+
+def prev_sector_ranking(date: str) -> list[dict]:
+    """上一交易日的板块涨跌幅榜；没有则返回空列表。"""
+    d = prev_date("sector_rank", date)
+    return _read("sector_rank", d) or [] if d else []

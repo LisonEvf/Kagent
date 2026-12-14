@@ -115,14 +115,19 @@ def compare(date: str, prev: str | None = None) -> dict:
             turnover = len((codes_now - codes_then) | (codes_then - codes_now)) / len(codes_then)
             level = "major" if turnover >= 0.4 else ("minor" if turnover >= 0.15 else "stable")
         else:
-            turnover = 0.0
+            # **没有基线就是没有基线，不能填 0**。
+            # 填 0 与「成员一个没换」在数值上无法区分：UI 靠 change_level==new
+            # 还能分辨，但任何只看 turnover_rate 的消费者会把「今天没有可比基线」
+            # 读成「完全稳定」——这正是「缺数据被伪装成正常」的典型。
+            # 用 None 让"缺失"在接口上显式化（与项目 DATA_MISSING 铁律一致）。
+            turnover = None
             level = "new"
         heat_d = (round((row.get("heat") or 0) - (before.get("heat") or 0), 2)
                   if before else None)
         jump = bool(heat_d is not None and abs(heat_d) >= 8.0)
         out.append({
             "concept": name,
-            "turnover_rate": round(turnover, 3),
+            "turnover_rate": round(turnover, 3) if turnover is not None else None,
             "change_level": level,
             "heat_jump": jump,
             "name": row.get("name"),

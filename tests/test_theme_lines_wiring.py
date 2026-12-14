@@ -64,6 +64,9 @@ def test_build_lines_degrades_when_source_fails():
     """行情源全挂 → 返回空线，**不能抛异常**（题材线只是快照的一个维度）。"""
     svc = _FakeSvc({}, fail=True)
     rows = [_row(f"60{i:04d}", f"票{i}", 1.0, 10) for i in range(8)]
+    # 必须自己清缓存：`_RET_CACHE` TTL 是 900s，别的用例取过的同一批代码
+    # 会让「行情源已挂」这件事被旧缓存掩盖，本用例就不再验证失败降级了。
+    theme_lines_source.clear_cache()
     data = build_lines(svc, rows, as_of="2026-12-08", use_cache=False)
     assert data["lines"] == []
 
@@ -125,3 +128,72 @@ def test_cache_avoids_recompute():
     a = build_lines(svc, rows, as_of="2026-12-08", use_cache=True)
     b = build_lines(svc, rows, as_of="2026-12-08", use_cache=True)
     assert a is b or a == b
+
+
+# ------------------------------------------------- 跨日对比：缺失必须显式化
+#
+# 这组测试保护「缺数据不许伪装成正常」。
+# `theme_lines_history.compare()` 此前完全没有测试覆盖，而它恰好有一处
+# 把「没有基线」写成 `turnover_rate=0.0`：0 与「成员一个没换」在数值上
+# 无法区分，只看这个字段的消费者会把「今天没有可比基线」读成「完全稳定」。
+
+
+def _line(concept, codes, heat=10.0, primary=True):
+    return {"kind": "concept", "concept": {"name": concept}, "line_id": concept,
+            "name": concept, "primary": primary, "heat": heat, "chg": 1.0,
+            "codes": codes, "n": len(codes), "limit_up_n": 0, "up_ratio": 0.5,
+            "leader": None}
+
+
+def _write_day(monkeypatch, tmp_path, days: dict[str, list[dict]]):
+    """把 theme_lines_history 的落盘目录指到临时目录，避免污染真实数据。"""
+    from kagent.live import theme_lines_history as tlh
+
+    monkeypatch.setattr(tlh, "_DIR", tmp_path)
+    for date, lines in days.items():
+        assert tlh.save(date, lines)
+    return tlh
+
+
+def test_missing_baseline_is_none_not_zero(monkeypatch, tmp_path):
+    """概念今天有、昨天没有 → turnover_rate 必须是 None，不能是 0.0。"""
+    tlh = _write_day(monkeypatch, tmp_path, {
+        "2026-12-11": [_line("旧概念", ["600000", "600001"])],
+        "2026-12-14": [_line("旧概念", ["600000", "600001"]),
+                       _line("新概念", ["600002"])],
+    })
+    res = tlh.compare("2026-12-14")
+    rows = {r["concept"]: r for r in res["lines"]}
+
+    new = rows["新概念"]
+    assert new["change_level"] == "new"
+    assert new["turnover_rate"] is None, "没有基线时不能填 0（会被读成『完全稳定』）"
+
+    # 有基线的条目照常给出数值
+    assert rows["旧概念"]["turnover_rate"] == 0.0
+    assert rows["旧概念"]["change_level"] == "stable"
+
+
+def test_no_previous_day_at_all(monkeypatch, tmp_path):
+    """整个仓库只有一天 → 所有条目都是 new 且 turnover_rate 为 None。"""
+    tlh = _write_day(monkeypatch, tmp_path, {
+        "2026-12-14": [_line("A", ["600000"]), _line("B", ["600001"])],
+    })
+    res = tlh.compare("2026-12-14")
+    assert res["prev_date"] is None
+    for r in res["lines"]:
+        assert r["change_level"] == "new"
+        assert r["turnover_rate"] is None
+
+
+def test_member_turnover_still_computed_with_baseline(monkeypatch, tmp_path):
+    """有基线时换手照常计算（修复不能把正常能力弄丢）。"""
+    tlh = _write_day(monkeypatch, tmp_path, {
+        "2026-12-11": [_line("甲", ["600000", "600001", "600002", "600003"])],
+        "2026-12-14": [_line("甲", ["600000", "600009", "600008", "600007"])],
+    })
+    row = tlh.compare("2026-12-14")["lines"][0]
+    # 口径是**对称差 / 旧基数**：换掉 3 只 → (3+3)/4 = 1.5
+    assert row["turnover_rate"] == 1.5
+    assert row["change_level"] == "major"
+    assert row["status"] == "same"               # 数量没变

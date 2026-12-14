@@ -102,8 +102,14 @@ def detect_shift(
     prev = history[-2]
 
     # 新线：当前进前 3，且上一次也进前 3（连续 2 个脉冲）
-    new_lines = [n for n in cur[:INTO_TOP] if prev.index(n) + 1 <= INTO_TOP
-                 if n in prev] if cur else []
+    # ⚠️ 必须**先**判 `n in prev` 再 `.index(n)`。原先把 `n in prev` 写在
+    # `.index()` 之后当第二个过滤条件，Python 不会短路掉前一个表达式的求值：
+    # 只要 cur 新增一条线（prev 的前 3 里有、当前已掉出），它前面两项都满足
+    # `prev.index(n)+1 <= INTO_TOP`，就会轮到这条新线求值 → ValueError
+    # "'X · A·B' is not in list"，整个 theme_lines 块降级为 available=False。
+    # 实测 2026-12-14 盘中连续 82 次构建全部栽在这里。
+    new_lines = [n for n in cur[:INTO_TOP]
+                 if n in prev and prev.index(n) + 1 <= INTO_TOP] if cur else []
     # 旧主线：曾经进入过前 3（历史任意时刻），但**最近 2 次**都跌出前 5
     #
     # ⚠️ 曾经写成 `history[:-2]` —— 那会在"切换刚好发生在最近两次"时取不到

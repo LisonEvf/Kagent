@@ -319,7 +319,10 @@ def build_playbook(
 
     # ---------------- 文案 ----------------
     why = [
-        f"市场状态：{regime_obj.label}（综合分 {regime_obj.score:+.2f}，置信度 {regime_obj.confidence:.2f}）",
+        # 综合分为 None = 证据不足、分数无意义（D12-14），不能格式化成方向
+        f"市场状态：{regime_obj.label}（综合分 "
+        f"{f'{regime_obj.score:+.2f}' if regime_obj.score is not None else '不可用'}，"
+        f"置信度 {regime_obj.confidence:.2f}）",
         f"判断门控：{gate_obj.label}——{gate_obj.reason}",
         f"{_band_text(max_total)} = 状态预算 {regime_obj.max_total:.0%} × 门控系数 {gate_obj.factor:.2f}",
     ]

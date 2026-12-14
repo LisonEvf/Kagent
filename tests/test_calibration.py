@@ -314,3 +314,84 @@ def test_record_intraday_real_and_false():
     assert raws == {IntradaySentinel.TRAP_RAW_CONFIDENCE}  # 恒 0.7
     assert store._samples["intraday"][0] == (0.7, True)   # real → True
     assert store._samples["intraday"][1] == (0.7, False)  # false → False
+
+
+# ============================================================ 生产侧写样本（D12-14）
+#
+# 背景：``CalibrationStore.record()`` 曾**只在 shadow_run 被调用**，
+# 生产侧 ``review.py`` / ``sentinel.py`` 每天照常 ``calibrate()`` 读，
+# 但没有任何地方写样本 → ``data/calibration.json`` 永不增长，
+# ``status()`` 恒为「校准不足」，置信度也就一直是没有统计含义的公式分。
+# 下面锁死「结案 → 记样本」这条接线，防止再次断掉。
+
+
+def _isolated_store(tmp_path, monkeypatch):
+    """把生产模块级单例换成临时 store，避免污染仓库里的 data/calibration.json。"""
+    import kagent.agents.review as review_mod
+
+    from kagent.metrics.calibration import CalibrationStore
+
+    store = CalibrationStore(str(tmp_path / "cal.json"))
+    monkeypatch.setattr(review_mod, "_calibrators", store)
+    return store
+
+
+def test_seal_records_calibration_sample(tmp_path, monkeypatch):
+    """自动结案（CONFIRMED）必须向 "structure" 信号追加一个样本。"""
+    from kagent.live import memory_mirror
+
+    store = _isolated_store(tmp_path, monkeypatch)
+    monkeypatch.setattr(memory_mirror, "_seal_if_new",
+                        memory_mirror._seal_if_new)  # 保持真实实现
+    card = {"id": "J1-CAL", "confidence": 0.81, "status": "CONFIRMED",
+            "title": "t", "claim": "c"}
+    memory_mirror._record_calibration_sample(card, confirmed=True)
+    assert store.n_samples("structure") == 1
+    assert store._samples["structure"][0] == (0.81, True)
+
+
+def test_falsified_records_false(tmp_path, monkeypatch):
+    """证伪结案要记成「不正确」的样本。"""
+    from kagent.live import memory_mirror
+
+    store = _isolated_store(tmp_path, monkeypatch)
+    memory_mirror._record_calibration_sample({"id": "J2", "confidence": 0.9},
+                                             confirmed=False)
+    assert store._samples["structure"][0] == (0.9, False)
+
+
+def test_bad_values_are_rejected(tmp_path, monkeypatch):
+    """越界置信度 / 缺字段不得入库（否则污染校准曲线）。"""
+    from kagent.live import memory_mirror
+
+    store = _isolated_store(tmp_path, monkeypatch)
+    memory_mirror._record_calibration_sample({"id": "A", "confidence": 1.5}, confirmed=True)
+    memory_mirror._record_calibration_sample({"id": "B", "confidence": -0.2}, confirmed=True)
+    memory_mirror._record_calibration_sample({"id": "C"}, confirmed=True)
+    memory_mirror._record_calibration_sample({"id": "D", "confidence": None}, confirmed=True)
+    assert store.n_samples("structure") == 0
+
+
+def test_store_file_is_persisted(tmp_path, monkeypatch):
+    """记完样本必须落盘——否则进程重启后校准进度归零。"""
+    from kagent.live import memory_mirror
+    from kagent.metrics.calibration import CalibrationStore
+
+    store = _isolated_store(tmp_path, monkeypatch)
+    memory_mirror._record_calibration_sample({"id": "P", "confidence": 0.7}, confirmed=True)
+    assert (tmp_path / "cal.json").exists()
+    # 重新加载后样本还在
+    assert CalibrationStore(str(tmp_path / "cal.json")).n_samples("structure") == 1
+
+
+def test_calibration_failure_does_not_break_sealing(tmp_path, monkeypatch):
+    """校准写盘失败只记故障，不能让结案流程抛异常。"""
+    from kagent.live import memory_mirror
+
+    store = _isolated_store(tmp_path, monkeypatch)
+
+    def boom(*_a, **_k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(store, "save", boom)
+    memory_mirror._record_calibration_sample({"id": "E", "confidence": 0.6}, confirmed=True)  # 不抛

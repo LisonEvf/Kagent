@@ -142,6 +142,45 @@ def test_rank_history_trims():
     assert len(rank_history(snaps)) == 12
 
 
+# ------------------------------------------------ 新线不在上一快照里（崩溃回归）
+
+
+def test_new_line_absent_from_previous_snapshot_does_not_raise():
+    """新线出现在当前前 3、但上一快照里没有 → **绝不能抛 ValueError**。
+
+    回归 2026-12-14 实盘故障：``prev.index(n)`` 被写在 ``n in prev`` **之前**，
+    列表推导的两个 if 子句之间没有短路，于是只要当前前 3 的前两项都在
+    prev 里，第三项（新线）就会被求值 → ``ValueError: 'X' is not in list``。
+    整个 ``_theme_lines_block`` 捕获后降级为 ``available=False``，用户看到
+    "缺数据"，盘中连续 82 次快照构建全部栽在这里。
+    """
+    prev = ["X", "A", "B", "C", "D"]
+    cur = ["A", "B", "全新线"]        # 新线：prev 里没有
+    hist = _hist(prev, prev, cur)
+
+    res = detect_shift(hist, {"X": STABLE, "A": STABLE, "B": STABLE, "全新线": STABLE})
+
+    # 不崩、且新线不会被误判成"接棒"（上一脉冲它根本不存在）
+    assert "全新线" not in res.to_lines
+
+
+def test_new_line_absent_mid_list_does_not_raise():
+    """新线落在 cur 中间、后面还有已知线时也不许抛。"""
+    prev = ["X", "A", "B"]
+    cur = ["A", "新线", "B"]
+    res = detect_shift(_hist(prev, prev, cur), {"A": STABLE, "B": STABLE, "新线": STABLE})
+    assert "新线" not in res.to_lines
+
+
+def test_shift_still_detected_after_fix():
+    """修复不能把正常切换判据弄丢：该判出的切换仍要判出。"""
+    old = ["旧主线", "B", "C", "D", "E", "F"]
+    new = ["新线", "B", "C", "D", "E", "F"]
+    hist = _hist(old, old, new, new)
+    res = detect_shift(hist, {"旧主线": STABLE, "新线": STABLE})
+    assert "新线" in res.to_lines
+
+
 # ---------------------------------------------------------------- 常量一致性
 
 

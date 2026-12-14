@@ -19,7 +19,7 @@ import time
 from typing import Any
 
 from kagent.live import theme_lines as tl
-from kagent.live.service import MARKET, PERIOD, bare_code, market_of
+from kagent.live.service import PERIOD, market_of
 
 # 候选池上限：相关性矩阵 O(n²)，320 只约 10 万对，仍在秒级
 POOL_N_MAX = 320
@@ -104,24 +104,90 @@ def _demean(returns: dict[str, list[float]]) -> dict[str, list[float]]:
 
 
 def _seal_times(svc, codes: list[str]) -> dict[str, str]:
-    """首次封板时间。取不到就返回空 dict（角色判定会退化，不会编造）。"""
+    """首次封板时间 ``{code: "HH:MM"}``。取不到就返回空 dict（角色判定会退化，不会编造）。
+
+    ## 为什么重写
+
+    旧实现对**每只票**都请求一次 ``stock_unusual(market)``——那是「全市场当日异动
+    流水」（单次 8000+ 条），为了拿一只票的封板时间去重建全表，O(n) 次全表请求，
+    实测 20 只票就超时。而且它取的是 ``time`` 字段的**事件时间**，混着
+    「封涨停板 / 打开涨停 / 封涨大减」等多种类型，取到的第一条不一定是首封。
+
+    现在走**分时**：``stock_tick_chart(mk, code)`` 返回该股当日分钟价，找**首次
+    触及涨停价**的那一分钟（``seal_stats.seal_time_from_minutes``）。这是首封的
+    正确定义，且与 ``classify_seal`` 共用同一个涨停价口径。
+
+    代价仍是每票一次请求，所以调用方**只对今日涨停股**按需调用，并缓存当日结果
+    （见 :func:`refresh_seal_times`）。
+    """
+    from kagent.live import seal_stats
+
     out: dict[str, str] = {}
     client = svc.client()
     for code in codes:
         try:
-            rows = client.stock_unusual(MARKET.SH if code.startswith(("6", "9")) else MARKET.SZ)
-        except Exception:  # noqa: BLE001
-            return {}
-        try:
-            for r in (rows or []):
-                if bare_code(str(r.get("code") or "")) == code:
-                    t = str(r.get("time") or r.get("datetime") or "")
-                    if t:
-                        out[code] = t[-8:]
-                    break
-        except Exception:  # noqa: BLE001
+            lu = float(_SEAL_LU_PRICE.get(code) or 0)
+            if lu <= 0:
+                continue
+            pts = client.stock_tick_chart(market_of(code), code)
+        except Exception:  # noqa: BLE001 - 单只失败不影响其它
             continue
+        t = seal_stats.seal_time_from_minutes(pts or [], lu)
+        if t:
+            out[code] = t
     return out
+
+
+# 封板时间用的涨停价表：由快照侧写入（``register_seal_prices``），
+# 避免本模块重新推导涨停幅（口径分叉是这类统计最容易出事的地方）。
+_SEAL_LU_PRICE: dict[str, float] = {}
+_SEAL_TIMES: dict[str, tuple[float, dict[str, str]]] = {}   # date -> (at, times)
+SEAL_TIMES_TTL_S = 600.0
+
+
+def register_seal_prices(rows: list[dict]) -> None:
+    """把快照里算好的涨停价登记下来，供封板时间使用。"""
+    for r in rows:
+        lu = float(r.get("limit_up_price") or 0)
+        if lu > 0:
+            _SEAL_LU_PRICE[str(r.get("code"))] = lu
+
+
+def refresh_seal_times(svc, codes: list[str], *, date: str = "") -> dict[str, str]:
+    """取当日封板时间（带缓存）。**只传今日涨停股**，不要传全市场。
+
+    ## 缓存必须按 code 累积，不能整块替换
+
+    早先的实现是「按日期整块缓存」：第一次调用缓存下来的那批 codes
+    （题材线只传了池内涨停股），之后任何调用——包括 leaders 传进更大集合的
+    那次——都直接命中旧缓存返回，**新 code 永远查不到**，首封列大面积为空，
+    而角色判定会静默退化成成交额序。looks fine, is wrong。
+
+    现在按 ``date`` 维护一个**累积**结果：只补查缓存里没有的 code，
+    查到就并进去。TTL 仍在，但过期后重新查也只补缺失项。
+    """
+    now = time.time()
+    key = date or "today"
+    want = [c for c in dict.fromkeys(codes) if c]
+    with _LOCK:
+        hit = _SEAL_TIMES.get(key)
+        cached = dict(hit[1]) if hit else {}
+        fresh = hit is not None and now - hit[0] < SEAL_TIMES_TTL_S
+
+    if not fresh:
+        # 缓存不存在或已过期：整批重查（盘中的封板时间会变，过期就是要刷新）
+        todo = want
+    else:
+        # 缓存新鲜：只补查里面没有的 code
+        todo = [c for c in want if c not in cached]
+
+    if todo:
+        got = _seal_times(svc, todo)
+        with _LOCK:
+            base = {} if not fresh else dict(cached)
+            _SEAL_TIMES[key] = (now, {**base, **got})
+            cached = dict(_SEAL_TIMES[key][1])
+    return {c: cached[c] for c in want if c in cached}
 
 
 def name_line(names: list[str], provider=None) -> tuple[str, str]:
@@ -197,6 +263,13 @@ def build_lines(
 
     rows_by_code = {str(r.get("code")): r for r in rows if r.get("code")}
 
+    # `boards_by_code` 签名上带默认值 None（「不传就不给连板数」），
+    # 但下面 324/339 行直接 `.get()`。此前只有 ``service._theme_lines_block``
+    # 一个调用方且总会传值，于是这个 None 分支从没被走到；一旦有别的调用方
+    # （测试、脚本、将来的预热任务）不传，就会 AttributeError: 'NoneType'。
+    # 语义上「没给连板信息」本来就该等价于「全部未知」，用空 dict 表达。
+    boards_by_code = boards_by_code or {}
+
     # ① 成交额前 N（原有行为：大盘共动结构）
     by_amount = sorted(rows_by_code.values(), key=lambda r: -(r.get("amount") or 0))[:pool_n]
     picked: dict[str, dict] = {str(r["code"]): r for r in by_amount}
@@ -232,10 +305,24 @@ def build_lines(
     # ④ 上限保护：相关性矩阵 O(n²)，超过就只保留成交额最大的那部分
     pool = sorted(picked.values(), key=lambda r: -(r.get("amount") or 0))[:POOL_N_MAX]
     codes = [str(r["code"]) for r in pool]
+
+    # ⑤ 首次封板时间：只给**池内的今日涨停股**取（每票一次分时请求）。
+    #    这是「先锋」判定的唯一真实依据——没有它，先锋永远退化成「涨幅次高」，
+    #    与「谁先被资金选中」无关。取不到就空 dict，角色判定如实降级。
+    seal_by_code: dict[str, str] = {}
+    try:
+        ups_in_pool = [c for c in codes
+                       if rows_by_code.get(c, {}).get("is_limit_up")]
+        if ups_in_pool:
+            seal_by_code = refresh_seal_times(svc, ups_in_pool, date=as_of)
+    except Exception:  # noqa: BLE001 - 封板时间不可得不影响题材线本身
+        seal_by_code = {}
+
     pool_stats = {
         "amount_n": len(by_amount),
         "limit_up_added": limit_up_added,
         "turnover_added": turnover_added,
+        "seal_times_n": len(seal_by_code),
         "final_n": len(codes),
     }
 
@@ -251,7 +338,7 @@ def build_lines(
 
     lines: list[tl.ThemeLine] = []
     for i, (members, cohesion) in enumerate(clusters):
-        roles = tl.assign_roles(members, rows_by_code, boards_by_code)
+        roles = tl.assign_roles(members, rows_by_code, boards_by_code, seal_by_code)
         if not roles:
             continue
         ups = [rows_by_code[c] for c in members
@@ -334,6 +421,12 @@ def clear_cache() -> None:
         _CACHE.clear()
         _NAME_CACHE.clear()
         _HISTORY.clear()
+        # `_RET_CACHE` 存的是**按代码缓存的收益序列**（TTL 900s），
+        # 名字同样叫 cache，却一直没被清。后果不只是测试互相污染：
+        # 它意味着「行情源已经挂了」时，只要同一批代码在 15 分钟内取过，
+        # 这次依然会「正常」返回旧收益——取数失败被旧缓存掩盖，
+        # 与「缺数据必须显式化」的约定相反。clear_cache 必须真清干净。
+        _RET_CACHE.clear()
 
 
 __all__ = ["build_lines", "clear_cache", "name_line"]
@@ -354,6 +447,7 @@ def build_concept_lines(
     min_size: int = 3,
     max_size: int = int(20),
     as_of: str = "",
+    boards_by_code: dict[str, int] | None = None,
 ) -> dict:
     """对每个热点概念在**概念内部**做共动聚类，产出与判断天然对齐的题材线。
 
@@ -413,27 +507,40 @@ def build_concept_lines(
             stats["groups"] += 1
             ups = [byc[c] for c in members
                    if c in byc and float(byc[c].get("close") or 0) >= float(byc[c].get("high") or 0) * 0.999]
+            # 概念成分行来自 board_members，**不带** ``is_limit_up``；
+            # 上面 ups 的判据就是「收盘=最高」。这里把标记写回成员行，
+            # 否则 assign_roles 看到的全是「未涨停」，龙头只能退化成涨幅最高
+            # （实测：机器人概念 25 只涨停，角色判定却写「本线无涨停」）。
+            up_codes = {str(r.get("code")) for r in ups}
+            for c in members:
+                if c in byc:
+                    byc[c] = {**byc[c], "is_limit_up": c in up_codes}
             chg = sum(float(byc[c].get("close") or 0) / max(1e-9, float(byc[c].get("pre_close") or 1)) - 1
                       for c in members if c in byc) / max(1, len(members)) * 100
             amt = sum(float(byc[c].get("amount") or 0) for c in members if c in byc) / 1e8
-            # 角色：按成交额排，最大的当龙头（概念内最受资金关注）
+            # 角色：**与市场线同一套规则**（D13-08 之后不允许再手写「成交额最大=龙头」）。
+            #
+            # 此前这里是 ``role="龙头" if i == 0 else "中军"``，正好是 D13-08
+            # 点名批评的「按下标发角色」的翻版，只是把下标换成了成交额序：
+            # 2026-12-14 实测 9 条概念线里 5 只涨停股的 boards 全 0、
+            # first_seal 全空，leader.reason 一律「概念内成交额第 1」。
+            #
+            # 概念成分行自带 ``boards/first_seal/mv_yi``，直接交给 assign_roles：
+            # 它优先用行内事实，外部字典（boards_by_code）只在快照侧已算过时覆盖。
+            dec = tl.assign_roles(members, byc, boards_by_code or {}, {})
+            roles = [r for r in dec if r.role in ("龙头", "先锋", "中军")][:2]
             ordered = sorted((byc[c] for c in members if c in byc),
                              key=lambda r: -(float(r.get("amount") or 0)))
-            roles = []
-            for i, r in enumerate(ordered[:2]):
-                roles.append(tl.Role(
-                    code=str(r["code"]), name=str(r.get("name") or r["code"]),
-                    role="龙头" if i == 0 else "中军",
-                    chg=round((float(r.get("close") or 0) / max(1e-9, float(r.get("pre_close") or 1)) - 1) * 100, 2),
-                    amount_yi=round(float(r.get("amount") or 0) / 1e8, 2),
-                    boards=0, is_limit_up=False, mv_yi=0.0, first_seal="",
-                    reason=f"概念内成交额第 {i + 1}",
-                ))
             members_all = [tl.Role(
                 code=str(r["code"]), name=str(r.get("name") or r["code"]), role="成员",
                 chg=round((float(r.get("close") or 0) / max(1e-9, float(r.get("pre_close") or 1)) - 1) * 100, 2),
                 amount_yi=round(float(r.get("amount") or 0) / 1e8, 2),
-                boards=0, is_limit_up=False, mv_yi=0.0, first_seal="", reason="概念内成分",
+                # 成员行也如实带上事实字段：前端按角色排序时要能一眼看出谁有板
+                boards=int(r.get("boards") or 0) if r.get("is_limit_up") else 0,
+                is_limit_up=bool(r.get("is_limit_up")),
+                mv_yi=round(float(r.get("mv_yi") or 0), 1),
+                first_seal=str(r.get("first_seal") or ""),
+                reason="概念内成分",
             ) for r in ordered]
             members_all.sort(key=lambda r: r.chg, reverse=True)
 
@@ -447,7 +554,7 @@ def build_concept_lines(
                 "chg": round(chg, 2),
                 "limit_up_n": len(ups),
                 "amount_yi": round(amt, 2),
-                "max_boards": 0,
+                "max_boards": max((r.boards for r in dec if r.is_limit_up), default=0),
                 "cohesion": round(cohesion, 3),
                 "stability": 1.0,
                 "stability_note": f"概念「{cname}」内共动（{len(members)} 只）",

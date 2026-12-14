@@ -387,6 +387,76 @@ def test_breadth_collapse_and_index_drop():
     assert next(a for a in alerts if a["kind"] == "BREADTH_COLLAPSE")["level"] == "danger"
 
 
+# ------------------------------------------------- D12-13 市场级监控三处修复
+
+
+def test_index_drop_covers_multiple_indexes():
+    """D12-13：指数破位不再只看创业板指——上证/科创50/小盘破位各自要报。
+
+    旧实现只读 399006，上证 −3% 而创业板持平就一条不响，
+    这正是「大盘在跌、账户没感觉」最容易漏掉的场景。
+    """
+    snap = snap_with()
+    snap["indexes"][0]["chg"] = -2.8          # 上证指数
+    snap["indexes"][2]["chg"] = -3.2          # 科创50
+    alerts = evaluate(snap, [], [], stock_fn)
+    names = {a["name"] for a in alerts if a["kind"] == "INDEX_DROP"}
+    assert names == {"上证指数", "科创50"}, f"应各自报一条，实际 {names}"
+
+
+def test_index_drop_dedups_per_index_not_market():
+    """每个指数的告警必须用独立的去重 key，否则同一轮 6 条只剩 1 条。"""
+    hub = AlertHub()
+    snap = snap_with()
+    for i in snap["indexes"]:
+        i["chg"] = -5.0
+    fresh = hub.push(evaluate(snap, [], [], stock_fn))
+    assert len([a for a in fresh if a["kind"] == "INDEX_DROP"]) >= 4
+    assert len({a["dedup_key"] for a in fresh if a["kind"] == "INDEX_DROP"}) >= 4
+
+
+def test_index_drop_marks_broken_ma20():
+    """跌破 MA20 的指数给更高的置信度与额外理由。"""
+    snap = snap_with()
+    snap["indexes"][0]["chg"] = -2.5
+    snap["indexes"][0]["dev_ma20"] = -1.5     # 已在 MA20 之下
+    a = next(x for x in evaluate(snap, [], [], stock_fn) if x["kind"] == "INDEX_DROP")
+    assert a["confidence"] >= 0.7
+    assert any("MA20" in w for w in a["why"])
+
+
+def test_degraded_snapshot_raises_data_degraded():
+    """D12-13：快照降级时**必须**显式告警，而不是静默当作没事。
+
+    旧实现里 degraded 只挂在数据上、`evaluate` 完全不读，
+    用户看到的「0 条告警」分不清是「没风险」还是「没数据」。
+    """
+    snap = snap_with(quality="degraded",
+                     quality_reason="实时取数失败，回退磁盘缓存：timeout")
+    alerts = evaluate(snap, [], [], stock_fn)
+    deg = next((a for a in alerts if a["kind"] == "DATA_DEGRADED"), None)
+    assert deg is not None, "降级快照必须产生 DATA_DEGRADED"
+    assert deg["level"] == "danger"
+    assert "timeout" in deg["subtitle"]
+    # 同时其余市场级规则仍应照常评估（能报的先报）
+    assert "DATA_DEGRADED" in kinds(alerts)
+
+
+def test_empty_breadth_raises_data_degraded():
+    """横截面为空（取数失败）时也要显式告警。"""
+    snap = snap_with()
+    snap["breadth"] = {"n": 0, "up": 0, "down": 0, "flat": 0}
+    alerts = evaluate(snap, [], [], stock_fn)
+    assert "DATA_DEGRADED" in kinds(alerts)
+    # 数据无效时不得误报宽度崩塌
+    assert "BREADTH_COLLAPSE" not in kinds(alerts)
+
+
+def test_healthy_snapshot_has_no_data_degraded():
+    """正常快照不得出现 DATA_DEGRADED（防止噪声）。"""
+    assert "DATA_DEGRADED" not in kinds(evaluate(snap_with(), [], [], stock_fn))
+
+
 def test_bad_stock_data_does_not_raise():
     def boom(code: str) -> dict:
         raise RuntimeError("opentdx timeout")
