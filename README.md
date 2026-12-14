@@ -8,7 +8,7 @@
 
 不问「你想知道什么」，只在「你应该知道的时候」，把该看的推到你面前
 
-[![Tests](https://img.shields.io/badge/tests-1754%20passed-brightgreen)]()
+[![Tests](https://img.shields.io/badge/tests-1921%20passed%20%C2%B7%200%20failed-brightgreen)]()
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)]()
 [![React](https://img.shields.io/badge/React-18-61dafb)]()
 [![License](https://img.shields.io/badge/usage-仅供学习-orange)]()
@@ -269,18 +269,21 @@ cd frontend && npm install && npm run dev
 
 ### 区间扫描产线（可选，但要真实命中就需要它）
 
-区间判断的计算层在 `scanner_core`（独立的 scanner 仓库），不在本仓库内。
-把它加进 `PYTHONPATH` 后，下面这条命令每天都能产出真实命中：
+区间判断的计算层在 **`kagent/scanner_core/`**（本仓库内，随 `pip install -e .` 一起装好）。
+不需要再配 `PYTHONPATH` 指向外部 scanner 仓库：
 
 ```bash
-set PYTHONPATH=C:\...\opentdx\scanner;C:\...\Kagent
 python tools/scan_iv.py --days 3            # 最近 3 个交易日 × 8 个区间
 python tools/scan_iv.py --day 2026-12-11 --iv M1,O3   # 只补某天某几个区间
 ```
 
-找不到计算层时脚本**以退出码 2 明确失败**，不会静默写出空结果——「没跑」和「没命中」
+计算层不可用时脚本**以退出码 2 明确失败**，不会静默写出空结果——「没跑」和「没命中」
 在 UI 上必须是两件事。（`PRE` 集合竞价不在 09:30–15:00 分钟网格内，本身不产生区间向量，
 因此不在扫描边界里。）
+
+**数据目录**统一由 `kagent/paths.py` 解析：默认在本仓库之内（分时 `data/intraday/`、
+日线 `data/fakt_kline/4/1/`），外部数仓用 `KAGENT_DATA_ROOT` 指过去即可，
+不再按「隔壁有个 opentdx 目录」去猜路径。完整清单见 `kagent/paths.py` 的模块文档。
 
 ### 内置样本：不装计算层也能看到真实命中
 
