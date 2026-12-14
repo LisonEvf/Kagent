@@ -181,6 +181,24 @@ def main() -> int:
         else:
             print(f"      ✅ {seconds:.1f}s")
 
+    print("\n[4/4] README 数字与实测一致")
+    # 手写的数字会随代码失真，而失真的数字比没有数字更糟（复盘 §4.6：曾有 7 个互斥的测试数）。
+    # 这里直接调生成器的 --check：不一致就失败，让 README 永远追着代码跑。
+    try:
+        dm = subprocess.run(
+            [sys.executable, "-m", "scripts.docs_metrics", "--check"],
+            cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=300)
+        msg = ((dm.stdout or "") + (dm.stderr or "")).strip().splitlines()
+        for line in msg[-2:]:
+            print("      " + line)
+        if dm.returncode != 0:
+            failures.append("README 数字区块过期（运行 python -m scripts.docs_metrics）")
+        else:
+            print("      ✅ 一致")
+    except (OSError, subprocess.SubprocessError) as exc:
+        failures.append(f"无法校验 README 数字：{exc}")
+
     print("\n" + "=" * 52)
     if failures:
         print("门禁未通过：")
