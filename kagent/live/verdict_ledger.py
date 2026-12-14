@@ -106,6 +106,45 @@ def append(rec: dict) -> dict:
     return row
 
 
+def infer_cause(card: dict, *, status: str, flipped: bool = False) -> str:
+    """给一条**自动结案**的判据推断归因（规则判定，LLM 不参与）。
+
+    ## 为什么需要
+
+    ``verdict_log`` 26 条结案里 25 条 ``cause`` 为空，而 ``review_weights`` 只认
+    ``wrong_judgement`` —— 于是学习链路从入口就断掉（筛出 1/18 条可用样本，
+    永远低于 20 的门槛）。根因是 ``memory_mirror._seal_if_new`` 调 ``seal()``
+    时没传 cause，而 ``seal()`` 的默认值就是空串。
+
+    ## 归因规则（保守优先）
+
+    | 情况 | 归因 | 含义 |
+    |---|---|---|
+    | 验证时数据缺失 | ``data_missing`` | 没数可依，不算判断错 |
+    | 盘中曾出现相反结论 | ``deception`` | 被走势欺骗，改权重解决不了 |
+    | 其余（正常采信/证伪） | ``pattern_inside`` | 按规则成立，是策略成本 |
+
+    **绝不返回 ``wrong_judgement``**：它是 ``review_weights`` 唯一的调权开关，
+    必须由人来认。让机器自动判定「判断本身错了」，等于让系统自己决定往哪个
+    方向改权重——那正是闭环自欺的入口。
+
+    :param card: 判断卡（读 ``verification`` 等字段）
+    :param status: ``CONFIRMED`` / ``FALSIFIED``
+    :param flipped: 该卡当天是否出现过相反结论（盘中轨迹）
+    """
+    ver = card.get("verification")
+    if isinstance(ver, dict):
+        missing = ver.get("missing") or ver.get("missing_inputs")
+        if missing:
+            return CAUSE_DATA
+        # quality 非 ok 也视为数据不可靠
+        if str(ver.get("quality") or "") not in ("", "ok"):
+            return CAUSE_DATA
+    if flipped:
+        return CAUSE_DECEPTION
+    return CAUSE_INSIDE
+
+
 def seal(
     card: dict,
     *,

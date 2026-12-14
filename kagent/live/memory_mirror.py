@@ -94,6 +94,7 @@ def record(cards: list[dict], as_of: str, at: str | None = None,
         eod = not force
     stamp = at or datetime.now().isoformat(timespec="seconds")
     existing = set()
+    eod_existing: set = set()          # 只看日终行（轨迹行不算，见下方注释）
     last_by_card: dict[str, dict] = {}
     for row in _read_all(limit=None):
         existing.add((row.get("as_of"), row.get("card_id")))
@@ -103,8 +104,33 @@ def record(cards: list[dict], as_of: str, at: str | None = None,
             # （实测的 bug：基线取到 eod 行后，force 模式永远判「没变化」）。
             if _mode_of(row) == "trail" or row.get("card_id") not in last_by_card:
                 last_by_card[row.get("card_id")] = row
+            # 日终判重只能拿 **eod 行** 比（第 9 轮修复）：
+            # 原先把轨迹行也算进 ``existing``，于是「盘中先写一版、收盘再写终版」
+            # 这个最正常的顺序里，终版被静默跳过（实测 eod write=0），
+            # 历史只剩盘中中间态、当天这张卡也不会结案。
+            if _mode_of(row) != "trail":
+                eod_existing.add((row.get("as_of"), row.get("card_id")))
 
     written = 0
+    # 判「是否翻转过」：**本行要写的结论** 与 **当天已持久化的相反结论** 同时存在。
+    #
+    # 注意不能用「历史里同时有 CONFIRMED 和 FALSIFIED」当判据——本次要写的这一行
+    # 还没落盘，快照里根本看不到它，那样永远判不出翻转（实测 flipped 恒为 False）。
+    # 正确口径是：拿本行的 status，去比「写入之前已存在的、相反的那一个」。
+    flipped_map: dict[str, bool] = {}
+    _rows_all = _read_all(limit=None)
+    for c in cards:
+        cid0 = str(c.get("id") or "")
+        st0 = str(c.get("status") or "")
+        if not cid0 or cid0 in flipped_map:
+            continue
+        if st0 not in ("CONFIRMED", "FALSIFIED"):
+            flipped_map[cid0] = False
+            continue
+        opposite = "FALSIFIED" if st0 == "CONFIRMED" else "CONFIRMED"
+        prior = {str(r.get("status") or "") for r in _rows_all
+                 if str(r.get("as_of")) == str(as_of) and str(r.get("card_id")) == cid0}
+        flipped_map[cid0] = opposite in prior
     with HISTORY_PATH.open("a", encoding="utf-8") as fh:
         for c in cards:
             cid = c.get("id")
@@ -115,7 +141,7 @@ def record(cards: list[dict], as_of: str, at: str | None = None,
             if force:
                 if prev is not None and not _visible_change(prev, c):
                     continue    # 盘中轨迹：没变化就不写，防刷屏
-            elif key in existing:
+            elif key in eod_existing:
                 continue     # 日终快照：同日同卡不重复记（只追加语义 + 幂等）
             row = {
                 "as_of": as_of,
@@ -143,7 +169,11 @@ def record(cards: list[dict], as_of: str, at: str | None = None,
                 try:
                     from kagent.live import verdict_ledger
 
-                    _seal_if_new(c, as_of, str(c.get("status")))
+                    # 「是否翻转过」必须用**写这一行之前**的历史判断：
+                    # 此刻本行已经落盘，若在里面现读，读到的是刚写进去的自己，
+                    # 永远算不出「盘中曾出现相反结论」（实测 deception 判不出来）。
+                    _seal_if_new(c, as_of, str(c.get("status")),
+                                 flipped=flipped_map.get(cid, False))
                 except Exception as exc:  # noqa: BLE001 - 档案失败不影响快照
                     from kagent.runtime import faults
 
@@ -151,8 +181,12 @@ def record(cards: list[dict], as_of: str, at: str | None = None,
     return written
 
 
-def _seal_if_new(card: dict, as_of: str, status: str) -> None:
-    """把一张已有结论的卡写进证伪档案（幂等）。"""
+def _seal_if_new(card: dict, as_of: str, status: str,
+                 flipped: bool | None = None) -> None:
+    """把一张已有结论的卡写进证伪档案（幂等）。
+
+    :param flipped: 该卡当天是否出现过相反结论；``None`` 时自行按历史判定。
+    """
     from kagent.live import verdict_ledger as vl
 
     cid = str(card.get("id") or "")
@@ -163,8 +197,16 @@ def _seal_if_new(card: dict, as_of: str, status: str) -> None:
         return
     outcome = (vl.OUTCOME_CONFIRMED if status == "CONFIRMED"
                else vl.OUTCOME_FALSIFIED)
+    # 归因必须在**结案时**落值（第 9 轮修复）。
+    #
+    # 此前这里调 ``vl.seal()`` 没传 cause，而 seal 的默认值是空串 → 26 条结案里
+    # 25 条 cause 为空 → ``review_weights`` 只认 wrong_judgement，筛选后只剩 1 条，
+    # 永远够不到 20 的门槛，权重从未变过。学习回路断在入口，而不是断在算法。
+    if flipped is None:
+        flipped = _flipped_today(cid, as_of)
+    cause = vl.infer_cause(card, status=status, flipped=flipped)
     vl.seal(
-        card, as_of=as_of, outcome=outcome,
+        card, as_of=as_of, outcome=outcome, cause=cause,
         actual={"status": status,
                 "confidence": card.get("confidence"),
                 "verification": card.get("verification") or {}},
@@ -181,6 +223,28 @@ def _seal_if_new(card: dict, as_of: str, status: str) -> None:
     # 就用它的 (置信度, 是否正确) 记一个样本。``_seal_if_new`` 本身按 card_id
     # 幂等，所以同一张卡不会被重复采样。
     _record_calibration_sample(card, confirmed=(status == "CONFIRMED"))
+
+
+def _flipped_today(card_id, as_of: str) -> bool:
+    """该卡在 ``as_of`` 当天是否出现过**相反结论**（同一天既采信过又证伪过）。
+
+    用途：区分「按规则一次到位」与「盘中先被拉向反面、收盘又翻回来」。
+    后者属于被走势欺骗（``deception``），调权重解决不了——该改的是确认点的
+    抗噪能力，不是因子可信度。
+
+    口径：同一天同卡的历史里，**同时**出现过 ``CONFIRMED`` 和 ``FALSIFIED``。
+    只看一种状态不算翻转（那是正常的一次性结论）。读不到就返回 False（不猜）。
+    """
+    cid = str(card_id or "")
+    if not cid:
+        return False
+    try:
+        rows = [r for r in _read_all(limit=None)
+                if str(r.get("as_of")) == str(as_of) and str(r.get("card_id")) == cid]
+    except Exception:  # noqa: BLE001 - 判定失败按「没翻转过」处理
+        return False
+    seen = {str(r.get("status") or "") for r in rows}
+    return "CONFIRMED" in seen and "FALSIFIED" in seen
 
 
 def _record_calibration_sample(card: dict, *, confirmed: bool) -> None:
