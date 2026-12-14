@@ -52,6 +52,9 @@ class Dataset:
     boards: dict[str, list[dict]] = field(default_factory=dict)   # code -> 板块归属
     names: dict[str, str] = field(default_factory=dict)
     meta: dict = field(default_factory=dict)
+    #: code -> 流通股本（股）。来自 ``shares.json``（P0-1b）。
+    #: 空 = 没有股本快照 → 派生市值一律 ``None``，**不填 0**。
+    shares: dict[str, dict] = field(default_factory=dict)
     # 预计算索引：code -> {date: (chg_pct, amount)}。首次访问时构建。
     _index: dict[str, dict[str, tuple[float, float]]] | None = None
     # code -> [date, ...]（与 klines[code] 一一对应，供二分查找）
@@ -99,6 +102,50 @@ class Dataset:
         """该股在 ``date`` 之前的最后一根日 K。"""
         cands = [b for b in self.klines.get(code, ()) if b["d"] < date]
         return cands[-1] if cands else None
+
+    # ---------------------------------------------------------- 市值派生（P0-1b）
+
+    def float_mv_yi(self, code: str, date: str) -> float | None:
+        """**按日**流通市值（亿元）= 当前流通股本 × 当日收盘价。
+
+        为什么是"股本固定、股价变动"（D15-08）：
+
+        - 用当前**市值**回填历史 → 幸存者偏差（今天的市值已含未来涨幅）；
+        - 用当前**股本** × 当日**股价** → 只有送转/增发处失真，
+          这类事件在 250 日窗口里是少数，且可以由价格跳变检测出来量化。
+
+        股本缺失或当日无价格 → ``None``（**不是 0**）：下游据此区分
+        「市值真的小」与「没有数据」，这正是 D15-05 那类坑的正解。
+        """
+        sh = (self.shares or {}).get(code) or {}
+        fs = sh.get("float")
+        if not fs:
+            return None
+        bar = self.bar_on(code, date)
+        if bar is None or float(bar.get("c") or 0) <= 0:
+            return None
+        return round(float(fs) * float(bar["c"]) / 1e8, 2)
+
+    def split_suspects(self, *, ratio: float = 0.15, max_codes: int = 50) -> list[dict]:
+        """窗口内出现「超过涨跌停的跳变」的股票（≈ 送转/除权），量化股本失真的范围。
+
+        股本快照是**当前**值；若某股在窗口内发生过送转，那么它在送转前的
+        市值会被高估/低估。这里只做**检测与计数**，不做修正——
+        修正需要真实的股本变迁表（P0-1b 的可选加分项）。
+        """
+        out: list[dict] = []
+        for code, bars in self.klines.items():
+            jumps = []
+            for i in range(1, len(bars)):
+                p0 = float(bars[i - 1].get("c") or 0)
+                p1 = float(bars[i].get("c") or 0)
+                if p0 > 0 and abs(p1 / p0 - 1) > ratio:
+                    jumps.append((bars[i]["d"], round(p1 / p0, 4)))
+            if jumps:
+                out.append({"code": code, "n": len(jumps), "first": jumps[0]})
+            if len(out) >= max_codes:
+                break
+        return out
 
 
 # ---------------------------------------------------------------- 加载
@@ -159,7 +206,19 @@ def load(data_dir: Path | str | None = None) -> Dataset:
         except (OSError, json.JSONDecodeError):
             meta = {}
 
-    return Dataset(klines=klines, boards=boards, names=names, meta=meta)
+    # 股本快照（P0-1b）：可选。没有它就派生不出市值 —— 那要**如实**体现为
+    # 「缺市值」，而不是让下游按 0 处理（D4/D15-05）。
+    shares: dict[str, dict] = {}
+    sp = base / "shares.json"
+    if sp.exists():
+        try:
+            shares = json.loads(sp.read_text(encoding="utf-8")).get("shares") or {}
+        except (OSError, json.JSONDecodeError, AttributeError):
+            shares = {}
+    if shares:
+        meta = {**meta, "shares_n": len(shares)}
+
+    return Dataset(klines=klines, boards=boards, names=names, meta=meta, shares=shares)
 
 
 # ---------------------------------------------------------------- 逐日重建
