@@ -24,7 +24,15 @@ import subprocess
 import sys
 from pathlib import Path
 
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
+# ⚠️ 不能在模块级替换 sys.stdout：那样**一 import 就污染整个进程**，
+# pytest 收集这个模块时会踩到「I/O operation on closed file」（实测）。
+# 改成只在 __main__ 入口里包裹。
+def _utf8_stdout() -> None:
+    try:
+        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8",
+                                      errors="replace")
+    except (AttributeError, ValueError):
+        pass
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -36,6 +44,11 @@ PROTECTED_DIRS = (
     ROOT / "data" / "settings",
     ROOT / "data" / "memory",
     ROOT / "data" / "history" / "theme_lines",
+    # ⚠️ 以前漏了它，于是「测试隔离失效 → 写生产缓存」这件事**在门禁里完全隐形**
+    # （实测：跑一次全量会写 7 个 data/cache/live/*.json）。
+    # 注意：后端在跑时这些文件本来就会变，所以下面 `_BACKEND_WRITE_HINTS`
+    # 仍把它归入「无法归因」而非「通过」。
+    ROOT / "data" / "cache",
 )
 #: 单文件形式的写盘目标（不在目录 glob 里，单独点名）
 PROTECTED_FILES = (
@@ -210,4 +223,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    _utf8_stdout()
     sys.exit(main())

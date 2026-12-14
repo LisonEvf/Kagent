@@ -207,18 +207,29 @@ def test_pullback_has_a_feasible_window():
     assert len(oks) >= 3, f"回踩模板可行区间过窄，只通过 {oks}"
 
 
-def test_setup_picks_max_rr_when_both_paths_pass():
-    """直接验证「两侧都够格时取 rr 更高者」这条兜底分支。
+def test_rank_orders_by_score_not_raw_rr():
+    """跨模板排序**按得分**，不按 RR（P0-1b 修的口径）。
 
-    实盘互斥靠量比，这里用 `limit_up_of` 之外的办法绕不开，
-    所以直接构造两个 Setup 走 rank 的路径验证排序语义。
+    旧口径按 RR 降序，这里 RR 4.0 的中军会排在 RR 3.4 的回踩前面。
+    但两类模板止损不同（中军 6% / 回踩 3%），RR 的分母不同，**跨模板不可比**。
+    实测后果：回踩 RR 动辄 4.6 但得分只有 5.7，把得分 40.9 的中军全挤掉，
+    整体胜率从 46.9% 掉到 38.8%。
+
+    新口径：先按得分（同尺度），同分再按 RR。
     """
     zj = es.Setup("A", "中军", es.ZHONGJUN, 3.0, 10.0, 10.0, 1.5, 1.0,
                   10.0, 9.4, 12.0, 4.0, 60.0)
     pb = es.Setup("B", "回踩", es.PULLBACK, 1.0, 10.0, 10.0, 0.6, 0.0,
                   10.0, 9.5, 11.2, 3.4, 70.0)
     out = es.rank([pb, zj])
-    assert [x.code for x in out] == ["A", "B"]
+    assert [x.code for x in out] == ["B", "A"], "应按得分排序（B=70 > A=60）"
+
+    # 同分时才用 RR 决胜负（同模板内 RR 仍有意义）
+    a = es.Setup("A", "a", es.ZHONGJUN, 3.0, 10.0, 10.0, 1.5, 1.0,
+                 10.0, 9.4, 12.0, 3.0, 50.0)
+    b = es.Setup("B", "b", es.ZHONGJUN, 3.0, 10.0, 10.0, 1.5, 1.0,
+                 10.0, 9.4, 12.0, 4.0, 50.0)
+    assert [x.code for x in es.rank([a, b])] == ["B", "A"], "同分时 RR 高者在前"
 
 
 def test_stop_covers_at_least_stop_pct_of_volatility():

@@ -432,7 +432,14 @@ class LiveMarketService:
     """行情快照服务（线程安全 + 磁盘缓存）。"""
 
     ttl_s: int = 90
-    cache_dir: Path = CACHE_DIR
+    #: 磁盘缓存目录。``None`` = 用**模块级** ``CACHE_DIR``（在实例创建时读取）。
+    #:
+    #: ⚠️ 曾经写成 ``cache_dir: Path = CACHE_DIR``，这是**类定义时求值**的默认值：
+    #: 之后 ``service.CACHE_DIR = tmp`` 对新建实例**无效**，
+    #: 于是 ``tests/conftest.py`` 的隔离形同虚设 —— **跑一次全量就写 7 个生产缓存文件**
+    #: （实测复现）。与上面 ``retry_backoff`` 是同一类坑，修法不同：
+    #: 这里是"延迟到实例化时求值"，用 ``__post_init__`` 兜。
+    cache_dir: Path | None = None
     _client: Any = None
     _lock: threading.RLock = field(default_factory=threading.RLock)
     _build_lock: threading.Lock = field(default_factory=threading.Lock)
@@ -450,6 +457,11 @@ class LiveMarketService:
     #: 于是 ``LiveMarketService.retry_backoff = 0.0`` 对**新建实例无效**（实测踩到：
     #: 改了类属性，测试仍然慢 138s）。这里必须是普通类属性，patch 才能穿透到实例。
     retry_backoff: ClassVar[float] = 1.0
+
+    def __post_init__(self) -> None:
+        # 延迟求值：实例创建时才读模块级 CACHE_DIR，让 patch 能穿透。
+        if self.cache_dir is None:
+            self.cache_dir = CACHE_DIR
 
     # ---- client
     def client(self):
