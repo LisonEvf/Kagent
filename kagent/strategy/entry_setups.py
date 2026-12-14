@@ -102,7 +102,8 @@ class Setup:
     close: float
     amount_yi: float
     vol_ratio: float
-    main_net_yi: float
+    #: 主力净流入（亿元）；``None`` = 没取到（不等于「净流入 0」）
+    main_net_yi: float | None
     entry: float                  # 建议买点（现价，回踩位由行动台细化）
     stop: float                   # 止损价
     target: float                 # 目标价（最近阻力）
@@ -200,7 +201,20 @@ def evaluate_setup(row: dict, *, sector_limit_ups: int = 0) -> tuple[Setup | Non
         return None, f"成交额 {amount_yi:.1f} 亿 < {MIN_AMOUNT_YI:g} 亿（流动性不足）"
 
     vol_ratio = _f(row.get("vol_ratio"))
-    main_net_yi = _f(row.get("main_net_yi"), _f(row.get("main_net_amount")) / 1e8)
+    # 主力净流入：「没取到」与「净流出 0 亿」是两件事，必须分开（D4）。
+    #
+    # ⚠️ 原实现 `_f(row.get("main_net_yi"), _f(row.get("main_net_amount")) / 1e8)`
+    # 对外层 None 也会返回默认值 —— 默认值 `None/1e8` 又炸 TypeError，
+    # 被内层的 except 吞成 0.0。于是**缺数据被渲染成「主力净流出 +0.00 亿」**，
+    # 用户看到的是「资金在跑」，真相是「这一项没取到」。
+    # 回测（历史日 K 没有主力资金字段）里这条会把**每一只**候选都淘汰，
+    # 2026-12-14 实测：60 个候选 → 中军模板命中 0。
+    if row.get("main_net_yi") is not None:
+        main_net_yi = _f(row.get("main_net_yi"))
+    elif row.get("main_net_amount") is not None:
+        main_net_yi = _f(row.get("main_net_amount")) / 1e8
+    else:
+        main_net_yi = None       # 缺数据：不淘汰，但**不参与打分**
     # 市值：优先 raw 字段，其次快照里已换算好的 ``mv_yi``（单位：亿）。
     #
     # ⚠️ 缺陷来源（P0-3a）：候选池 ``snap["_candidates"]`` 只挑了部分键，
@@ -228,7 +242,7 @@ def evaluate_setup(row: dict, *, sector_limit_ups: int = 0) -> tuple[Setup | Non
         why_zj = f"量比 {vol_ratio:.2f} < {ZJ_MIN_VOL_RATIO:g}（没有放量承接）"
     elif vol_ratio > ZJ_MAX_VOL_RATIO:
         why_zj = f"量比 {vol_ratio:.2f} > {ZJ_MAX_VOL_RATIO:g}（情绪化爆量）"
-    elif main_net_yi <= 0:
+    elif main_net_yi is not None and main_net_yi <= 0:
         why_zj = f"主力净流出 {main_net_yi:+.2f} 亿"
     elif mv_yi is None:
         why_zj = "缺市值数据（无法判定是否中军，不猜）"
@@ -250,23 +264,32 @@ def evaluate_setup(row: dict, *, sector_limit_ups: int = 0) -> tuple[Setup | Non
         target = _resistance(row, close, lu if lu_known else 0.0)
         rr = _rr(close, stop, target)
         if rr >= MIN_RR:
-            net_pct = main_net_yi / max(amount_yi, 1e-9) * 100
-            fund_s = max(0.0, min(1.0, (net_pct + 8) / 16))
+            # 资金分只有在真取到主力净流入时才参与；缺数据该项记 0 分而不是
+            # 假装「中性 0.5」——少给分是保守的，给中性分等于替缺失数据背书。
+            if main_net_yi is None:
+                fund_s = 0.0
+            else:
+                net_pct = main_net_yi / max(amount_yi, 1e-9) * 100
+                fund_s = max(0.0, min(1.0, (net_pct + 8) / 16))
             vol_s = max(0.0, min(1.0, 1 - abs(vol_ratio - 1.8) / 1.2))
             mv_s = max(0.0, min(1.0, (mv_yi or 0.0) / 300.0))
             score = round((0.40 * fund_s + 0.35 * vol_s + 0.25 * mv_s) * 100, 1)
             is_hi = _f(row.get("high_20d")) == target and target > 0
+            fund_txt = ("主力资金缺数据（不参与打分）" if main_net_yi is None
+                        else f"主力净流入 {main_net_yi:+.2f} 亿")
             setups.append((
                 Setup(
                     code=code, name=name, kind=ZHONGJUN, chg=chg, close=round(close, 2),
                     amount_yi=round(amount_yi, 2), vol_ratio=round(vol_ratio, 2),
-                    main_net_yi=round(main_net_yi, 2), entry=round(close, 2),
+                    main_net_yi=(None if main_net_yi is None else round(main_net_yi, 2)),
+                    entry=round(close, 2),
                     stop=stop, target=target, risk_reward=rr, score=score,
                     parts={"fund": round(fund_s, 3), "volume": round(vol_s, 3),
-                           "mv": round(mv_s, 3)},
+                           "mv": round(mv_s, 3),
+                           "fund_missing": main_net_yi is None},
                     reasons=[
                         f"主线中军：市值 {mv_yi:.0f} 亿、当日 {chg:+.2f}% 未涨停",
-                        f"放量承接：量比 {vol_ratio:.2f}、主力净流入 {main_net_yi:+.2f} 亿",
+                        f"放量承接：量比 {vol_ratio:.2f}、{fund_txt}",
                         f"止损 {stop:.2f}（{STOP_PCT:g}% 或当日最低）、"
                         f"目标 {target:.2f}（{'前高' if is_hi else '涨停价'}）",
                         f"盈亏比 {rr:.2f} ≥ {MIN_RR:g}",
@@ -314,7 +337,9 @@ def evaluate_setup(row: dict, *, sector_limit_ups: int = 0) -> tuple[Setup | Non
                     Setup(
                         code=code, name=name, kind=PULLBACK, chg=chg, close=round(close, 2),
                         amount_yi=round(amount_yi, 2), vol_ratio=round(vol_ratio, 2),
-                        main_net_yi=round(main_net_yi, 2), entry=round(close, 2),
+                        main_net_yi=(None if main_net_yi is None
+                                     else round(main_net_yi, 2)),
+                        entry=round(close, 2),
                         stop=stop, target=round(target, 2), risk_reward=rr, score=score,
                         parts={"shrink": round(shrink, 3), "dd": round(dd_s, 3)},
                         reasons=[
