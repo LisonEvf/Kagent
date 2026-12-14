@@ -214,7 +214,7 @@ class JudgementSource:
         # ⚠️ 这里**故意**不 import 任何 kagent.live.* —— 见模块文档约束 1。
         # 需要用到时才在函数体内 import，且只 import kagent.strategy / kagent.data。
         self.stats = {k: 0 for k in (
-            "days", "candidates_seen", "setup_hit", "zb_hit", "pb_hit",
+            "days", "candidates_seen", "evaluable", "setup_hit", "zb_hit", "pb_hit",
             "data_missing", "not_tradable", "plans", "regime_blocked",
         )}
 
@@ -252,18 +252,28 @@ class JudgementSource:
             return []
 
         # ---- 3) 候选池：当日涨幅前 N（只用 <= date 的 bar）
-        cands = _top_gainers(ds, date, self.candidate_pool_n)
+        cands = _candidate_pool(ds, date, breadth=br,
+                                top_n=self.candidate_pool_n,
+                                limit_up_pool=pool)
         self.stats["candidates_seen"] += len(cands)
+        # 「可评估」= 没被涨停/开板/北交所/ST 这些**结构性**理由挡掉。
+        # 这个比例是 P0-1a 的验收指标：池子本身就是「买不到的池子」时，
+        # 0 命中是池子的错，不是模板的错。
+        self.stats["evaluable"] += sum(
+            1 for r in cands if not _structurally_blocked(r, limit_up=pool))
+        # 板块内涨停数（P0-1a 另一半）：模板的「主线仍在」上下文
+        sector_lu = _sector_limit_up_counts(ds, date, pool)
 
         setups = []
         for row in cands:
             # 用 <= date 的日线补 high_20d / dd_20d（enrich_with_kline 会排除 today）
             kline = ds.bars_upto(row["code"], date)
             enriched = entry_setups.enrich_with_kline(row, kline, today=date)
-            st, why = entry_setups.evaluate_setup(enriched, sector_limit_ups=0)
+            st, why = entry_setups.evaluate_setup(
+                enriched, sector_limit_ups=_best_sector_lu(ds, row["code"], sector_lu))
             if st is None:
                 # 「缺数据」与「真淘汰」必须分开（D15-05）
-                if "缺" in why or "缺市值" in why:
+                if "缺市值" in why:
                     self.stats["data_missing"] += 1
                 continue
             self.stats["setup_hit"] += 1
@@ -297,6 +307,9 @@ class JudgementSource:
         # 被 regime/门控直接挡掉的天数（``candidates_seen == 0`` 的主因之一）
         s["regime_blocked_rate"] = (round(s["regime_blocked"] / s["days"], 4)
                                     if s["days"] else None)
+        # P0-1a 的验收指标：候选池里「结构上可评估」的占比
+        s["evaluable_share"] = (round(s["evaluable"] / s["candidates_seen"], 4)
+                                if s["candidates_seen"] else None)
         s["data_missing_share"] = (round(s["data_missing"] /
                                          max(1, s["candidates_seen"] + s["data_missing"]), 4))
         return s
@@ -361,6 +374,129 @@ def _cards_from(*, breadth: dict, streak_max: int | None) -> list[dict]:
     ]
 
 
+#: 结构性挡掉的理由（与「规则上不合适」区分开：这些是「买不到 / 不该买」的死因）
+_STRUCTURAL = ("已涨停", "涨停后开板", "北交所", "ST")
+
+
+def _structurally_blocked(row: dict, *, limit_up: list[dict]) -> bool:
+    """这一只是不是**结构上**就买不到 / 不该买（与模板判据无关）。"""
+    if row.get("_blocked"):
+        return True
+    code = str(row.get("code") or "")
+    name = str(row.get("name") or "")
+    from kagent.data.limit_rules import board_of, is_st
+
+    if board_of(code) == "BJ" or is_st(name):
+        return True
+    return code in {str(s.get("code")) for s in (limit_up or [])}
+
+
+def _candidate_pool(ds, date: str, *, breadth: dict, top_n: int,
+                    limit_up_pool: list[dict]) -> list[dict]:
+    """候选池 = 涨幅前 N ∪ 成交额前 N ∪ 所属板块当日涨停 ≥3 家的成分股。
+
+    ## 为什么要扩容（P0-1a 实测）
+
+    原来只取「当日涨幅前 60」，实测 1440 个候选里 **55.3% 已涨停、7.0% 涨停后开板**
+    ——**池子本身就是「买不到的池子」**，于是入场模板的命中率必然趋近 0。
+    这不是模板的错，是候选池的错：涨幅榜天然被涨停股占据。
+
+    三条取并集的理由各不相同：
+    - **成交额前 N**：中军是「成交额大的承接盘」，它们往往不在涨幅前列；
+    - **板块涨停 ≥3 家的成分股**：给模板提供「主线仍在」的上下文，
+      回踩确认需要的是「强的板块里回踩的票」，而不是「今天最猛的票」；
+    - 涨幅前 N 保留，作为追强势票的通道。
+    """
+    pool = _top_gainers(ds, date, top_n)
+    seen = {r["code"] for r in pool}
+
+    # 成交额前 N
+    idx = ds.index()
+    amt_rows = []
+    for code in ds.klines:
+        v = (idx.get(code) or {}).get(date)
+        if v:
+            amt_rows.append((v[1], code))
+    amt_rows.sort(reverse=True)
+    for _amt, code in amt_rows[:top_n]:
+        if code in seen:
+            continue
+        row = _row_for(ds, code, date)
+        if row:
+            pool.append(row)
+            seen.add(code)
+
+    # 板块涨停 ≥3 家的成分股
+    for code in _hot_sector_members(ds, date, limit_up_pool, min_lu=3):
+        if code in seen:
+            continue
+        row = _row_for(ds, code, date)
+        if row:
+            pool.append(row)
+            seen.add(code)
+    return pool
+
+
+def _row_for(ds, code: str, date: str) -> dict | None:
+    """把单只票建成 ``entry_setups`` 需要的行（与 ``_top_gainers`` 同构）。"""
+    from kagent.data.limit_rules import true_limit_pct
+
+    per = (ds.index().get(code) or {}).get(date)
+    prev = ds.prev_bar(code, date)
+    cur = ds.bar_on(code, date)
+    if per is None or prev is None or cur is None or prev["c"] <= 0:
+        return None
+    chg, amount = per
+    upto = ds.bars_upto(code, date)
+    prev5 = upto[-6:-1] if len(upto) >= 6 else []
+    avg_v = (sum(float(b.get("v") or 0) for b in prev5) / len(prev5)) if prev5 else 0.0
+    name = (ds.names or {}).get(code, code)
+    return {
+        "code": code, "name": name,
+        "close": float(cur["c"]), "pre_close": float(prev["c"]),
+        "open": float(cur.get("o") or 0), "high": float(cur.get("h") or 0),
+        "low": float(cur.get("l") or 0), "chg": round(float(chg), 4),
+        "amount_yi": round(amount / 1e8, 2),
+        "vol_ratio": round((float(cur.get("v") or 0) / avg_v) if avg_v > 0 else 0.0, 3),
+        "vol_ratio_is_approx": True,
+        "mv_yi": None,
+        "main_net_yi": None,
+        "limit_pct": round(true_limit_pct(code, name) * 100, 2),
+    }
+
+
+def _hot_sector_members(ds, date: str, pool: list[dict], min_lu: int = 3) -> list[str]:
+    """当日涨停 ≥``min_lu`` 家的板块，其全部成分股。"""
+    counts = _sector_limit_up_counts(ds, date, pool)
+    out: list[str] = []
+    hot = {sym for sym, n in counts.items() if n >= min_lu}
+    if not hot:
+        return out
+    for code, boards in (ds.boards or {}).items():
+        if any(str(b.get("board_symbol")) in hot for b in boards):
+            out.append(code)
+    return out
+
+
+def _sector_limit_up_counts(ds, date: str, pool: list[dict]) -> dict[str, int]:
+    """``{板块代码: 当日涨停家数}``。"""
+    counts: dict[str, int] = {}
+    for s in pool or []:
+        for b in (ds.boards or {}).get(str(s.get("code")), ()) or ():
+            sym = str(b.get("board_symbol") or "")
+            if sym:
+                counts[sym] = counts.get(sym, 0) + 1
+    return counts
+
+
+def _best_sector_lu(ds, code: str, counts: dict[str, int]) -> int:
+    """该股所属板块里的最大涨停家数（模板的「主线仍在」上下文）。"""
+    best = 0
+    for b in (ds.boards or {}).get(code, ()) or ():
+        best = max(best, counts.get(str(b.get("board_symbol") or ""), 0))
+    return best
+
+
 def _top_gainers(ds, date: str, n: int) -> list[dict]:
     """当日涨幅前 n 的票（只用 ``date`` 当天的 bar 与其前一根算涨幅）。
 
@@ -372,39 +508,11 @@ def _top_gainers(ds, date: str, n: int) -> list[dict]:
     ``mv_yi``：日 K **没有**市值字段 → 给 ``None``（不是 0）——
     中军模板会因此判「缺市值数据」而淘汰，这正是 D15-05 要看见的那个缺失。
     """
-    from kagent.data.limit_rules import true_limit_pct
-
-    idx = ds.index()
-    names = ds.names or {}
     rows: list[tuple[float, dict]] = []
-    for code, bars in ds.klines.items():
-        per = idx.get(code) or {}
-        if date not in per:
-            continue
-        prev = ds.prev_bar(code, date)
-        cur = ds.bar_on(code, date)
-        if not prev or not cur or prev["c"] <= 0:
-            continue
-        chg, amount = per[date]
-        name = names.get(code, code)
-        # 量比近似：当日量 / 前 5 日均量
-        upto = ds.bars_upto(code, date)
-        prev5 = upto[-6:-1] if len(upto) >= 6 else []
-        avg_v = (sum(float(b.get("v") or 0) for b in prev5) / len(prev5)) if prev5 else 0.0
-        vol_ratio = (float(cur.get("v") or 0) / avg_v) if avg_v > 0 else 0.0
-        row = {
-            "code": code, "name": name,
-            "close": float(cur["c"]), "pre_close": float(prev["c"]),
-            "open": float(cur.get("o") or 0), "high": float(cur.get("h") or 0),
-            "low": float(cur.get("l") or 0), "chg": round(float(chg), 4),
-            "amount_yi": round(amount / 1e8, 2),
-            "vol_ratio": round(vol_ratio, 3),
-            "vol_ratio_is_approx": True,
-            "mv_yi": None,                     # 日 K 无市值 → 缺数据，不是 0
-            "main_net_yi": None,               # 日 K 无主力流向 → 缺数据
-            "limit_pct": round(true_limit_pct(code, name) * 100, 2),
-        }
-        rows.append((float(chg), row))
+    for code in ds.klines:
+        row = _row_for(ds, code, date)
+        if row is not None:
+            rows.append((float(row["chg"]), row))
     rows.sort(key=lambda t: -t[0])
     return [r for _, r in rows[:n]]
 
