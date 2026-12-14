@@ -44,9 +44,25 @@ def main() -> None:
                     help="持有窗口（交易日，默认 1 = T+1 收盘平仓）")
     ap.add_argument("--benchmark", action="store_true",
                     help="同时生成三组对照基准（计划等权 / 涨停池等权 / 全 A 等权）")
+    ap.add_argument("--plan-source", default="proxy", choices=["proxy", "judgement", "empty"],
+                    help="标的来源：proxy=涨停池代理口径（默认，与历史版本一致）；"
+                         "judgement=Kagent 自查（逐日重算 regime/门控/入场模板）；"
+                         "empty=不选股（拆分择时与选股贡献）。见 DECISIONS D15-01")
+    ap.add_argument("--min-boards", type=int, default=1,
+                    help="[proxy] 只接力连板 ≥ N 的票")
+    ap.add_argument("--require-sealed", action="store_true",
+                    help="[proxy] 只接力封死的票（A 方案）")
+    ap.add_argument("--entry-style", default="pullback", choices=["pullback", "open"],
+                    help="[proxy] 回踩挂单 or 次日开盘买入")
+    ap.add_argument("--cost-bps", type=float, default=0.0,
+                    help="单边滑点（基点）。0 = 不建模；建议对外结论用 15")
+    ap.add_argument("--commission-bps", type=float, default=3.0,
+                    help="单边佣金（基点，默认 3）")
+    ap.add_argument("--stamp-bps", type=float, default=5.0,
+                    help="卖出印花税（基点，默认 5）")
     args = ap.parse_args()
 
-    from kagent.strategy import backtest, history_dataset
+    from kagent.strategy import backtest, history_dataset, plan_source
 
     t0 = time.time()
     try:
@@ -63,12 +79,27 @@ def main() -> None:
     print(f"  平均日线   {info['avg_bars']} 根/只")
     print(f"  板块归属   {'有' if info['with_boards'] else '无（concentration 因子将标为取不到）'}")
 
-    days = history_dataset.build_days(ds, start=args.start, end=args.end)
+    if args.plan_source == "proxy":
+        source = plan_source.ProxySource(kwargs={
+            "min_boards": args.min_boards,
+            "require_sealed": bool(args.require_sealed),
+            "entry_style": args.entry_style,
+        })
+    else:
+        source = plan_source.make_source(args.plan_source)
+
+    days = history_dataset.build_days(ds, start=args.start, end=args.end,
+                                      plan_source=source)
     print(f"\n重建 {len(days)} 个交易日（breadth / 涨停池 / 连板高度全部由日 K 现算）")
     if not days:
         raise SystemExit("没有可用交易日：检查 --start/--end 或数据集覆盖范围")
 
-    res = backtest.run_backtest(days, hold_days=args.hold_days)
+    res = backtest.run_backtest(
+        days, hold_days=args.hold_days,
+        cost_bps=args.cost_bps, commission_bps=args.commission_bps,
+        stamp_bps=args.stamp_bps,
+        plan_source={"kind": source.kind, "label": source.label,
+                     "data_gaps": list(getattr(source, "DATA_GAPS", ()))})
     s = res["summary"]
 
     # 对照基准（第 0c 步）：没有基准，绝对收益无法判断好坏
@@ -79,17 +110,45 @@ def main() -> None:
             bench_report[name] = backtest.compare_benchmark(
                 backtest._to_day_results(res["per_day"]), bmap)
 
+    meta = s.get("plan_source") or {}
+    # 口径标签必须打在最前面：读者第一眼要知道「这些数字是谁选的标的」
     print("\n" + "=" * 72)
     print("回测结果")
     print("=" * 72)
+    print(f"  标的来源      [{meta.get('kind')}] {meta.get('label')}")
+    if plan_source.is_proxy_kind(str(meta.get("kind"))):
+        print("  " + "!" * 68)
+        print("  ⚠️ PROXY 口径：本报告的标的**不**来自 Kagent 判断，")
+        print("     不能用于评价系统有效性，只能用于评价「涨停池接力」这件事本身。")
+        print("  " + "!" * 68)
+    print(f"  成本口径      {meta.get('cost_model')}")
+    if str(meta.get("cost_model")) == "unmodeled":
+        print("                （未扣滑点/佣金/印花税；百分比为毛收益，不可外推）")
+    for gap in meta.get("data_gaps") or ():
+        print(f"  已知数据缺口  {gap}")
     print(f"  交易日        {s['days_total']}（跳过 {s['days_skipped']}）")
     for reason in s["days_skipped_reason"]:
         print(f"    跳过原因：{reason}")
     print(f"  成交笔数      {s['filled_n']}（未平仓/待定 {s['pending_n']}）")
+    if s["filled_n"] == 0:
+        # 0 笔 = 结论，不是成功。「跑完了、0 成交」与「跑不起来」在报告里必须可区分。
+        print("  " + "-" * 68)
+        print("  ⚠️ 本口径全程 0 笔成交：这不是「策略很谨慎」，而是「这条链今天给不出标的」。")
+        print("     在把 0 当成结论之前，必须先看上面的「已知数据缺口」。")
+        if hasattr(source, "probe"):
+            pr = source.probe()
+            print(f"     诊断：{pr['days']} 天 | 候选 {pr['candidates_seen']} 只 | "
+                  f"形态命中 {pr['setup_hit']} | 缺数据淘汰 {pr['data_missing']} | "
+                  f"次日买不到 {pr['not_tradable']} | 被 regime/门控挡掉 {pr['regime_blocked']} 天")
+            print(f"     命中率 {pr['setup_hit_rate']} | 数据缺失占比 {pr['data_missing_share']}")
+        print("  " + "-" * 68)
     print(f"  胜负          {s['wins']} 胜 / {s['losses']} 负")
     print(f"  胜率          {s['win_rate']:.1%}" if s["win_rate"] is not None else "  胜率          —")
     if s["expectancy_r"] is not None:
         print(f"  期望          {s['expectancy_r']:+.4f} R")
+    if s.get("expectancy_r_net") is not None and s.get("cost_applied_n"):
+        print(f"  期望(扣费)    {s['expectancy_r_net']:+.4f} R"
+              f"   （{s['cost_applied_n']} 笔已扣费）")
     print(f"  累计(T+1)     {s['total_return_pct']:+.2f}%   最大回撤 {s['max_drawdown']:.2%}")
     print(f"  样本充足      {'是' if s['sufficient'] else '否（< ' + str(s['min_days']) + ' 个交易日）'}")
 
@@ -126,7 +185,7 @@ def main() -> None:
     print("\n-- 结论口径 --")
     for c in s["caveats"]:
         print(f"  · {c}")
-    print("  · 标的来自 proxy_plans()（当日涨停池，排除一字板）——代理口径，非原系统人工选股")
+    print(f"  · 标的来源：{meta.get('label')}")
     print(f"\n耗时 {time.time() - t0:.1f}s")
 
     if args.top:

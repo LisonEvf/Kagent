@@ -540,19 +540,32 @@ def proxy_plans(pool: list[dict], ds: Dataset, date: str, *, top_n: int = 3,
 
 
 def build_days(ds: Dataset, *, start: str = "", end: str = "",
-               plan_kwargs: dict | None = None) -> list[dict]:
+               plan_kwargs: dict | None = None,
+               plan_source=None) -> list[dict]:
     """把数据集重建为 ``run_backtest(days)`` 的输入。
 
     :param start/end: 只取这段区间内的交易日（含端点）。
     :param plan_kwargs: 透传给 :func:`proxy_plans` 的参数（A 方案对比用），
         例如 ``{"min_boards": 2, "require_sealed": True, "entry_style": "open"}``。
-        缺省 = 旧口径（回踩挂单、不过滤）。
+        缺省 = 旧口径（回踩挂单、不过滤）。**仅在未给 ``plan_source`` 时生效**。
+    :param plan_source: 标的来源（``kagent.strategy.plan_source.PlanSource``）。
+        缺省 = :class:`~kagent.strategy.plan_source.ProxySource`（涨停池代理口径，
+        **语义与历史版本完全一致**）。
+
+        为什么要这个参数（D15-01）：此前 ``plans`` 只能来自 ``proxy_plans()``，
+        于是回测的标注变成了「涨停池」，**Kagent 自己的判断从未被回测过**。
+        现在口径是一条显式的轴，每一天的结果都会带上 ``source`` 与 ``source_label``。
     """
+    # 延迟 import：proxy 口径（缺省）不该为此多加载一个模块
+    if plan_source is None:
+        from kagent.strategy.plan_source import ProxySource
+
+        plan_source = ProxySource(kwargs=dict(plan_kwargs or {}))
+
     days_all = [d for d in ds.trading_days if (not start or d >= start) and (not end or d <= end)]
     series = board_series(ds)          # 板块日收益序列（persist_ratio 用）
     out: list[dict] = []
     prev_limit_up: int | None = None
-    plan_kwargs = dict(plan_kwargs or {})
     for date in days_all:
         breadth = day_stats(ds, date)
         if breadth["n"] < 100:          # 样本太薄（早期日期覆盖率低）→ 跳过并说明
@@ -562,7 +575,8 @@ def build_days(ds: Dataset, *, start: str = "", end: str = "",
         st_max = streak_max(ds, date, [s["code"] for s in pool])
         persist = persist_ratio(series, date) if series else None
         dom = dominance(ds, pool, date)
-        plans = proxy_plans(pool, ds, date, **plan_kwargs)
+        # 标的来源现在由 plan_source 决定（缺省 proxy，语义不变）
+        plans = plan_source(ds, date, limit_up_pool=pool, breadth=breadth)
         # ⚠️ D11-25 修：bars 必须覆盖**每一个计划标的**，且用**完整**日线（含未来）
         # 供兑现判定。早期版本只放「涨停池前 6 只」，导致 563 笔信号因
         # 「找不到 T+1 日线」全部 pending —— 那是数据裁剪造成的假象，不是
@@ -580,6 +594,9 @@ def build_days(ds: Dataset, *, start: str = "", end: str = "",
             "limit_up_pool": pool,
             "plans": plans,
             "bars": bars,
+            # 口径随日透传：报告可以逐日回答「这天的标的是谁选的」
+            "source": getattr(plan_source, "kind", "proxy"),
+            "source_label": getattr(plan_source, "label", ""),
         })
         prev_limit_up = breadth["limit_up"]
     return out

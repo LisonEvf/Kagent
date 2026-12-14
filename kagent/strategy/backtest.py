@@ -69,12 +69,15 @@ class DayResult:
     status: str = "ok"            # ok | skipped
     reason: str = ""
     signals: list = field(default_factory=list)
+    #: 当天的标的是谁选的（``proxy`` / ``judgement`` / ``empty``）——D15-01
+    source: str = ""
 
     def to_dict(self) -> dict:
         return {
             "date": self.date, "regime": self.regime, "regime_score": self.regime_score,
             "gate": self.gate, "max_total": self.max_total, "action": self.action,
             "status": self.status, "reason": self.reason, "signals": self.signals,
+            "source": self.source,
         }
 
 
@@ -157,6 +160,10 @@ def run_backtest(
     benchmarks: dict[str, dict[str, float]] | None = None,
     hold_days: int = 1,
     entry_mode: str = "limit",
+    cost_bps: float = 0.0,
+    commission_bps: float = 0.0,
+    stamp_bps: float = 0.0,
+    plan_source: dict | None = None,
 ) -> dict:
     """逐日重放「regime → 门控 → 凯利 → 动作」并统计兑现。
 
@@ -169,13 +176,22 @@ def run_backtest(
         全 A 等权）。只统计**策略真的成交了**的那些日子，保证两边同口径。
     :param hold_days: 持有窗口（默认 T+1）。>1 时会用到止损/止盈的逐日判定。
     :param entry_mode: ``limit``（回踩挂单）| ``open``（T+1 开盘价买入）。
+    :param cost_bps: **单边**滑点（基点 1/10000）。0 = 不建模（默认，保持历史可比）。
+    :param commission_bps: 单边佣金（基点）。
+    :param stamp_bps: 卖出印花税（基点）。
+    :param plan_source: 口径元信息 ``{kind, label, data_gaps?}``，由调用方
+        （``build_days`` 的一方）传入，原样进 ``summary["plan_source"]``。
+        不给时从 ``days[0]["source"]`` 推断。
     :return: ``{per_day, summary, calibration}``
     """
     per_day: list[DayResult] = []
     sens_samples: list[dict] = []
+    cost = _CostModel(cost_bps=cost_bps, commission_bps=commission_bps,
+                      stamp_bps=stamp_bps)
 
     for day in sorted(days or [], key=lambda d: str(d.get("date") or "")):
         date = str(day.get("date") or "")
+        day_source = str(day.get("source") or "")
         breadth = day.get("breadth") or {}
         try:
             rg = regime.classify_regime(
@@ -188,7 +204,8 @@ def run_backtest(
             )
         except Exception as exc:  # noqa: BLE001 - 单日失败不中断整轮回放
             per_day.append(DayResult(date=date, status="skipped",
-                                     reason=f"regime 判定失败：{type(exc).__name__}: {exc}"))
+                                     reason=f"regime 判定失败：{type(exc).__name__}: {exc}",
+                                     source=day_source))
             continue
 
         sens_samples.append({"date": date, **rg.factors})
@@ -199,7 +216,8 @@ def run_backtest(
                                     tradable_plans=len(plans))
 
         dr = DayResult(date=date, regime=rg.state, regime_score=rg.score,
-                       gate=gate_obj.verdict, max_total=max_total, action=action)
+                       gate=gate_obj.verdict, max_total=max_total, action=action,
+                       source=day_source)
         if rg.state == regime.REGIME_DATA_MISSING:
             dr.status = "skipped"
             dr.reason = "证据不足（可用因子 <2），无仓位可分配"
@@ -228,19 +246,96 @@ def run_backtest(
             sig = _signal_outcome(p, bars, date, hold_days=hold_days,
                                    entry_mode=str(p.get("entry_mode") or entry_mode))
             sig["weight"] = weight
+            # 成本：只对**真成交**的样本扣，且扣在收益上（不是扣在 R 上），
+            # 这样「未成交/未平仓」不会被成本误伤。扣了成本后再算 R。
+            sig["cost_pct"] = cost.apply(sig.get("returns") or {})
             # 以 R 计的收益：总权重 × 收益率 / 止损幅度
             stop_pct = abs(float((p.get("stop") or {}).get("pct") or 0)) / 100.0 or 0.08
             r1 = (sig.get("returns") or {}).get("1")
             sig["r_multiple"] = round(weight * (float(r1) / 100.0) / stop_pct, 4) if r1 is not None else None
+            rc = _net_exit_return(sig)
+            sig["r_multiple_net"] = (round(weight * (float(rc) / 100.0) / stop_pct, 4)
+                                     if rc is not None else None)
             dr.signals.append(sig)
         per_day.append(dr)
 
+    src_meta = plan_source or _infer_source(days)
     return {
         "per_day": [d.to_dict() for d in per_day],
         "summary": {**summarize(per_day),
-                    "vs_benchmark": compare_benchmark(per_day, benchmarks)},
+                    "vs_benchmark": compare_benchmark(per_day, benchmarks),
+                    "plan_source": {**src_meta,
+                                    "cost_model": cost.describe()}},
         "calibration": _summarize_sensitivity(sens_samples),
     }
+
+
+# ---------------------------------------------------------------- 成本模型（D15-03）
+
+
+@dataclass(frozen=True)
+class _CostModel:
+    """来回成本（% 收益口径）。
+
+    不加成本的百分比没有意义：A 股短线来回一次，滑点 + 佣金 + 印花税
+    通常吃掉 **0.15%~0.30%**，而本项目的逐笔均收益是在**几个千分点**这个量级。
+    所以报告必须能回答「这个数字扣没扣成本」。
+
+    设计取舍：**默认 0 = 不建模**。理由不是偷懒，而是「口径切换必须显式」——
+    悄悄把默认改成扣费会让历史报告与新的报告不可比，
+    正是复盘里「把假数字换成真负数」那条纪律的反面。
+    """
+
+    cost_bps: float = 0.0
+    commission_bps: float = 0.0
+    stamp_bps: float = 0.0
+
+    @property
+    def active(self) -> bool:
+        return (self.cost_bps or self.commission_bps or self.stamp_bps) > 0
+
+    @property
+    def round_trip_pct(self) -> float:
+        """来回一次的总成本（%）：滑点双边 + 佣金双边 + 卖出印花税。"""
+        return round((2 * self.cost_bps + 2 * self.commission_bps + self.stamp_bps)
+                     / 10000.0 * 100.0, 6)
+
+    def describe(self) -> str:
+        if not self.active:
+            return "unmodeled"
+        return (f"slippage {self.cost_bps:g}bps/side + commission "
+                f"{self.commission_bps:g}bps/side + stamp {self.stamp_bps:g}bps "
+                f"= {self.round_trip_pct:.4f}%/round-trip")
+
+    def apply(self, returns: dict) -> float:
+        """在**成交样本**的每个持有期收益上扣一次来回成本；未成交样本返回 0。"""
+        if not self.active or not returns:
+            return 0.0
+        cost = self.round_trip_pct
+        for k, v in list(returns.items()):
+            if v is None:
+                continue
+            returns[k] = round(float(v) - cost, 6)
+        return cost
+
+
+def _net_exit_return(sig: dict) -> float | None:
+    """扣成本后的「离场日收益」（%）。口径与 :func:`exit_return` 完全一致。"""
+    return exit_return(sig)
+
+
+def _infer_source(days: list[dict]) -> dict:
+    """从逐日记录里推断口径元信息（``build_days`` 会给每天带上 ``source``）。"""
+    kinds = {str(d.get("source") or "") for d in (days or [])} - {""}
+    if not kinds:
+        return {"kind": "unknown", "label": "口径未标注（调用方未提供 plan_source）"}
+    kind = kinds.pop() if len(kinds) == 1 else "mixed"
+    label = ""
+    for d in days or []:
+        if d.get("source_label"):
+            label = str(d["source_label"])
+            break
+    return {"kind": kind, "label": label}
 
 
 def _to_day_results(per_day: list[dict]) -> list[DayResult]:
@@ -479,6 +574,19 @@ def summarize(per_day: list[DayResult]) -> dict:
     raw_rets = [float(x) for x in per_trade_ret if x is not None]
     per_trade_raw = (sum(raw_rets) / len(raw_rets)) if raw_rets else None
 
+    # 成本：只要有任何一笔扣过成本，就把「净」口径一起给出（不覆盖毛口径，
+    # 两者并列——覆盖掉等于把历史数字悄悄改掉，D15-03）
+    cost_hits = [s for s in filled if float(s.get("cost_pct") or 0) > 0]
+    net_multiples = [s["r_multiple_net"] for s in filled
+                     if s.get("r_multiple_net") is not None]
+    net_expectancy = (round(sum(net_multiples) / len(net_multiples), 4)
+                      if net_multiples else None)
+    net_raw = None
+    if cost_hits:
+        nr = [exit_return(s) for s in filled]
+        nr = [float(x) for x in nr if x is not None]
+        net_raw = round(sum(nr) / len(nr), 4) if nr else None
+
     return {
         "days_total": len(per_day),
         "days_skipped": len(skipped),
@@ -496,6 +604,10 @@ def summarize(per_day: list[DayResult]) -> dict:
         "per_trade_mean_pct": round(per_trade_mean * 100, 4) if per_trade_mean is not None else None,
         # 等权口径（不加仓位权重）：与基准的等权口径直接可比
         "per_trade_raw_pct": round(per_trade_raw, 4) if per_trade_raw is not None else None,
+        # 扣费口径（只有传了 --cost-bps/--commission-bps/--stamp-bps 才不同）
+        "cost_applied_n": len(cost_hits),
+        "expectancy_r_net": net_expectancy,
+        "per_trade_raw_pct_net": net_raw,
         "exit_histogram": exit_hist,
         "by_regime": by_regime,
         "fill_quality": quality,
