@@ -246,13 +246,17 @@ def run_backtest(
             sig = _signal_outcome(p, bars, date, hold_days=hold_days,
                                    entry_mode=str(p.get("entry_mode") or entry_mode))
             sig["weight"] = weight
-            # 成本：只对**真成交**的样本扣，且扣在收益上（不是扣在 R 上），
-            # 这样「未成交/未平仓」不会被成本误伤。扣了成本后再算 R。
-            sig["cost_pct"] = cost.apply(sig.get("returns") or {})
-            # 以 R 计的收益：总权重 × 收益率 / 止损幅度
             stop_pct = abs(float((p.get("stop") or {}).get("pct") or 0)) / 100.0 or 0.08
+            # ⚠️ 顺序硬要求：**毛 R 必须在扣成本之前算**。
+            # ``_CostModel.apply`` 是**原地**改 ``returns`` 的，先扣再算毛 R
+            # 会让 r_multiple 与 r_multiple_net 完全相同（实测踩到：335 笔
+            # 扣费前后期望都是 −0.0055R，成本看似生效、实则只扣了一次且扣错了口径）。
             r1 = (sig.get("returns") or {}).get("1")
             sig["r_multiple"] = round(weight * (float(r1) / 100.0) / stop_pct, 4) if r1 is not None else None
+            # 成本：只对**真成交**的样本扣，且扣在收益上（不是扣在 R 上），
+            # 这样「未成交/未平仓」不会被成本误伤。
+            sig["cost_pct"] = cost.apply(sig.get("returns") or {})
+            # 以 R 计的收益（扣费后）：离场日收益 / 止损幅度
             rc = _net_exit_return(sig)
             sig["r_multiple_net"] = (round(weight * (float(rc) / 100.0) / stop_pct, 4)
                                      if rc is not None else None)

@@ -216,6 +216,25 @@ def test_cost_lowers_expectancy_r():
         assert n["expectancy_r_net"] < g["expectancy_r"]
 
 
+def test_gross_r_is_computed_before_cost_mutation():
+    """毛 R 必须在 ``_CostModel.apply`` **之前**算。
+
+    实测踩到过：``apply`` 是原地改 ``returns`` 的，先扣再算毛 R 会让
+    ``r_multiple`` 与 ``r_multiple_net`` 完全相同（335 笔回测里扣费前后
+    期望都是 −0.0055R）——成本看似生效，实则只扣了一次、且把毛口径也污染了。
+    这里直接对单笔样本钉死：扣费后净 R 必须严格小于毛 R。
+    """
+    sig_returns = {"1": 2.0}
+    cm = backtest._CostModel(cost_bps=15, commission_bps=3, stamp_bps=5)
+    weight, stop_pct = 0.1, 0.06
+    # 正确顺序：先毛后扣
+    gross = weight * (sig_returns["1"] / 100.0) / stop_pct
+    cm.apply(sig_returns)
+    net = weight * (sig_returns["1"] / 100.0) / stop_pct
+    assert net < gross
+    assert gross - net == pytest.approx(weight * (0.41 / 100.0) / stop_pct)
+
+
 # ---------------------------------------------------------------- 诊断
 
 
