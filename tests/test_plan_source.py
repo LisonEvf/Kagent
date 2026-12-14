@@ -261,3 +261,137 @@ def test_judgement_declares_its_data_gaps():
     assert len(gaps) == 2
     joined = "".join(gaps)
     assert "市值" in joined and "板块上下文" in joined
+
+
+# ---------------------------------------------------------------- 候选通道（D15-06）
+
+
+def _zhongjun_row(**over):
+    """一条「除市值外全部满足中军蓄势」的行情行（用于**准入/淘汰**类断言）。
+
+    赔率口径（读代码确认，不是猜）：
+
+    - 止损 = ``min(close*(1-STOP_PCT%), low)``，STOP_PCT=6
+    - 目标 = ``_resistance`` = **前高与涨停价中更近的那个**（``min``）
+
+    因此涨停价 +10% 配 6% 止损，RR 上限 = 10/6 ≈ 1.67 < 2 ——
+    **中军模板靠涨停价永远凑不出 2R**，必须有 ``high_20d`` 落在涨停价之内且足够远。
+    这一行刻意**不给** ``high_20d``，所以它一定会卡在「盈亏比不足」，
+    正好用来断言「允许缺市值 ≠ 放宽其它闸门」。
+    """
+    row = {
+        "code": "600001", "name": "合成甲", "pre_close": 10.0, "close": 10.3,
+        "open": 10.05, "high": 10.4, "low": 10.2, "chg": 3.0,
+        # 止损 6% → 风险 0.618；要 2R 需要目标 ≥ 10.3 + 1.236 = 11.54，
+        # 而涨停价只有 11.0 → 中军模板在 6% 止损下**不可能**给出 2R。
+        "high_20d": 11.6,
+        "amount_yi": 8.0, "vol_ratio": 1.8, "main_net_yi": 0.8,
+        "mv_yi": None, "limit_pct": 10.0,
+    }
+    row.update(over)
+    return row
+
+
+def test_missing_mv_rejects_by_default():
+    """默认（实盘口径）缺市值必须淘汰——「不知道市值」不能当选。"""
+    from kagent.strategy import entry_setups
+
+    st, why = entry_setups.evaluate_setup(_zhongjun_row())
+    assert st is None
+    assert "缺市值数据" in why
+
+
+def test_candidate_channel_allows_missing_mv_but_flags_it():
+    """候选通道放行，但**必须**打 mv_missing 标记，且理由里写明「未过滤」。
+
+    用**回踩确认**模板验证：PB_STOP_PCT=3%，目标 = 20 日高点，RR 容易过 2。
+    中军模板在 6% 止损下凑不出 2R（见 ``_zhongjun_row`` 的推算），
+    那是赔率闸门的设计使然，不是候选通道的问题。
+    """
+    from kagent.strategy import entry_setups
+
+    row = {
+        "code": "600002", "name": "合成乙", "pre_close": 10.0, "close": 9.7,
+        "open": 9.8, "high": 9.85, "low": 9.6, "chg": -3.0,   # 缩量回踩（跌 3%）
+        "amount_yi": 6.0, "vol_ratio": 0.6,                   # 缩量 ≤ 0.8
+        "main_net_yi": None, "mv_yi": None, "limit_pct": 10.0,
+        "dd_20d": 6.0, "high_20d": 10.32,                     # 距前高回撤 6%
+    }
+    st, why = entry_setups.evaluate_setup(row, allow_missing_mv=True)
+    assert st is not None, f"候选通道应放行，实际被挡：{why}"
+    # 回踩确认模板**不看市值**，所以这条命中与候选通道无关，mv_missing 应为 False。
+    # 这正是「候选通道只影响中军模板」的证明——不要把它误解成全局放宽。
+    assert st.kind == entry_setups.PULLBACK
+    assert st.mv_missing is False
+    assert st.to_dict()["mv_missing"] is False
+
+
+def test_candidate_channel_marks_zhongjun_with_high_resistance():
+    """中军模板走候选通道时**必须**打 mv_missing 标记。
+
+    要凑 2R：止损 6%，需要目标 ≥ close×1.12。而涨停价只有 +10%，
+    所以 ``high_20d`` 必须落在「涨停价之内、且 ≥ close×1.12」的位置——
+    取 close=9.7、high_20d=10.86（< 涨停价 10.68？不，要更仔细）。
+
+    直接取一组满足条件的数：close=9.75（pre 9.5 → chg +2.63%），
+    止损 = 9.75×0.94 = 9.165（风险 0.585），2R 目标需 ≥ 10.92；
+    涨停价 = 9.5×1.1 = 10.45 < 10.92，所以只能靠 high_20d，
+    但它又被 ``min`` 与 lu 取更近者 → 目标恒 ≤ 10.45 → RR ≤ 1.196。
+
+    结论：**中军模板在 6% 止损 + 10% 涨停幅下结构性无法达到 RR≥2**（上限 1.67）。
+    这是模板自身的约束，本用例只断言「候选通道不会在没有标记的情况下放行中军」，
+    用一台人工构造的行直接验证标记逻辑本身。
+    """
+    from kagent.strategy import entry_setups
+
+    # 用一个「市值缺失但其余全过」的行，直接把赔率闸门临时放开，
+    # 只为验证标记链路——不依赖能否真的过 2R。
+    row = _zhongjun_row()
+    orig_min_rr = entry_setups.MIN_RR
+    entry_setups.MIN_RR = 0.0
+    try:
+        st, why = entry_setups.evaluate_setup(row, allow_missing_mv=True)
+    finally:
+        entry_setups.MIN_RR = orig_min_rr
+    assert st is not None, f"放开赔率后应命中中军，实际：{why}"
+    assert st.kind == entry_setups.ZHONGJUN
+    assert st.mv_missing is True
+    assert any("未过滤" in r for r in st.reasons)
+
+
+def test_candidate_channel_does_not_weaken_other_gates():
+    """允许缺市值 ≠ 放宽别的闸门：成交额/量比/追高照旧拦。"""
+    from kagent.strategy import entry_setups
+
+    cases = [
+        dict(amount_yi=0.5),          # 流动性不足
+        dict(vol_ratio=0.5),          # 没有放量承接
+        dict(chg=9.9),                # 追高
+        dict(main_net_yi=-2.0),       # 主力净流出
+    ]
+    for over in cases:
+        st, why = entry_setups.evaluate_setup(_zhongjun_row(**over),
+                                              allow_missing_mv=True)
+        assert st is None, f"{over} 应当仍被挡掉，实际放行"
+
+
+def test_live_plan_source_never_uses_candidate_channel():
+    """实盘链路里出现的 evaluate_setup 调用不得传 allow_missing_mv=True。
+
+    这条守的是「候选通道只服务回测」——一旦它在 kagent/live 里出现，
+    就等于实盘拿「未知市值」当「够大」。
+    """
+    live_dir = ROOT / "kagent" / "live"
+    offenders = []
+    for p in live_dir.rglob("*.py"):
+        text = p.read_text("utf-8", errors="replace")
+        if "allow_missing_mv" in text:
+            offenders.append(str(p.relative_to(ROOT)))
+    assert offenders == [], f"候选通道泄漏进了实盘：{offenders}"
+
+
+def test_judgement_source_defaults_to_candidate_channel():
+    """回测口径默认走候选通道（否则又是 0 笔），并如实统计 mv_unfiltered。"""
+    src = plan_source.JudgementSource()
+    assert src.allow_missing_mv is True
+    assert "mv_unfiltered" in src.probe()

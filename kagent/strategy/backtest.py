@@ -142,6 +142,8 @@ def _signal_outcome(plan: dict, bars: list[dict], date: str,
     out = ledger.resolve_plan(row, bars, hold_days=hold_days, entry_mode=entry_mode)
     return {"code": plan.get("code"), "name": plan.get("name"),
             "status": out.status, "note": out.note,
+            # 模板类型透传：没有它，回测报告无法回答「这些成交是哪个模板给的」
+            "setup_kind": plan.get("kind") or "",
             "fill_quality": out.fill_quality,
             "assumption_gap": out.assumption_gap,
             "returns": {str(k): v for k, v in out.returns.items()},
@@ -567,6 +569,21 @@ def summarize(per_day: list[DayResult]) -> dict:
         k = str(s.get("exit_reason") or "")
         exit_hist[k] = exit_hist.get(k, 0) + 1
 
+    # 模板归因：哪一类入场模板真的产出了成交样本（口径为 judgement 时才有意义）。
+    # 没有它，"489 笔到底是谁给的" 只能靠猜——这正是 P0-1a 排查时踩过的坑。
+    by_kind: dict[str, dict] = {}
+    for s in filled:
+        k = str(s.get("setup_kind") or "unknown")
+        b = by_kind.setdefault(k, {"trades": 0, "wins": 0, "losses": 0})
+        b["trades"] += 1
+        if s.get("win") is True:
+            b["wins"] += 1
+        elif s.get("win") is False:
+            b["losses"] += 1
+    for b in by_kind.values():
+        dec = b["wins"] + b["losses"]
+        b["win_rate"] = round(b["wins"] / dec, 4) if dec else None
+
     # D11-25：**逐笔口径**（不累乘、不假设天天满仓），与上面的权益曲线互为对照。
     # 权益曲线按「每天 3 只 × 仓位权重」连续复利，隐含「天天都有 3 个可成交标的」；
     # 真实交易里连续空仓与集中出手交替出现，所以逐笔期望更保守、也更能用于决策。
@@ -613,6 +630,7 @@ def summarize(per_day: list[DayResult]) -> dict:
         "expectancy_r_net": net_expectancy,
         "per_trade_raw_pct_net": net_raw,
         "exit_histogram": exit_hist,
+        "by_setup_kind": by_kind,
         "by_regime": by_regime,
         "fill_quality": quality,
         "sufficient": len(per_day) >= MIN_DAYS,
