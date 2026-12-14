@@ -27,7 +27,9 @@ interface CmpRow {
   n_prev?: number
   status: string
   change_level: string
-  turnover_rate: number
+  // 无昨日基线时后端给 null（不是 0）。「没有可比的基线」与「换手 0%」
+  // 是两件事，声明成 number 会让 UI 拿 null 去做 round/比较并出错。
+  turnover_rate: number | null
   heat_jump: boolean
 }
 

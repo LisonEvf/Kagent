@@ -1,9 +1,74 @@
 /** 市场脉冲：指数 + 宽度 + 量能 + 概念热度（全部真实数据，点击龙头可核验）。 */
 
-import type { Market } from '../types'
+import type { Market, SentimentCycle } from '../types'
 import { Sparkline } from './Sparkline'
 import { palette } from '../theme'
 import { pct, toneOf, yi } from '../format'
+
+/** 情绪周期阶段的中文名与配色（阶段判定在后端，前端只负责如实显示）。 */
+const PHASE_LABEL: Record<string, string> = {
+  ice: '冰点',
+  warmup: '回暖',
+  hot: '火热',
+  overheat: '过热',
+  cooling: '退潮',
+}
+const PHASE_VAR: Record<string, string> = {
+  ice: 'var(--down)',
+  warmup: 'var(--up)',
+  hot: 'var(--up)',
+  overheat: 'var(--pending)',
+  cooling: 'var(--down)',
+}
+
+/** 情绪周期一行。
+ *
+ *  证据不足时**必须**显示「未判定 + 缺什么」，不能退化成「退潮」——
+ *  后端 `sentiment_wiring` 刻意不落 cooling 兜底，前端不能把它偷偷补回去。
+ */
+function SentimentLine({ sentiment }: { sentiment?: SentimentCycle }) {
+  if (!sentiment) return null
+  if (!sentiment.available || !sentiment.phase) {
+    return (
+      <div className="bar-row" style={{ marginTop: 10 }}>
+        <div className="t">
+          <span>情绪周期</span>
+          <span className="faint">
+            证据不足，未判定
+            {sentiment.missing?.length ? `（缺 ${sentiment.missing.join(' / ')}）` : ''}
+          </span>
+        </div>
+      </div>
+    )
+  }
+  const m = sentiment.metrics
+  return (
+    <div className="bar-row" style={{ marginTop: 10 }}>
+      <div className="t">
+        <span>情绪周期</span>
+        <span>
+          <b style={{ color: PHASE_VAR[sentiment.phase] ?? 'var(--dim)' }}>
+            {PHASE_LABEL[sentiment.phase] ?? sentiment.phase}
+          </b>
+          {typeof sentiment.score === 'number' && (
+            <span className="faint"> · 分 {sentiment.score}</span>
+          )}
+          {m && (
+            <span className="faint">
+              {' '}· 晋级 {m.promotion_rate.toFixed(1)}% · 亏钱 {m.loss_effect.toFixed(2)}% ·
+              炸板 {m.fail_rate.toFixed(1)}%
+            </span>
+          )}
+          {sentiment.degraded?.length ? (
+            <span className="faint" title="数据源未提供，相关判据不参与">
+              {' '}· 缺 {sentiment.degraded.join('/')}
+            </span>
+          ) : null}
+        </span>
+      </div>
+    </div>
+  )
+}
 
 export function MarketPulse({
   market,
@@ -81,6 +146,35 @@ export function MarketPulse({
               </div>
             </div>
 
+            {/* 炸板率 / 连板高度：结构判定（撤退、混沌、情绪高潮）的核心输入。
+                fail_rate 为 0-1 小数；为 null 表示**无触板样本**，
+                绝不能显示成 0% ——「0% 炸板」是极强证据，「没样本」不是。 */}
+            <div className="bar-row">
+              <div className="t">
+                <span>炸板 / 连板</span>
+                <span>
+                  {typeof b.fail_rate === 'number' ? (
+                    <>
+                      <b className={b.fail_rate > 0.25 ? 'down' : 'muted'}>
+                        {(b.fail_rate * 100).toFixed(1)}%
+                      </b>
+                      <span className="faint">
+                        {' '}炸板 {b.fail_limit ?? '—'} 家 / 触板 {b.touched_limit ?? '—'} 家
+                      </span>
+                    </>
+                  ) : (
+                    <span className="faint">炸板率无样本（今日无股票触及涨停价）</span>
+                  )}
+                  <span className="faint"> · 最高 </span>
+                  <b className="num">{market.streak_max ?? '—'}</b>
+                  <span className="faint"> 连板</span>
+                </span>
+              </div>
+              <div className="bar-track">
+                <i className="d" style={{ width: `${Math.min(100, (b.fail_rate ?? 0) * 100)}%` }} />
+              </div>
+            </div>
+
             <div className="bar-row">
               <div className="t">
                 <span>两市成交</span>
@@ -113,6 +207,8 @@ export function MarketPulse({
               </div>
             </div>
           </div>
+
+          <SentimentLine sentiment={market.sentiment} />
         </div>
       </div>
 

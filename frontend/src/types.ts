@@ -68,6 +68,60 @@ export interface Breadth {
   main_net_yi: number
   up_ratio: number
   limit_up_ratio: number
+  // ---- D13/D14：新增维度（后端已输出，此前前端未声明）----
+  /** 炸板家数。**缺失时为 undefined，不是 0**——「0 家炸板」是极强证据，不能被「没样本」冒充 */
+  fail_limit?: number | null
+  /** 炸板率，0-1 小数（与 `up_ratio` 同口径）。**注意不是百分数** */
+  fail_rate?: number | null
+  fail_limit_ratio?: number | null
+  /** 触及涨停家数（炸板率的分母来源：只含触板样本） */
+  touched_limit?: number | null
+  /** 涨停晋级率，**百分数**（昨日涨停今日仍涨停） */
+  promotion_rate?: number | null
+  /** 亏钱效应，**百分数**（昨日涨停股今日平均跌幅取负，正数 = 在亏钱） */
+  loss_effect?: number | null
+  /** 昨日涨停池中匹配到今日行情的样本数（晋级率的分母） */
+  prev_pool_n?: number | null
+  open_n?: number
+  open_up?: number
+  open_flat?: number
+  open_down?: number
+  open_ratio?: number
+}
+
+/** 情绪周期判定（`kagent.analysis.sentiment_cycle` 的产物，经 sentiment_wiring 聚合）。
+ *
+ *  `available=false` 表示**证据不足、未判定**——UI 必须如实显示，
+ *  不能兜底成「退潮」（那是编造结论）。
+ */
+export interface SentimentCycle {
+  available: boolean
+  phase: 'ice' | 'warmup' | 'hot' | 'overheat' | 'cooling' | null
+  score: number | null
+  description: string
+  metrics: {
+    promotion_rate: number
+    loss_effect: number
+    limit_down_seal: number
+    consecutive_limit_up: number
+    breadth_ratio: number
+    fail_rate: number
+  } | null
+  /** 缺失的关键指标名（available=false 时非空） */
+  missing: string[]
+  /** 参与了判定、但数据源未提供完整支持的指标 */
+  degraded?: string[]
+}
+
+/** 板块轮动追踪（今日 vs 昨日排名变化）。 */
+export interface RotationTracking {
+  today_leaders: string[]
+  yesterday_leaders: string[]
+  new_entries: string[]
+  exits: string[]
+  /** 领涨连续性 0-1 */
+  continuity: number
+  rotation_direction: '扩散' | '收敛' | '切换'
 }
 
 export interface Liquidity {
@@ -136,6 +190,10 @@ export interface Market {
   tone: Stance
   indexes: IndexQuote[]
   breadth: Breadth
+  /** 情绪周期聚合（D14-04）。证据不足时 available=false，**不可兜底成退潮** */
+  sentiment?: SentimentCycle
+  /** 最高连板高度；无涨停时可能为 null */
+  streak_max?: number | null
   liquidity: Liquidity
   size_bias: SizeBias
   concepts: ConceptRow[]
@@ -257,6 +315,9 @@ export interface RotationBlock {
   switching: boolean
   flow_basis?: string
   note?: string
+  net_spread?: number
+  /** D14-04：今日 vs 昨日板块排名变化。首次运行（无昨日榜）时 continuity=0 */
+  tracking?: RotationTracking | null
 }
 
 /** B（D7-26）：RotationAnalyst 的矛盾发现条目（不进入判断卡）。 */
