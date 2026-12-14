@@ -27,15 +27,28 @@ def build_watchlist(snap: dict, cards: list[dict], holdings: list[dict] | None =
          "kind": "metric"},
     ]
     l2 = []
-    for i, s in enumerate(snap.get("leaders", [])[:6]):
+    # 角色按**规则**判定，不按列表下标。
+    #
+    # 旧实现是 ``["龙头","先锋","中军","跟风"][min(i,3)]``：第 1 名永远是龙头，
+    # 而 ``snap["leaders"]`` 是按成交额降序的——盘中成交额排名一变角色就跳，
+    # 这正是用户反馈的「龙头反复跳」。规则见 ``kagent.live.roles``。
+    from kagent.live import roles as roles_mod
+
+    for s in roles_mod.assign_roles(snap.get("leaders", [])[:6]):
         l2.append({
             "code": s["code"], "name": s["name"], "chg": s["chg"],
             "value": f"{s['close']:.2f}",
-            "role": ["龙头", "先锋", "中军", "跟风"][min(i, 3)],
+            "role": s["role"],
+            # 为什么是它：让用户能核对判定依据，而不是接受一个黑盒标签
+            "role_reason": s.get("role_reason", ""),
+            "boards": int(s.get("boards") or 0),
+            "first_seal": s.get("first_seal") or "",
+            "is_limit_up": bool(s.get("is_limit_up")),
             "sector": s.get("sector") or "—",
             "amount_yi": s["amount_yi"], "main_net_yi": s["main_net_yi"],
             "turnover": s["turnover"],
-            "alert": i == 0,
+            # alert 跟着**龙头**走，不再是「下标 0」
+            "alert": s["role"] == roles_mod.LEADER,
             "judgement_ids": [c["id"] for c in cards[:2]],
         })
     l3: list[dict] = []
@@ -65,14 +78,28 @@ def build_watchlist(snap: dict, cards: list[dict], holdings: list[dict] | None =
     }
 
 
+def _leader_of(snap: dict) -> dict:
+    """取**规则判定**的龙头（连板最高）。没有龙头时返回 ``{}``。
+
+    ``leaders[0]`` 是成交额最大者，不等于龙头——盘中会跳。
+    """
+    from kagent.live import roles as roles_mod
+
+    for s in roles_mod.assign_roles(snap.get("leaders") or []):
+        if s.get("role") == roles_mod.LEADER:
+            return s
+    return {}
+
+
 def build_alerts(snap: dict, cards: list[dict]) -> list[dict]:
     b = snap["breadth"]
     liq = snap["liquidity"]
-    leaders = snap.get("leaders") or []
     alerts: list[dict] = []
     date = snap.get("as_of", "")
-    if leaders:
-        s = leaders[0]
+    lead = _leader_of(snap)
+    if lead:
+        s = lead
+        _basis = s.get("role_reason") or "连板最高"
         # 标题曾经是「XX 封板加速，需人工确认是否跟踪」——这句话在邀请用户追涨停，
         # 与「今日决策卡」的「封死涨停 → 凯利仓位 0、买不到」直接矛盾（实测弹窗与
         # 决策卡各说一套）。改成两件事：①它涨停了（这是主线强弱的证据）；
@@ -86,6 +113,8 @@ def build_alerts(snap: dict, cards: list[dict]) -> list[dict]:
             "title": f"{s['name']} 涨停（主线强度证据），不是买入信号",
             "subtitle": f"{s['chg']:+.2f}% · 主力 {s['main_net_yi']:+.2f} 亿 · 换手 {s['turnover']:.2f}%",
             "why": [
+                # 判定依据：为什么它被认作龙头（连板最高 / 首封时间）
+                f"判定依据：{_basis}",
                 f"所属概念：{'、'.join(s.get('concepts', [])[:3]) or '—'}",
                 f"所属板块涨停 {s.get('sector_limit_ups', '—')} 家（opentdx belong_board 口径）",
                 f"主力净流入 {s['main_net_yi']:+.2f} 亿（仅交叉验证，不进入触发条件）",
@@ -144,7 +173,7 @@ def build_verification(snap: dict, cards: list[dict]) -> dict:
     j2 = cards[1] if len(cards) > 1 else {}
     hot = "、".join((snap.get("hot_concepts") or [{}])[0].get("name", "").split("、"))
     concept = (snap.get("hot_concepts") or [{"name": "科技"}])[0]["name"]
-    lead = (snap.get("leaders") or [{"name": "龙头"}])[0]["name"]
+    lead = _leader_of(snap).get("name") or "龙头"
     return {
         "hypothesis_id": j1.get("id", ""),
         "stages": [

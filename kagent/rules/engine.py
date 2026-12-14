@@ -113,20 +113,29 @@ class RuleEngine:
         advance = snapshot.advance_count
         limit_up = snapshot.limit_up
         limit_down = snapshot.limit_down
+        # 炸板率 = 炸板 / (涨停 + 炸板)，分母**只含触板样本**。
+        #
+        # ⚠️ ``fail_limit`` 曾经因为上游从未赋值而恒为 0，炸板率因此恒为 0：
+        # 撤退永不命中、情绪高潮的「炸板率 < 20%」恒真。上游已由
+        # ``kagent.live.seal_stats`` 补齐（2026-12-11 实测真实炸板率 33.7% 曾被
+        # 记成 0）。这里额外把「无触板样本」与「真 0% 炸板」区分开：
+        # 无样本时炸板率是 ``None``，**不满足**「< 20%」这类上限条件——
+        # 否则一个「今天一个板都没摸到」的冷清日会被判成情绪高潮。
         denom = limit_up + snapshot.fail_limit
-        fail = round(snapshot.fail_limit / denom, 4) if denom > 0 else 0.0
+        fail: float | None = round(snapshot.fail_limit / denom, 4) if denom > 0 else None
         size_diff = abs(snapshot.large_small_diff)
 
         matched: list[str] = []
         # 1. 撤退 reversal
-        if (fail > self.t["tuicui_fail"]
+        if ((fail is not None and fail > self.t["tuicui_fail"])
                 or self._below(snapshot, advance, "tuicui_advance", "tuicui_advance_ratio")
                 or self._above(snapshot, limit_down, "tuicui_limit_down",
                                "tuicui_limit_down_ratio")):
             matched.append("reversal")
-        # 2. 情绪高潮 euphoria
+        # 2. 情绪高潮 euphoria（炸板率无样本时不给「高潮」背书）
         if (self._above(snapshot, limit_up, "euphoria_limit_up", "euphoria_limit_up_ratio")
-                and max_boards >= self.t["euphoria_boards"] and fail < self.t["euphoria_fail"]):
+                and max_boards >= self.t["euphoria_boards"]
+                and fail is not None and fail < self.t["euphoria_fail"]):
             matched.append("euphoria")
         # 3. 普涨 trend_continuation
         if (self._above(snapshot, advance, "puzhang_advance", "puzhang_advance_ratio")
@@ -142,9 +151,9 @@ class RuleEngine:
         if (max_boards >= self.t["yaogu_boards"]
                 and self._below(snapshot, limit_up, "yaogu_limit_up", "yaogu_limit_up_ratio")):
             matched.append("speculation")
-        # 6. 混沌 chaos
+        # 6. 混沌 chaos（同样是「高炸板率」判据，无样本不成立）
         if (not self._above(snapshot, limit_up, "hunxao_limit_up", "hunxao_limit_up_ratio")
-                and fail >= self.t["hunxao_fail"]):
+                and fail is not None and fail >= self.t["hunxao_fail"]):
             matched.append("chaos")
         return matched
 
@@ -210,12 +219,14 @@ class RuleEngine:
         limit_up = snapshot.limit_up
         limit_down = snapshot.limit_down
         denom = limit_up + snapshot.fail_limit
-        fail = round(snapshot.fail_limit / denom, 4) if denom > 0 else 0.0
+        # 与 ``_match`` 同口径：无触板样本 → ``None``，展示为「无样本」
+        fail: float | None = round(snapshot.fail_limit / denom, 4) if denom > 0 else None
+        fail_txt = f"{fail:.2f}" if fail is not None else "无样本"
         matched = self._match(snapshot, max_boards, top_sector_limit_up)
 
         if "reversal" in matched:
             hit("R_STRUCT_04", True,
-                f"撤退：炸板率{fail:.2f}>0.25 或 上涨{advance}低于撤退线 或 跌停{limit_down}≥撤退线",
+                f"撤退：炸板率{fail_txt}>0.25 或 上涨{advance}低于撤退线 或 跌停{limit_down}≥撤退线",
                 ["fail_limit_ratio", "advance_count", "limit_down"])
             steps.append(ReasoningChainStep(
                 step=1, input_field="fail_limit_ratio", rule="R_STRUCT_04",
@@ -224,7 +235,7 @@ class RuleEngine:
 
         if "euphoria" in matched:
             hit("R_STRUCT_03", True,
-                f"情绪高潮：涨停{limit_up}≥高潮线 且 连板{max_boards}≥5 且 炸板率{fail:.2f}<0.20",
+                f"情绪高潮：涨停{limit_up}≥高潮线 且 连板{max_boards}≥5 且 炸板率{fail_txt}<0.20",
                 ["limit_up", "max_boards", "fail_limit_ratio"])
             steps.append(ReasoningChainStep(
                 step=1, input_field="limit_up", rule="R_STRUCT_03",
@@ -260,7 +271,7 @@ class RuleEngine:
 
         if "chaos" in matched:
             hit("R_STRUCT_06", True,
-                f"混沌：涨停{limit_up}分散 且 炸板率{fail:.2f}>=0.20",
+                f"混沌：涨停{limit_up}分散 且 炸板率{fail_txt}>=0.20",
                 ["limit_up", "fail_limit_ratio"])
             steps.append(ReasoningChainStep(
                 step=1, input_field="fail_limit_ratio", rule="R_STRUCT_06",
@@ -269,7 +280,7 @@ class RuleEngine:
 
         # 7. 默认震荡
         hit("R_STRUCT_07", True,
-            f"默认震荡：无明确结构（涨停{limit_up} 上涨{advance} 炸板{fail:.2f}）",
+            f"默认震荡：无明确结构（涨停{limit_up} 上涨{advance} 炸板{fail_txt}）",
             ["limit_up", "advance_count", "fail_limit_ratio"])
         steps.append(ReasoningChainStep(
             step=1, input_field="limit_up", rule="R_STRUCT_07",
@@ -300,8 +311,9 @@ class RuleEngine:
                          max_boards: int, top_sector_limit_up: int) -> float:
         """命中结构的信号强度归一（不含缺输入惩罚）。"""
         t = self.t
-        fail = round(snapshot.fail_limit / (snapshot.limit_up + snapshot.fail_limit), 4) \
-            if (snapshot.limit_up + snapshot.fail_limit) > 0 else 0.0
+        _denom = snapshot.limit_up + snapshot.fail_limit
+        # 无触板样本 → ``None``（与 ``_match`` 同口径），下面按「无炸板证据」处理
+        fail: float | None = round(snapshot.fail_limit / _denom, 4) if _denom > 0 else None
         advance = snapshot.advance_count
         limit_up = snapshot.limit_up
         limit_down = snapshot.limit_down
@@ -309,7 +321,7 @@ class RuleEngine:
         if st == "reversal":
             # OR 结构：取触发信号的最大强度
             margins: list[float] = []
-            if fail > t["tuicui_fail"]:
+            if fail is not None and fail > t["tuicui_fail"]:
                 margins.append(min(1.0, fail / t["tuicui_fail"]))
             if advance < t["tuicui_advance"]:
                 margins.append(max(0.0, (t["tuicui_advance"] - advance) / t["tuicui_advance"]))
@@ -320,7 +332,8 @@ class RuleEngine:
             return self._mean([
                 self._hi(limit_up, t["euphoria_limit_up"]),
                 self._hi(max_boards, t["euphoria_boards"]),
-                self._lo(fail, t["euphoria_fail"]),
+                # 无样本时给 0：没有炸板数据不能为「低炸板率」加分
+                self._lo(fail, t["euphoria_fail"]) if fail is not None else 0.0,
             ])
         if st == "trend_continuation":
             size_ok = 1.0 if (snapshot.large_cap_change > 0 and snapshot.small_cap_change > 0) else 0.4
@@ -340,7 +353,7 @@ class RuleEngine:
         if st == "chaos":
             return self._mean([
                 max(0.0, 1.0 - self._hi(limit_up, t["hunxao_limit_up"])),
-                self._lo(fail, t["hunxao_fail"]),
+                self._lo(fail, t["hunxao_fail"]) if fail is not None else 0.0,
             ])
         # range_bound：无明确信号，中等置信
         return 0.5

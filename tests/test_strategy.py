@@ -76,6 +76,57 @@ def test_regime_partial_factors_still_decides_but_flags_fallback():
     assert rg.confidence < 0.75
 
 
+# ------------------------------------------------- D12-14 空数据不得冒充「撤退」
+
+EMPTY_BREADTH = {"n": 0, "up": 0, "down": 0, "flat": 0,
+                 "limit_up": 0, "limit_down": 0, "up_ratio": 0.0}
+
+
+def test_empty_breadth_is_data_missing_not_defense():
+    """盘前横截面未就绪（全 0）时，**不得**判成 DEFENSE。
+
+    D12-14 实盘复现：旧实现里 ``up_ratio=0 < 0.35`` 且 ``limit_down(0) >=
+    limit_up(0)``（0>=0 恒真），于是每轮盘前都被判成「防御 · 赚钱效应消失」
+    （score −1.0、总仓 0），把「没数据」说成了「市场在撤退」。
+    """
+    rg = regime.classify_regime(EMPTY_BREADTH, persist_ratio=0.146,
+                                prev_limit_up=15)
+    assert rg.state == regime.REGIME_DATA_MISSING, \
+        f"空数据被判成了 {rg.state}——「没数据」不等于「在撤退」"
+    assert rg.can_open_new is False
+    assert rg.evidence and any("因子" in e for e in rg.evidence)
+    # 不得出现「上涨占比 0% <35%」这类把空数据当盘面证据的理由
+    assert not any("上涨占比" in e for e in rg.evidence)
+    # 分数无意义时必须是 None，不能留一个 −1.0 让界面读成「强烈看空」
+    assert rg.score is None, "证据不足时仍给出了方向性分数"
+
+
+def test_data_missing_score_is_not_formatted_as_direction():
+    """证据不足时，文案不得把分数格式化成方向（防 None 崩溃 + 防误导）。"""
+    rg = regime.classify_regime(EMPTY_BREADTH, persist_ratio=0.146)
+    assert rg.score is None
+    # 模拟 playbook / api 的渲染分支，必须能安全产出文案
+    _txt = f"{rg.score:+.2f}" if rg.score is not None else "不可用"
+    assert _txt == "不可用"
+
+
+def test_zero_limit_up_ratio_does_not_fake_defense():
+    """``limit_down == limit_up``（含双 0）不得单独构成防御理由。"""
+    breadth = {"n": 5580, "up": 4000, "down": 1500, "flat": 80,
+               "limit_up": 0, "limit_down": 0, "up_ratio": 0.717}
+    reasons = regime._defense_check(breadth, None, None)
+    assert reasons == [], f"涨停跌停同为 0 被误判为撤退：{reasons}"
+
+
+def test_defense_still_works_on_observed_facts():
+    """修复不能削弱真防御：指数破位/跌停成片仍必须判 DEFENSE（与因子数无关）。"""
+    breadth = {"n": 5580, "up": 1762, "down": 3678, "up_ratio": 0.316,
+               "limit_up": 55, "limit_down": 18}
+    rg = regime.classify_regime(breadth, index_drop=-2.06)
+    assert rg.state == regime.REGIME_DEFENSE
+    assert rg.max_total == 0.0
+
+
 def test_regime_defense_wins_over_structure():
     """赚钱效应消失时，结构因子再好也不开新仓（防御优先）。"""
     rg = regime.classify_regime(
@@ -461,6 +512,34 @@ def test_playbook_defense_forbids_open():
 
 # ---------------------------------------------------------------- API 接入（2026-12-02 真实快照）
 
+def _load_snapshot_file(path):
+    """读取磁盘快照并**解包**成 ``market_snapshot()`` 的返回值形状。
+
+    ``LiveMarketService._write_disk`` 落盘时包了一层
+    ``{"_schema": <版本>, "value": <快照>}``；直接 ``json.loads`` 得到的是外壳，
+    下游 ``snap["breadth"]`` 立刻 KeyError。
+
+    这里刻意复用生产代码的解包规则（读 ``_schema`` 校验、取 ``value``），
+    而不是在测试里再写一遍——否则夹具格式一变，测试就又和真实路径背离了。
+    """
+    import json
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from kagent.live.service import LiveMarketService
+
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    # 复用生产解包：把 cache_dir 指到文件所在目录，用同一个 key 读。
+    svc = LiveMarketService(ttl_s=0, cache_dir=Path(path).parent)
+    unpacked = svc._read_disk(Path(path).stem)
+    if unpacked is None:
+        # _read_disk 在结构版本不符时会返回 None（并顺手删除文件）。
+        # 夹具不该因为版本漂移而静默消失——这里显式退回外壳内容，让用例
+        # 带着可读的原因失败，而不是在很远的地方报 KeyError。
+        return raw if isinstance(raw, dict) else SimpleNamespace()
+    return unpacked
+
+
 def _stub_service():
     import json
     from pathlib import Path
@@ -469,7 +548,7 @@ def _stub_service():
     snap_path = root / "data" / "cache" / "live" / "market_snapshot.json"
     if not snap_path.exists():
         return None
-    snap = json.loads(snap_path.read_text(encoding="utf-8"))
+    snap = _load_snapshot_file(snap_path)
 
     class Stub:
         def client(self):
@@ -482,7 +561,7 @@ def _stub_service():
             p = root / "data" / "cache" / "live" / f"stock_{code}.json"
             if not p.exists():
                 raise FileNotFoundError(code)
-            return json.loads(p.read_text(encoding="utf-8"))
+            return _load_snapshot_file(p)
 
         def board_members(self, code: str, count: int = 200):
             return []
@@ -491,6 +570,24 @@ def _stub_service():
 
 
 def test_api_action_has_playbook_and_zero_size_for_sealed(monkeypatch):
+    """行动台的 playbook + 凯利门控，以及「已涨停的票不许进计划」。
+
+    ⚠️ 这条用例原来的断言是``sealed = [p for p in plans if not tradable]`` 且
+    ``assert sealed``——即「三只计划标的里应有封板票」。**这个前提与设计相反**：
+    ``kagent.strategy.selection`` 的第一条硬过滤就是「已涨停/一字/涨停后开板 → 淘汰」，
+    模块文档写得很清楚：2026-12-02 用户的原话是「都是涨停票，无法买入」，
+    这一层就是为**不让**封板票进计划而建的。
+
+    实测（2026-12-02 快照，候选池 5031 只）：
+
+        康力源  chg=+20.01  淘汰：已涨停（已封死涨停），买不到
+        艾为电子 chg=+20.00  淘汰：已涨停（已封死涨停），买不到
+        开润股份 chg=+15.53  淘汰：涨停后开板，分歧方向未定
+
+    所以正确的不变式是「**计划里绝不允许出现买不到的票**」——封板票要么
+    根本不进计划，要么即使进了（外部数据导致 actionability 判为不可成交）
+    也必须被凯利摁成 0。这里同时守住这两条。
+    """
     stub = _stub_service()
     if stub is None:
         pytest.skip("缺少 2026-12-02 离线快照")
@@ -514,9 +611,16 @@ def test_api_action_has_playbook_and_zero_size_for_sealed(monkeypatch):
     assert pb["max_total"] < 0.30
     assert pb["why"] and pb["gate"]["verdict"]
 
+    # ① 计划里不许出现「买不到」的票（这是 selection 层硬过滤的直接结果）
     sealed = [p for p in body["plans"] if not p["actionability"]["tradable"]]
-    assert sealed, "2026-12-02 三只计划标的里应有封板票"
-    for p in sealed:
+    assert not sealed, (
+        "计划里出现了不可成交的票："
+        + "、".join(f"{p['code']}({p['actionability'].get('label', '')})" for p in sealed)
+    )
+    # ② 万一有（外部数据导致），凯利必须把它摁成 0 并写清 binding
+    for p in body["plans"]:
+        if p["actionability"]["tradable"]:
+            continue
         assert p["kelly"]["pct"] == 0.0
         assert p["kelly"]["binding"] == "untradable"
     # 内部字段必须被剥离，不污染对外契约
