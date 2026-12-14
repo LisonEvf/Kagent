@@ -80,7 +80,7 @@ def test_A1_pre_has_no_boundary_job_because_it_has_no_minute_grid():
     """PRE（09:15–09:30）不出扫描边界。
 
     分钟网格只有 09:30–11:30 + 13:00–15:00，竞价时段**不在网格里**，
-    ``scanner_core.bars.interval_slices()`` 也明确跳过 PRE/POST。
+    ``kagent.scanner_core.bars.interval_slices()`` 也明确跳过 PRE/POST。
     曾经把 PRE 当边界，导致每天首个边界稳定报 ``KeyError: 'PRE'``
     （2026-12-13 跑真实产线时实测），所以这里钉死：PRE 不进边界列表。
     """
@@ -715,22 +715,32 @@ def test_C2_scheduler_handler_accepts_boundary_kwarg():
     sig = inspect.signature(h)
     assert "boundary" in sig.parameters
 
-# ───────────────────────── 计算层接入（scanner 落地后） ─────────────────────────
+# ───────────────────────── 计算层接入 ─────────────────────────
 def test_backend_probe_finds_scanner_when_available():
-    """scanner 的四个核心模块就绪后，get_backend() 必须自动接管。
+    """四个核心模块就绪后，``get_backend()`` 必须自动接管。
 
-    这条测试是「Kagent 侧不改一行」的证明：两端只靠 ``ComputeBackend``
-    协议 + ``scanner_core.iv_backend.ScannerBackend`` 这一个约定连接。
+    两端只靠 ``ComputeBackend`` 协议 + ``ScannerBackend`` 连接，扫描器不认识
+    计算层的其余部分。计算层现在**在本仓库内**（``kagent/scanner_core``），
+    所以这条不再是「装没装外部包」的探测，而是回归保护：探测必须找到包内实现，
+    且**不得**去 sys.path 里找顶层的 ``scanner_core``（那是跨目录依赖）。
     """
-    import scanner_core  # noqa: F401  - 未安装时跳过
+    import sys
+
+    import kagent.scanner_core  # noqa: F401
     from kagent.ivchannel.scan import get_backend
 
     for mod in ("bars", "baseline", "features", "rules"):
-        __import__(f"scanner_core.{mod}")
+        __import__(f"kagent.scanner_core.{mod}")
     be = get_backend()
     assert be is not None, "scanner 四模块齐备时必须探测到 backend"
     assert be.name == "scanner"
     assert hasattr(be, "features_for_interval")
+    assert type(be).__module__ == "kagent.scanner_core.iv_backend", (
+        f"backend 必须来自包内实现，实际是 {type(be).__module__}"
+    )
+    assert "scanner_core" not in sys.modules, (
+        "不得再通过 sys.path 载入顶层 scanner_core（跨目录依赖）"
+    )
 
 
 def test_backend_contract_shape():
@@ -931,8 +941,17 @@ def test_C3_empty_snapshot_marks_quality_degraded(iv_out):
 
 
 # ───────────────────────── 分时分析图（周期 / 历史 / 标注） ─────────────────────────
+@pytest.mark.live
 def test_chart_period_validation():
-    """周期只允许 1/5/15/30/60；非法周期必须 400。"""
+    """周期只允许 1/5/15/30/60；非法周期必须 400。
+
+    ⚠️ 标记为 ``live``：合法周期那 5 次请求会**真的去取分时行情**（实测约 9s），
+    因为它验证的是「端点对合法参数返回 200」这条端到端契约。
+
+    但**参数校验本身**（非法 → 400）根本不需要网络，那部分已由下面的
+    ``test_chart_period_validation_rejects_bad_period`` 无网络覆盖。
+    两者分工：默认回归跑纯校验，``pytest -m live`` 才跑这条端到端。
+    """
     from fastapi.testclient import TestClient
 
     from kagent.api.app import create_app
@@ -944,6 +963,27 @@ def test_chart_period_validation():
     for p in (1, 5, 15, 30, 60):
         r = c.get(f"/api/v2/iv/chart/000001?period={p}")
         assert r.status_code == 200
+
+
+def test_chart_period_validation_rejects_bad_period():
+    """非法周期 → 400。**不取数**，所以能留在默认回归里。
+
+    这是上面那条 ``@pytest.mark.live`` 用例的「快版本」：参数校验逻辑
+    在进入取数之前就该返回，网络是否可用与此无关。
+    """
+    from fastapi.testclient import TestClient
+
+    from kagent.api.app import create_app
+    from kagent.api.event_bus import EventBus
+    from kagent.live import api_iv_chart
+    from kagent.memory.store import InMemoryMemoryStore
+
+    c = TestClient(create_app(InMemoryMemoryStore(), EventBus()))
+    for bad in (7, 0, -1, 2, 120):
+        r = c.get(f"/api/v2/iv/chart/000001?period={bad}")
+        assert r.status_code == 400, f"period={bad} 应被拒绝，实得 {r.status_code}"
+    # 允许的周期集合必须与常量同源，避免两处各写一份
+    assert api_iv_chart.PERIODS == (1, 5, 15, 30, 60)
 
 
 def test_chart_aggregate_buckets_preserve_volume():

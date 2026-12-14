@@ -21,6 +21,147 @@ FIXTURE_DIR = os.path.join(
 )
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _isolate_pool_store(tmp_path_factory):
+    """把 ``pool_store`` 的数据目录重定向到 tmp，**禁止任何测试写进生产 data/**。
+
+    ## 为什么必须有这个
+
+    ``LiveMarketService._build_snapshot()`` 内部会 ``pool_store.save_limit_up(...)``。
+    任何调用它的用例（``test_fail_limit_breadth``、``test_sentiment_persistence`` 等）
+    即使把 ``cache_dir`` 指到 tmp，``pool_store.DIR`` 仍指向仓库的
+    ``data/settings/pool/``——于是**测试夹板数据被写进了生产目录**。
+
+    实测代价（2026-12-14）：``limit_up_2026-12-14.json`` 被写成了
+    ``[{"code":"600000","name":"封板0"}, ...]`` 这类夹板数据，
+    随后真实的「昨日涨停溢价 / 晋级率」都读到了它 →
+    ``prev_pool_n`` 从 61 掉到 10，``promotion_rate`` 从 26.23% 变成 0。
+    **测试全绿，用户看到的数是错的**——这是最坏的一种失效。
+
+    ## 为什么必须是 session 作用域
+
+    第一版写成 ``function`` 作用域，**仍然污染**：pytest 的 fixture 设置顺序是
+    ``module`` 级先于 ``function`` 级。``test_fail_limit_breadth.py`` 的 ``breadth``
+    是 ``scope="module"``，它在 function 级 autouse 建立**之前**就调了
+    ``_build_snapshot()``，那次写入照样落在生产目录。``--setup-plan`` 看得最清楚：
+
+        SETUP    M breadth              ← 先执行（DIR 还是生产目录）
+            SETUP    F _isolate_pool_store   ← 后建立，已经晚了
+
+    改成 session 作用域后，它在**第一个**测试之前就完成重定向。
+    这里直接用赋值+还原（不用 monkeypatch，session 作用域生命周期跨越多个用例）。
+    """
+    from kagent.live import pool_store
+
+    original = pool_store.DIR
+    pool_store.DIR = tmp_path_factory.mktemp("pool_isolated")
+    yield
+    pool_store.DIR = original
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _isolate_all_data_writes(tmp_path_factory):
+    """把**其余所有**指向仓库 ``data/`` 的写盘入口也重定向到 tmp。
+
+    ## 为什么这个 fixture 必须存在
+
+    上面那个 ``pool_store`` 隔离只覆盖了一个模块，而 docstring 写的是
+    「禁止任何测试写进生产 data/」——**说法比实现大**。实际还有一批模块级
+    常量指向真实仓库目录，被用例触达就会写进生产数据：
+
+    | 模块 | 常量 | 被谁写 |
+    |---|---|---|
+    | ``live.service`` | ``CACHE_DIR = data/cache/live`` | 快照 / 个股缓存 |
+    | ``live.theme_lines_history`` | ``_DIR`` | 题材线历史落盘 |
+    | ``live.verdict_ledger`` | ``DEFAULT_PATH`` | 判断卡结案 |
+    | ``live.judgement_flips`` | ``DEFAULT_PATH`` | 判断翻转 |
+    | ``live.review_settlement`` | ``DEFAULT_PATH`` | 复盘结算 |
+    | ``agents.review`` | ``settings.calibration_store_path`` | 校准样本（本轮新增写侧） |
+    | ``strategy.factor_weights`` / ``agents.advisors`` | ``DEFAULT_PATH`` / ``AUDIT_PATH`` | 权重与顾问审计 |
+    | ``strategy.history_data`` | ``CACHE_DIR = data/cache/history`` | 日 K 缓存 |
+
+    其中 ``calibration.json`` 的写侧是**本轮刚接上的**，而 ``scripts/test_gate.py``
+    只比对 ``data/settings/pool/``——新增的写路径当时完全在门禁视野之外。
+
+    这里统一改成 tmp：session 作用域保证在**第一个**用例之前生效
+    （``module`` 级 fixture 会绕过 ``function`` 级 autouse，见上一个 fixture）。
+    """
+    import kagent.agents.review as review_mod
+    import kagent.live.decisions_store as decisions_mod
+    import kagent.live.judgement_flips as flips_mod
+    import kagent.live.review_settlement as settle_mod
+    import kagent.live.service as service_mod
+    import kagent.live.session_archive as session_mod
+    import kagent.live.theme_lines_history as tlh_mod
+    import kagent.live.trace_memory as trace_mod
+    import kagent.live.verdict_ledger as vl_mod
+    import kagent.strategy.factor_weights as fw_mod
+    import kagent.strategy.history_data as hd_mod
+
+    tmp = tmp_path_factory.mktemp("data_isolated")
+    (tmp / "settings").mkdir()
+    (tmp / "memory").mkdir()
+    (tmp / "cache").mkdir()
+
+    patched: list[tuple[object, str, object]] = [
+        (service_mod, "CACHE_DIR", tmp / "cache" / "live"),
+        (hd_mod, "CACHE_DIR", tmp / "cache" / "history"),
+        (tlh_mod, "_DIR", tmp / "history" / "theme_lines"),
+        (vl_mod, "DEFAULT_PATH", tmp / "memory" / "verdict_log.jsonl"),
+        (flips_mod, "DEFAULT_PATH", tmp / "memory" / "flips.jsonl"),
+        (settle_mod, "DEFAULT_PATH", tmp / "memory" / "review_settlement.jsonl"),
+        (fw_mod, "DEFAULT_PATH", tmp / "settings" / "factor_weights.json"),
+        (fw_mod, "AUDIT_PATH", tmp / "settings" / "factor_weight_audit.jsonl"),
+        # 本轮补齐（`scripts/test_gate.py` 实测被测试改写的三处）：
+        # 三者原先都在隔离之外，于是「跑一遍全量 = 往生产记忆中追加测试数据」。
+        (trace_mod, "DEFAULT_PATH", tmp / "memory" / "analysis_trace.jsonl"),
+        (decisions_mod, "DEFAULT_PATH", tmp / "memory" / "human_decisions.jsonl"),
+        (session_mod, "INDEX_PATH", tmp / "memory" / "hermes_index.json"),
+    ]
+    originals = [(mod, name, getattr(mod, name)) for mod, name, _ in patched]
+    for mod, name, value in patched:
+        setattr(mod, name, value)
+
+    # 校准库是「模块级单例 + settings 路径」，两边都要换：
+    # 单例已经按旧路径 load 过，只改 settings 不换实例等于没生效。
+    from kagent.metrics.calibration import CalibrationStore
+
+    cal_path = str(tmp / "calibration.json")
+    old_cal = review_mod._calibrators
+    review_mod._calibrators = CalibrationStore(cal_path)
+
+    yield
+
+    for mod, name, value in originals:
+        setattr(mod, name, value)
+    review_mod._calibrators = old_cal
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _disable_retry_backoff():
+    """测试里关掉取数重试的退避等待。
+
+    ## 为什么
+
+    ``LiveMarketService._retry`` 默认 ``tries=4, delay=0.7``，累计退避
+    0.7+1.4+2.1+2.8 ≈ **7 秒**。而测试用的 stub 对未实现的方法一律返回 ``[]``，
+    于是**每一次空返回都白等 7 秒**。
+
+    实测代价：``test_fail_limit_breadth`` 一个 setup 65.77s，
+    ``test_sentiment_persistence`` 两个用例各 36.6s——**138 秒占全量 63%**，
+    而它们测的逻辑本身毫秒级。
+
+    退避是**失败路径的等待策略**，与业务逻辑无关；测试里没有限流，
+    立刻失败反而更快暴露问题。生产默认值不受影响（仍为 1.0）。
+    """
+    from kagent.live.service import LiveMarketService
+
+    original = LiveMarketService.retry_backoff
+    LiveMarketService.retry_backoff = 0.0
+    yield
+    LiveMarketService.retry_backoff = original
+
+
 @pytest.fixture
 def fixture_dir() -> str:
     """离线 fixture 根目录（stocks/ + sectors/）。"""

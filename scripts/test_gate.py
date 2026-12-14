@@ -1,0 +1,195 @@
+"""测试门禁：把 docs/TESTING.md 的纪律变成可执行检查。
+
+## 它检查什么
+
+1. **默认回归必须全绿**（不含 live/slow/integration）
+2. **耗时不能劣化**——超过基线阈值就失败，逼你去看 `--durations`
+3. **测试不得污染生产数据目录**（跑前跑后对比 MD5）
+4. **不能静默新增 skip/xfail**（skip 会让「全绿」失真）
+
+## 用法
+
+    python scripts/test_gate.py            # 完整门禁
+    python scripts/test_gate.py --quick    # 只跑 + 校验污染（跳过耗时检查）
+
+退出码：0 通过；1 有门禁失败。
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import io
+import subprocess
+import sys
+from pathlib import Path
+
+sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
+
+ROOT = Path(__file__).resolve().parents[1]
+
+#: 需要防测试污染的生产目录。早先只看 ``data/settings/pool``——而本轮新接的
+#: ``data/calibration.json``、``data/memory/*.jsonl``、``data/history/theme_lines``
+#: 全在视野之外。只守一个目录，等于把「已守住」误当成「都守住了」。
+#: 注意 ``data/settings`` 已包含 ``pool/`` 子目录，不必重复列举。
+PROTECTED_DIRS = (
+    ROOT / "data" / "settings",
+    ROOT / "data" / "memory",
+    ROOT / "data" / "history" / "theme_lines",
+)
+#: 单文件形式的写盘目标（不在目录 glob 里，单独点名）
+PROTECTED_FILES = (
+    ROOT / "data" / "calibration.json",
+)
+
+#: 基线：1921 例约 53s（2026-12-14，已关闭重试退避）。
+#: 留 60% 余量：慢到这个程度说明有新用例在真实等待，值得排查。
+BASELINE_SECONDS = 90.0
+
+
+def _md5_tree(d: Path) -> dict[str, str]:
+    """目录下（含一级子目录）所有 json/jsonl 的 MD5，键为相对路径。"""
+    if not d.exists():
+        return {}
+    out: dict[str, str] = {}
+    for p in d.rglob("*"):
+        if p.is_file() and p.suffix in (".json", ".jsonl"):
+            out[str(p.relative_to(d))] = hashlib.md5(p.read_bytes()).hexdigest()
+    return out
+
+
+def _snapshot() -> dict[str, str]:
+    """受保护区的整体快照（目录 + 单文件）。"""
+    snap: dict[str, str] = {}
+    for d in PROTECTED_DIRS:
+        for k, v in _md5_tree(d).items():
+            # 用相对仓库的路径做键，避免不同层同名文件互相覆盖
+            snap[str((d / k).relative_to(ROOT))] = v
+    for f in PROTECTED_FILES:
+        if f.exists():
+            snap[str(f.relative_to(ROOT))] = hashlib.md5(f.read_bytes()).hexdigest()
+    return snap
+
+
+#: 后端常驻进程会持续改写的路径特征（快照 / 脉冲流水 / 实时缓存）。
+#: 这些文件的变化**不能**当作「测试污染」的定论，但也不能当作通过。
+_BACKEND_WRITE_HINTS = (
+    "cache\\live", "cache/live",
+    "memory\\judgement_history", "memory/judgement_history",
+    "memory\\signal_ledger", "memory/signal_ledger",
+    "memory\\stock_analysis", "memory/stock_analysis",
+    "memory\\analysis_trace", "memory/analysis_trace",
+    "memory\\daily", "memory/daily",
+    "hermes_index", "watchlist.json", "settings\\pool", "settings/pool",
+    "history\\theme_lines", "history/theme_lines",
+)
+
+
+def _looks_like_backend_write(path: str) -> bool:
+    """该路径是否属于后端脉冲会实时改写的范围。"""
+    return any(h in path for h in _BACKEND_WRITE_HINTS)
+
+
+def _backend_running() -> int | None:
+    """探测 8000 端口是否有后端在跑（返回 PID 或 None）。
+
+    优先读 ``/health``；连不上返回 ``None``（视为没起后端）。
+    **探测到在跑但不能确定 PID 时返回 -1**——不能返回 None，
+    否则 `if running:` 会把「后端在跑」误判成「没起后端」，
+    污染就会被当成测试改写的铁证。
+    """
+    try:
+        import json as _json
+        import urllib.request
+
+        with urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=1.5) as r:
+            body = _json.loads(r.read().decode("utf-8") or "{}")
+        if isinstance(body, dict) and body.get("pid"):
+            return int(body["pid"])
+        return -1
+    except Exception:  # noqa: BLE001 - 探测失败 == 没起后端
+        return None
+
+
+def _run(args: list[str]) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, "-m", "pytest", *args],
+        cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--quick", action="store_true", help="跳过耗时检查")
+    args = ap.parse_args()
+
+    failures: list[str] = []
+
+    print("[1/3] 生产数据目录保护检查（跑之前建快照）")
+    before = _snapshot()
+    print(f"      {len(before)} 个文件")
+
+    print("[2/3] 默认回归（不含 live / slow / integration）")
+    proc = _run(["-q", "-p", "no:faulthandler"])
+    tail = (proc.stdout or "").strip().splitlines()[-3:]
+    for line in tail:
+        print("      " + line)
+    if proc.returncode != 0:
+        failures.append(f"测试失败（exit={proc.returncode}）")
+        print("\n--- 失败详情（尾部）---")
+        print("\n".join((proc.stdout or "").splitlines()[-40:]))
+
+    # 解析 "1921 passed, 2 deselected in 53.35s"
+    seconds = None
+    for line in (proc.stdout or "").splitlines()[::-1]:
+        if " in " in line and ("passed" in line or "failed" in line):
+            try:
+                seconds = float(line.rsplit(" in ", 1)[1].rstrip("s").strip())
+            except ValueError:
+                pass
+            break
+
+    if " skipped" in (proc.stdout or "") and "skipped" in tail[-1]:
+        failures.append("出现了 skip——skip 会让「全绿」失真，请确认是否为预期")
+
+    print("\n[3/3] 生产数据目录未被污染")
+    after = _snapshot()
+    changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
+    if changed:
+        # 后端常驻进程也在往同一个 data/ 写（快照、judgement_history、
+        # signal_ledger……）。有后端在跑时，这里的差异**无法归因给测试**：
+        # 既可能是真污染，也可能只是后端脉冲。如实报「不确定」，不当通过。
+        running = _backend_running()
+        if running and all(_looks_like_backend_write(k) for k in changed):
+            print(f"      ⚠️ 有后端在跑（PID {running}），以下变化无法归因，"
+                  f"请停掉后端复跑：{changed}")
+            failures.append(
+                f"无法判定污染（后端运行中）：{changed}——停后端后复跑确认")
+        else:
+            failures.append(f"生产数据被测试改写：{changed}")
+            print(f"      ❌ 变化：{changed}")
+    else:
+        print("      ✅ 无变化")
+
+    if not args.quick:
+        print(f"\n[耗时] 基线 {BASELINE_SECONDS:.0f}s")
+        if seconds is None:
+            failures.append("无法解析耗时")
+        elif seconds > BASELINE_SECONDS:
+            failures.append(f"耗时 {seconds:.1f}s 超过基线 {BASELINE_SECONDS:.0f}s")
+            print(f"      ❌ {seconds:.1f}s —— 用 --durations=20 查根因")
+        else:
+            print(f"      ✅ {seconds:.1f}s")
+
+    print("\n" + "=" * 52)
+    if failures:
+        print("门禁未通过：")
+        for f in failures:
+            print("  ✗", f)
+        return 1
+    print("门禁通过 ✅")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
