@@ -134,6 +134,23 @@ def _f(v, default: float = 0.0) -> float:
         return default
 
 
+def _bar_high(bar: dict) -> float:
+    """一根日线的最高价。兼容实盘 ``high`` 与历史数据集 ``h`` 两套字段名。"""
+    v = bar.get("high")
+    if v is None:
+        v = bar.get("h")
+    return _f(v)
+
+
+def _bar_date(bar: dict) -> str:
+    """一根日线的日期（``YYYY-MM-DD``）。兼容 ``datetime`` / ``date`` / ``d``。"""
+    for k in ("datetime", "date", "d"):
+        v = bar.get(k)
+        if v:
+            return str(v)
+    return ""
+
+
 def limit_up_price_of(row: dict) -> float:
     """该行对应的涨停价：优先交易所给的 ``buy_price_limit``，其次快照算好的
     ``limit_up_price``（交易所口径，同上），都没有才按昨收自算。
@@ -382,10 +399,34 @@ def evaluate_setup(row: dict, *, sector_limit_ups: int = 0,
 
 
 def rank(setups: list[Setup], limit: int = 5) -> list[Setup]:
-    """按（盈亏比, 得分）排序并去重。"""
+    """按「跨模板可比」的口径排序并去重。
+
+    ## 为什么不能直接按 ``risk_reward`` 排序（P0-1b 实测的坑）
+
+    两类模板的止损幅度是**不同**的（中军 6% / 回踩 3%）。
+    RR = 空间 / 止损，止损越小 RR 天然越大——实测同一天里：
+
+    | 模板 | 典型 RR | 得分 |
+    |---|---|---|
+    | 回踩确认（3% 止损） | **4.62** | 5.7 |
+    | 中军蓄势（6% 止损） | 2.91 | 40.9 |
+
+    按 RR 降序排，回踩会**稳定挤占**全部 ``top_n`` 名额，
+    即使它的得分只有 5.7 分。实测后果：508 笔里 505 笔是回踩、
+    3 笔是中军，整体胜率从 46.9% 掉到 38.8%。
+
+    **跨模板比较 RR 本身没有意义**——它可比的只有同模板内部。
+    正确的比较口径是「**每单位风险的期望收益**」，而两份模板的胜率
+    先验都是同一个（``kelly.PRIOR_WIN_RATE``），此时 RR 的差别只代表
+    「止损紧不紧」，不代表「机会更好」。
+
+    所以排序改为：
+    1. 先按**得分**（模板内部的证据强度，0~100，同尺度）；
+    2. 同分再按 RR 降序（同模板内仍然有意义）。
+    """
     seen: set[str] = set()
     out: list[Setup] = []
-    for s in sorted(setups, key=lambda x: (-x.risk_reward, -x.score)):
+    for s in sorted(setups, key=lambda x: (-x.score, -x.risk_reward)):
         if s.code in seen:
             continue
         seen.add(s.code)
@@ -407,7 +448,16 @@ def enrich_with_kline(row: dict, kline: list[dict], *, lookback: int = 20,
     回踩模板**必须有** ``dd_20d`` 才能判断「回踩了多少」，缺就如实淘汰；
     所以这里取不到就**不写这两个键**（保持"缺数据"语义），不填 0 假装没回撤。
 
-    :param kline: ``stock_kline`` 返回的日线（**升序**，旧→新）。
+    :param kline: 日线（**升序**，旧→新）。同时接受两种字段命名：
+
+        | 来源 | 日期键 | 最高价键 |
+        |---|---|---|
+        | ``stock_kline``（实盘） | ``datetime`` / ``date`` | ``high`` |
+        | 历史数据集 ``history_dataset``（回测） | ``d`` | ``h`` |
+
+        ⚠️ 曾只认实盘那套命名，导致**回测里 ``dd_20d`` 恒为 None**，
+        回踩确认模板在 257 个交易日里命中 0 只（P0-1b 实测）。
+        这不是模板的问题，是"同一份数据两种字段名"没人对齐。
     :param today: 当日日期 ``YYYY-MM-DD``。给出时把**当天那根**从「前高」里排除；
         不给时按「最后一根是今日」处理。
 
@@ -417,18 +467,18 @@ def enrich_with_kline(row: dict, kline: list[dict], *, lookback: int = 20,
     回踩模板因此永远判「还没回踩」。
     """
     out = dict(row)
-    bars = [k for k in (kline or []) if _f(k.get("high")) > 0]
+    bars = [k for k in (kline or []) if _bar_high(k) > 0]
     if len(bars) < 2:
         return out
     if today:
         prev = [k for k in bars
-                if str(k.get("datetime") or k.get("date") or "")[:10] != today]
+                if _bar_date(k)[:10] != today]
         prev = prev[-lookback:]
     else:
         prev = bars[:-1][-lookback:]
     if not prev:
         return out
-    hi = max(_f(k.get("high")) for k in prev)
+    hi = max(_bar_high(k) for k in prev)
     close = _f(out.get("close"))
     if hi <= 0 or close <= 0:
         return out

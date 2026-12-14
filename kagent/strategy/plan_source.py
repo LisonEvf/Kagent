@@ -448,7 +448,61 @@ def _candidate_pool(ds, date: str, *, breadth: dict, top_n: int,
         if row:
             pool.append(row)
             seen.add(code)
+
+    # 第四路：**20 日高点回撤落在 [PB_MIN_DD, PB_MAX_DD] 的票**
+    #
+    # 为什么必须单独加这一路（P0-1b 实测）：前三路是「涨得猛的 / 成交大的 /
+    # 热门板块的」——它们在定义上就偏向**当日强势**，而回踩确认要的是
+    # 「涨过一波、今天缩量回踩」的票，恰好不在任何一路里。
+    # 实测：前三路 83121 个候选里回踩模板命中 **0** 只，不是模板坏了，是池子里没有。
+    for row in _pullback_candidates(ds, date, limit=top_n):
+        if row["code"] in seen:
+            continue
+        pool.append(row)
+        seen.add(row["code"])
     return pool
+
+
+def _pullback_candidates(ds, date: str, *, limit: int) -> list[dict]:
+    """按「距 20 日高点回撤 3~12%」筛候选（回踩确认模板的专属通道）。
+
+    只做**粗筛**（回撤 + 缩量），精确判据交给 ``entry_setups.evaluate_setup``
+    ——两处都要保持同源阈值，所以这里直接 import 它的常量，不另写一套。
+    """
+    from kagent.strategy.entry_setups import PB_MAX_DD, PB_MAX_VOL_RATIO, PB_MIN_DD
+
+    idx = ds.index()
+    out: list[tuple[float, dict]] = []
+    for code in ds.klines:
+        per = (idx.get(code) or {}).get(date)
+        if per is None:
+            continue
+        cur = ds.bar_on(code, date)
+        if cur is None:
+            continue
+        upto = ds.bars_upto(code, date)
+        if len(upto) < 22:
+            continue
+        prev20 = upto[-21:-1]          # 不含今日
+        hi = max(float(b.get("h") or 0) for b in prev20)
+        close = float(cur.get("c") or 0)
+        if hi <= 0 or close <= 0:
+            continue
+        dd = (hi - close) / hi * 100.0
+        if not (PB_MIN_DD <= dd <= PB_MAX_DD):
+            continue
+        prev5 = upto[-6:-1]
+        avg_v = (sum(float(b.get("v") or 0) for b in prev5) / len(prev5)) if prev5 else 0.0
+        vr = (float(cur.get("v") or 0) / avg_v) if avg_v > 0 else 0.0
+        if vr > PB_MAX_VOL_RATIO:      # 缩量才叫回踩
+            continue
+        row = _row_for(ds, code, date)
+        if row is None:
+            continue
+        # 回撤值顺手带上，evaluate_setup 要用 dd_20d；enrich 会再算一次（同源）
+        out.append((dd, row))
+    out.sort(key=lambda t: -t[0])      # 回撤越大越优先（越接近支撑）
+    return [r for _, r in out[:limit]]
 
 
 def _row_for(ds, code: str, date: str) -> dict | None:

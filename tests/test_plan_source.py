@@ -445,3 +445,49 @@ def test_dataset_without_shares_yields_none_not_zero():
     ds = _ds(20)
     assert ds.shares == {}
     assert ds.float_mv_yi("600000", "2026-01-06") is None
+
+
+# ---------------------------------------------------------------- 日 K 字段命名（P0-1b）
+
+
+def test_enrich_accepts_history_dataset_field_names():
+    """``enrich_with_kline`` 必须同时认实盘（high/datetime）与历史（h/d）两套字段名。
+
+    实测踩到：只认 ``high``/``datetime`` 时，回测里 ``dd_20d`` 恒为 None，
+    回踩确认模板在 257 个交易日里命中 **0** 只——不是模板坏了，
+    是「同一份数据两种字段名」没人对齐。
+    """
+    from kagent.strategy import entry_setups
+
+    row = {"code": "600001", "name": "合成甲", "close": 9.5}
+    hist_bars = [
+        {"d": "2026-01-01", "o": 9.0, "h": 10.0, "l": 8.9, "c": 9.2},
+        {"d": "2026-01-02", "o": 9.2, "h": 10.5, "l": 9.0, "c": 9.8},  # 前高 10.5
+        {"d": "2026-01-03", "o": 9.8, "h": 9.9, "l": 9.4, "c": 9.5},   # 今日
+    ]
+    out = entry_setups.enrich_with_kline(row, hist_bars, today="2026-01-03")
+    assert out.get("high_20d") == pytest.approx(10.5)
+    assert out.get("dd_20d") == pytest.approx(round((10.5 - 9.5) / 10.5 * 100, 2))
+
+    # 实盘那套命名同样要认
+    live_bars = [
+        {"datetime": "2026-01-01", "high": 10.0, "close": 9.2},
+        {"datetime": "2026-01-02", "high": 10.5, "close": 9.8},
+        {"datetime": "2026-01-03", "high": 9.9, "close": 9.5},
+    ]
+    out2 = entry_setups.enrich_with_kline(row, live_bars, today="2026-01-03")
+    assert out2.get("high_20d") == pytest.approx(10.5)
+
+
+def test_enrich_excludes_today_from_high():
+    """今日那根不能算进前高——否则创新高的票 dd 恒为负，回踩永远不触发。"""
+    from kagent.strategy import entry_setups
+
+    row = {"code": "600001", "name": "合成甲", "close": 10.6}
+    bars = [
+        {"d": "2026-01-01", "h": 10.0, "c": 9.2},
+        {"d": "2026-01-02", "h": 10.2, "c": 9.8},
+        {"d": "2026-01-03", "h": 10.7, "c": 10.6},   # 今日创新高
+    ]
+    out = entry_setups.enrich_with_kline(row, bars, today="2026-01-03")
+    assert out.get("high_20d") == pytest.approx(10.2), "今日高点应被排除"
