@@ -197,10 +197,13 @@ class JudgementSource:
     #: 「候选通道」：历史日 K 没有市值字段，中军模板的「市值≥30亿」硬闸门会
     #: 把所有候选一律淘汰（D15-05 实测 257 天 0 笔）。
     #: ``True`` = 允许市值缺失时继续评估中军模板，**且报告必须标注「未过滤市值」**。
-    #: 这不是「补了市值」，而是「把市值从准入条件降级为未知项」——
-    #: 它的结论只能回答「除市值外的其余判据能不能产出标的」，**不能**回答
-    #: 「中军模板有效吗」。两者必须分开说（D15-06）。
-    allow_missing_mv: bool = True
+    #:
+    #: **默认已改为 False**（D15-08）：P0-1b 引入了股本快照
+    #: （``data/history/shares.json`` → ``Dataset.float_mv_yi()``），
+    #: 市值现在是真实派生值。若继续默认 True，一旦快照缺失就会被
+    #: 「未过滤」通道**静默掩盖**——那等于把新修的 bug 藏起来。
+    #: 只有在明确要做「除市值外的判据」对照实验时才打开，并必须标注。
+    allow_missing_mv: bool = False
 
     #: 入场模板在「历史数据集」里缺哪两样东西，以及各自的影响。
     #: 这两项**故意做成可读的类属性**，因为它们是「决策口径回测为什么可能为 0」的
@@ -470,7 +473,9 @@ def _row_for(ds, code: str, date: str) -> dict | None:
         "amount_yi": round(amount / 1e8, 2),
         "vol_ratio": round((float(cur.get("v") or 0) / avg_v) if avg_v > 0 else 0.0, 3),
         "vol_ratio_is_approx": True,
-        "mv_yi": None,
+        # 流通市值：有股本快照就按「股本 × 当日收盘」派生（P0-1b）；
+        # 没有快照则如实 None —— 下游会判「缺市值数据」而不是「市值 0 亿」。
+        "mv_yi": ds.float_mv_yi(code, date) if hasattr(ds, "float_mv_yi") else None,
         "main_net_yi": None,
         "limit_pct": round(true_limit_pct(code, name) * 100, 2),
     }

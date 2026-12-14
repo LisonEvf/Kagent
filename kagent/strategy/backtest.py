@@ -255,6 +255,10 @@ def run_backtest(
             # 扣费前后期望都是 −0.0055R，成本看似生效、实则只扣了一次且扣错了口径）。
             r1 = (sig.get("returns") or {}).get("1")
             sig["r_multiple"] = round(weight * (float(r1) / 100.0) / stop_pct, 4) if r1 is not None else None
+            # 把**毛**离场收益也存一份：``exit_return`` 读的是 ``returns``，
+            # 而 ``apply`` 是原地扣费的 —— 不存这一份，汇总里的「毛均收益」
+            # 会等于「净均收益」（实测踩到：per_trade_raw_pct 与 net 全同为 -0.0569）。
+            sig["exit_return_gross"] = exit_return(sig)
             # 成本：只对**真成交**的样本扣，且扣在收益上（不是扣在 R 上），
             # 这样「未成交/未平仓」不会被成本误伤。
             sig["cost_pct"] = cost.apply(sig.get("returns") or {})
@@ -327,6 +331,18 @@ class _CostModel:
 
 def _net_exit_return(sig: dict) -> float | None:
     """扣成本后的「离场日收益」（%）。口径与 :func:`exit_return` 完全一致。"""
+    return exit_return(sig)
+
+
+def _gross_exit_return(sig: dict) -> float | None:
+    """**扣成本前**的离场日收益（%）。
+
+    优先读逐笔时存下的 ``exit_return_gross``（扣费前快照）；
+    老数据/未扣费的样本没有这个键时退回 ``exit_return``。
+    """
+    if "exit_return_gross" in sig:
+        v = sig["exit_return_gross"]
+        return None if v is None else float(v)
     return exit_return(sig)
 
 
@@ -587,7 +603,9 @@ def summarize(per_day: list[DayResult]) -> dict:
     # D11-25：**逐笔口径**（不累乘、不假设天天满仓），与上面的权益曲线互为对照。
     # 权益曲线按「每天 3 只 × 仓位权重」连续复利，隐含「天天都有 3 个可成交标的」；
     # 真实交易里连续空仓与集中出手交替出现，所以逐笔期望更保守、也更能用于决策。
-    per_trade_ret = [exit_return(s) for s in filled]
+    # 毛口径必须读 ``exit_return_gross``（扣费前的快照），不能读 ``exit_return``
+    # ——后者读的是已被原地扣过成本的 ``returns``。
+    per_trade_ret = [_gross_exit_return(s) for s in filled]
     per_trade_vals = [float(x) * float(s["weight"]) / 100.0
                       for s, x in zip(filled, per_trade_ret) if x is not None]
     per_trade_mean = (sum(per_trade_vals) / len(per_trade_vals)) if per_trade_vals else None
@@ -604,7 +622,7 @@ def summarize(per_day: list[DayResult]) -> dict:
                       if net_multiples else None)
     net_raw = None
     if cost_hits:
-        nr = [exit_return(s) for s in filled]
+        nr = [exit_return(s) for s in filled]      # 扣费后（原地改过的 returns）
         nr = [float(x) for x in nr if x is not None]
         net_raw = round(sum(nr) / len(nr), 4) if nr else None
 

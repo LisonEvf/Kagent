@@ -235,6 +235,33 @@ def test_gross_r_is_computed_before_cost_mutation():
     assert gross - net == pytest.approx(weight * (0.41 / 100.0) / stop_pct)
 
 
+def test_summary_gross_and_net_returns_are_different():
+    """汇总层的毛/净**均收益**不能相同（不依赖能否构造出成交样本）。
+
+    ``_CostModel.apply`` 原地改 ``returns``，``exit_return`` 读的就是它 ——
+    若汇总仍用 ``exit_return`` 取"毛"值，两者会分毫不差
+    （实测踩到：per_trade_raw_pct 与 net 全同为 −0.0569）。
+
+    这里直接构造一个「已扣费的一笔」去调 ``summarize``，
+    断言它读的是扣费前的快照 ``exit_return_gross``。
+    """
+    sig = {
+        "code": "600001", "code_": "x", "status": "filled", "win": True,
+        "weight": 0.2, "r_multiple": 0.5, "r_multiple_net": 0.4,
+        "cost_pct": 0.41,
+        # 模拟 apply() 之后的 returns（已扣 0.41）
+        "returns": {"1": 0.59},
+        # 扣费前快照
+        "exit_return_gross": 1.0,
+    }
+    day = backtest.DayResult(date="2026-01-06", regime="STRUCTURE",
+                             signals=[sig])
+    s = backtest.summarize([day])
+    assert s["per_trade_raw_pct"] == pytest.approx(1.0), "毛口径必须读 exit_return_gross"
+    assert s["per_trade_raw_pct_net"] == pytest.approx(0.59), "净口径读扣费后的 returns"
+    assert s["per_trade_raw_pct"] > s["per_trade_raw_pct_net"]
+
+
 # ---------------------------------------------------------------- 诊断
 
 
@@ -390,8 +417,31 @@ def test_live_plan_source_never_uses_candidate_channel():
     assert offenders == [], f"候选通道泄漏进了实盘：{offenders}"
 
 
-def test_judgement_source_defaults_to_candidate_channel():
-    """回测口径默认走候选通道（否则又是 0 笔），并如实统计 mv_unfiltered。"""
+def test_judgement_source_defaults_to_real_market_cap():
+    """默认**不再**走候选通道（D15-08）。
+
+    P0-1b 引入股本快照后市值是真实派生值，候选通道必须默认关闭——
+    否则「快照缺失」会被「未过滤」静默掩盖，等于把新修的 bug 藏起来。
+    """
     src = plan_source.JudgementSource()
-    assert src.allow_missing_mv is True
+    assert src.allow_missing_mv is False
     assert "mv_unfiltered" in src.probe()
+
+
+def test_dataset_derives_float_mv_from_shares():
+    """有股本快照时，``float_mv_yi`` 必须给出「股本 × 当日收盘」的真实值。"""
+    ds = _ds(20)
+    ds.shares = {"600000": {"float": 1e9, "total": 1.2e9}}
+    # 600000 在 2026-01-06 的 close = 10.0 * 1.1 = 11.0 → 1e9 × 11.0 = 110 亿
+    assert ds.float_mv_yi("600000", "2026-01-06") == pytest.approx(110.0)
+    # 没有股本的票 → None（不是 0）
+    assert ds.float_mv_yi("600001", "2026-01-06") is None
+    # 有股本但没有当日价 → None
+    assert ds.float_mv_yi("600000", "2000-01-01") is None
+
+
+def test_dataset_without_shares_yields_none_not_zero():
+    """没有股本快照时市值必须是 None —— 「缺数据」不能退化成「市值 0 亿」。"""
+    ds = _ds(20)
+    assert ds.shares == {}
+    assert ds.float_mv_yi("600000", "2026-01-06") is None
