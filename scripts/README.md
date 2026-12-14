@@ -18,7 +18,7 @@
 | 脚本 | 用途 |
 |---|---|
 | `build_history_dataset.py` | 构建全 A 历史数据集（257 交易日） |
-| `run_backtest.py` | 入场模板 / 策略回测 |
+| `run_backtest.py` | 策略回测（`--plan-source proxy\|judgement`，见 [REMEDIATION_PLAN P0-1](../docs/REMEDIATION_PLAN.md)） |
 | `calibrate_regime.py` | 四因子 regime 阈值标定 |
 | `diagnose_regime_stability.py` | regime 标签稳定性诊断（对应 `@slow` 用例） |
 | `bench_graph_vs_live.py` | LangGraph 状态机 vs 在线链路性能对照 |
