@@ -337,8 +337,15 @@ def test_quality_attached_to_snapshot_not_service(tmp_path):
 def test_degraded_snapshot_marks_itself(tmp_path):
     """取数失败回退磁盘时，返回的快照自身带 quality=degraded 与原因。"""
     svc = _service(tmp_path)
-    (tmp_path / "key_x.json").write_text(json.dumps({"quality": "ok", "v": 9}),
-                                         encoding="utf-8")
+    # 必须用**生产写入方式**落盘：``_write_disk`` 会包一层
+    # ``{"_schema": SNAPSHOT_SCHEMA, "value": ...}``，而 ``_read_disk`` 见到
+    # ``_schema`` 不符就直接丢弃并返回 None（连文件一起删）。
+    #
+    # 旧用例裸写 ``{"quality": "ok", "v": 9}``，于是永远走不到降级分支——
+    # 它测的是一条**生产不会发生**的路径，用例一"修好"就会暴露出它从未真正
+    # 覆盖过 degraded。这里改用 ``svc._write_disk``，让夹具格式与生产同源。
+    svc._write_disk("key_x", {"quality": "ok", "v": 9})
+    assert (tmp_path / "key_x.json").exists()
 
     def boom():
         raise RuntimeError("行情源挂了")
@@ -346,10 +353,30 @@ def test_degraded_snapshot_marks_itself(tmp_path):
     val = svc.cached("key_x", 60, boom)
     assert val["quality"] == "degraded"
     assert "行情源挂了" in val["quality_reason"]
+    # 兜底读出来的是磁盘上的旧值，业务字段不能被降级标记冲掉
+    assert val["v"] == 9
     from kagent.runtime import faults
 
     assert faults.snapshot()["by_scope"].get("live.cached", 0) >= 1
     faults.reset()
+
+
+def test_corrupt_disk_cache_is_rejected_not_served(tmp_path):
+    """反向守护：结构版本不符的磁盘缓存必须被丢弃，且不允许冒充 degraded 数据。
+
+    与上一条配对——上一条证明「合法外壳 → 能降级」，这一条证明
+    「非法外壳 → 宁可抛异常也不把错结构喂给下游」。
+    """
+    svc = _service(tmp_path)
+    (tmp_path / "key_y.json").write_text(json.dumps({"quality": "ok", "v": 9}),
+                                         encoding="utf-8")
+
+    def boom():
+        raise RuntimeError("行情源挂了")
+
+    with pytest.raises(RuntimeError, match="行情源挂了"):
+        svc.cached("key_y", 60, boom)
+    assert not (tmp_path / "key_y.json").exists(), "版本不符的缓存文件应被清理"
 
 
 def test_later_success_does_not_clear_other_snapshot_quality(tmp_path):

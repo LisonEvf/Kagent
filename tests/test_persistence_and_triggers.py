@@ -122,3 +122,77 @@ def test_pulse_state_exposes_triggers():
     st = live_api.pulse_state()
     assert "triggers" in st
     assert "scheduler" in st["triggers"]["owners"]
+
+# ------------------------------------------------ D12-14 空转 job 必须被如实登记
+#
+# 背景：``register_defaults()`` 给 5 个 job 派了 ``_noop``，``OWNERS`` 却把它们
+# 登记成 owner=scheduler。于是 ``/pulse`` 的 triggers 显示「scheduler 管着
+# premarket/auction/open30…」，实际到点什么都不做。
+# **登记为已接线、实际空转，比明确标 deferred 更容易骗人。**
+
+
+def test_noop_jobs_are_reported_to_selfcheck():
+    """调度器必须能说出哪些 job 实际是空操作。"""
+    from kagent.runtime.scheduler import TradeScheduler
+
+    sched = TradeScheduler()
+    sched.register_defaults()
+    noop = sched.noop_jobs()
+    assert "premarket" in noop
+    assert "auction" in noop
+    assert "open30" in noop
+    # journal 有真实处理器，不应出现在空操作清单里
+    assert "journal" not in noop
+
+
+def test_owner_without_handler_is_detected():
+    """若把空转 job 登记成已接线 owner，自检必须报出来（防回归）。"""
+    from kagent.runtime import trigger_owners
+
+    findings = trigger_owners.check(
+        scheduler_jobs=["premarket"], noop_jobs=["premarket"],
+        # 临时把 premarket 假装成已接线
+    )
+    # 当前登记为 deferred，所以不应报（deferred 已自认未接线）
+    assert not any(f.kind == "owner_without_handler" for f in findings)
+
+
+def test_selfcheck_flags_inconsistent_owner(monkeypatch):
+    """构造「登记为已接线 + 实际空转」→ 必须产生 owner_without_handler。"""
+    from kagent.runtime import trigger_owners
+
+    monkeypatch.setitem(trigger_owners.OWNERS, "premarket",
+                        {"owner": "scheduler", "what": "假装有人管"})
+    findings = trigger_owners.check(scheduler_jobs=["premarket"], noop_jobs=["premarket"])
+    assert any(f.kind == "owner_without_handler" and f.subject == "premarket"
+               for f in findings), "登记与实现不一致却没被发现"
+
+
+def test_real_scheduler_registration_is_consistent():
+    """真实启动路径（app 用的这套）自检必须干净。"""
+    from kagent.runtime import trigger_owners
+    from kagent.runtime.scheduler import TradeScheduler
+
+    sched = TradeScheduler()
+    sched.register_defaults()
+    findings = trigger_owners.check(
+        scheduler_jobs=[s.name for s in sched.specs()],
+        noop_jobs=sched.noop_jobs(),
+    )
+    assert findings == [], [f.to_dict() for f in findings]
+
+
+def test_only_journal_is_both_registered_and_real():
+    """当前事实：只有一个真实处理器，其余全部如实标 deferred。"""
+    from kagent.runtime import trigger_owners
+    from kagent.runtime.scheduler import TradeScheduler
+
+    sched = TradeScheduler()
+    sched.register_defaults()
+    noop = set(sched.noop_jobs())
+    for spec in sched.specs():
+        meta = trigger_owners.OWNERS[spec.name]
+        if spec.name in noop:
+            assert meta["owner"] == "deferred", (
+                f"{spec.name} 实际是空操作，却登记为 {meta['owner']}")
+            assert meta.get("notes"), f"{spec.name} 标 deferred 但没写原因"

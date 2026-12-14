@@ -12,8 +12,10 @@ import sys
 import threading
 import types
 import time
+from dataclasses import dataclass, field
 from datetime import datetime
 from types import SimpleNamespace
+from typing import Callable
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
@@ -44,17 +46,23 @@ from kagent.live.narrator import get_narrator
 from kagent.live.pulse import TRADING_PHASES, llm_allowed, poll_interval
 from kagent.live.service import (
     LiveMarketService,
+    candidate_rows,
     is_lunch_break,
     market_open_now,
     next_trading_day,
     session_phase,
 )
+from opentdx import PERIOD
 from kagent.strategy import gating, history_stats, kelly, playbook, regime
 from kagent.strategy import selection as strategy_selection
 from kagent.strategy.paper_engine import get_engine as get_paper_engine
 from kagent.strategy.paper_engine import reset_engine as reset_paper_engine
 
 router = APIRouter(prefix="/api/v2", tags=["ui-v2"])
+
+# 入场模板的日 K 请求上限：模板需要 high_20d/dd_20d（板块成分接口不返回），
+# 每只票一次日 K。用预筛把候选压到这个数量再取，避免几百只全量请求。
+SETUP_KLINE_MAX = 24
 
 _service: LiveMarketService | None = None
 _service_lock = threading.Lock()
@@ -348,6 +356,11 @@ def _alternatives_for(snap: dict, svc) -> dict:
                 continue
             row.setdefault("amount_yi", float(m.get("amount") or 0) / 1e8)
             row.setdefault("main_net_yi", float(m.get("main_net_amount") or 0) / 1e8)
+            # 候选池只带 ``main_net``（元），不带 ``main_net_amount``：
+            # 不补这一行，下面 setdefault 写进去的是 0 → 「主力净流出 +0.00 亿」
+            # 把所有候选判死（与 mv_yi 同一类缺陷，同一处爆发）。
+            if not row.get("main_net_yi"):
+                row["main_net_yi"] = float(row.get("main_net") or 0) / 1e8
             row["chg"] = round((close / pre - 1) * 100, 2)
             # 板块成分接口不返回 5/20 日涨幅：标注缺失（selection 会按中性处理位置分）
             row.pop("chg_5d", None)
@@ -362,7 +375,104 @@ def _alternatives_for(snap: dict, svc) -> dict:
         rows, sector_limit_ups=int(hot[0].get("limit_ups") or 0))
     out["basis"] = (f"来源：{' + '.join(h.get('name', '') for h in hot)} 真实成分 · "
                     f"已用快照候选池前置过滤")
+    # ---- 入场模板（中军蓄势 / 回踩确认）----
+    try:
+        out["setups"] = _setups_for(rows, svc, hot, today=str(snap.get("as_of") or ""))
+    except Exception as exc:  # noqa: BLE001 - 模板失败不影响替代候选
+        out["setups"] = {"available": False, "items": [],
+                         "note": f"入场模板不可用（{type(exc).__name__}）"}
     return out
+
+
+def _setups_for(rows: list[dict], svc, hot: list[dict], today: str = "") -> dict:
+    """对已通过的候选跑入场模板。
+
+    **请求量控制**：``dd_20d / high_20d`` 需要日 K，而板块成员有几百只。
+    所以先用（不依赖日 K 的）中军蓄势条件做一次低成本预筛，
+    只对预筛留下的前 ``SETUP_KLINE_MAX`` 只拉日 K——不做全量请求。
+    """
+    from kagent.data.limit_rules import true_limit_pct
+    from kagent.strategy import entry_setups as es
+
+    if not rows or svc is None:
+        return {"available": False, "items": [], "note": "无候选或服务不可用"}
+
+    # 低成本预筛：中军蓄势只看现价字段；回踩模板需要日 K，先不预筛掉它们。
+    # 按代码去重：一只票常同时属于多个热概念，不去重会重复出现在候选里
+    # （实测：石头科技/海尔智家各出现两次，拉两次日 K 还重复打分）。
+    seen_codes: set[str] = set()
+    pre: list[dict] = []
+    for r in rows:
+        code = str(r.get("code") or "")
+        if not code or code in seen_codes:
+            continue
+        chg = float(r.get("chg") or 0)
+        cap = true_limit_pct(code, str(r.get("name") or "")) * 100
+        if chg < 0 or chg >= cap * es.ZJ_EXTEND_RATIO:
+            continue                       # 下跌 / 追高的直接跳过
+        if float(r.get("vol_ratio") or 0) <= 0:
+            continue
+        seen_codes.add(code)
+        pre.append(r)
+    # 按成交额取前 N，控制日 K 请求数
+    pre.sort(key=lambda x: -(float(x.get("amount") or 0)))
+    pre = pre[:SETUP_KLINE_MAX]
+
+    enriched: list[dict] = []
+    client = svc.client() if hasattr(svc, "client") else None
+    kline_failed: list[str] = []
+    for r in pre:
+        row = dict(r)
+        try:
+            if client is not None:
+                from kagent.live.service import market_of
+                kl = client.stock_kline(market_of(str(r.get("code"))), str(r.get("code")),
+                                        PERIOD.DAILY, start=0, count=30)
+                # today 必须传：日 K 末根就是当日，不排除会让 dd_20d 变负
+                row = es.enrich_with_kline(row, kl or [], today=today)
+        except Exception as exc:  # noqa: BLE001 - 单只日 K 失败不影响其它
+            # 关键区别：日 K 拿不到的票**不能**混进 enriched 当「不匹配」。
+            # 少了 high_20d/dd_20d，它会以「距 20 日高点不符」这种理由被淘汰，
+            # 用户看到的是「这票不行」，真相是「我们没数据」——两种结论方向相反。
+            # 所以这里剔除并如实计入 kline_failed。
+            from kagent.runtime import faults
+
+            faults.record("live.setups.kline", exc, kind="degraded")
+            kline_failed.append(str(r.get("code") or ""))
+            continue
+        enriched.append(row)
+
+    sector_lu = int(hot[0].get("limit_ups") or 0) if hot else 0
+    got: list[es.Setup] = []
+    rejected: list[str] = []
+    for r in enriched:
+        s, why = es.evaluate_setup(r, sector_limit_ups=sector_lu)
+        if s is None:
+            if len(rejected) < 5:
+                rejected.append(f"{r.get('name') or r.get('code')}：{why}")
+            continue
+        got.append(s)
+
+    picked = es.rank(got, limit=5)
+    by_kind: dict[str, int] = {}
+    for s in got:
+        by_kind[s.kind] = by_kind.get(s.kind, 0) + 1
+    return {
+        "available": True,
+        "items": [s.to_dict() for s in picked],
+        "by_kind": by_kind,
+        "scanned_n": len(enriched),
+        "passed_n": len(got),
+        # 取数失败数与「不匹配」分开报：两者都被排除，但原因相反
+        "kline_failed_n": len(kline_failed),
+        "kline_failed_sample": kline_failed[:5],
+        "rejected_sample": rejected,
+        "note": ("只列「此刻能买、且盈亏比≥2」的机会；龙头本身不在此列（它涨停了）"
+                 if picked else
+                 ("当前没有同时满足「能买 + 赔率够」的入场机会"
+                  + (f"（另有 {len(kline_failed)} 只因日 K 取数失败未评估）"
+                     if kline_failed else ""))),
+    }
 
 
 def _previous_action(as_of: str) -> str | None:
@@ -654,6 +764,12 @@ def _bootstrap(snap: dict, cards: list[dict] | None = None) -> dict:
                      ("撤退", "高潮退潮", "高位杀跌") else "OBSERVE"),
             "indexes": snap["indexes"],
             "breadth": snap["breadth"],
+            # D14-04：情绪周期（首板/晋级/炸板/连板高度聚合）。
+            # 此前 ``snap["sentiment"]`` 已在快照里算好，但**没进 bootstrap**，
+            # 于是前端永远拿不到——算出来没人看，等于没算。
+            "sentiment": snap.get("sentiment") or {"available": False},
+            # 最高连板高度：情绪周期的核心输入，也单独给出供卡片引用
+            "streak_max": snap.get("streak_max"),
             "liquidity": snap["liquidity"],
             "size_bias": snap["size_bias"],
             "concepts": snap["concepts"],
@@ -1671,77 +1787,185 @@ def _record_messages(alerts: list[dict]) -> list[dict]:
     return fresh
 
 
+@dataclass(frozen=True)
+class PulseStage:
+    """脉冲里的一个独立阶段（D14-02）。
+
+    ## 为什么要有这个东西
+
+    旧实现 ``_run_monitor`` 是一段直写代码：每接一个能力（纸面执行、记忆落盘、
+    信号账本、观察池…）就**往函数体里追加一段 try/except**。接得越多，
+    函数越长，而「哪些阶段在跑、哪些吞了异常」只能靠肉眼读代码。
+
+    这里把每个阶段变成一条**登记**，于是：
+
+    - 脉冲跑哪些阶段，可以直接列出来（``pulse_stages()``）；
+    - 失败归因由阶段自己声明 ``fault_scope``，改代码时不会漏改字符串；
+    - 新增能力只需 ``PULSE_STAGES.append(...)``，不必改动控制流。
+
+    ``fault_scope`` 为 ``None`` 表示「失败就是要抛」——用于判断类阶段，
+    它们的异常不该被吞。
+    """
+
+    name: str
+    fn: Callable[["PulseContext"], None]
+    fault_scope: str | None
+    fault_kind: str = "failed"
+    # 只在市场开盘时才跑（收盘后反复落盘没有意义）
+    only_when_open: bool = False
+
+
+@dataclass
+class PulseContext:
+    """一次脉冲的上下文：阶段之间通过它传递产物。"""
+
+    phase: str
+    snap: dict
+    data: dict
+    as_of: str
+    plans: list[dict]
+    alerts: list[dict] = field(default_factory=list)
+
+
+def _stage_action_prewarm(ctx: PulseContext) -> None:
+    """预热行动台（含计划标的）；竞价时段顺带预热竞价面板。"""
+    ctx.plans = action().get("plans") or []
+    if ctx.phase == "AUCTION":
+        auction_panel()  # 竞价时段预热竞价面板（15s 缓存）
+
+
+def _stage_evaluate(ctx: PulseContext) -> None:
+    """纯规则告警评估（含计划标的的 T+1 门控）。"""
+    ctx.alerts = evaluate(
+        ctx.snap, ctx.data["judgements"], holdings_store.list_holdings(),
+        get_service().stock, plans=ctx.plans,
+        fills=fills_store.list_fills(), as_of=ctx.as_of,
+        prev_limit_up_n=_prev_limit_up_n(ctx.as_of),
+        entry_tracker=_entry_tracker)
+
+
+def _stage_invalidate_stops(ctx: PulseContext) -> None:
+    """D11-29：发出「停止建仓」的标的当日作废，不再因价格回到区间而重新建议。
+
+    这是**撤销必须有代价**的落地：避免「喊了又撤、撤了又喊」。
+    """
+    for a in ctx.alerts:
+        if a.get("kind") in ("PLAN_STOP", "PLAN_CHASE_OFF") and a.get("code"):
+            _entry_tracker.invalidate(str(a["code"]), a.get("title") or a["kind"])
+
+
+def _stage_record_messages(ctx: PulseContext) -> None:
+    _record_messages(ctx.alerts)
+
+
+def _stage_review_settle(ctx: PulseContext) -> None:
+    """收盘后自动结算复盘（15:05 之后）；内部自带时间判断与幂等。"""
+    from kagent.live import review_source
+
+    review_source.auto_settle()
+
+
+def _stage_memory_mirror(ctx: PulseContext) -> None:
+    """D12-04：盘中轨迹落盘，事后再复盘能看到 14:09 到底变了什么。"""
+    from kagent.live import memory_mirror
+
+    memory_mirror.record(ctx.data.get("judgements") or [], ctx.as_of, force=True)
+
+
+def _stage_ledger_freeze(ctx: PulseContext) -> None:
+    """信号账本：把当日「建仓/停止建仓/等回踩」计数冻结（只记计数，防刷屏）。"""
+    from kagent.strategy import ledger as signal_ledger
+
+    signal_ledger.freeze_alerts(as_of=ctx.as_of, alerts=ctx.alerts)
+
+
+def _stage_paper_run(ctx: PulseContext) -> None:
+    """纸面账户自动执行（不下单）。放在脉冲里，没人看页面时样本也在积累。"""
+    _paper_run()
+
+
+def _stage_analyze(ctx: PulseContext) -> None:
+    _maybe_analyze(ctx.phase, ctx.snap)
+
+
+def _stage_observe_watchlist(ctx: PulseContext) -> None:
+    """自选持续观察（P_STOCK_01）：高频看、低频想；LLM 复算在独立线程。"""
+    _observe_watchlist(ctx.snap, ctx.phase)
+
+
+#: 一次脉冲要跑的全部阶段，**按顺序执行**。
+PULSE_STAGES: list[PulseStage] = [
+    PulseStage("action_prewarm", _stage_action_prewarm, "api.pulse.action_prewarm"),
+    # 评估本身不吞异常：它是脉冲的核心产物，吞掉等于「今天没告警」的假象
+    PulseStage("evaluate", _stage_evaluate, None),
+    PulseStage("invalidate_stops", _stage_invalidate_stops, None),
+    PulseStage("record_messages", _stage_record_messages, None),
+    PulseStage("review_settle", _stage_review_settle, "api.review.auto_settle",
+               fault_kind="degraded"),
+    PulseStage("memory_mirror", _stage_memory_mirror, "api.memory_mirror",
+               only_when_open=True),
+    PulseStage("ledger_freeze", _stage_ledger_freeze, "api.ledger.freeze_alerts",
+               fault_kind="persist_failed"),
+    PulseStage("paper_run", _stage_paper_run, "api.paper_run"),
+    # 注意：analyze / observe_watchlist **不受开盘限制**——旧实现里它们就在
+    # `if market_open_now()` 之外，各自靠 llm_allowed() / due(phase) 自行节流。
+    # 加 only_when_open 会让盘后阶段分析静默消失，属于语义走样。
+    PulseStage("analyze", _stage_analyze, "api.pulse.analyze"),
+    PulseStage("observe_watchlist", _stage_observe_watchlist, "api.pulse.watchlist"),
+]
+
+
+def pulse_stages(ran: list[str] | None = None, *, is_open: bool | None = None) -> list[dict]:
+    """列出脉冲阶段及其**本轮运行状态**（供 /pulse 与自检使用）。
+
+    :param ran: 本轮实际跑过的阶段名；``None`` 表示还没有跑过任何一轮
+    :param is_open: 本轮是否处于连续竞价；``None`` 取当前时刻
+
+    只给静态登记表是不够的：用户真正要问的是「这个阶段今天到底跑没跑」。
+    这里把 ``ran`` 与开盘条件合成三态 ``ran`` / ``skipped_closed`` / ``failed``
+    （``skipped_closed`` 只在 ``only_when_open`` 且非开盘时成立）。
+    """
+    if is_open is None:
+        is_open = market_open_now()
+    ran_set = None if ran is None else set(ran)
+    out: list[dict] = []
+    for s in PULSE_STAGES:
+        if ran_set is None:
+            state = "unknown"           # 还没跑过一轮
+        elif s.name in ran_set:
+            state = "ran"
+        elif s.only_when_open and not is_open:
+            state = "skipped_closed"
+        else:
+            state = "failed"
+        out.append({"name": s.name, "fault_scope": s.fault_scope,
+                    "only_when_open": s.only_when_open, "state": state})
+    return out
+
+
 def _run_monitor() -> list[dict]:
     """执行一次脉冲（供后台线程 / 手动 check 调用）。
 
     一次脉冲 = 刷新行情缓存 → 预热行动台/竞价面板（按时段）→ 纯规则告警评估
     （含计划标的的 T+1 门控）→ 更新 ``_pulse_state`` 让 SSE 通知前端。
     **不调用 LLM**（叙述由 _schedule_enrich 按交易日单独管理）。
+
+    D14-02：阶段表驱动（``PULSE_STAGES``）。旧实现是直写代码，每接一个能力就
+    往函数体里追加一段 try/except；现在新增阶段只需登记，不必动控制流。
     """
     t0 = time.time()
     phase = session_phase()[0]
     data = bootstrap()
     snap = get_service().market_snapshot()
 
-    plans: list[dict] = []
-    try:
-        plans = action().get("plans") or []
-        if phase == "AUCTION":
-            auction_panel()  # 竞价时段预热竞价面板（15s 缓存）
-    except Exception as _exc:  # noqa: BLE001 - 预热失败不影响告警评估
-        faults.record("api.pulse.action_prewarm", _exc)
-        plans = []
-
     as_of = snap.get("as_of") or datetime.now().strftime("%Y-%m-%d")
     # D11-29：建仓确认状态机在**脉冲之间**延续——这就是「连续 N 次站稳」的载体
     # （旧实现每次评估都是新的一次，前一次看到的区间内价格完全不被记住，
     #   所以才会「进来就喊、出去就撤」）。
     _entry_tracker.roll(as_of)
-    alerts = evaluate(snap, data["judgements"], holdings_store.list_holdings(),
-                      get_service().stock, plans=plans,
-                      fills=fills_store.list_fills(), as_of=as_of,
-                      prev_limit_up_n=_prev_limit_up_n(as_of),
-                      entry_tracker=_entry_tracker)
-    # D11-29：一旦发出「停止建仓」，该标的当日作废——不再因为价格回到区间
-    # 就重新给建仓建议。这是**撤销必须有代价**的落地：避免"喊了又撤、撤了又喊"。
-    for a in alerts:
-        if a.get("kind") in ("PLAN_STOP", "PLAN_CHASE_OFF") and a.get("code"):
-            _entry_tracker.invalidate(str(a["code"]), a.get("title") or a["kind"])
-    _record_messages(alerts)
-    # 收盘后自动结算复盘（15:05 之后）：用次日实际走势检验前一日复盘对不对。
-    # auto_settle 内部自带时间判断与幂等，重复调用不会重复结算。
-    try:
-        from kagent.live import review_source
 
-        review_source.auto_settle()
-    except Exception as _exc:  # noqa: BLE001 - 结算失败不影响监控
-        faults.record("api.review.auto_settle", _exc, kind="degraded")
-    # D12-04：盘中轨迹落盘——盘中每次脉冲把「姿态/置信度有可见变化」的卡写一行，
-    # 事后再复盘能看到 14:09 到底变了什么（旧实现一天只有第一条快照）。
-    if market_open_now():
-        try:
-            from kagent.live import memory_mirror
-            memory_mirror.record(data.get("judgements") or [], as_of, force=True)
-        except Exception:  # noqa: BLE001 - 记忆层失败不影响监控
-            pass
-    # 信号账本：把当日「建仓/停止建仓/等回踩」计数冻结（只记计数，防刷屏）
-    try:
-        from kagent.strategy import ledger as signal_ledger
-
-        signal_ledger.freeze_alerts(as_of=as_of, alerts=alerts)
-    except Exception as _exc:  # noqa: BLE001
-        faults.record("api.ledger.freeze_alerts", _exc, kind="persist_failed")
-    # 纸面账户自动执行：按剧本在本地模拟成交（不下单）。
-    # 放在脉冲里而不是请求里，这样「没人看页面」时样本也在积累。
-    try:
-        _paper_run()
-    except Exception as _exc:  # noqa: BLE001 - 纸面执行失败绝不影响监控
-        # D11-01：不拖垮监控，但必须留痕——否则用户分不清「剧本说别买」和「代码崩了」
-        faults.record("api.paper_run", _exc)
-    _maybe_analyze(phase, snap)
-    # 自选持续观察（P_STOCK_01）：高频看、低频想。
-    # 这里只做**纯规则观察 + 入队**，LLM 复算在独立线程里跑（见 watchlist.WatchRunner）。
-    _observe_watchlist(snap, phase)
+    ctx = PulseContext(phase=phase, snap=snap, data=data, as_of=as_of, plans=[])
+    _ran = _run_pulse_stages(ctx, is_open=market_open_now())
 
     with _pulse_lock:
         _pulse_state["seq"] += 1
@@ -1750,7 +1974,31 @@ def _run_monitor() -> list[dict]:
         _pulse_state["alerts_seq"] = _alerts.latest_seq()
         _pulse_state["last_run"] = datetime.now().isoformat(timespec="seconds")
         _pulse_state["duration_ms"] = int((time.time() - t0) * 1000)
-    return alerts
+        # 本轮实际跑过的阶段。此前 `_run_pulse_stages` 算了却没人用，
+        # `/pulse` 只能给出静态登记表——「谁被开盘条件跳过」在运行期不可见。
+        _pulse_state["ran_stages"] = list(_ran)
+    return ctx.alerts
+
+
+def _run_pulse_stages(ctx: PulseContext, *, is_open: bool) -> list[str]:
+    """按 ``PULSE_STAGES`` 顺序执行；返回**实际跑过**的阶段名。
+
+    失败处理：``fault_scope`` 为 ``None`` 的阶段异常直接上抛（判断类产物不该被吞），
+    其余记进 ``faults`` 后继续——监控本身不能因为某个副产物失败而停摆。
+    """
+    ran: list[str] = []
+    for stage in PULSE_STAGES:
+        if stage.only_when_open and not is_open:
+            continue
+        try:
+            stage.fn(ctx)
+        except Exception as _exc:  # noqa: BLE001
+            if stage.fault_scope is None:
+                raise
+            faults.record(stage.fault_scope, _exc, kind=stage.fault_kind)
+            continue
+        ran.append(stage.name)
+    return ran
 
 
 @router.get("/pulse")
@@ -1766,14 +2014,17 @@ def pulse_state() -> dict:
     with _pulse_lock:
         st = dict(_pulse_state)
     phase = session_phase()[0]
+    _is_open = market_open_now()
     return {**st, "current_phase": phase, "interval_s": poll_interval(phase),
             # 真实连续竞价（午休 false，且此时脉冲已降频到 LUNCH_POLL_S 并停调 LLM）
-            "trading": market_open_now(),
+            "trading": _is_open,
             "lunch_break": is_lunch_break(),
             "llm_allowed": llm_allowed(),
             "faults": faults.snapshot(),
             # D11-10：两套调度的职责边界（scheduler / pulse / request / deferred）
-            "triggers": trigger_owners.describe()}
+            "triggers": trigger_owners.describe(),
+            # D14-02：脉冲实际执行的阶段表（谁在跑、谁被开盘条件跳过、失败归哪个 scope）
+            "stages": pulse_stages(st.get("ran_stages"), is_open=_is_open)}
 
 
 @router.get("/alerts/live")
@@ -1905,6 +2156,9 @@ def _market_block(snap: dict) -> dict:
                      ("撤退", "高潮退潮", "高位杀跌") else "OBSERVE"),
             "indexes": snap["indexes"],
             "breadth": snap["breadth"],
+            # D14-04：与另一处 bootstrap 保持同构，避免两条路径输出不一致
+            "sentiment": snap.get("sentiment") or {"available": False},
+            "streak_max": snap.get("streak_max"),
             "liquidity": snap["liquidity"],
             "size_bias": snap["size_bias"],
             "concepts": snap["concepts"],
@@ -2027,7 +2281,9 @@ def trade_types() -> dict:
     persist = light.get("persist_ratio")
     trend_ok = (rg.state in (regime.REGIME_STRUCTURE, regime.REGIME_TREND)
                 and rg.can_open_new)
-    trend_reasons = [f"市场状态 {rg.label}（分 {rg.score:+.2f}）"]
+    # score 为 None 表示证据不足、分数无意义（D12-14），不要在文案里编一个方向
+    _score_txt = f"（分 {rg.score:+.2f}）" if rg.score is not None else "（分数不可用）"
+    trend_reasons = [f"市场状态 {rg.label}{_score_txt}"]
     if persist is not None:
         trend_reasons.append(f"板块持续度 {persist:.0%}")
     if not trend_ok:

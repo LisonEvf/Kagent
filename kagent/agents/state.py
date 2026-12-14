@@ -11,7 +11,7 @@
 ⚠️ B1/C1（AUDIT 2026-11-26）：LangGraph 对 TypedDict 中**未声明**的键会静默丢弃。
 节点读写的每一个键都必须在这里声明（否则整条状态机"空转"：`sector_anomalies`
 被丢 → Sentinel 早退 → `signal_events=[]`；`journal_entry` 被丢 → 收盘无日志）。
-`invoke_orchestrator` 入口用 ``_UNKNOWN_KEYS`` 校验输入，杜绝未知键混入。
+``invoke_orchestrator`` 入口用 :data:`UNKNOWN_KEYS_GUARD` 校验输入，杜绝未知键混入。
 """
 
 from __future__ import annotations
@@ -104,6 +104,33 @@ class AgentState(MarketInputs, PlanContext, RuntimeCtl, total=False):
     conflict_records: Annotated[list[dict], operator.add]
     # D11-05：人工点（PLAN_READY / AUCTION）的 HumanDecision 留痕，只追加
     human_decisions: Annotated[list[dict], operator.add]
+
+    # ---- 试水：INTRADAY 自循环节点（kagent/agents/intraday_tick.py）----
+    # 这些键只被 `INTRADAY_LOOP`（`build_graph(with_intraday_loop=True)`）使用，
+    # 默认链路上恒为空——**不改变既有闭环的输出结构**。
+    #
+    # `entry_tracker` 是 EntryTracker.snapshot() 的结果（跨脉冲状态），必须
+    # 能在 checkpoint 里序列化，所以这里用 dict 而不是对象实例。
+    entry_tracker: dict
+    intraday_ticks: int
+    intraday_alerts: Annotated[list[dict], operator.add]
+    intraday_cards: list[dict]
+    # 告警去重簿：`{dedup_key: 首次出现秒数}`。与 pulse 的 `AlertHub._seen` 同口径，
+    # 但放在图状态里，checkpoint 之后能接着算——否则 `intraday_alerts` 这个
+    # `operator.add` 累加键会在 480 轮里被同一条告警撑爆。
+    intraday_seen: dict
+    # 上一轮评估用的快照指纹：快照未变时不重复评估（图里的快照是常量）。
+    intraday_snap_fp: str
+
+    # ---- 第 2 档：区间扫描并入图（kagent/agents/iv_scan.py）----
+    # 同样是「加键不换键」：默认链路上留空，不影响既有闭环。
+    #
+    # `iv_boundary` 是一个区间边界 (hh, mm, iv_code)；`iv_scanned` 是当日
+    # **去重后**的已扫区间代码——「今天扫了几个区间」靠它算，重复触发不会虚高。
+    iv_boundary: tuple[int, int, str]
+    iv_last: dict
+    iv_scanned: list[str]
+    iv_hits_total: int
 
 
 # 供 invoke_orchestrator 校验输入：未知键会被 LangGraph 静默丢弃，必须显式报错。

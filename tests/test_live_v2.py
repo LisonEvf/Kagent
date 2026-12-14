@@ -107,7 +107,7 @@ def make_snapshot() -> dict:
         "size_bias": {"spread": 5.21, "state": "SMALL_HOT", "small": 8.15, "large": 2.94},
         "structure": {"type": "情绪高潮",
                       "reasons": ["涨停 534 家 ≥80", "上涨占比 96% ≥70%", "小盘强于大盘 +5.21pct"],
-                      "decided_by": "rules:R_STRUCT_01..06"},
+                      "decided_by": "classify_structure"},
         # A3：板块轮动（2026-11-27 实测口径的板块级聚合）
         "rotation": {
             "available": True,
@@ -165,7 +165,14 @@ class StubService:
     def market_snapshot(self, force: bool = False) -> dict:
         return make_snapshot()
 
-    def stock(self, code: str) -> dict:
+    def stock(self, code: str, chip_window: int | None = None) -> dict:
+        """替身签名必须与真实 ``LiveMarketService.stock`` 一致。
+
+        旧替身只收 ``code``，而路由传的是 ``stock(code, chip_window=...)``，
+        于是 TypeError 被路由里的 ``except Exception`` 吞成 **503**——
+        用例报的是「行情不可用」，实际是替身少了一个参数。这类失败最误导人：
+        看起来像网络/数据问题，其实是桩没跟上接口。
+        """
         return STOCK
 
 
@@ -669,8 +676,15 @@ def test_watchlist_layers_and_roles():
     wl = build_watchlist(snap, cards)
     assert set(wl) == {"L1", "L2", "L3", "note"}
     assert len(wl["L1"]) == 5
-    assert [x["role"] for x in wl["L2"]][:2] == ["龙头", "先锋"]
-    assert wl["L2"][0]["alert"] is True
+    # 角色按**规则**判定（连板最高=龙头），不再按下标：
+    # 旧断言是 ["龙头","先锋"]，等于「第 1 名永远是龙头」。
+    # 本 fixture 两只都是 20cm 涨停、无连板数据 → 按成交额取龙头，但角色必须是
+    # 合法的规则输出，且恰好只有一个龙头、一个 alert。
+    role_set = {"龙头", "先锋", "中军", "跟风", "观察"}
+    assert all(x["role"] in role_set for x in wl["L2"])
+    assert [x["role"] for x in wl["L2"]].count("龙头") == 1
+    assert [x for x in wl["L2"] if x["alert"]][0]["role"] == "龙头"
+    assert all(x.get("role_reason") for x in wl["L2"])
     assert wl["L3"] == []
 
 
@@ -826,7 +840,19 @@ def test_api_bootstrap_shape(client: TestClient):
     assert body["market"]["structure"]["type"] == "情绪高潮"
     assert body["meta"]["next_trading_day"] == next_trading_day()
     assert body["risk"]["position_cap"] == 0.6
-    assert len(body["timeline"]) == 8
+    # 时间轴节点数：08:30 盘前 / 09:15 竞价 / 09:30 开盘30 / 10:00 盘中 /
+    # 14:00 做T / 15:00 收盘 / 16:30 三档预案 = 7 个。
+    #
+    # 旧断言写的是 8，但 `_timeline()` 从 94bd7b8（引入该断言的那次提交）起
+    # 就只有 7 个节点——**断言落地当天就不成立**，属于笔误而非功能缺失。
+    # README 的时间轴同样是 7 段（盘前归因→竞价验证→开盘30→盘中→做T→收盘复盘→三档预案）。
+    # 这里改成「按 id 精确比对」而不是只改数字：节点删减/重排能立刻被发现，
+    # 而不是等到某天有人又数错一次。
+    tl = body["timeline"]
+    assert [n["id"] for n in tl] == [
+        "premarket", "auction", "open30", "intraday", "t_window", "close", "plan",
+    ]
+    assert sum(1 for n in tl if n.get("state") == "now") <= 1   # 至多一个「此刻」
 
 
 def test_api_judgements_lite(client: TestClient):
@@ -865,3 +891,37 @@ def test_api_has_no_order_endpoint(client: TestClient):
     paths = {route.path for route in client.app.routes}
     for forbidden in ("/orders", "/order", "/trade", "/api/v2/order"):
         assert forbidden not in paths
+
+
+# ------------------------------------------------- D12-14 空数据不得冒充盘面结论
+
+
+def test_classify_structure_empty_breadth_is_not_collapse():
+    """盘前横截面未就绪（全 0）时不得判「撤退」，且不得编造盘面理由。
+
+    D12-14 实盘复现：旧实现命中 ``up_ratio(0) < 0.35`` 且
+    ``limit_down(0) >= limit_up(0)``（0>=0 恒真），把「没有数据」说成
+    「撤退」，理由还是「上涨占比 0%」「跌停 0 家 ≥涨停 0 家」这种自相矛盾的话。
+    """
+    empty = {"n": 0, "up": 0, "down": 0, "flat": 0,
+             "limit_up": 0, "limit_down": 0, "up_ratio": 0.0}
+    label, reasons = classify_structure(empty, 1.0, 0.0)
+    assert label == "数据缺失", f"空数据被判成了 {label}"
+    assert not any("上涨占比" in r for r in reasons), "为由空数据编造了盘面理由"
+
+
+def test_classify_structure_real_collapse_still_works():
+    """修复不能削弱真撤退：宽度崩 + 跌停成片仍必须判「撤退」。"""
+    panic = {"n": 5580, "up": 1200, "down": 4200, "flat": 180,
+             "limit_up": 18, "limit_down": 45, "up_ratio": 0.215}
+    assert classify_structure(panic, 1.0, 0.0)[0] == "撤退"
+
+
+def test_classify_structure_zero_limit_counts_is_not_panic():
+    """涨停=跌停=0 时 ``0>=0`` 不得单独构成「恐慌」类撤退理由。"""
+    zero = {"n": 5580, "up": 1900, "down": 3600, "flat": 80,
+            "limit_up": 0, "limit_down": 0, "up_ratio": 0.34}
+    label, reasons = classify_structure(zero, 1.0, 0.0)
+    # 宽度确实崩（34% < 35%）+ 涨停为 0，仍应判撤退，但理由必须是「涨停仅 0 家」
+    # 而不是「跌停 0 家 ≥涨停 0 家」这种伪恐慌
+    assert not any("跌停 0 家" in r for r in reasons), f"伪恐慌理由：{reasons}"

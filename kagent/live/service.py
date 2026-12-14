@@ -17,7 +17,9 @@ import logging
 # 快照结构版本：**任何改变快照字段布局的改动都要 +1**。
 # 磁盘缓存会记录该版本，不匹配时自动丢弃并重建（见 _read_disk）。
 #   1 -> 2：theme_lines 增加 concept/members/kind/heat/primary 等字段
-SNAPSHOT_SCHEMA = 2
+#   2 -> 3：breadth 增加 fail_limit / fail_rate / touched_limit；
+#           leaders 增加 is_limit_up / boards / first_seal（观察池角色判定所需）
+SNAPSHOT_SCHEMA = 3
 
 log = logging.getLogger(__name__)
 
@@ -31,7 +33,7 @@ CONCEPT_TIMEOUT_S = 8.0
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, ClassVar
 
 import opentdx
 from opentdx import ADJUST, BOARD_TYPE, MARKET, PERIOD
@@ -47,9 +49,38 @@ _SHIFT_HISTORY: dict[str, list[list[str]]] = {}
 _SHIFT_LOCK = threading.RLock()
 
 
+def _boards_for_limit_ups(client, rows: list[dict]) -> dict[str, int]:
+    """连板数 ``{code: n}``（1=首板），只给今日涨停票算。
+
+    **为什么抽成独立函数**：它原先长在 ``_theme_lines_block`` 里面，
+    于是「观察池角色」拿不到连板数据 → 只能退回按成交额排「龙头」。
+    抽出来之后题材线与观察池**同一口径**，不会各算一套（连板口径分叉曾
+    导致「8天5板」被算成「全是首板」，见 ``regime_factors.max_streak`` 文档）。
+    """
+    from kagent.live import regime_factors as rf
+
+    ups = [r for r in rows if r.get("is_limit_up")]
+    boards: dict[str, int] = {}
+    for r in ups[:120]:          # 上限保护，涨停池通常 <120
+        code = str(r["code"])
+        try:
+            kl = client.stock_kline(market_of(code), code, PERIOD.DAILY,
+                                    start=0, count=15)
+        except Exception:  # noqa: BLE001 - 单只失败不影响整体
+            continue
+        closes = [float(k.get("close") or 0) for k in (kl or [])]
+        if len(closes) < 2:
+            continue
+        n = rf.consecutive_limit_ups(closes, code, str(r.get("name") or ""))
+        if n > 0:
+            boards[code] = n     # 连板数：1 = 首板
+    return boards
+
+
 def _theme_lines_block(svc: "LiveMarketService", rows: list[dict], trade_date: str,
                        degrade_reasons: list[str],
-                       concept_pool: list[dict] | None = None) -> dict:
+                       concept_pool: list[dict] | None = None,
+                       boards_by_code: dict[str, int] | None = None) -> dict:
     """题材线 + 风格切换（可选增强：失败一律降级，不影响快照主链路）。
 
     ## 为什么放在这一层
@@ -64,29 +95,22 @@ def _theme_lines_block(svc: "LiveMarketService", rows: list[dict], trade_date: s
     """
     out: dict = {"available": False, "lines": [], "shift": None, "stats": {}}
     try:
-        from kagent.live import regime_factors as rf
         from kagent.live import style_shift, theme_lines_source
 
-        client = svc.client()
-
-        # ① 连板：只给今日涨停票算（角色判定只需要它们）
-        ups = [r for r in rows if r.get("is_limit_up")]
-        boards: dict[str, int] = {}
-        for r in ups[:120]:          # 上限保护，涨停池通常 <120
-            code = str(r["code"])
-            try:
-                kl = client.stock_kline(market_of(code), code, PERIOD.DAILY,
-                                        start=0, count=15)
-            except Exception:  # noqa: BLE001 - 单只失败不影响整体
-                continue
-            closes = [float(k.get("close") or 0) for k in (kl or [])]
-            if len(closes) < 2:
-                continue
-            n = rf.consecutive_limit_ups(closes, code, str(r.get("name") or ""))
-            if n > 0:
-                boards[code] = n     # 连板数：1 = 首板
+        # ① 连板：只给今日涨停票算（角色判定只需要它们）。
+        #    快照侧若已算过就**复用**（避免同一批票请求两遍日 K）；
+        #    没传就自己算，保证本函数单独调用时行为不变。
+        boards: dict[str, int] = (
+            boards_by_code if boards_by_code is not None
+            else _boards_for_limit_ups(svc.client(), rows)
+        )
 
         # ② 题材线（provider=None：命名走 fallback，避免快照里调 LLM 拖慢首屏）
+        #    先把涨停价登记给封板时间用（「先锋」判定依赖它），再建线。
+        try:
+            theme_lines_source.register_seal_prices(rows)
+        except Exception:  # noqa: BLE001 - 登记失败只影响先锋判定精度
+            pass
         data = theme_lines_source.build_lines(
             svc, rows, as_of=trade_date, boards_by_code=boards)
         market_lines = data.get("lines") or []
@@ -248,6 +272,37 @@ def _round(v: float, n: int = 2) -> float:
     return float(f"{v:.{n}f}")
 
 
+# 候选池字段：**下游要用的每一列都必须在这里**。
+#
+# P0-3a 的教训：这里原先把键列表写死在构建快照的表达式里，"下游新增一个输入"
+# 与"候选池跟着补列"两件事没有任何关联，于是 ``entry_setups`` 需要市值、
+# 候选池却从来没有 ``mv_yi`` → 中军模板在生产里恒判「市值 0 亿」、24/24 全灭，
+# 而所有单元测试都是绿的（它们自己造了含市值的行）。
+#
+# 所以：候选池只在这里组装；新增消费方时，先往列表里加字段，再加一条
+# ``tests/test_candidate_pool_fields.py`` 形态的用例钉住。
+_CANDIDATE_FIELDS = (
+    "code", "name", "chg", "close", "pre_close", "open", "high", "low",
+    "amount", "amount_yi", "vol_ratio", "turnover", "main_net",
+    # 主力净流入（亿）：两个名字都带——下游模板读 ``main_net_yi``，历史代码读
+    # ``main_net_amount``；只给 ``main_net``（元）会让「主力净流入 >0」恒假。
+    "main_net_yi", "main_net_amount",
+    # 市值：中军模板（市值 ≥30 亿）与题材线的资金归属都要用
+    "mv_yi",
+    # 涨停价（交易所口径）：模板判「已涨停 / 涨停后开板」与目标位都靠它。
+    # 少了它，下游只能按昨收自算，而自算会踩两类已知坑（浮点截断、ST 幅度过时）。
+    "limit_up_price",
+)
+
+
+def candidate_rows(rows: list[dict]) -> list[dict]:
+    """把全 A 行裁成候选池（只保留下游需要的列，**含市值**）。
+
+    与 ``_rows`` 同源同值；``snap["_candidates"]`` 是它的唯一出口。
+    """
+    return [{k: r[k] for k in _CANDIDATE_FIELDS if k in r} for r in (rows or [])]
+
+
 def _chgnum(ix: dict | None) -> float | None:
     """指数的 chg；盘前无行情时为 None（**不要**当成 0 或 -100 参与计算）。"""
     if not ix:
@@ -388,6 +443,14 @@ class LiveMarketService:
     # D11-07：构建器本轮声明的质量标记（cached() 读取后复位）
     _pending_quality: dict | None = None
 
+    #: 取数重试的退避尺度。生产保持 1.0（退避 0.7/1.4/2.1/2.8s）；
+    #: 测试注入 0.0 可让「stub 返回空 → 走 4 次重试」的用例从 7s 降到 ~0s。
+    #:
+    #: ⚠️ **故意不做成 dataclass 字段**：作为字段时，实例化会用默认值覆盖类属性，
+    #: 于是 ``LiveMarketService.retry_backoff = 0.0`` 对**新建实例无效**（实测踩到：
+    #: 改了类属性，测试仍然慢 138s）。这里必须是普通类属性，patch 才能穿透到实例。
+    retry_backoff: ClassVar[float] = 1.0
+
     # ---- client
     def client(self):
         if self._client is None:
@@ -401,10 +464,13 @@ class LiveMarketService:
             self._client = client
         return self._client
 
-    @staticmethod
-    def _retry(fn: Callable[[], Any], tries: int = 4, delay: float = 0.7,
+    def _retry(self, fn: Callable[[], Any], tries: int = 4, delay: float = 0.7,
                validate: Callable[[Any], bool] | None = None) -> Any:
-        """带校验的重试（行情服务器窗口限流时首次请求可能返回 None/空）。"""
+        """带校验的重试（行情服务器窗口限流时首次请求可能返回 None/空）。
+
+        ``delay`` 会再乘以 ``self.retry_backoff``，测试可把它设成 0 跳过等待。
+        """
+        delay = delay * getattr(self, "retry_backoff", 1.0)
         last = None
         for i in range(tries):
             try:
@@ -620,6 +686,10 @@ class LiveMarketService:
         threading.Thread(target=run, name="live-refresh", daemon=True).start()
 
     def _build_snapshot(self) -> dict:
+        # 顶部导入：下面逐只判炸板（L707）与整体统计（L750）都要用，
+        # 只在统计处导入会让前面的调用变成 UnboundLocalError。
+        from kagent.live import seal_stats
+
         c = self.client()
         members = self._retry(
             lambda: c.stock_board_members(opentdx.CATEGORY.A),
@@ -638,13 +708,40 @@ class LiveMarketService:
             name = str(m.get("name") or "").strip()
             chg = (close / pre - 1) * 100
             lp = limit_pct(code, name)
-            # 涨停/跌停用**涨停价**判定（收盘价是否 == round(pre*(1+涨停幅),2)），
-            # 而不是 chg >= lp*0.98 这种近似：
-            #  - 近似会在"差 1~2 分钱到涨停"时误判（尤其低价股，1 分钱就是 0.2%~0.5%）；
-            #  - 也不同源：chg 是浮点反推，价格才是交易所真实成交。
-            # N 字新股/次新没有涨跌幅限制，本来就不该算涨停（按板块涨停幅判自然落空）
-            is_up = _is_at_limit(close, _limit_up_price(code, name, pre))
-            is_down = _is_at_limit(close, _limit_down_price(code, name, pre))
+            # 涨停/跌停判定的价格来源：**优先用交易所直接给的 buy/sell_price_limit**。
+            #
+            # 为什么必须优先用交易所口径（2026-12-11 实测两类误判）：
+            #  1. **浮点截断**：数据源的 pre_close 是 float32 转来的，如 21.55 存成
+            #     21.549999237。自己算 round(21.549999*1.10, 2) = 23.70，而交易所是
+            #     23.71 —— 差 1 分钱，涨停股被漏判。
+            #  2. **ST 幅度已过时**：本项目 ``limit_pct`` 假设「主板 ST = 5%」，但实测
+            #     全 A 180 只 ST 股，buy_price_limit/pre_close-1 清一色是 10% / 20% /
+            #     30%（无一只 5%）。按 5% 算会把 ST 涨停股全部漏判。
+            # 两项合计导致 8 只涨停股被漏判、炸板率被高估。
+            # 交易所字段覆盖 5581/5586 只；缺失时才退回自算（并保持原有容差）。
+            exch_lu = _f(m.get("buy_price_limit"))
+            exch_ld = _f(m.get("sell_price_limit"))
+            lu_price = exch_lu if exch_lu > 0 else _limit_up_price(code, name, pre)
+            ld_price = exch_ld if exch_ld > 0 else _limit_down_price(code, name, pre)
+            # N 字新股/次新没有涨跌幅限制，不该算涨停。
+            # ⚠️ 判据只能是**名称**，不能是「交易所没给 limit 价」：
+            # 限价字段缺失 ≠ 无涨跌幅限制（缺数据与「本来就没有」是两件事），
+            # 用 `(exch_lu<=0 and exch_ld<=0)` 当条件会把「数据源没给这个字段」
+            # 整批误判成无涨跌停，涨停家数直接归零。
+            no_limit = bool(re.match(r"^[NC]", name))
+            is_up = (not no_limit) and _is_at_limit(close, lu_price)
+            is_down = (not no_limit) and _is_at_limit(close, ld_price)
+            # 炸板：**盘中最高价触板但收盘未封**（high 触板才是「封了又开」的直接证据；
+            # 用「chg 接近涨停」近似会把单纯大涨的票也算成炸板）。
+            #
+            # ⚠️ 必须走 `seal_stats.classify_seal`，不能在这里另写一遍。
+            # 早先这里是独立的第二个口径（`not is_up and high >= lu - tol`），
+            # 与 `summarize()` 用的判据在边界上会分叉（`_is_at_limit` 的容差与
+            # `_LIMIT_TOL` 不同），于是「逐只的炸板标记」和「市场炸板率」能对不上。
+            # 两套口径算同一件事，是这类统计最容易长期错下去的方式。
+            is_fail_limit = seal_stats.classify_seal(
+                limit_up_price=lu_price, high=_f(m.get("high")), close=close,
+            ) == seal_stats.FAILED
             rows.append({
                 "code": code,
                 "name": name,
@@ -662,16 +759,28 @@ class LiveMarketService:
                 "main_net": _f(m.get("main_net_amount")),
                 "is_limit_up": is_up,
                 "is_limit_down": is_down,
+                "is_fail_limit": is_fail_limit,
                 "limit_pct": round(lp, 2),
                 "is_st": is_st(name),
                 "is_bj": bare_code(code).startswith(("4", "8", "92")),
                 "is_new_listing": bool(re.match(r"^[NC]", name)),  # 新股/N 字无涨跌停限制
                 "mv_yi": _round(_f(m.get("total_market_cap_ab")) / 1e8, 1),
+                # 涨停价：炸板率（seal_stats）要用它判「摸到板了吗」。
+                # 与上面 is_up 用**同一个** lu_price，避免算两遍算出两个数。
+                # 无涨跌幅限制（N 字新股）→ 置 0，seal_stats 会跳过。
+                "limit_up_price": 0.0 if no_limit else lu_price,
             })
 
         chgs = [r["chg"] for r in rows]
         total_amount = sum(r["amount"] for r in rows)
         main_net = sum(r["main_net"] for r in rows)
+
+        # ---- 炸板率（P0 修复）----
+        # 旧实现从 ``breadth.get("fail_limit")`` 取值，但 breadth 从没算过这个键，
+        # 于是 fail_limit 恒为 0 → 规则引擎的「撤退 / 情绪高潮 / 混沌」三条
+        # 全部失去炸板率这一维（撤退永不命中、情绪高潮恒真）。见
+        # ``kagent.live.seal_stats`` 模块文档。
+        seal = seal_stats.summarize(rows)
         breadth = {
             "n": len(rows),
             "up": sum(1 for x in chgs if x > 0),
@@ -679,6 +788,8 @@ class LiveMarketService:
             "flat": sum(1 for x in chgs if x == 0),
             "limit_up": sum(1 for r in rows if r["is_limit_up"]),
             "limit_down": sum(1 for r in rows if r["is_limit_down"]),
+            # 炸板家数 / 炸板率（分母只含触板样本）——原先缺失的字段
+            "fail_limit": seal["fail_limit"],
             "up_gt5": sum(1 for x in chgs if x >= 5),
             "down_lt5": sum(1 for x in chgs if x <= -5),
             "median": _round(stat_median(chgs), 2),
@@ -688,6 +799,14 @@ class LiveMarketService:
         }
         breadth["up_ratio"] = _round(breadth["up"] / max(breadth["n"], 1), 4)
         breadth["limit_up_ratio"] = _round(breadth["limit_up"] / max(breadth["n"], 1), 4)
+        # 炸板率：直接取 seal_stats 的结果，与 rules/engine.py 的
+        # ``fail_limit_ratio``（denom = limit_up + fail_limit）完全同一口径，
+        # 不要在这里另立一套算法。无触板样本时给 None 而非 0——
+        # 「没有样本」不能被读成「0% 炸板」。
+        breadth["fail_rate"] = seal["fail_rate"]
+        breadth["fail_limit_ratio"] = seal["fail_rate"]
+        breadth["touched_limit"] = seal["sealed"] + seal["failed"]
+
 
         # 竞价高开家数（open vs pre_close；真实可算，无需额外接口）
         open_rows = [r for r in rows if r["open"] > 0]
@@ -756,6 +875,28 @@ class LiveMarketService:
         # 这是今天最重要、而旧引擎完全看不见的维度：资金从 AI 硬件切向地产链。
         # 取数失败返回 available=False，绝不猜。
         rotation = _build_rotation(rows, candidates, self, c)
+        # D14-03：接入板块轮动追踪（``analysis/sector_rotation``，此前零引用）。
+        # 需要昨日排名，所以先把今日榜落库、再与昨日比——顺序不能反。
+        try:
+            from kagent.analysis.sector_rotation import track_sector_rotation
+
+            _today_rank = [*rotation.get("strong", []), *rotation.get("weak", [])]
+            # 注意：``trade_date`` 在本函数更靠后才赋值（L961），此处不能用它，
+            # 否则 UnboundLocalError 被 except 吞掉 → tracking 恒为 None（已实测踩到）。
+            _rank_date = daily[-1]["d"] if daily else datetime.now().strftime("%Y-%m-%d")
+            _prev_rank = pool_store.prev_sector_ranking(_rank_date)
+            if _today_rank:
+                rotation["tracking"] = track_sector_rotation(
+                    _today_rank, _prev_rank).model_dump()
+                # 落库放在比较**之后**：否则当天榜会覆盖成"昨日"，轮动恒为 0
+                pool_store.save_sector_ranking(_rank_date, _today_rank)
+            else:
+                rotation["tracking"] = None
+        except Exception as exc:  # noqa: BLE001 - 轮动失败不影响快照
+            from kagent.runtime import faults
+
+            faults.record("live.snapshot.sector_rotation", exc, kind="degraded")
+            rotation["tracking"] = None
 
         # 用「所属板块」反查抱团概念（真实 board 归属，不是关键词硬编码）
         concept_hits: dict[str, dict] = {}
@@ -795,6 +936,19 @@ class LiveMarketService:
                               reverse=True)[:12]
         top_concept_names = {x["name"] for x in hot_concepts[:3]}
 
+        # 连板数：角色判定（龙头 = 连板最高）的唯一依据。
+        # 这里算一次并传给题材线复用，避免同一批涨停票请求两遍日 K。
+        boards_by_code: dict[str, int] = {}
+        try:
+            boards_by_code = _boards_for_limit_ups(c, rows)
+        except Exception as exc:  # noqa: BLE001 - 连板不可得不影响快照，角色退化为成交额口径
+            # 不留痕的降级最危险：角色会**静默**退化回「成交额最大 = 龙头」，
+            # 而那正是被修掉的旧行为。必须记账，让人能从 faults 里看见。
+            from kagent.runtime import faults
+
+            faults.record("live.snapshot.boards", exc, kind="degraded")
+            boards_by_code = {}
+
         leaders = []
         for r in candidates:
             in_hot = [b for b in r.get("boards", []) if b in top_concept_names]
@@ -813,6 +967,9 @@ class LiveMarketService:
                         (concept_hits[b]["limit_ups"] for b in in_hot if b in concept_hits),
                         default=0,
                     ),
+                    # 角色判定所需的**事实字段**（不是角色本身）。
+                    # 观察池角色由 ``kagent.live.roles`` 按规则算，不按下标发。
+                    "is_limit_up": bool(r["is_limit_up"]),
                 })
         if len(leaders) < 4:
             for r in candidates:
@@ -825,9 +982,39 @@ class LiveMarketService:
                     "main_net_yi": _round(r["main_net"] / 1e8, 2),
                     "concepts": r.get("boards", [])[:4], "sector": "",
                     "sector_limit_ups": 0,
+                    "is_limit_up": bool(r["is_limit_up"]),
                 })
                 if len(leaders) >= 6:
                     break
+
+        # 把连板数挂到 leaders 上（角色判定的依据）。
+        for s in leaders:
+            s["boards"] = int(boards_by_code.get(s["code"], 0) or 0)
+            s.setdefault("first_seal", "")
+
+        # 封板时间：只给 leaders 里的涨停股取（每票一次分时，通常 ≤6 次，
+        # 实测 40 只 0.7s）。取不到就留空——「先锋」判定会如实退化为
+        # 「涨停中涨幅最高」，不会编造一个封板时间。
+        #
+        # ⚠️ 顺序有讲究：``_seal_times`` 要用**涨停价**判「哪一分钟摸到板」，
+        # 而涨停价来自 ``register_seal_prices``。必须先登记再取数，
+        # 否则 _SEAL_LU_PRICE 为空 → 每只票都 `lu <= 0` 被跳过 → 封板时间全空
+        # （实测踩过：首封列整列是 "-"，而角色判定默默退化，看起来"没错"）。
+        try:
+            from kagent.live import theme_lines_source as _tls
+
+            _tls.register_seal_prices(rows)
+            _seal_map = _tls.refresh_seal_times(
+                self, [s["code"] for s in leaders if s["is_limit_up"]],
+                date=daily[-1]["d"] if daily else "")
+            for s in leaders:
+                s["first_seal"] = _seal_map.get(s["code"], "")
+        except Exception as exc:  # noqa: BLE001 - 封板时间不可得不影响角色主链路
+            # 同上：封板时间缺失会让「先锋」永远选不出来（退化成成交额序），
+            # 而且是**看起来正常**的空列。只 pass 等于把这个失效藏起来。
+            from kagent.runtime import faults
+
+            faults.record("live.snapshot.seal_times", exc, kind="degraded")
 
         # 涨跌幅榜（主板口径，BJ 单列）
         main_rows = [r for r in pool if abs(r["chg"]) < 100]
@@ -850,6 +1037,20 @@ class LiveMarketService:
             faults.record("live.snapshot.limit_up_pool", exc, kind="persist_failed")
             premium = None
             degrade_reasons.append(f"涨停池落库失败({type(exc).__name__})")
+
+        # ---- 情绪持续性两维（此前只在 analysis/sentiment_cycle 里定义、从未计算）----
+        #
+        # 晋级率：昨日涨停今日**仍然涨停**的比例。它度量「昨天最强的钱今天有没有
+        # 接住」，比涨停家数更早反映接力断裂。
+        # 亏钱效应：昨日涨停股今日平均涨幅的**负值**（正数 = 在亏钱）。
+        # 两者都依赖昨日涨停池；取不到时给 None，**不要用 0 冒充**——
+        # 「0% 晋级率」与「没有样本」是两件事（与 fail_rate 同一处理原则）。
+        _promo = (premium or {}).get("promotion_rate")
+        _avg_close = (premium or {}).get("avg_close")
+        breadth["promotion_rate"] = _round(_promo, 2) if _promo is not None else None
+        breadth["loss_effect"] = (_round(-float(_avg_close), 2)
+                                  if _avg_close is not None else None)
+        breadth["prev_pool_n"] = (premium or {}).get("matched_n")
 
         # 流动性：两市成交额（上证指数 + 深证成指口径）
         today_amt = breadth["amount_yi"]
@@ -912,10 +1113,16 @@ class LiveMarketService:
             "concepts": concepts[:14],
             "industries": industries[:10],
             "rotation": rotation,
+            # D14-03：最高连板高度。此前 ``boards_by_code`` 只喂给角色判定
+            # 与题材线，**从未汇总成市场级指标**，导致 streak_max 恒缺失。
+            # 情绪周期判定需要它（"连板高度 ≥5" 是「高潮」的核心判据），
+            # 这里直接取已有结果的最大值，零新增取数。
+            "streak_max": max(boards_by_code.values()) if boards_by_code else None,
             "hot_concepts": hot_concepts,
             "leaders": leaders,
             "theme_lines": _theme_lines_block(self, rows, trade_date, degrade_reasons,
-                                              concept_pool=concept_pool),
+                                              concept_pool=concept_pool,
+                                              boards_by_code=boards_by_code),
             "top_list": top,
             "bottom_list": bottom,
             "liquidity": {
@@ -927,7 +1134,10 @@ class LiveMarketService:
             "size_bias": {"spread": spread, "state": size_state,
                           "small": _zz_c, "large": _s50_c},
             "structure": {"type": structure, "reasons": structure_reasons,
-                          "decided_by": "rules:R_STRUCT_01..06",
+                          # D14-01：type 由 classify_structure 判定；规则引擎只提供
+                          # 「命中标签」旁证。此前这里写死 "rules:R_STRUCT_01..06"，
+                          # 等于把一个宽度口径的结论挂到规则引擎名下——两者会不一致。
+                          "decided_by": "classify_structure",
                           # D11-06：全部命中标签（多标签）+ 阈值口径（ratio/absolute）
                           "matched": rule_tags, "basis": rule_basis},
             "limit_up_premium": premium,
@@ -936,13 +1146,20 @@ class LiveMarketService:
             "_rows": rows,
             "_prev_limit_up": _prev_lu,
             # 候选池：结构行的最小子集（不含成交额榜/龙头明细），供「同主线可购买候选」使用
-            "_candidates": [
-                {k: r[k] for k in ("code", "name", "chg", "close", "pre_close", "open",
-                                   "high", "low", "amount", "amount_yi", "vol_ratio",
-                                   "turnover", "main_net") if k in r}
-                for r in pool
-            ],
+            "_candidates": candidate_rows(pool),
         }
+
+        # D14-03：情绪周期聚合（``analysis/sentiment_cycle``，此前零引用）。
+        # 必须放在 ``streak_max`` 之后——它是「高潮」判据的核心输入。
+        # 证据不足时返回 available=False，**不落 cooling 兜底**。
+        try:
+            from kagent.live import sentiment_wiring
+
+            snap["sentiment"] = sentiment_wiring.build_sentiment(snap)
+        except Exception as exc:  # noqa: BLE001 - 聚合失败不影响快照
+            faults.record("live.snapshot.sentiment", exc, kind="degraded")
+            snap["sentiment"] = {"available": False, "phase": None,
+                                 "description": "情绪周期聚合失败", "missing": ["exception"]}
 
         # D11-07：质量标记跟着**这份快照**走。旧实现把 quality 挂在 service
         # 实例上，A key 成功刷新会把 B key 的 degraded 冲掉；并发下快照与标记
@@ -1418,7 +1635,23 @@ def classify_structure(breadth: dict, liq_ratio: float, spread: float,
     limit_up = breadth["limit_up"]
     limit_down = breadth["limit_down"]
     up_ratio = breadth["up_ratio"]
+    # 炸板率：**这里的判定与 rules/engine.py 同口径**（炸板 /（涨停+炸板），
+    # 分母只含触板样本）。修复前 breadth 从不带这个字段，本函数也就从不看它——
+    # 于是「涨停不少但一半摸到板的都炸了」这种日子被判成混沌而不是撤退。
+    fail_rate = breadth.get("fail_rate")
     reasons: list[str] = []
+
+    # D12-14：空/缺失的横截面**不是**盘面结论。
+    #
+    # 盘前全A还没就绪时 up=limit_up=limit_down=up_ratio=0，旧实现在下面命中
+    # 「up_ratio(0) < 0.35 且 limit_down(0) >= limit_up(0)」，于是把「没有数据」
+    # 判成「撤退」，还给出「上涨占比 0%」「跌停 0 家 ≥涨停 0 家」这种
+    # 自相矛盾的理由。与 strategy/regime.py 的修复同一口径：
+    # 先确认宽度有数据，再谈结构。
+    _n_total = int(breadth.get("n") or 0) or (
+        int(up or 0) + int(breadth.get("down") or 0) + int(breadth.get("flat") or 0))
+    if _n_total <= 0:
+        return "数据缺失", ["横截面为空（全A快照未就绪或取数失败），不做结构判定"]
 
     if limit_up >= 80 and up_ratio >= 0.7:
         reasons.append(f"涨停 {limit_up} 家 ≥80")
@@ -1453,7 +1686,8 @@ def classify_structure(breadth: dict, liq_ratio: float, spread: float,
     # 旧判据 up_ratio<35% 且 limit_up<40：跌停 50 家、下跌 3678 家的日子
     # 只要涨停 ≥40 家就进不来，于是「崩塌」被写成「混沌」。
     # 现在：宽度崩 + 跌停显著（≥40 家或跌停多于涨停）即判退潮。
-    _panic = limit_down >= 40 or limit_down >= limit_up
+    # 跌停与涨停同为 0 时不得算作「恐慌」——0>=0 恒真会污染判据（D12-14）
+    _panic = limit_down >= 40 or (limit_down > 0 and limit_down >= limit_up)
     if up_ratio < 0.35 and (_panic or limit_up < 40):
         reasons.append(f"上涨占比 {up_ratio:.0%} <35%（上涨 {up} / 下跌 {breadth.get('down', 0)}）")
         if _panic:
@@ -1461,7 +1695,17 @@ def classify_structure(breadth: dict, liq_ratio: float, spread: float,
         else:
             reasons.append(f"涨停仅 {limit_up} 家")
         return "撤退", reasons
+    # ---- 炸板率单独构成撤退：赚钱效应在盘中被打掉 ----
+    # 与 rules/engine.py 的 R_STRUCT_01 同一阈值（25%）。缺样本（None）时不判，
+    # 不能把「没触板样本」当成「0% 炸板」。
+    if fail_rate is not None and fail_rate > 0.25:
+        reasons.append(f"炸板率 {fail_rate:.0%} >25%（炸板 {breadth.get('fail_limit', 0)} 家 / "
+                       f"触板 {breadth.get('touched_limit', 0)} 家）：盘中赚钱效应被打掉")
+        reasons.append(f"涨停 {limit_up} 家 / 上涨占比 {up_ratio:.0%}")
+        return "撤退", reasons
     reasons.append(f"涨停 {limit_up} 家 / 上涨占比 {up_ratio:.0%}")
+    if fail_rate is not None:
+        reasons.append(f"炸板率 {fail_rate:.0%}")
     return "混沌", reasons
 
 
@@ -1562,14 +1806,24 @@ def session_phase(now: datetime | None = None) -> tuple[str, str]:
 
 
 def market_open_now(now: datetime | None = None) -> bool:
-    """真实连续竞价是否进行中（排除周末、法定休市、午休）。"""
+    """真实**连续竞价**是否进行中（排除周末、法定休市、午休）。
+
+    ⚠️ 区间边界是踩过的坑（P0-3e）：原来写 ``555 <= hm < 690``，
+    555 分钟 = **9:15**，于是集合竞价被当成开盘——9:15 只有虚拟撮合、没有连续
+    成交，任何「盘中」口径（快照刷新、监控告警、持仓体检）在这 15 分钟里
+    都在对一份并不存在的盘中数据工作。
+
+    现在：``570``（**9:30**）起；下午 ``780``（13:00）– ``900``（15:00）。
+    9:30 之前的集合竞价由 ``session_phase()`` 表达为 ``AUCTION``，
+    「现在是不是竞价」与「现在是不是开盘」是两件事，不能共用一个判断。
+    """
     from kagent.data.calendar import is_trading_day
 
     now = now or datetime.now()
     if not is_trading_day(now):
         return False
     hm = now.hour * 60 + now.minute
-    return (555 <= hm < 690) or (780 <= hm < 900)
+    return (570 <= hm < 690) or (780 <= hm < 900)
 
 
 def is_lunch_break(now: datetime | None = None) -> bool:
@@ -1586,5 +1840,3 @@ def is_lunch_break(now: datetime | None = None) -> bool:
         return False
     hm = now.hour * 60 + now.minute
     return 690 <= hm < 780
-
-

@@ -107,6 +107,8 @@ class TradeScheduler:
         self._store = store
         self._jobs: dict[str, JobSpec] = {}
         self._scheduler: AsyncIOScheduler | None = None
+        # register_defaults() 会填充：哪些 job 实际是空操作（D12-14）
+        self._noop_jobs: list[str] = []
 
     # ---------- 注册 ----------
 
@@ -117,6 +119,15 @@ class TradeScheduler:
     def specs(self) -> list[JobSpec]:
         """按注册顺序返回全部 JobSpec（CLI --list / 观测用）。"""
         return list(self._jobs.values())
+
+    def noop_jobs(self) -> list[str]:
+        """实际使用空操作处理器的 job 名（``register_defaults`` 后可用）。
+
+        D12-14：``OWNERS`` 把这些 job 登记成某个 owner「负责」，
+        但它们到点什么都不做——这份清单就是让 ``trigger_owners.check``
+        能把这种「登记与实现不一致」暴露出来，而不是等用户发现没动静。
+        """
+        return list(getattr(self, "_noop_jobs", []))
 
     def register_defaults(
         self, handlers: dict[str, JobHandler] | None = None
@@ -160,6 +171,10 @@ class TradeScheduler:
             JobSpec("journal", 15, 0, handlers.get("journal", _run_day),
                     idempotency_key="journal"),
         ]
+        # D12-14：记下哪些 job 实际拿的是缺省 _noop。
+        # 供 trigger_owners.check(noop_jobs=...) 发现「登记为已接线、实际空转」——
+        # 这类不一致在 /pulse 上看不出来，却意味着该时刻什么都不会发生。
+        self._noop_jobs = [s.name for s in specs if s.handler is _noop]
         for spec in specs:
             self.register(spec)
 

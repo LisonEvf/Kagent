@@ -45,11 +45,23 @@ from dataclasses import dataclass
 #            deferred  = 暂未接线（必须在 notes 里说明）
 OWNERS: dict[str, dict] = {
     # ---- 离线交易日闭环（按交易日、可补齐）----
-    "close_pipeline": {"owner": "scheduler", "what": "收盘流水线（15:05）"},
-    "premarket": {"owner": "scheduler", "what": "盘前归因（08:30）"},
-    "auction": {"owner": "scheduler", "what": "竞价验证（09:15）"},
-    "open30": {"owner": "scheduler", "what": "开盘 30 分钟验证（10:00）"},
-    "t_window": {"owner": "scheduler", "what": "做 T 窗口（14:00）"},
+    #
+    # D12-14：下面 5 个 job **注册了但处理器是 _noop**（``scheduler.py:11-13``
+    # 已写明「分阶段 job 的处理器需由调用方注入，D4 人工中断后再补」）。
+    # 旧登记把它们写成 owner=scheduler，等于声称「有人管」——而实际上到点
+    # 什么都不做，``/pulse`` 的 triggers 还会把它们列在 scheduler 名下。
+    # 现在统一标 deferred：**没接线就说没接线**，由其闭环 ``journal``
+    # → ``run_day`` 一次性覆盖（见各条 notes），不制造「在跑」的假象。
+    "close_pipeline": {"owner": "deferred", "what": "收盘流水线（15:05，处理器 _noop）",
+                       "notes": "分阶段处理器未注入；收盘结论由 journal→run_day 的 CLOSE 节点覆盖"},
+    "premarket": {"owner": "deferred", "what": "盘前归因（08:30，处理器 _noop）",
+                  "notes": "分阶段处理器未注入；盘前节点由 journal→run_day 的 PREMARKET 节点覆盖"},
+    "auction": {"owner": "deferred", "what": "竞价验证（09:15，处理器 _noop）",
+                "notes": "分阶段处理器未注入；竞价节点由 journal→run_day 的 AUCTION 节点覆盖"},
+    "open30": {"owner": "deferred", "what": "开盘 30 分钟验证（10:00，处理器 _noop）",
+               "notes": "分阶段处理器未注入；open30 由 run_day 的 OPEN_VERIFY 节点覆盖"},
+    "t_window": {"owner": "deferred", "what": "做 T 窗口（14:00，处理器 _noop）",
+                 "notes": "分阶段处理器未注入；做 T 窗由 run_day 的 T_WINDOW 节点覆盖"},
     "journal": {"owner": "scheduler", "what": "收盘 journal → run_day 闭环（15:00）"},
     # ---- 在线看板（按秒、只在有人看时才有意义）----
     "snapshot_refresh": {"owner": "pulse", "what": "全 A 快照刷新 + 缓存"},
@@ -97,13 +109,18 @@ class Finding:
         return {"kind": self.kind, "subject": self.subject, "detail": self.detail}
 
 
-def check(*, scheduler_jobs: list[str] | None = None) -> list[Finding]:
+def check(*, scheduler_jobs: list[str] | None = None,
+          noop_jobs: list[str] | None = None) -> list[Finding]:
     """启动期自检：返回问题清单（空 = 职责边界清晰）。
 
     :param scheduler_jobs: ``TradeScheduler.specs()`` 的 job 名列表；给出时会额外检查
         「调度器注册了但 OWNERS 没登记」与「登记为 deferred 却已接真实处理器」。
+    :param noop_jobs: 实际使用**空操作处理器**的 job 名列表。给出时会检查
+        「OWNERS 登记为已接线、实际却是空操作」——这类不一致比 deferred 更危险：
+        看板上显示有人负责，实际什么都不会发生。
     """
     findings: list[Finding] = []
+    _noop = set(noop_jobs or [])
 
     # 1) 同一类别是否被多个 owner 抢
     by_kind: dict[str, list[str]] = {}
@@ -126,6 +143,21 @@ def check(*, scheduler_jobs: list[str] | None = None) -> list[Finding]:
             findings.append(Finding(
                 "deferred_noop", kind,
                 "标为 deferred 却没有写原因——无法判断是「待接线」还是「被遗忘」"))
+
+    # 3.1) 登记为**已接线** owner、实际却是空操作（D12-14）
+    #
+    # 这是本模块最危险的盲区：``OWNERS`` 说某个 job 由 scheduler 负责，
+    # ``register_defaults()`` 却给了它 ``_noop``。于是 ``/pulse`` 的 triggers
+    # 显示「scheduler 管着 premarket/auction/open30…」，日志里却什么都没发生。
+    # **登记为已接线、实际空转，比明确标 deferred 更容易骗人。**
+    for kind in _noop:
+        meta = OWNERS.get(kind)
+        if not meta or meta.get("owner") == "deferred":
+            continue          # 未登记已在第 2 步报出；deferred 已自认未接线
+        findings.append(Finding(
+            "owner_without_handler", kind,
+            f"OWNERS 把 {kind} 登记为 {meta.get('owner')} 负责，"
+            "但调度器给的是空操作处理器——登记与实现不一致"))
 
     # 4) 未登记任何触发类别却叫调度器 —— 由调用方保证非空
     if not by_kind:

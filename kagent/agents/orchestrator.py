@@ -583,6 +583,24 @@ def _intraday_branch(state: AgentState) -> str:
     return "T_WINDOW"
 
 
+def _intraday_loop_branch(state: AgentState, *, max_ticks: int = 0) -> str:
+    """INTRADAY_LOOP 的出圈判定（试水用）。
+
+    优先级：
+    1. ``risk_halt``（sentinel 判定为重大风险）→ RISK_HALT；
+    2. 脉冲次数用尽 → T_WINDOW（**平滑出圈**，不靠 recursion_limit 抛异常）；
+    3. 否则 → 留在 INTRADAY_LOOP 等下一个脉冲。
+    """
+    from kagent.agents.intraday_tick import DEFAULT_MAX_TICKS
+
+    if state.get("risk_halt"):
+        return "RISK_HALT"
+    limit = max_ticks or DEFAULT_MAX_TICKS
+    if int(state.get("intraday_ticks") or 0) >= limit:
+        return "T_WINDOW"
+    return "INTRADAY_LOOP"
+
+
 def _plan_ready_branch(state: AgentState) -> str:
     """A-07 + A-05：PLAN_READY 后转。
 
@@ -603,7 +621,13 @@ def node_plan_ready_blocked(state: AgentState, *, reg: AgentRegistry | None = No
     return {"phase": "PLAN_READY", "risk_halt": False}
 
 
-def build_graph(registry: AgentRegistry | None = None) -> StateGraph:
+def build_graph(
+    registry: AgentRegistry | None = None,
+    *,
+    with_intraday_loop: bool = False,
+    intraday_max_ticks: int = 0,
+    with_iv_scan: bool = False,
+) -> StateGraph:
     """构建状态机图。
 
     D11-06：节点依赖经 :class:`AgentRegistry` **显式装配**——节点函数改为接收
@@ -611,6 +635,18 @@ def build_graph(registry: AgentRegistry | None = None) -> StateGraph:
     好处：导入错误在装配期（而非运行到某节点时）暴露，且可通过注入替换任意 Agent。
 
     :param registry: 依赖注册表；缺省用全局默认（含测试/灰度覆盖工厂）。
+    :param with_intraday_loop: **试水开关（默认关）**。开启后 ``OPEN_VERIFY``
+        之后不再直接进 ``INTRADAY``，而是进 ``INTRADAY_LOOP``——一个
+        ``INTRADAY_LOOP → INTRADAY_LOOP`` 自循环节点，每次执行 = 一次盘中脉冲
+        （见 :mod:`kagent.agents.intraday_tick`）。
+
+        默认关闭保证**既有闭环的输出结构一个字都不变**；开启用于验证
+        「图能不能承接 30 秒级重入而不丢跨脉冲状态」。
+    :param intraday_max_ticks: 自循环最大次数；``0`` 表示取
+        :data:`kagent.agents.intraday_tick.DEFAULT_MAX_TICKS`。
+    :param with_iv_scan: **第 2 档开关（默认关）**。开启后在 ``AFTER_HOURS``
+        之后插入 ``IV_SCAN`` 节点：把「到点算什么」从独立 JobSpec 收回到图里。
+        没有 ``iv_boundary`` 的常规闭环里该节点直接空转，不改变任何产出。
     """
     reg = registry or build_default_registry()
     graph = StateGraph(AgentState)
@@ -623,11 +659,25 @@ def build_graph(registry: AgentRegistry | None = None) -> StateGraph:
     # 注册节点
     graph.add_node("IDLE", node_idle)
     graph.add_node("AFTER_HOURS", bind(node_after_hours))
+    if with_iv_scan:
+        # 区间扫描接在复盘之后、出预案之前：先知道「今天各区间被哪些规则扫过」，
+        # 再据以出预案。没有 iv_boundary 时节点空转（见 node_iv_scan）。
+        from kagent.agents.iv_scan import node_iv_scan
+
+        graph.add_node("IV_SCAN", node_iv_scan)
     graph.add_node("PLAN_READY", bind(node_plan_ready))
     graph.add_node("PREMARKET", bind(node_premarket))
     graph.add_node("AUCTION", bind(node_auction))
     graph.add_node("OPEN_VERIFY", bind(node_open_verify))
-    graph.add_node("INTRADAY", bind(node_intraday))
+    # 试水路径由 INTRADAY_LOOP 接管 INTRADAY，此处不再注册 `INTRADAY` 节点——
+    # 否则它会成为**孤岛节点**：连不进去却出现在图里，`get_graph()` / 可视化 /
+    # 「有没有人走到过」的统计都会被它污染。
+    if not with_intraday_loop:
+        graph.add_node("INTRADAY", bind(node_intraday))
+    else:
+        # 保留 sentinel 的入场语义：试水路径在第一次进自循环前先跑一次原
+        # INTRADAY 判定（风格切换 / 诱多诱空），结果决定是否直接 RISK_HALT。
+        graph.add_node("INTRADAY_SEED", bind(node_intraday))
     graph.add_node("T_WINDOW", bind(node_t_window))
     graph.add_node("CLOSE", bind(node_close))
     graph.add_node("RISK_HALT", bind(node_risk_halt))
@@ -641,7 +691,11 @@ def build_graph(registry: AgentRegistry | None = None) -> StateGraph:
 
     # 主流转
     graph.add_edge("IDLE", "AFTER_HOURS")
-    graph.add_edge("AFTER_HOURS", "PLAN_READY")
+    if with_iv_scan:
+        graph.add_edge("AFTER_HOURS", "IV_SCAN")
+        graph.add_edge("IV_SCAN", "PLAN_READY")
+    else:
+        graph.add_edge("AFTER_HOURS", "PLAN_READY")
     # A-07：PLAN_READY → PREMARKET 需人工确认；A-05：成本超限强制 CLOSE
     graph.add_conditional_edges(
         "PLAN_READY",
@@ -651,18 +705,50 @@ def build_graph(registry: AgentRegistry | None = None) -> StateGraph:
     graph.add_edge("PREMARKET", "AUCTION")
     graph.add_edge("AUCTION", "OPEN_VERIFY")
 
-    # OPEN_VERIFY → INTRADAY 或 RISK_HALT（分支）
-    graph.add_conditional_edges(
-        "OPEN_VERIFY",
-        _open_verify_branch,
-        {"INTRADAY": "INTRADAY", "RISK_HALT": "RISK_HALT"},
-    )
-    # A-06：INTRADAY → RISK_HALT（重大风险）或 T_WINDOW
-    graph.add_conditional_edges(
-        "INTRADAY",
-        _intraday_branch,
-        {"T_WINDOW": "T_WINDOW", "RISK_HALT": "RISK_HALT"},
-    )
+    if with_intraday_loop:
+        # ---- 试水路径：INTRADAY 由自循环节点接管 ----
+        #
+        # 顺序刻意保持与原链路一致：先跑一次原 `node_intraday`（风格切换 /
+        # 诱多诱空），它若置了 risk_halt 就照旧转 RISK_HALT；否则进自循环，
+        # 由 `node_intraday_tick` 每脉冲重入。
+        from functools import partial as _partial
+
+        from kagent.agents.intraday_tick import node_intraday_tick
+
+        graph.add_node(
+            "INTRADAY_LOOP",
+            _partial(node_intraday_tick, max_ticks=intraday_max_ticks or 0),
+        )
+        graph.add_conditional_edges(
+            "OPEN_VERIFY",
+            _open_verify_branch,
+            {"INTRADAY": "INTRADAY_SEED", "RISK_HALT": "RISK_HALT"},
+        )
+        graph.add_conditional_edges(
+            "INTRADAY_SEED",
+            _intraday_branch,
+            {"T_WINDOW": "INTRADAY_LOOP", "RISK_HALT": "RISK_HALT"},
+        )
+        graph.add_conditional_edges(
+            "INTRADAY_LOOP",
+            _partial(_intraday_loop_branch, max_ticks=intraday_max_ticks or 0),
+            {"INTRADAY_LOOP": "INTRADAY_LOOP",
+             "T_WINDOW": "T_WINDOW",
+             "RISK_HALT": "RISK_HALT"},
+        )
+    else:
+        # OPEN_VERIFY → INTRADAY 或 RISK_HALT（分支）
+        graph.add_conditional_edges(
+            "OPEN_VERIFY",
+            _open_verify_branch,
+            {"INTRADAY": "INTRADAY", "RISK_HALT": "RISK_HALT"},
+        )
+        # A-06：INTRADAY → RISK_HALT（重大风险）或 T_WINDOW
+        graph.add_conditional_edges(
+            "INTRADAY",
+            _intraday_branch,
+            {"T_WINDOW": "T_WINDOW", "RISK_HALT": "RISK_HALT"},
+        )
     graph.add_edge("T_WINDOW", "CLOSE")
     graph.add_edge("RISK_HALT", "CLOSE")
     graph.add_edge("CLOSE", END)  # 一个交易日闭环结束；下一日新启一次 invoke
@@ -674,6 +760,10 @@ def build_graph(registry: AgentRegistry | None = None) -> StateGraph:
 def compile_orchestrator(
     checkpointer: object | None = None,
     registry: AgentRegistry | None = None,
+    *,
+    with_intraday_loop: bool = False,
+    intraday_max_ticks: int = 0,
+    with_iv_scan: bool = False,
 ) -> CompiledStateGraph:
     """编译状态机。
 
@@ -687,8 +777,16 @@ def compile_orchestrator(
 
     ``registry``（D11-06）：Agent 依赖注册表；缺省用全局默认，可通过
     :func:`kagent.agents.registry.set_override_factory` 注入测试替身。
+
+    ``with_intraday_loop`` / ``intraday_max_ticks``：试水开关，见
+    :func:`build_graph`。
     """
-    graph = build_graph(registry)
+    graph = build_graph(
+        registry,
+        with_intraday_loop=with_intraday_loop,
+        intraday_max_ticks=intraday_max_ticks,
+        with_iv_scan=with_iv_scan,
+    )
     return graph.compile(checkpointer=checkpointer)
 
 
@@ -696,6 +794,9 @@ def invoke_orchestrator(
     initial: dict | None = None,
     *,
     registry: AgentRegistry | None = None,
+    with_intraday_loop: bool = False,
+    intraday_max_ticks: int = 0,
+    with_iv_scan: bool = False,
 ) -> dict:
     """带 recursion_limit 运行状态机（防死循环）。
 
@@ -707,6 +808,25 @@ def invoke_orchestrator(
     """
     config = {"recursion_limit": RECURSION_LIMIT}
     payload = _validate_initial(initial or {"phase": "IDLE"})
+    if with_iv_scan and not with_intraday_loop:
+        # 单开区间扫描：现编译一张带 IV_SCAN 的图。
+        # （AVOID 走单例——单例是默认闭环图，不含试水节点。）
+        return compile_orchestrator(
+            registry=registry, with_iv_scan=True,
+        ).invoke(payload, config=config)
+    if with_intraday_loop:
+        # 试水路径必须现编译（单例是默认的闭环图），并把 recursion_limit
+        # 按「节点数 + 脉冲次数」放宽——自循环会反复经过同一个节点。
+        from kagent.agents.intraday_tick import DEFAULT_MAX_TICKS
+
+        ticks = int(intraday_max_ticks or 0) or DEFAULT_MAX_TICKS
+        config = {"recursion_limit": max(RECURSION_LIMIT, ticks * 2 + RECURSION_LIMIT)}
+        return compile_orchestrator(
+            registry=registry,
+            with_intraday_loop=True,
+            intraday_max_ticks=ticks,
+            with_iv_scan=with_iv_scan,
+        ).invoke(payload, config=config)
     if registry is not None:
         return compile_orchestrator(registry=registry).invoke(payload, config=config)
     return orchestrator.invoke(payload, config=config)

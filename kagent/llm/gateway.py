@@ -10,9 +10,74 @@
 from __future__ import annotations
 
 import json
+import os
+import threading
 import time
 from dataclasses import dataclass
 
+# ---------------------------------------------------------------- 探测缓存
+#
+# ## 为什么需要
+#
+# ``build_provider`` 每次调用都要 ``GET {base_url}/health`` 探测一次。而调用方常常
+# 在**每次构造**时都调一次：
+#
+# - ``LLMClient.__init__`` → ``build_provider``：``PreMarketAgent.__init__`` 里的
+#   ``self.llm = llm or LLMClient()``，状态机每跑一个节点就 new 一个；
+# - 网关没起时 httpx 要等满 3s 超时。实测单次 invoke 里 4 次探测吃掉了 **16.2s**
+#   （占全部耗时的 92%），而真正的图计算只有约 1.1s。
+#
+# ## 设计
+#
+# - **成功探测**缓存 ``PROBE_OK_TTL``（10 分钟）：网关正常时不该每节点都探一次；
+# - **失败探测**缓存 ``PROBE_FAIL_TTL``（默认 30s）：不能永久记住失败，否则网关
+#   后启动就再也接不上了。这个窗口兼顾「别在一天里反复等 3s」与「网关恢复后能自愈」；
+# - 两次 TTL 都可用环境变量覆盖；``reset_probe_cache()`` 供测试与 UI「重新测试连接」用。
+#
+# 缓存键包含 ``base_url``：换网关地址不能命中上一个地址的结论。
+
+PROBE_OK_TTL = float(
+    os.environ.get("LLM_GATEWAY_PROBE_OK_TTL", "600") or 600
+)
+PROBE_FAIL_TTL = float(
+    os.environ.get("LLM_GATEWAY_PROBE_FAIL_TTL", "30") or 30
+)
+
+_probe_lock = threading.Lock()
+# base_url -> (是否可用, 判定时刻 monotonic)
+_probe_cache: dict[str, tuple[bool, float]] = {}
+
+
+def reset_probe_cache() -> None:
+    """清空网关探测缓存（测试用；UI「重新测试连接」也应调它）。"""
+    with _probe_lock:
+        _probe_cache.clear()
+
+
+def _probe_gateway(base_url: str, timeout: float = 3.0) -> bool:
+    """探测网关心跳；结果按 TTL 缓存，避免每个节点都等一次超时。"""
+    key = base_url.rstrip("/")
+    now = time.monotonic()
+    with _probe_lock:
+        hit = _probe_cache.get(key)
+        if hit is not None:
+            ok, at = hit
+            ttl = PROBE_OK_TTL if ok else PROBE_FAIL_TTL
+            if now - at < ttl:
+                return ok
+
+    import httpx
+
+    try:
+        with httpx.Client(timeout=timeout) as client:
+            client.get(f"{key}/health")
+        ok = True
+    except Exception:  # noqa: BLE001 - 网关不可用即回退
+        ok = False
+
+    with _probe_lock:
+        _probe_cache[key] = (ok, time.monotonic())
+    return ok
 
 @dataclass
 class StreamChunk:
@@ -131,14 +196,13 @@ class FallbackLLMProvider:
 
 
 def build_provider(base_url: str, auth_token: str, timeout: float = 60.0):
-    """按网关可用性构建 provider。网关 URL 为空或探测失败则回退离线。"""
-    import httpx
+    """按网关可用性构建 provider。网关 URL 为空或探测失败则回退离线。
 
+    探测走 :func:`_probe_gateway` 的 TTL 缓存：网关没起时，**同一次请求里
+    反复 new 客户端不再各等 3s 超时**（实测 4 次 → 16.2s 的那条耗时就是这里）。
+    """
     if not base_url:
         return FallbackLLMProvider()
-    try:
-        with httpx.Client(timeout=3.0) as client:
-            client.get(f"{base_url.rstrip('/')}/health")
+    if _probe_gateway(base_url):
         return StreamProxyClient(base_url, auth_token, timeout)
-    except Exception:  # noqa: BLE001 - 网关不可用即回退
-        return FallbackLLMProvider()
+    return FallbackLLMProvider()

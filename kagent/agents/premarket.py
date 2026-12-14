@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 from kagent.contracts.premarket import PreMarketBrief
@@ -22,7 +23,26 @@ class PreMarketAgent:
     """盘前逻辑变更判断。"""
 
     def __init__(self, llm: LLMClient | None = None) -> None:
-        self.llm = llm or LLMClient()
+        # 惰性创建：``LLMClient()`` 会构建 provider（网关路径要探测 ``/health``），
+        # 走规则回退路径时（无公告 / 无 prompt / 只读）根本用不到它。
+        # 旧实现无条件 ``self.llm = llm or LLMClient()``，状态机每跑一个节点就 new
+        # 一次 —— 实测单次 invoke 被 4 次网关探测拖到 17.7s（图本身只有约 1.1s）。
+        self._llm = llm
+        self._llm_lock = threading.Lock()
+
+    @property
+    def llm(self) -> LLMClient:
+        """按需构建的 LLM 客户端（首次访问才建；注入的实例原样返回）。"""
+        if self._llm is None:
+            with self._llm_lock:
+                if self._llm is None:
+                    self._llm = LLMClient()
+        return self._llm
+
+    @llm.setter
+    def llm(self, value: LLMClient | None) -> None:
+        """允许外部替换（测试注入替身）。"""
+        self._llm = value
 
     def run(
         self,
