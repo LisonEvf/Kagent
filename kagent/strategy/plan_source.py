@@ -194,15 +194,23 @@ class JudgementSource:
     top_n: int = 3
     #: 是否要求次日开盘可成交（涨停/一字直接剔除）
     require_tradable: bool = True
+    #: 「候选通道」：历史日 K 没有市值字段，中军模板的「市值≥30亿」硬闸门会
+    #: 把所有候选一律淘汰（D15-05 实测 257 天 0 笔）。
+    #: ``True`` = 允许市值缺失时继续评估中军模板，**且报告必须标注「未过滤市值」**。
+    #: 这不是「补了市值」，而是「把市值从准入条件降级为未知项」——
+    #: 它的结论只能回答「除市值外的其余判据能不能产出标的」，**不能**回答
+    #: 「中军模板有效吗」。两者必须分开说（D15-06）。
+    allow_missing_mv: bool = True
 
     #: 入场模板在「历史数据集」里缺哪两样东西，以及各自的影响。
     #: 这两项**故意做成可读的类属性**，因为它们是「决策口径回测为什么可能为 0」的
     #: 直接原因，必须能被报告读到、被文档引用，而不是藏在一个 None 里。
     DATA_GAPS = (
         "市值（mv_yi / total_market_cap_ab）：历史日 K 没有该字段 → "
-        "中军蓄势模板的「市值 ≥30 亿」硬闸门必然淘汰，命中数恒为 0",
+        "中军蓄势模板的「市值 ≥30 亿」硬闸门必然淘汰，命中数恒为 0。"
+        "本口径默认把市值降级为「未知（未过滤）」，故命中必须标注 mv_unfiltered",
         "板块上下文（sector_limit_ups）：历史数据集有 boards.json 但无「当日板块涨停数」"
-        " → 模板只按个股形态判断，命中数会**偏少**（保守方向）",
+        " → 由 boards.json 反算（板块内当日涨停家数），口径与实盘略有差异",
     )
 
     #: 诊断计数（``probe()`` 之后可读，用于回答「为什么某天没有候选」）
@@ -215,7 +223,7 @@ class JudgementSource:
         # 需要用到时才在函数体内 import，且只 import kagent.strategy / kagent.data。
         self.stats = {k: 0 for k in (
             "days", "candidates_seen", "evaluable", "setup_hit", "zb_hit", "pb_hit",
-            "data_missing", "not_tradable", "plans", "regime_blocked",
+            "mv_unfiltered", "data_missing", "not_tradable", "plans", "regime_blocked",
         )}
 
     # ------------------------------------------------------------------
@@ -270,13 +278,16 @@ class JudgementSource:
             kline = ds.bars_upto(row["code"], date)
             enriched = entry_setups.enrich_with_kline(row, kline, today=date)
             st, why = entry_setups.evaluate_setup(
-                enriched, sector_limit_ups=_best_sector_lu(ds, row["code"], sector_lu))
+                enriched, sector_limit_ups=_best_sector_lu(ds, row["code"], sector_lu),
+                allow_missing_mv=self.allow_missing_mv)
             if st is None:
                 # 「缺数据」与「真淘汰」必须分开（D15-05）
                 if "缺市值" in why:
                     self.stats["data_missing"] += 1
                 continue
             self.stats["setup_hit"] += 1
+            if getattr(st, "mv_missing", False):
+                self.stats["mv_unfiltered"] += 1
             if st.kind == entry_setups.ZHONGJUN:
                 self.stats["zb_hit"] += 1
             elif st.kind == entry_setups.PULLBACK:

@@ -111,6 +111,9 @@ class Setup:
     score: float                  # 0~100
     parts: dict = field(default_factory=dict)
     reasons: list = field(default_factory=list)
+    #: 真 = 这条命中是在「市值缺数据、未过滤」的前提下产生的（回测候选通道专用）。
+    #: 实盘永远是 False —— 实盘不可能走到 allow_missing_mv 分支。
+    mv_missing: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -120,6 +123,7 @@ class Setup:
             "entry": self.entry, "stop": self.stop, "target": self.target,
             "risk_reward": self.risk_reward, "score": self.score,
             "parts": self.parts, "reasons": list(self.reasons),
+            "mv_missing": self.mv_missing,
         }
 
 
@@ -169,8 +173,15 @@ def _rr(close: float, stop: float, target: float) -> float:
     return round(reward / risk, 2)
 
 
-def evaluate_setup(row: dict, *, sector_limit_ups: int = 0) -> tuple[Setup | None, str]:
-    """对一只票尝试匹配入场模板。返回 ``(Setup, "")`` 或 ``(None, 淘汰理由)``。"""
+def evaluate_setup(row: dict, *, sector_limit_ups: int = 0,
+                   allow_missing_mv: bool = False) -> tuple[Setup | None, str]:
+    """对一只票尝试匹配入场模板。返回 ``(Setup, "")`` 或 ``(None, 淘汰理由)``。
+
+    :param allow_missing_mv: ``True`` 时，**市值缺失**不再淘汰中军模板
+        （其它闸门照旧）。**只给回测的「候选通道」用**，实盘必须保持 ``False``：
+        「不知道市值」与「市值够大」是两件事，实盘不能拿未知当选。
+        受影响的 Setup 会带 ``mv_missing=True``，让报告能把这一臂单独标出来。
+    """
     code = str(row.get("code") or "")
     name = str(row.get("name") or "")
     if not code:
@@ -244,11 +255,14 @@ def evaluate_setup(row: dict, *, sector_limit_ups: int = 0) -> tuple[Setup | Non
         why_zj = f"量比 {vol_ratio:.2f} > {ZJ_MAX_VOL_RATIO:g}（情绪化爆量）"
     elif main_net_yi is not None and main_net_yi <= 0:
         why_zj = f"主力净流出 {main_net_yi:+.2f} 亿"
-    elif mv_yi is None:
+    elif mv_yi is None and not allow_missing_mv:
         why_zj = "缺市值数据（无法判定是否中军，不猜）"
-    elif mv_yi < ZJ_MIN_MV_YI:
+    elif mv_yi is not None and mv_yi < ZJ_MIN_MV_YI:
         why_zj = f"市值 {mv_yi:.0f} 亿 < {ZJ_MIN_MV_YI:g} 亿（不是中军）"
     else:
+        # ``mv_yi is None and allow_missing_mv`` → 回测的「候选通道」（D15-06）。
+        # 这不是「假装有市值」：Setup 会打 ``mv_missing=True``，
+        # 报告必须据此标注「该臂未过滤市值」。
         # 止损：当日最低价与「现价 - STOP_PCT%」取**更远**的那个。
         #
         # 为什么取更远而不是更近：取 ``max``（更近）会让「日内振幅很小」的票
@@ -287,8 +301,11 @@ def evaluate_setup(row: dict, *, sector_limit_ups: int = 0) -> tuple[Setup | Non
                     parts={"fund": round(fund_s, 3), "volume": round(vol_s, 3),
                            "mv": round(mv_s, 3),
                            "fund_missing": main_net_yi is None},
+                    mv_missing=(mv_yi is None),
                     reasons=[
-                        f"主线中军：市值 {mv_yi:.0f} 亿、当日 {chg:+.2f}% 未涨停",
+                        (f"主线中军：市值 {mv_yi:.0f} 亿、当日 {chg:+.2f}% 未涨停"
+                         if mv_yi is not None else
+                         f"主线中军：**市值缺数据（未过滤）**、当日 {chg:+.2f}% 未涨停"),
                         f"放量承接：量比 {vol_ratio:.2f}、{fund_txt}",
                         f"止损 {stop:.2f}（{STOP_PCT:g}% 或当日最低）、"
                         f"目标 {target:.2f}（{'前高' if is_hi else '涨停价'}）",
