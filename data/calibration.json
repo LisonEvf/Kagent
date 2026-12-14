@@ -1,0 +1,56 @@
+{
+  "saved_at": "2026-12-14T22:04:47.453630",
+  "samples": {
+    "structure": [
+      [
+        0.4,
+        true
+      ],
+      [
+        0.4,
+        true
+      ],
+      [
+        0.4,
+        true
+      ],
+      [
+        0.4,
+        true
+      ],
+      [
+        0.4,
+        true
+      ]
+    ]
+  },
+  "calibrators": {
+    "structure": {
+      "method": "isotonic",
+      "mapping": [
+        [
+          0.4,
+          1.0
+        ],
+        [
+          0.4,
+          1.0
+        ],
+        [
+          0.4,
+          1.0
+        ],
+        [
+          0.4,
+          1.0
+        ],
+        [
+          0.4,
+          1.0
+        ]
+      ],
+      "n_samples": 5,
+      "sufficient": false
+    }
+  }
+}
