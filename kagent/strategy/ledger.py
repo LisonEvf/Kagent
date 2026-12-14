@@ -44,6 +44,8 @@ LEDGER_PATH = Path("data/memory/signal_ledger.jsonl")
 OFFSETS = (1, 3, 5)
 _LOCK = threading.RLock()
 MAX_READ = 400
+# 价位比较容差（元）：交易所价格四舍五入到分，留半分吸收浮点误差
+_PRICE_EPS = 0.005
 
 
 # ---------------------------------------------------------------- 冻结当日信号
@@ -239,6 +241,15 @@ class Outcome:
     fill_quality: str = ""           # solid | optimistic | conservative | ""
     fill_note: str = ""              # 这一笔成交假设的依据
     assumption_gap: float | None = None  # 假设成交价相对当日 VWAP 的偏差（%）
+    # ---- 第 0a 步：止损结算的细分（回测按它统计跳空损耗） ----
+    stop_hit: bool = False           # 是否触发止损
+    gap_through_stop: bool = False   # 是否「开盘即已破位」（入场价 ≤ 止损价）
+    # ---- 第 0b 步：退出路径 ----
+    target_hit: bool = False         # 是否触达目标位
+    exit_day: str = ""               # 实际离场的那一天
+    exit_reason: str = ""            # target | stop | gap_stop | close | data_end
+    entry_mode: str = "limit"        # limit=回踩挂单 | open=开盘价买入
+    stop_price: float = 0.0          # 实际生效的止损价（开盘口径下会按入场价重算）
 
     def to_dict(self) -> dict:
         return {"kind": self.kind, "ref_id": self.ref_id, "as_of": self.as_of,
@@ -246,7 +257,11 @@ class Outcome:
                 "returns": {str(k): v for k, v in self.returns.items()},
                 "win": self.win, "note": self.note,
                 "fill_quality": self.fill_quality, "fill_note": self.fill_note,
-                "assumption_gap": self.assumption_gap}
+                "assumption_gap": self.assumption_gap,
+                "stop_hit": self.stop_hit, "gap_through_stop": self.gap_through_stop,
+                "target_hit": self.target_hit, "exit_day": self.exit_day,
+                "exit_reason": self.exit_reason, "entry_mode": self.entry_mode,
+                "stop_price": self.stop_price}
 
 
 def classify_fill(bar: dict, zone_hi: float, entry: float) -> tuple[str, str]:
@@ -295,6 +310,43 @@ def _stop_price(row: dict) -> float:
     return v if v > 0 else 0.0
 
 
+def _stop_pct(row: dict) -> float:
+    """计划里的止损**幅度**（正数，0.06 = 6%）；缺失返回 0。"""
+    raw = row.get("stop")
+    if not isinstance(raw, dict):
+        return 0.0
+    try:
+        return abs(float(raw.get("pct") or 0)) / 100.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _rebase_stop(row: dict, entry: float) -> float:
+    """开盘价买入时，把止损**换到以实际入场价为基准**。
+
+    ## 为什么（A 方案实测暴露的缺陷）
+
+    原止损是 ``D0 收盘 × (1-6%)``，是**相对前收**定的。开盘买入时入场价常常
+    高于前收，于是「入场价 − 止损价」被放大：高开 6% 买入，止损价落在入场价
+    下方 12%，任何正常回落都可能先被 -6% 的盘面震出去——实测 gap 3~6% 那一档
+    胜率只剩 **12.7%**、均值 −3.33%（而同一批票按前收买入本是 +4.11%）。
+
+    这不是市场问题，是**止损基准与入场基准不一致**。所以开场口径下改用
+    ``入场价 × (1 - 止损幅度)``；没有给幅度时，按「原止损价相对前收的比例」
+    换算，保证风险预算不变。
+    """
+    pct = _stop_pct(row)
+    if pct > 0 and entry > 0:
+        return round(entry * (1 - pct), 3)
+    pre = _stop_price(row)
+    if pre > 0 and entry > 0:
+        pre_close = float(row.get("pre_close") or row.get("close") or 0)
+        if pre_close > 0 and pre < pre_close:
+            rel = pre / pre_close               # 例如 0.94
+            return round(entry * rel, 3)
+    return pre
+
+
 def _limit_up_price(bar: dict, close_after: float) -> float:
     """该日涨停价：有交易所字段就用，否则按**涨停日反推**（收盘 = 涨停价）。
 
@@ -313,7 +365,27 @@ def _limit_up_price(bar: dict, close_after: float) -> float:
     return round(close_after / 1.10, 2) if close_after > 0 else 0.0
 
 
-def resolve_plan(row: dict, bars_list: list[dict]) -> Outcome:
+def _target_price(row: dict) -> float:
+    """计划里的目标价；缺失返回 0（= 不设止盈）。
+
+    兼容三种写法：``target=10.5``、``target={"price": 10.5}``（行动台契约）、
+    ``target1=10.5``（账本冻结行用的名字）。
+    """
+    for key in ("target", "target1"):
+        raw = row.get(key)
+        if isinstance(raw, dict):
+            raw = raw.get("price")
+        try:
+            v = float(raw or 0)
+        except (TypeError, ValueError):
+            continue
+        if v > 0:
+            return v
+    return 0.0
+
+
+def resolve_plan(row: dict, bars_list: list[dict], *, hold_days: int | None = None,
+                 entry_mode: str = "limit") -> Outcome:
     """回放一条交易计划：T+1 是否按买点成交 → 是否被止损 → T+1/3/5 收益。
 
     ## 口径（P0-1 修复后）
@@ -354,7 +426,14 @@ def resolve_plan(row: dict, bars_list: list[dict]) -> Outcome:
         out.note = "缺 T+1 日线"
         return out
     hi = float(zone[1])
-    if bar1["l"] > hi:
+    # 入场方式（第 1 步）：
+    #   ``limit``（默认）= 挂在前收下方等回踩，只有「最低价 ≤ 上沿」才算成交；
+    #   ``open``       = T+1 开盘价直接买，不看回踩区间。
+    # 之所以要做这个开关：回踩挂单在「涨停次日」这个场景里，成交的全是
+    # 盘中大幅回落的那批（买不到的 45 笔 + 插针成交 100 笔），系统性挑中最弱样本。
+    # ``open`` 放弃了「等便宜 2%~6%」，换来接近 100% 的成交率——孰优孰劣必须实测。
+    open_mode = str(entry_mode or "limit").lower() == "open"
+    if not open_mode and bar1["l"] > hi:
         out.status = "not_filled"
         out.note = f"T+1 最低 {bar1['l']:.2f} 高于买点上沿 {hi:.2f}，未成交"
         return out
@@ -395,40 +474,116 @@ def resolve_plan(row: dict, bars_list: list[dict]) -> Outcome:
                     f"（收盘 {b1_close:.2f}，涨停价 {lu:.2f}）")
         return out
 
-    entry = min(b1_open, hi) if b1_open > 0 else hi
+    buy = b1_open if (open_mode and b1_open > 0) else min(b1_open, hi) if b1_open > 0 else hi
     out.status = "filled"
-    out.entry_price = round(entry, 3)
+    out.entry_price = round(buy, 3)
+    out.entry_mode = "open" if open_mode else "limit"
     # D11-07：记录撮合假设的可信度，并量化「假设成交价 vs 当日均价」的偏差
-    out.fill_quality, out.fill_note = classify_fill(bar1, hi, entry)
+    # 开盘价买入是「一定能成交」，不存在排队问题，因此不受撮合折扣。
+    if open_mode:
+        out.fill_quality, out.fill_note = "solid", f"T+1 开盘 {buy:.2f} 直接成交"
+    else:
+        out.fill_quality, out.fill_note = classify_fill(bar1, hi, buy)
     vwap = _vwap(bar1)
     if vwap:
-        out.assumption_gap = round((entry / vwap - 1) * 100, 3)
+        out.assumption_gap = round((buy / vwap - 1) * 100, 3)
+    entry = buy
 
-    # ---- 止损：T+1 盘中跌穿即离场，当天收益按止损价结算 ----
+    # ---- 止损 / 止盈：逐日判定，直到离场或持有期结束（第 0b 步） ----
     #
-    # 结算价取 ``min(止损价, 入场价)``：跳空低开到止损下方时，开盘即已破位，
-    # 按止损价成交属于乐观假设（真实只能卖在更低的价位）。取 min 保证结算价
-    # 不高于入场价，也不会凭空造出「止损后还赚钱」的一笔。
+    # 旧实现只有「T+1 收盘」一个出口，``Plan.target1`` 在回放里根本没被读过——
+    # 「止盈设多少」「持有几天」这两个对期望值影响最大的参数，从来没有被回答过。
+    #
+    # 口径（每一条都偏向不利的一侧，避免高估）：
+    #   - 同一天同时触到目标与止损 → 按**先止损**（日线看不出先后）；
+    #   - 跳空破位（入场价 ≤ 止损价）→ 按入场价离场，且不计为赢；
+    #   - 数据不够长 → 按实际最后一根收盘平仓，标 ``data_end``，不假装持仓到期。
     stop = _stop_price(row)
-    stopped = bool(stop > 0 and out.entry_price and b1_low <= stop)
-    if stopped:
-        settle = min(stop, out.entry_price)
-        out.returns[1] = round((settle / out.entry_price - 1) * 100, 3)
-        out.note = (f"T+1 盘中触及止损 {stop:.2f}（最低 {b1_low:.2f}），"
-                    f"按 {settle:.2f} 结算")
-        out.win = out.returns[1] > 0
-        return out
+    if open_mode and stop > 0:
+        # 开盘买入：止损必须跟着实际入场价走（见 _rebase_stop 的说明）
+        stop = _rebase_stop(row, out.entry_price)
+        out.stop_price = stop
+    target = _target_price(row)
+    # 持有窗口：显式参数优先，其次计划行自带的 ``hold_days``（回测/代理计划会写它）
+    hold = int(hold_days or row.get("hold_days") or 1)
+    hold = max(1, hold)
+    last_n = min(hold, len(days) - 1)
+    deadline_n = hold          # 计划里要求的持有天数（用于区分「到期」与「数据不够」）
 
-    for n in OFFSETS:
-        if i0 + n >= len(days):
-            continue
-        r = _ret_from_entry(bars_list, entry, days[i0 + n])
-        if r is not None:
-            out.returns[n] = r
-    r1 = out.returns.get(1)
-    if r1 is not None:
-        out.win = r1 > 0
+    def _bar_at(n: int) -> dict | None:
+        """持有期第 n 个交易日的日线。
+
+        ``days`` 来自 ``trading_days(bars)``——**只有该股自己的交易日**。
+        停牌时 ``bars_list[i0 + n]`` 与 ``days[i0 + n]`` 下标对不上，会越界或
+        取到错的那一根，所以按**日期**而不是按次去索引。
+        """
+        idx = i0 + n
+        if idx >= len(days):
+            return None
+        target_date = days[idx]
+        for b in bars_list:
+            if b.get("d") == target_date:
+                return b
+        return None
+    for n in range(1, last_n + 1):
+        b = _bar_at(n)
+        if b is None:
+            break
+        b_low = float(b.get("l") or 0)
+        b_high = float(b.get("h") or 0)
+        b_close = float(b.get("c") or 0)
+        out.returns[n] = round((b_close / entry - 1) * 100, 3) if b_close else None
+
+        # ① 止损优先
+        if stop > 0 and b_low and b_low <= stop:
+            gapped = out.entry_price <= stop + _PRICE_EPS
+            settle = out.entry_price if gapped else stop
+            out.stop_hit = True
+            out.gap_through_stop = gapped
+            out.returns[n] = round((settle / out.entry_price - 1) * 100, 3)
+            out.exit_day = days[i0 + n]
+            out.exit_reason = "gap_stop" if gapped else "stop"
+            if gapped:
+                out.note = (f"{days[i0 + n]} 跳空破位：开盘 {out.entry_price:.2f} 已低于"
+                            f"止损 {stop:.2f}（最低 {b_low:.2f}），按开盘价离场")
+            else:
+                out.note = (f"{days[i0 + n]} 盘中触及止损 {stop:.2f}"
+                            f"（最低 {b_low:.2f}），按止损价结算")
+            out.win = False
+            _trim_returns(out, n)
+            return out
+
+        # ② 止盈
+        if target > 0 and b_high and b_high >= target - _PRICE_EPS:
+            out.target_hit = True
+            out.returns[n] = round((target / entry - 1) * 100, 3)
+            out.exit_day = days[i0 + n]
+            out.exit_reason = "target"
+            out.note = f"{days[i0 + n]} 触及目标 {target:.2f}（最高 {b_high:.2f}），按目标价结算"
+            out.win = True
+            _trim_returns(out, n)
+            return out
+
+        out.exit_day = days[i0 + n]
+        out.exit_reason = "close" if n == deadline_n else ""
+    if out.exit_reason == "":
+        out.exit_reason = "data_end"
+
+    finish = [v for v in out.returns.values() if v is not None]
+    out.win = (finish[-1] > 0) if finish else None
+    _trim_returns(out, last_n)
     return out
+
+
+def _resolve_bar_index_deprecated() -> None:  # pragma: no cover - 说明用占位
+    """（历史说明）旧实现用 ``bars_list[i0 + n]`` 取第 n 个持有日，停牌会越界。"""
+
+
+def _trim_returns(out: "Outcome", n: int) -> None:
+    """离场之后不再保留后续交易日的收益（否则会被误读成「还在持有」）。"""
+    for k in list(out.returns):
+        if k > n:
+            out.returns.pop(k, None)
 
 
 def _vwap(bar: dict) -> float | None:

@@ -128,3 +128,40 @@ def test_settlement_never_exceeds_entry_when_stop_above_entry():
     out = ledger.resolve_plan(_plan(stop=9.70), bars)
     assert out.status == "filled" and out.entry_price == 9.50
     assert out.returns[1] <= 0
+
+
+# ---------------------------------------------------------------- 跳空破位口径
+
+def test_gap_down_through_stop_settles_at_open_not_zero():
+    """开盘就跌穿止损：真实只能卖在开盘价（或更低），不能记成「0% 走人」。
+
+    这正是 ``min(止损, 入场价)`` 的口径漏洞：开盘 9.00 已低于止损 9.16，
+    取 min 得 9.00 → 收益 0.0% —— 把亏损静默压成不亏。
+    实测影响：219 笔止损样本里 45 笔（20.5%）属这一类。
+    """
+    bars = _bars()
+    bars[1] = {"d": D1, "o": 9.00, "h": 9.05, "l": 8.90, "c": 8.95, "v": 1e6, "amount": 1e7}
+    out = ledger.resolve_plan(_plan(stop=9.16), bars)
+    assert out.status == "filled"
+    assert out.entry_price == 9.00
+    # 开盘即破位 → 按开盘价离场约等于 0 成本，但必须**如实标注**是跳空
+    assert "跳空" in out.note
+    assert out.returns[1] <= 0
+    assert out.win is False
+
+
+def test_gap_down_is_not_counted_as_win():
+    """跳空破位那笔不能被记成「持平/赢」，否则胜率被系统性抬高。"""
+    bars = _bars()
+    bars[1] = {"d": D1, "o": 9.00, "h": 9.05, "l": 8.90, "c": 9.50, "v": 1e6, "amount": 1e7}
+    out = ledger.resolve_plan(_plan(stop=9.16), bars)
+    assert out.status == "filled"
+    assert out.win is False, "开盘已破止损，后面拉起也不算我们赢"
+
+
+def test_intraday_stop_after_entry_still_uses_stop_price():
+    """正常盘中跌破（入场价 > 止损价）：仍按止损价结算，不被跳空分支影响。"""
+    out = ledger.resolve_plan(_plan(stop=9.60), _bars())
+    assert out.status == "filled" and out.entry_price == 10.00
+    assert out.returns[1] == round((9.60 / 10.00 - 1) * 100, 3)
+    assert "跳空" not in out.note

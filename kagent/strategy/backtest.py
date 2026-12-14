@@ -97,7 +97,8 @@ def _bars_for_resolution(bars: list[dict], date: str) -> list[dict]:
     return list(bars or [])
 
 
-def _signal_outcome(plan: dict, bars: list[dict], date: str) -> dict:
+def _signal_outcome(plan: dict, bars: list[dict], date: str,
+                    hold_days: int = 1, entry_mode: str = "limit") -> dict:
     """按 ledger 口径判定这一笔：是否成交 + 是否止损 + T+1/3/5 收益 + 撮合可信度。
 
     ⚠️ 止损必须**一起传下去**（P0-1）：只传 ``zone`` 时 ``resolve_plan`` 没有
@@ -135,13 +136,16 @@ def _signal_outcome(plan: dict, bars: list[dict], date: str) -> dict:
     if len(zone) != 2:
         return {"code": plan.get("code"), "name": plan.get("name"), "status": "skipped",
                 "note": "缺买点区间", "fill_quality": "", "returns": {}}
-    out = ledger.resolve_plan(row, bars)
+    out = ledger.resolve_plan(row, bars, hold_days=hold_days, entry_mode=entry_mode)
     return {"code": plan.get("code"), "name": plan.get("name"),
             "status": out.status, "note": out.note,
             "fill_quality": out.fill_quality,
             "assumption_gap": out.assumption_gap,
             "returns": {str(k): v for k, v in out.returns.items()},
-            "win": out.win}
+            "win": out.win,
+            "stop_hit": out.stop_hit, "gap_through_stop": out.gap_through_stop,
+            "target_hit": out.target_hit,
+            "exit_day": out.exit_day, "exit_reason": out.exit_reason}
 
 
 def run_backtest(
@@ -150,6 +154,9 @@ def run_backtest(
     prior_win_rate: float = kelly.PRIOR_WIN_RATE,
     b: float = 2.0,
     kelly_fraction: float = kelly.DEFAULT_FRACTION,
+    benchmarks: dict[str, dict[str, float]] | None = None,
+    hold_days: int = 1,
+    entry_mode: str = "limit",
 ) -> dict:
     """逐日重放「regime → 门控 → 凯利 → 动作」并统计兑现。
 
@@ -158,6 +165,10 @@ def run_backtest(
         的结果**，否则就是样本内自欺）。
     :param b: 盈亏比假设（目标几倍 R）。
     :param kelly_fraction: 凯利折扣。
+    :param benchmarks: ``{date: {code: 次日收益%}}``——对照基准（如涨停池等权、
+        全 A 等权）。只统计**策略真的成交了**的那些日子，保证两边同口径。
+    :param hold_days: 持有窗口（默认 T+1）。>1 时会用到止损/止盈的逐日判定。
+    :param entry_mode: ``limit``（回踩挂单）| ``open``（T+1 开盘价买入）。
     :return: ``{per_day, summary, calibration}``
     """
     per_day: list[DayResult] = []
@@ -214,7 +225,8 @@ def run_backtest(
             # 决策在这天做（只用当日及以前的数据）；兑现判定用之后真实走出的行情
             bars = _bars_for_resolution((day.get("bars") or {}).get(str(p.get("code"))) or [],
                                         date)
-            sig = _signal_outcome(p, bars, date)
+            sig = _signal_outcome(p, bars, date, hold_days=hold_days,
+                                   entry_mode=str(p.get("entry_mode") or entry_mode))
             sig["weight"] = weight
             # 以 R 计的收益：总权重 × 收益率 / 止损幅度
             stop_pct = abs(float((p.get("stop") or {}).get("pct") or 0)) / 100.0 or 0.08
@@ -225,13 +237,170 @@ def run_backtest(
 
     return {
         "per_day": [d.to_dict() for d in per_day],
-        "summary": summarize(per_day),
+        "summary": {**summarize(per_day),
+                    "vs_benchmark": compare_benchmark(per_day, benchmarks)},
         "calibration": _summarize_sensitivity(sens_samples),
     }
 
 
+def _to_day_results(per_day: list[dict]) -> list[DayResult]:
+    """把 ``run_backtest`` 输出的 dict 逐日明细还原成 :class:`DayResult`。
+
+    给「事后拿另一组基准重新对照」用：``compare_benchmark`` 只依赖
+    ``date`` 与 ``signals``，不需要重跑整轮回测。
+    """
+    out: list[DayResult] = []
+    for d in per_day or []:
+        out.append(DayResult(
+            date=str(d.get("date") or ""), regime=str(d.get("regime") or ""),
+            regime_score=float(d.get("regime_score") or 0.0),
+            gate=str(d.get("gate") or ""), max_total=float(d.get("max_total") or 0.0),
+            action=str(d.get("action") or ""), status=str(d.get("status") or "ok"),
+            reason=str(d.get("reason") or ""), signals=list(d.get("signals") or []),
+        ))
+    return out
+
+
+def build_benchmarks(days: list[dict], ds=None) -> dict[str, dict[str, dict[str, float]]]:
+    """为每个交易日生成三组对照基准（第 0c 步）。
+
+    返回 ``{基准名: {date: {code: 次日收益%}}}``：
+
+    | 基准 | 含义 | 回答的问题 |
+    |---|---|---|
+    | ``plan_equal`` | 当日**计划标的**等权、次日收盘计（不管买不买得到） | 策略的择时/选价有没有加分？ |
+    | ``pool_equal`` | 当日**涨停池**全部等权、次日收盘计 | 连「全买」都不如，就说明筛选是负贡献 |
+    | ``market_equal`` | 当日**全 A** 等权、次日收盘计 | 相对大盘的超额 |
+
+    三组都用**同一个 T+1 收盘窗口**，与策略的默认持有期对齐；策略若带止盈止损，
+    那就是「策略 in 真实规则」 vs 「基准 in 朴素持有」，比较意图是明确的。
+
+    :param ds: ``history_dataset.Dataset``；给 ``market_equal`` 用（需要全 A 日 K）。
+    """
+    out: dict[str, dict[str, dict[str, float]]] = {
+        "plan_equal": {}, "pool_equal": {}, "market_equal": {}}
+
+    def _next_ret(bars: list[dict], date: str) -> float | None:
+        idx = next((i for i, b in enumerate(bars) if b.get("d") == date), None)
+        if idx is None or idx + 1 >= len(bars):
+            return None
+        cur, nxt = bars[idx], bars[idx + 1]
+        try:
+            c0 = float(cur.get("c") or 0)
+            c1 = float(nxt.get("c") or 0)
+        except (TypeError, ValueError):
+            return None
+        return round((c1 / c0 - 1) * 100, 4) if c0 > 0 and c1 > 0 else None
+
+    for day in days:
+        date = str(day.get("date") or "")
+        bars_map = day.get("bars") or {}
+        plans = day.get("plans") or []
+        d_plan = {}
+        for p in plans:
+            r = _next_ret(bars_map.get(str(p.get("code"))) or [], date)
+            if r is not None:
+                d_plan[str(p.get("code"))] = r
+        if d_plan:
+            out["plan_equal"][date] = d_plan
+        d_pool = {}
+        for s in (day.get("limit_up_pool") or []):
+            code = str(s.get("code") or "")
+            if not code:
+                continue
+            r = _next_ret((ds.klines.get(code) if ds is not None else None)
+                          or bars_map.get(code) or [], date)
+            if r is not None:
+                d_pool[code] = r
+        if d_pool:
+            out["pool_equal"][date] = d_pool
+        if ds is not None:
+            d_mkt = {}
+            for code, bars in ds.klines.items():
+                r = _next_ret(bars, date)
+                if r is not None:
+                    d_mkt[code] = r
+            if d_mkt:
+                out["market_equal"][date] = d_mkt
+    return out
+
+
+def compare_benchmark(per_day: list[DayResult],
+                      benchmarks: dict[str, dict[str, float]] | None) -> dict:
+    """策略 vs 对照基准（第 0c 步）。
+
+    为什么要这一栏：``summary`` 只给绝对收益，**没有对照就无法判断好坏**——
+    同期全 A 等权可能是 −9%、涨停池等权可能是 +50%。同一份回测里
+    「−6.77%」既可以是灾难也可以是跑赢大市。
+
+    口径（必须同口径，否则比较的是两件事）：
+    - 只取**策略当日有成交**的交易日；
+    - 基准取当日计划标的的等权次日收益（``benchmarks[date][code]``），
+      与策略吃的是同一批票、同一个 T+1 窗口；
+    - 策略侧用「逐笔收益的等权」（不加仓位权重），避免杠杆把结论带偏。
+    """
+    if not benchmarks:
+        return {"available": False, "note": "未提供基准（benchmarks=None），无法判断相对好坏"}
+    strat_vals: list[float] = []
+    bench_vals: list[float] = []
+    for d in per_day:
+        filled = [s for s in d.signals if s.get("status") == "filled"]
+        if not filled:
+            continue
+        day_bench = benchmarks.get(d.date) or {}
+        if not day_bench:
+            continue
+        # 策略侧也必须是「离场日收益」，否则 hold_days>1 时是在拿 T+3 和 T+1 比
+        rets = [exit_return(s) for s in filled]
+        rets = [float(r) for r in rets if r is not None]
+        bvals = [float(v) for c, v in day_bench.items() if v is not None]
+        if not rets or not bvals:
+            continue
+        strat_vals.append(sum(rets) / len(rets))
+        bench_vals.append(sum(bvals) / len(bvals))
+    if not strat_vals:
+        return {"available": False, "note": "策略与基准没有重叠的成交日"}
+    n = len(strat_vals)
+    sp = round(sum(strat_vals) / n, 4)
+    bp = round(sum(bench_vals) / n, 4)
+    return {
+        "available": True,
+        "days": n,
+        "strategy_pct": sp,
+        "benchmark_pct": bp,
+        "excess_pct": round(sp - bp, 4),
+        "strategy_win_rate": round(sum(1 for x in strat_vals if x > 0) / n, 4),
+        "benchmark_win_rate": round(sum(1 for x in bench_vals if x > 0) / n, 4),
+        "note": "等权口径；同一批成交日、同一个 T+1 窗口",
+    }
+
+
+def exit_return(sig: dict) -> float | None:
+    """这一笔**实际离场那天**的收益（%）。
+
+    统一口径的关键：旧实现到处写死 ``returns["1"]``，于是 ``hold_days`` 只改了
+    逐笔明细、汇总却仍读 T+1——T+2/T+3/T+5 跑出来与 T+1 完全一样（胜率、期望、
+    累计全相同），看上去「持有更久没用」，实际是压根没被计入。
+
+    取法：``returns`` 的键是**持有期第 n 个交易日**，取其中最大的一根
+    （= 离场日；止损/止盈会提前离场，后续键已被裁掉）。
+    """
+    rets = (sig.get("returns") or {})
+    if not rets:
+        return None
+    try:
+        last_key = max(int(k) for k in rets.keys())
+    except (TypeError, ValueError):
+        return None
+    v = rets.get(str(last_key), rets.get(last_key))
+    return None if v is None else float(v)
+
+
 def summarize(per_day: list[DayResult]) -> dict:
-    """汇总：交易数 / 胜率 / 期望 / 累计 / 回撤 / 按 regime 分组。"""
+    """汇总：交易数 / 胜率 / 期望 / 累计 / 回撤 / 按 regime 分组。
+
+    所有收益口径都走 :func:`exit_return`（离场日收益），不再硬编码 T+1。
+    """
     filled = [s for d in per_day for s in d.signals if s.get("status") == "filled"]
     skipped = [d for d in per_day if d.status == "skipped"]
     wins = [s for s in filled if s.get("win")]
@@ -273,8 +442,8 @@ def summarize(per_day: list[DayResult]) -> dict:
         for s in d.signals:
             if s.get("status") != "filled":
                 continue
-            r1 = (s.get("returns") or {}).get("1")
-            if r1 is None:          # 缺 T+1 数据 → 该笔不计入当天权益，不冒充 0 收益
+            r1 = exit_return(s)
+            if r1 is None:          # 缺兑现数据 → 该笔不计入当天权益，不冒充 0 收益
                 continue
             day_ret += float(s["weight"]) * float(r1) / 100.0
             touched = True
@@ -292,13 +461,23 @@ def summarize(per_day: list[DayResult]) -> dict:
         q = s.get("fill_quality") or "unknown"
         quality[q] = quality.get(q, 0) + 1
 
+    # 离场原因直方图：把「怎么出来的」摆出来（止盈/止损/跳空/到期/数据不够）。
+    # 没有它，「持有更久有没有用」只能靠猜。
+    exit_hist: dict[str, int] = {}
+    for s in filled:
+        k = str(s.get("exit_reason") or "")
+        exit_hist[k] = exit_hist.get(k, 0) + 1
+
     # D11-25：**逐笔口径**（不累乘、不假设天天满仓），与上面的权益曲线互为对照。
     # 权益曲线按「每天 3 只 × 仓位权重」连续复利，隐含「天天都有 3 个可成交标的」；
     # 真实交易里连续空仓与集中出手交替出现，所以逐笔期望更保守、也更能用于决策。
-    per_trade_ret = [(s.get("returns") or {}).get("1") for s in filled]
+    per_trade_ret = [exit_return(s) for s in filled]
     per_trade_vals = [float(x) * float(s["weight"]) / 100.0
                       for s, x in zip(filled, per_trade_ret) if x is not None]
     per_trade_mean = (sum(per_trade_vals) / len(per_trade_vals)) if per_trade_vals else None
+    # 不加权的逐笔均值：方便直接和「基准」的等权口径对齐（第 0c 步的 vs_benchmark 用这个）
+    raw_rets = [float(x) for x in per_trade_ret if x is not None]
+    per_trade_raw = (sum(raw_rets) / len(raw_rets)) if raw_rets else None
 
     return {
         "days_total": len(per_day),
@@ -315,6 +494,9 @@ def summarize(per_day: list[DayResult]) -> dict:
         "days_with_return": days_with_return,
         # 逐笔口径：单笔（仓位加权后）的平均收益，**不假设天天满仓**
         "per_trade_mean_pct": round(per_trade_mean * 100, 4) if per_trade_mean is not None else None,
+        # 等权口径（不加仓位权重）：与基准的等权口径直接可比
+        "per_trade_raw_pct": round(per_trade_raw, 4) if per_trade_raw is not None else None,
+        "exit_histogram": exit_hist,
         "by_regime": by_regime,
         "fill_quality": quality,
         "sufficient": len(per_day) >= MIN_DAYS,

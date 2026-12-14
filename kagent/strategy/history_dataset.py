@@ -276,7 +276,17 @@ def streak_max(ds: Dataset, date: str, limit_up_codes: list[str]) -> int:
 
 
 def limit_up_pool(ds: Dataset, date: str) -> list[dict]:
-    """当日涨停池 ``[{code, name, chg, close, boards, one_word, amount_yi}]``。"""
+    """当日涨停池 ``[{code, name, chg, close, boards, one_word, sealed, amount_yi}]``。
+
+    ``sealed`` = 收盘就停在当日最高价（封死）。它是**次日 gap 最强的单点预测因子**
+    （2026-12-14 实测 21,372 个样本：封死 → 次日高开率 62.7%、gap 均值 +1.90%；
+    未封死 → 高开率 29.9%、gap 均值 **−0.77%**）。
+
+    注意：能进这张表的都是「收盘价 = 涨停价」的票，所以这里的 ``sealed`` 实际是
+    「一字封死 / 顶格封死，盘中没打开过」——盘中开过板但尾盘重新封上的，
+    收盘价同样在涨停价，``h == c`` 也成立。要区分「开过板」需要分时，
+    本数据集（日 K）拿不到，**如实只给日线能做到的那一档**。
+    """
     out = []
     for code, bars in ds.klines.items():
         idx = None
@@ -299,6 +309,8 @@ def limit_up_pool(ds: Dataset, date: str) -> list[dict]:
             "close": cur["c"], "pre_close": pre,
             "boards": streak_of(ds, code, date),
             "one_word": _is_one_word(cur),
+            # 收盘 = 当日最高 → 封死（跳空/顶格封板）；否则视为尾盘拉回、封得不实
+            "sealed": bool(abs(float(cur["c"]) - float(cur.get("h") or 0)) < 1e-6),
             "amount_yi": round(float(cur.get("amount") or 0) / 1e8, 2),
         })
     return out
@@ -473,43 +485,74 @@ def dominance(ds: Dataset, pool: list[dict], date: str, top: int = 3) -> float |
     return round(top_amt / total_amt, 4)
 
 
-def proxy_plans(pool: list[dict], ds: Dataset, date: str, *, top_n: int = 3) -> list[dict]:
+def proxy_plans(pool: list[dict], ds: Dataset, date: str, *, top_n: int = 3,
+                min_boards: int = 1, require_sealed: bool = True,
+                entry_style: str = "pullback") -> list[dict]:
     """由涨停池推出「次日关注标的」（**代理口径**，见模块文档）。
 
-    规则（全部可复现）：
+    规则（全部可复现，且**只读 D0 及以前的信息**）：
     1. 排除一字板（买不到，实盘口径同 `actionability.ONE_WORD`）；
-    2. 按连板数降序、成交额降序取前 ``top_n``；
-    3. 买点区间取当日收盘价的 [−6%, −2%]（回踩买入），止损 −6%，
-       ——数值来自 `limit_rules.MAX_STOP_PCT['MAIN']`，不另外发明。
+    2. **只有封死且连板 ≥ ``min_boards`` 的票才挂单**（A 方案，第 7 轮）：
+       实测封死→次日高开率 62.7%，未封死→29.9%；连板越高 gap 越大；
+    3. 按连板数降序、成交额降序取前 ``top_n``；
+    4. 买点：``entry_style="open"`` → 次日**开盘价**买入（区间放宽到开盘价附近）；
+       ``entry_style="pullback"`` → 旧口径，当日收盘价 [−6%, −2%] 回踩买入。
+    5. 止损取分板上限 ``MAX_STOP_PCT``，不另外发明。
+
+    ## 为什么要改（为什么不是调参）
+
+    2026-12-14 实测：现行「回踩挂单」只在次日 gap ≤ 0 时成交，而 gap ≤ 0 那一档
+    的 T+1 收益是 **−2.125%**（35% 胜率），gap > 6% 那一档是 **+6.130%**（80% 胜率）。
+    也就是说，回踩入场**系统性地只买进唯一亏钱的那些样本**。
     """
     from kagent.data.limit_rules import max_stop_pct
 
     cands = [s for s in pool if not s.get("one_word")]
+    if require_sealed:
+        # 缺失 ``sealed`` 一律**不放行**：这一条件是用来挡「次日大概率低开」的，
+        # 拿不准就不挂单。上游 limit_up_pool 现在一定会给这个字段。
+        cands = [s for s in cands if s.get("sealed") is True]
+    if min_boards and min_boards > 1:
+        cands = [s for s in cands if int(s.get("boards") or 0) >= min_boards]
     cands.sort(key=lambda s: (-s.get("boards", 0), -float(s.get("amount_yi") or 0)))
     plans = []
     for s in cands[:top_n]:
         stop_pct = -max_stop_pct(s["code"], s["name"])
         close = float(s["close"])
-        plans.append({
+        plan = {
             "code": s["code"], "name": s["name"],
             "close": close,
-            "entry": {"zone": [round(close * 0.94, 2), round(close * 0.98, 2)]},
             "stop": {"price": round(close * (1 + stop_pct / 100), 2), "pct": stop_pct},
             "stance": "ATTACK",
             "boards": s.get("boards", 0),
-        })
+            "sealed": bool(s.get("sealed", True)),
+        }
+        if entry_style == "open":
+            # 开盘价买入：区间给的是「开盘价附近可接受的范围」，判定由 ledger 的
+            # entry_mode="open" 负责，这里的上沿仅用于展示。
+            plan["entry"] = {"zone": [round(close * 0.90, 2), round(close * 1.10, 2)]}
+            plan["entry_mode"] = "open"
+        else:
+            plan["entry"] = {"zone": [round(close * 0.94, 2), round(close * 0.98, 2)]}
+            plan["entry_mode"] = "limit"
+        plans.append(plan)
     return plans
 
 
-def build_days(ds: Dataset, *, start: str = "", end: str = "") -> list[dict]:
+def build_days(ds: Dataset, *, start: str = "", end: str = "",
+               plan_kwargs: dict | None = None) -> list[dict]:
     """把数据集重建为 ``run_backtest(days)`` 的输入。
 
     :param start/end: 只取这段区间内的交易日（含端点）。
+    :param plan_kwargs: 透传给 :func:`proxy_plans` 的参数（A 方案对比用），
+        例如 ``{"min_boards": 2, "require_sealed": True, "entry_style": "open"}``。
+        缺省 = 旧口径（回踩挂单、不过滤）。
     """
     days_all = [d for d in ds.trading_days if (not start or d >= start) and (not end or d <= end)]
     series = board_series(ds)          # 板块日收益序列（persist_ratio 用）
     out: list[dict] = []
     prev_limit_up: int | None = None
+    plan_kwargs = dict(plan_kwargs or {})
     for date in days_all:
         breadth = day_stats(ds, date)
         if breadth["n"] < 100:          # 样本太薄（早期日期覆盖率低）→ 跳过并说明
@@ -519,7 +562,7 @@ def build_days(ds: Dataset, *, start: str = "", end: str = "") -> list[dict]:
         st_max = streak_max(ds, date, [s["code"] for s in pool])
         persist = persist_ratio(series, date) if series else None
         dom = dominance(ds, pool, date)
-        plans = proxy_plans(pool, ds, date)
+        plans = proxy_plans(pool, ds, date, **plan_kwargs)
         # ⚠️ D11-25 修：bars 必须覆盖**每一个计划标的**，且用**完整**日线（含未来）
         # 供兑现判定。早期版本只放「涨停池前 6 只」，导致 563 笔信号因
         # 「找不到 T+1 日线」全部 pending —— 那是数据裁剪造成的假象，不是

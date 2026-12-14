@@ -40,6 +40,10 @@ def main() -> None:
     ap.add_argument("--end", default="", help="结束交易日 YYYY-MM-DD")
     ap.add_argument("--report", default="", help="把完整结果写到这个 JSON 路径")
     ap.add_argument("--top", type=int, default=10, help="打印前 N 天明细")
+    ap.add_argument("--hold-days", type=int, default=1,
+                    help="持有窗口（交易日，默认 1 = T+1 收盘平仓）")
+    ap.add_argument("--benchmark", action="store_true",
+                    help="同时生成三组对照基准（计划等权 / 涨停池等权 / 全 A 等权）")
     args = ap.parse_args()
 
     from kagent.strategy import backtest, history_dataset
@@ -64,8 +68,16 @@ def main() -> None:
     if not days:
         raise SystemExit("没有可用交易日：检查 --start/--end 或数据集覆盖范围")
 
-    res = backtest.run_backtest(days)
+    res = backtest.run_backtest(days, hold_days=args.hold_days)
     s = res["summary"]
+
+    # 对照基准（第 0c 步）：没有基准，绝对收益无法判断好坏
+    bench_report: dict = {}
+    if args.benchmark:
+        benches = backtest.build_benchmarks(days, ds)
+        for name, bmap in benches.items():
+            bench_report[name] = backtest.compare_benchmark(
+                backtest._to_day_results(res["per_day"]), bmap)
 
     print("\n" + "=" * 72)
     print("回测结果")
@@ -90,6 +102,20 @@ def main() -> None:
     print("\n-- 撮合可信度（回答：这份胜率要不要打折）--")
     for q, n in sorted((s.get("fill_quality") or {}).items(), key=lambda kv: -kv[1]):
         print(f"  {q:<16}{n:>6} 笔")
+
+    if bench_report:
+        print("\n-- 对照基准（回答：这份收益是好还是坏）--")
+        labels = {"plan_equal": "计划标的等权",
+                  "pool_equal": "涨停池等权",
+                  "market_equal": "全 A 等权"}
+        for name, vb in bench_report.items():
+            label = labels.get(name, name)
+            if not vb.get("available"):
+                print(f"  {label:<12} {vb.get('note', '不可用')}")
+                continue
+            print(f"  {label:<12} 策略 {vb['strategy_pct']:+.3f}% | 基准 {vb['benchmark_pct']:+.3f}% "
+                  f"| 超额 {vb['excess_pct']:+.3f}pct | 胜率 {vb['strategy_win_rate']:.1%} vs "
+                  f"{vb['benchmark_win_rate']:.1%} | {vb['days']} 天")
 
     cal = res.get("calibration") or {}
     print("\n-- 权重敏感性（回答：哪个权重最该回测）--")

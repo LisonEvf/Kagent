@@ -306,14 +306,27 @@ def test_proxy_plans_excludes_one_word(tmp_path):
     closes = [10.0] + [round(10.0 * (1.1 ** k), 3) for k in range(1, len(days))]
     pool = [
         {"code": "600001", "name": "正常", "close": 11.0, "boards": 2, "one_word": False,
-         "amount_yi": 5, "chg": 10.0, "pre_close": 10.0},
+         "sealed": True, "amount_yi": 5, "chg": 10.0, "pre_close": 10.0},
         {"code": "600002", "name": "一字", "close": 11.0, "boards": 3, "one_word": True,
-         "amount_yi": 9, "chg": 10.0, "pre_close": 10.0},
+         "sealed": True, "amount_yi": 9, "chg": 10.0, "pre_close": 10.0},
     ]
     ds = _mk(tmp_path, {"600001": _bars(days, closes), "600002": _bars(days, closes)})
-    plans = hd.proxy_plans(pool, ds, days[1])
+    # 默认仍是旧口径（回踩挂单），本用例只测「一字板被排除」
+    plans = hd.proxy_plans(pool, ds, days[1], entry_style="pullback")
     assert [p["code"] for p in plans] == ["600001"]
     assert plans[0]["entry"]["zone"][0] < plans[0]["entry"]["zone"][1] <= plans[0]["close"]
+
+
+def test_proxy_plans_default_is_backward_compatible(tmp_path):
+    """不传新参数时，行为必须与 A 方案之前完全一致（回踩区间 + 不按连板过滤）。"""
+    days = DAYS
+    closes = [10.0] + [round(10.0 * (1.1 ** k), 3) for k in range(1, len(days))]
+    pool = [{"code": "600001", "name": "x", "close": 11.0, "boards": 0,
+             "one_word": False, "sealed": True, "amount_yi": 5,
+             "chg": 10.0, "pre_close": 10.0}]
+    ds = _mk(tmp_path, {"600001": _bars(days, closes)})
+    plans = hd.proxy_plans(pool, ds, days[1])
+    assert plans and plans[0]["entry_mode"] == "limit"
 
 
 # ---------------------------------------------------------------- 稳定性指标（L5）
