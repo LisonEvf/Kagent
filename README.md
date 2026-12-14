@@ -258,9 +258,24 @@ if d >= hday: continue   # 少这一行，就是典型未来函数
 
 ## 五、60 秒看到它
 
+### Windows：一条命令
+
+```powershell
+.\start.ps1
+```
+
+前后端一起拉起，依赖缺失时自动 `pip install -e .` / `npm install`，
+启动后自动开浏览器 → http://localhost:5173 。停止用 `.\stop.ps1`。
+
+> 前置：**Python ≥ 3.11**、**Node ≥ 18**（脚本会先检查，不满足会直接说明原因）。
+> 若提示「无法加载文件，因为在此系统上禁止运行脚本」，执行一次：
+> `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`。
+
+### 手动启动（macOS / Linux，或想自己控制进程）
+
 ```bash
 pip install -e .
-python run_backend.py 8000      # 真实行情
+python run_backend.py 8000      # 真实行情（前端必须另起，后端不托管静态文件）
 cd frontend && npm install && npm run dev
 # → http://localhost:5173
 ```

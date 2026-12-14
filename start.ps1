@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     Kagent 一键启动：后端 (FastAPI/8000) + 前端 (Vite/5173)
@@ -85,6 +85,14 @@ Write-Step '检查运行环境…'
 try { $pyVersion = (& python --version 2>&1) -join ' ' } catch { Write-Fail '找不到 python，请确认已安装并加入 PATH'; exit 1 }
 Write-Ok "Python: $pyVersion"
 
+# 版本下限：pyproject.toml 声明 requires-python>=3.11。早一步报错，
+# 好过在 import 阶段抛一个 SyntaxError/ImportError 让人猜。
+$pyMajorMinor = [int[]](((& python -c "import sys;print(f'{sys.version_info[0]}.{sys.version_info[1]}')") -split '\.'))
+if ($pyMajorMinor[0] -lt 3 -or ($pyMajorMinor[0] -eq 3 -and $pyMajorMinor[1] -lt 11)) {
+    Write-Fail "需要 Python >= 3.11，当前为 $($pyVersion)"
+    exit 1
+}
+
 if ($Mode -eq 'dev' -or $Mode -eq 'prod') {
     if (-not (Test-Path (Join-Path $FrontendDir 'node_modules'))) {
         Write-Warn 'frontend/node_modules 不存在，正在安装依赖（首次较慢）…'
@@ -95,14 +103,49 @@ if ($Mode -eq 'dev' -or $Mode -eq 'prod') {
     Write-Ok '前端依赖已就绪'
 }
 
-try {
-    & python -c "import fastapi, uvicorn, opentdx" 2>$null
-    if ($LASTEXITCODE -ne 0) { throw 'missing' }
-    Write-Ok '后端依赖已就绪'
-} catch {
-    Write-Fail '后端依赖缺失（fastapi / uvicorn / opentdx），请先执行：pip install -e .'
-    exit 1
+# 后端依赖：缺失时**自动安装**，与上面的 npm install 保持对称。
+#
+# 早先这里只报错退出（「请先执行 pip install -e .」），而前端却会自动装 ——
+# 新人 clone 后直接跑 start.ps1，前端过了、后端卡住，等于「一键启动」不成立。
+#
+# ⚠️ 探测必须用 ``$ErrorActionPreference = 'Continue'`` 包起来：
+# 脚本顶部是 ``'Stop'``，而 PowerShell 5.1 在 *Stop 模式下会把原生命令写到
+# stderr 的内容当成终止性错误抛出*（`2>$null` 拦不住）。探测一个「预期会失败」
+# 的 import 时，stderr 必然有内容，于是探测本身把脚本炸掉 —— 这正是
+# 「明明写了 TryInstall，却仍以 Traceback 退出」的根因。
+function Test-BackendDeps {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & python -c "import fastapi, uvicorn, opentdx" *> $null
+        return ($LASTEXITCODE -eq 0)
+    } finally {
+        $ErrorActionPreference = $prev
+    }
 }
+
+if (-not (Test-BackendDeps)) {
+    Write-Warn '后端依赖缺失，正在安装（pip install -e .，首次较慢）…'
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & python -m pip install -e . --no-input
+        $pipOk = ($LASTEXITCODE -eq 0)
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+    if (-not $pipOk) {
+        Write-Fail 'pip install -e . 失败'
+        Write-Host '        可尝试手动执行：python -m pip install -e .' -ForegroundColor DarkGray
+        Write-Host '        若卡在编译，请确认已安装 Python 开发头文件或改用预编译 wheel。' -ForegroundColor DarkGray
+        exit 1
+    }
+    if (-not (Test-BackendDeps)) {
+        Write-Fail '安装后仍无法导入 fastapi / uvicorn / opentdx'
+        exit 1
+    }
+}
+Write-Ok '后端依赖已就绪'
 
 # ---------------------------------------------------------------- 端口检查
 

@@ -1,0 +1,28 @@
+# PowerShell 脚本必须是 UTF-8 **带 BOM**。
+#
+# 原因：Windows 自带的 PowerShell 5.1 对「无 BOM 的 UTF-8」按 ANSI 解码。
+# start.ps1 / stop.ps1 里有中文字符串，被读坏后直接变成语法错误：
+#
+#     Unexpected token '}' in expression or statement.
+#     The string is missing the terminator: '.
+#
+# 实测：无 BOM 时 5.1 报 start.ps1 6 处、stop.ps1 3 处解析错误，
+# 新人按 README 双击/执行必然卡在第一步；pwsh 7 默认 UTF-8 所以本地看不出来。
+#
+# `working-tree-encoding=UTF-8` 让 git 在 checkout 时写出带 BOM 的 UTF-8，
+# 仓库内仍存为 UTF-8，避免每次编辑又被编辑器存回无 BOM。
+*.ps1           text working-tree-encoding=UTF-8 eol=crlf
+*.psm1          text working-tree-encoding=UTF-8 eol=crlf
+
+# 批处理同理：cmd 也按 ANSI 读，中文注释会乱码。
+*.cmd           text working-tree-encoding=UTF-8 eol=crlf
+*.bat           text working-tree-encoding=UTF-8 eol=crlf
+
+# 其余文本文件统一 LF，避免 Windows 上 checkout 大面积改动。
+*.py            text eol=lf
+*.ts            text eol=lf
+*.tsx           text eol=lf
+*.md            text eol=lf
+*.yaml          text eol=lf
+*.yml           text eol=lf
+*.json          text eol=lf

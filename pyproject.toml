@@ -17,7 +17,9 @@ dependencies = [
     "psycopg2-binary",
     "asyncpg",
     # 记忆：Redis Pub/Sub
-    "redis-py>=5.0",
+    # ⚠️ PyPI 上的包名是 ``redis``，**没有** ``redis-py``（那是 GitHub 仓库名）。
+    # 写成 redis-py 会让 ``pip install -e .`` 直接失败，新人第一步就卡住。
+    "redis>=5.0",
     # 后端：API + SSE
     "fastapi",
     "uvicorn[standard]",
