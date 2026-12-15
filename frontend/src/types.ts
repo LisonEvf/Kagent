@@ -1839,3 +1839,9 @@ export interface IvChartResponse {
  * 尚未全量切换——这一点在 README「已知限制」里如实写明。
  */
 export type { Contract } from './types.gen'
+
+
+// ───────── 指数分时（/api/v2/index-tick，D15-26 缩略图用）─────────
+export interface IndexTickPoint { t: string; p: number; avg: number }
+export interface IndexTickItem { code: string; name: string; points: IndexTickPoint[] }
+export interface IndexTickResponse { ok: boolean; as_of: string; items: Record<string, IndexTickItem> }
