@@ -10,7 +10,7 @@
 
 ## 概览
 
-9 条假设：7 条负期望（已证伪 7）、1 条正期望、1 条待验证
+9 条假设：8 条负期望（已证伪 8）、1 条正期望、1 条待验证
 
 ### H-003 · 回踩确认：缩量回踩 20 日高点附近
 
@@ -33,6 +33,17 @@
 - **成本口径**：{'slippage_bps': 15, 'commission_bps': 3, 'stamp_bps': 5}
 - **复现**：`python -m scripts.run_backtest --plan-source proxy --entry-style open --cost-bps 15 --commission-bps 3 --stamp-bps 5 --benchmark`
 - **备注**：**本库最重要的条目。** 2026-12-15 重跑（D15-14）：计划 762 / 成交 421 / 未成交 157；逐笔 R 毛 −0.2149、净 −0.2687（加权净 −0.0155，回撤 39.28%）。追涨停方向的任何变体在拿到新证据前都应先读这一条。它用 proxy 口径（与 Kagent 判断无关）→ 证明的是「这个形态本身不赚钱」，与选股能力无关。
+
+### H-009 · 入场方式：T+1 开盘价买入（open）优于 limit 挂单
+
+- **结论**：负期望（已证伪）
+- **假设**：把 T+1 入场从 limit（区间挂单等回踩）改成 open（T+1 开盘价直接买）后，逐笔净 % 高于 limit 基线
+- **证伪条件**：DEV 上 per_trade_raw_pct_net 不高于 limit 基线（−0.132%）；日聚类 CI 下界 ≤ 0
+- **窗口**：DEV ≤2026-06-30（143 日 / 284 笔成交）　**样本**：284
+- **指标**：per_trade_raw_pct_net=-0.0632　baseline_pct_net=-0.132　ci_net_pct=[-0.4789, 0.3735]　expectancy_r_net=-0.0346　t_net=-0.63　win_rate=0.4824　net_win_rate=0.4049
+- **成本口径**：{'slippage_bps': 15, 'commission_bps': 3, 'stamp_bps': 5}
+- **复现**：`python -m scripts.run_backtest --plan-source judgement --start 2025-08-12 --end 2026-06-30 --entry-mode open --cost-bps 15 --commission-bps 3 --stamp-bps 5 --benchmark --report var/dev_h009_open.json`
+- **备注**：D15-19：open 入场（T+1 开盘直接买）净% −0.0632（基线 −0.132，改善），胜率 48.2%、净胜率 40.5%、逐笔净 R −0.0346；但净% 日聚类 CI [−0.4789, 0.3735] 跨 0 → 未过判据 → rejected。注：run 前修订过 claim（原表述把 limit/open 写反）。
 
 ### H-007 · Setup.score 的排序能力
 
@@ -86,15 +97,6 @@
 - **指标**：rules_checked=10　rules_contradicted=6　rules_all_days_contradicted=4
 - **复现**：`python -m scripts.calibrate_iv_rules --limit-days 4`
 - **备注**：6/10 条规则方向与实测相反，其中 4 条三天全一致（1★ / 19 / 26 / 16）。**教训：语义直觉不能代替数据定标。** 见 DECISIONS D15-10。
-
-### H-009 · 入场方式/成本能省出正期望
-
-- **结论**：混合（未测）
-- **假设**：用限价/更优入场取代开盘价，或把入场门槛提高（少交易），逐笔净 % 高于基线
-- **证伪条件**：DEV 上净 % 不高于基线；日聚类 CI 下界 ≤ 0
-- **窗口**：DEV（已看过的 325 日数据集）→ 通过后需新数据 OOS　**样本**：0
-- **复现**：`—`
-- **备注**：预注册（D15-16）。最直接 lever：每笔 0.41% 成本 = 0.127R（≈ 平均止损 3.2%）。
 
 ### H-004 · 区间证据对次日收益有正向区分度
 

@@ -42,6 +42,8 @@ def main() -> None:
     ap.add_argument("--top", type=int, default=10, help="打印前 N 天明细")
     ap.add_argument("--hold-days", type=int, default=1,
                     help="持有窗口（交易日，默认 1 = T+1 收盘平仓）")
+    ap.add_argument("--entry-mode", default="", choices=["", "limit", "open"],
+                    help="强制覆盖 plan 的入场方式（limit=区间挂单 / open=T+1 开盘价）")
     ap.add_argument("--benchmark", action="store_true",
                     help="同时生成三组对照基准（计划等权 / 涨停池等权 / 全 A 等权）")
     ap.add_argument("--plan-source", default="proxy", choices=["proxy", "judgement", "empty"],
@@ -96,6 +98,7 @@ def main() -> None:
 
     res = backtest.run_backtest(
         days, hold_days=args.hold_days,
+        entry_mode_override=args.entry_mode,
         cost_bps=args.cost_bps, commission_bps=args.commission_bps,
         stamp_bps=args.stamp_bps,
         plan_source={"kind": source.kind, "label": source.label,

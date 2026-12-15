@@ -1039,3 +1039,38 @@ Liu-Stambaugh-Yuan 2019（A 股最小 30% 壳价值）；AlphaAgent KDD 2025（L
 - **未过预注册判据 → H-008 rejected**。注：中军 23 笔 net +0.445R 但 n=23，不足为凭。
 - 账本 K=13。DEV 已用尽：**没有任何「DEV 通过」的候选**剩下来进新数据 OOS。
 
+## D15-19 H-009（open 入场）→ rejected；Round 1 全灭 → Stop & Re-scope = 停
+
+### H-009 的实现
+
+- **Run 前修订**：原预注册表述把 limit/open 写反了 —— baseline（judgement）本来就是
+  `entry_mode="limit"`（区间挂单）。改为：**把 T+1 入场从 limit 改成 open
+  （T+1 开盘价直接买）后，逐笔净 % 是否更高**。
+- 实现：`run_backtest(entry_mode_override=...)`（新）+ CLI `--entry-mode` 覆盖
+  plan 自带的 entry_mode（此前 plan 的 "limit" 会盖掉 run_backtest 的 entry_mode 参数）。
+  测试 `tests/test_entry_mode_override.py`（2 条）。
+- 跑法：DEV only，`--start 2025-08-12 --end 2026-06-30 --entry-mode open`（172.3s）。
+
+### H-009 结果（DEV 143 日 / 284 笔，n_judged 288、未成交 1）
+
+- 毛胜率 **48.2%**、净胜率 40.5%；逐笔 **净% −0.0632**（limit 基线 −0.132，改善）
+- 逐笔净 R **−0.0346**；**净% 日聚类 95% CI [−0.4789, 0.3735] 跨 0**（ci_net_r [−0.1583, 0.0912]）
+- 预注册判据（净% 高于基线 且 CI 下界>0）未过 → **H-009 rejected**。
+- 账本 **K = 14**。
+
+### Round 1 全灭 → Stop & Re-scope
+
+H-006（TREND）· H-007（score）· H-008（T+3）· H-009（open）**全 rejected**；
+没有任何候选过 DEV 筛。按协议 → 该方向停火，做四选项评审（全文见 `docs/STOP_RESCOPE.md`）：
+
+- **A 风险 overlay**：快速核查（in-sample，仅选题用）——DEFENSE 日的次日全 A 等权
+  均值 −0.0142%（中位 +0.42%、56% 为正），全样本 −0.0355% → **没有 DEFENSE 该空仓
+  的证据 → 否**。
+- B 换数据域 / C 换问题：需新数据 + 新预注册，暂不选。
+- **D 停：选**。**「T+1 入场模板选股」方向停火**；项目定位回到研究/复盘/纪律工具。
+
+**重启条件**（写死）：只有 **新数据**（2026-12-16 起的未来数据，或抓之前预注册的新历史）
+或 **新机制**（有外部依据、不是改参数/翻 sign）。重启走同一套：idea → DEV →
+`scripts/run_holdout.py` 一次性 OOS → t≥3.0 且聚类 CI 下界>0。禁止换说法重试
+H-006..H-009 / 把本轮 DEV 的「改善」当正证据 / 降门槛。
+

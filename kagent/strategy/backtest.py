@@ -167,6 +167,7 @@ def run_backtest(
     benchmarks: dict[str, dict[str, float]] | None = None,
     hold_days: int = 1,
     entry_mode: str = "limit",
+    entry_mode_override: str = "",
     cost_bps: float = 0.0,
     commission_bps: float = 0.0,
     stamp_bps: float = 0.0,
@@ -250,8 +251,13 @@ def run_backtest(
             # 决策在这天做（只用当日及以前的数据）；兑现判定用之后真实走出的行情
             bars = _bars_for_resolution((day.get("bars") or {}).get(str(p.get("code"))) or [],
                                         date)
+            # D15-19：plan 自带 entry_mode（judgement 的 plan 恒为 limit）会盖掉
+            # run_backtest 的 entry_mode 参数 —— 所以 H-009 要测「改 open」时
+            # 必须有一个显式 override。
+            plan_entry_mode = (entry_mode_override
+                               or str(p.get("entry_mode") or entry_mode))
             sig = _signal_outcome(p, bars, date, hold_days=hold_days,
-                                   entry_mode=str(p.get("entry_mode") or entry_mode))
+                                   entry_mode=plan_entry_mode)
             sig["weight"] = weight
             stop_pct = abs(float((p.get("stop") or {}).get("pct") or 0)) / 100.0 or 0.08
             # ⚠️ 顺序硬要求：**毛 R 必须在扣成本之前算**。

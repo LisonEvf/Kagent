@@ -280,17 +280,25 @@ def _builtin() -> list[Hypothesis]:
         ),
         Hypothesis(
             id="H-009",
-            title="入场方式/成本能省出正期望",
-            claim="用限价/更优入场取代开盘价，或把入场门槛提高（少交易），逐笔净 % 高于基线",
-            falsify=["DEV 上净 % 不高于基线", "日聚类 CI 下界 ≤ 0"],
-            window="DEV（已看过的 325 日数据集）→ 通过后需新数据 OOS",
-            conclusion=MIXED,
-            samples=0,
-            metrics={},
-            cost={},
-            source="",
-            status="idea",
-            notes="预注册（D15-16）。最直接 lever：每笔 0.41% 成本 = 0.127R（≈ 平均止损 3.2%）。",
+            title="入场方式：T+1 开盘价买入（open）优于 limit 挂单",
+            claim="把 T+1 入场从 limit（区间挂单等回踩）改成 open（T+1 开盘价直接买）后，逐笔净 % 高于 limit 基线",
+            falsify=["DEV 上 per_trade_raw_pct_net 不高于 limit 基线（−0.132%）", "日聚类 CI 下界 ≤ 0"],
+            window="DEV ≤2026-06-30（143 日 / 284 笔成交）",
+            conclusion=NEGATIVE,
+            samples=284,
+            metrics={"per_trade_raw_pct_net": -0.0632, "baseline_pct_net": -0.132,
+                     "ci_net_pct": [-0.4789, 0.3735], "expectancy_r_net": -0.0346,
+                     "t_net": -0.63, "win_rate": 0.4824, "net_win_rate": 0.4049},
+            cost={"slippage_bps": 15, "commission_bps": 3, "stamp_bps": 5},
+            source=("python -m scripts.run_backtest --plan-source judgement "
+                    "--start 2025-08-12 --end 2026-06-30 --entry-mode open --cost-bps 15 "
+                    "--commission-bps 3 --stamp-bps 5 --benchmark "
+                    "--report var/dev_h009_open.json"),
+            status="rejected",
+            notes=("D15-19：open 入场（T+1 开盘直接买）净% −0.0632（基线 −0.132，改善），"
+                   "胜率 48.2%、净胜率 40.5%、逐笔净 R −0.0346；但净% 日聚类 CI "
+                   "[−0.4789, 0.3735] 跨 0 → 未过判据 → rejected。"
+                   "注：run 前修订过 claim（原表述把 limit/open 写反）。"),
         ),
     ]
 
