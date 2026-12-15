@@ -29,6 +29,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -37,6 +39,12 @@ from typing import Any
 SUSPENDED = "SUSPENDED"
 CONFIRMED = "CONFIRMED"
 FALSIFIED = "FALSIFIED"
+
+#: D15-14：`_save` 此前用**固定** `.tmp` 名 + 无锁，Windows 下多个线程
+#: （bootstrap 请求线程 / pulse 线程）同时回写 → `PermissionError [WinError 32]`。
+#: 线上 /pulse 的 faults 在 10:00 / 10:37 / 10:43 各记了一次。
+#: 用进程内锁串行化 + 唯一临时名（pid+线程+时间）。
+_SAVE_LOCK = threading.RLock()
 
 _PATH_TOKEN = re.compile(r"([^.\[\]]+)|\[(\d+|[\w\-]+)\]")
 
@@ -383,20 +391,39 @@ class VerificationEngine:
                 self._state[str(cid)] = st
 
     def _save(self) -> None:
-        """整份回写。失败只记账，不影响判定。"""
+        """整份回写。失败只记账，不影响判定。
+
+        D15-14：锁 + 唯一临时名 + 短重试。此前固定 `.tmp` 名、无锁，Windows 上
+        两个线程同时回写会互相踩到 `PermissionError [WinError 32]`（线上实测 3 次）。
+        """
         path = self._resolve_path()
         if path is None:
             return
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(path.suffix + ".tmp")
-            tmp.write_text(json.dumps({"states": self._state}, ensure_ascii=False),
-                           encoding="utf-8")
-            tmp.replace(path)                # 原子替换：避免半截文件
-        except OSError as exc:
-            from kagent.runtime import faults
+        with _SAVE_LOCK:
+            last_exc: OSError | None = None
+            for attempt in range(3):
+                tmp = path.with_name(
+                    f"{path.name}.{os.getpid()}.{threading.get_ident()}.{attempt}.tmp")
+                try:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    # dict(...) 快照：避免另一线程在 run() 里改 _state 时
+                    # json.dumps 遍历到一半抛 "dictionary changed size"
+                    tmp.write_text(json.dumps({"states": dict(self._state)}, ensure_ascii=False),
+                                   encoding="utf-8")
+                    os.replace(tmp, path)    # 原子替换：避免半截文件
+                    return
+                except OSError as exc:
+                    last_exc = exc
+                    try:
+                        tmp.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    if attempt < 2:
+                        time.sleep(0.05 * (attempt + 1))
+            if last_exc is not None:
+                from kagent.runtime import faults
 
-            faults.record("live.verify.save", exc, kind="degraded")
+                faults.record("live.verify.save", last_exc, kind="degraded")
 
     def _trim(self) -> None:
         """超过上限时按 ``since`` 丢最旧的（卡 id 带日期，等价于丢最老的一天）。"""

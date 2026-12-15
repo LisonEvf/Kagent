@@ -119,3 +119,24 @@ def test_cards_carry_calibration_block():
 def test_min_samples_is_thirty():
     """门槛 30 是计划写死的；改它必须走 DECISIONS。"""
     assert MIN_SAMPLES == 30
+
+
+# ---------------------------------------------------------------- 样本数必须来自真实文件
+
+def test_n_is_read_from_the_calibration_file():
+    """D15-14：``CalibrationStore()`` 不传 path 是空内存库 → 永远报 n=0。
+
+    必须读 ``settings.calibration_store_path``（与 review.py/sentinel.py 同源），
+    才能报出 data/calibration.json 里真实的 5 条。
+    """
+    import json
+    from pathlib import Path
+
+    from kagent.config import settings
+
+    p = Path(settings.calibration_store_path)
+    assert p.exists(), f"校准样本文件不存在：{p}"
+    real = sum(len(v) for v in json.loads(p.read_text("utf-8")).get("samples", {}).values())
+    out = scoring._calibrated_confidence(0.62)
+    assert out["n"] == real, f"展示层报 n={out['n']}，文件里是 {real}"
+    assert out["n"] > 0

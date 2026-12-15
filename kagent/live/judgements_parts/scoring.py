@@ -156,10 +156,14 @@ def _calibrated_confidence(raw: float, name: str = "structure") -> dict:
     out = {"raw": round(float(raw), 3), "calibrated": None, "delta": None,
            "n": 0, "sufficient": False, "note": ""}
     try:
+        from kagent.config import settings
         from kagent.metrics.calibration import MIN_SAMPLES
         from kagent.metrics.calibration import CalibrationStore
 
-        store = CalibrationStore()
+        # D15-14：``CalibrationStore()`` 不传 path 时是**空内存库**（__init__ 仅在
+        # path 存在时才 _load），于是展示层永远报 n=0 —— 而 data/calibration.json
+        # 里明明有 5 条样本。必须与 review.py / sentinel.py 同源读同一个路径。
+        store = CalibrationStore(settings.calibration_store_path)
         n = int(store.n_samples(name) or 0)
         out["n"] = n
         out["sufficient"] = n >= MIN_SAMPLES

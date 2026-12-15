@@ -146,3 +146,52 @@ def test_engine_reads_env_override(monkeypatch, tmp_path):
     monkeypatch.setenv("KAGENT_VERIFY_STATE", str(target))
     eng = VerificationEngine()
     assert eng._path == target
+
+
+# ---------------------------------------------------------------- 并发回写（D15-14）
+
+def test_concurrent_save_is_clean(tmp_path):
+    """线上实测：固定 .tmp + 无锁 → Windows PermissionError [WinError 32]。
+
+    /pulse 的 faults 在 10:00 / 10:37 / 10:43 各记了一次 live.verify.save。
+    现在改成锁 + 唯一临时名 + 重试：并发回写不得报错、不得留 .tmp、文件必须可读。
+    """
+    import threading
+
+    from kagent.runtime import faults
+
+    eng = VerificationEngine(state_path=tmp_path / "vs.json")
+    eng.run(_snap(), _cards())
+    faults.reset()
+
+    errors: list[Exception] = []
+
+    def writer() -> None:
+        try:
+            for _ in range(30):
+                eng._save()
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=writer) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert not errors, f"并发回写抛错：{errors[:2]}"
+    snap = faults.snapshot()
+    assert "live.verify.save" not in (snap.get("by_scope") or {}), (
+        f"并发回写仍记了 fault：{snap.get('by_scope')}")
+    data = json.loads((tmp_path / "vs.json").read_text(encoding="utf-8"))
+    assert "states" in data and data["states"]
+    assert not list(tmp_path.glob("*.tmp")), f"残留临时文件：{list(tmp_path.glob('*.tmp'))}"
+
+
+def test_save_uses_unique_tmp_names(tmp_path):
+    """源码约束：临时文件名必须带唯一后缀（不能是固定的 .tmp）。"""
+    from pathlib import Path
+
+    src = Path(__file__).resolve().parents[1] / "kagent" / "live" / "verify.py"
+    text = src.read_text("utf-8")
+    assert "threading.get_ident()" in text and "os.replace(tmp, path)" in text
