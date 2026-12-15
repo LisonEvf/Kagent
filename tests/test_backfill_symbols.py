@@ -26,7 +26,7 @@ def test_symbols_falls_back_to_snapshot_rows(tmp_path, monkeypatch):
     w = backfill.BackfillWorker(qps=10_000)
     syms = w._symbols()
     assert len(syms) == 150
-    assert "600000" in syms
+    assert "SH.600000" in syms, "快照 code 要转成数仓键（SZ./SH. 前缀）"
 
 
 def test_run_with_empty_symbols_does_not_mark_days_done(tmp_path, monkeypatch):

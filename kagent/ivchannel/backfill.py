@@ -246,11 +246,13 @@ class BackfillWorker:
         """全 A 标的列表。
 
         优先级：
-        1. **已有分时文件里的标的并集**（最可靠：这些是我们确实需要补的；
-           且实测本地 ``dim_symbol.parquet`` 只有 1 行，维度表不可用）；
+        1. **已有分时文件里的标的** ∪ **行情快照缓存 `_rows`**（并集，统一成
+           数仓键 ``SZ.000001``）；
         2. 数仓 ``dim_symbol.parquet``（若可用）。
 
-        绝不为了取列表去调行情接口——那会白占一次全 A 快照。
+        2026-12-15 实测：``data/intraday`` 为空、``dim_symbol`` 不存在 → 旧代码
+        返回 [] → 20 个 hday 全被标 done（假完成）。另：**不能**「已有文件非空
+        就 return」——部分文件只有 4000 只时会把全量 5581 锁死（续补丢 1500 只）。
         """
         base = intraday_dir()
         out: set[str] = set()
@@ -264,6 +266,28 @@ class BackfillWorker:
                 from kagent.runtime import faults as _faults
                 _faults.record('silent.ivchannel.backfill:255', exc, kind="degraded")
                 continue
+        # 快照全量行（market_snapshot._rows）与已有文件做**并集**；code → SZ.xxxxxx
+        try:
+            from kagent.ivchannel.datasource import _warehouse_key
+            from kagent.live import service as _svc
+
+            snap_file = _svc.CACHE_DIR / "market_snapshot.json"
+            if snap_file.exists():
+                doc = json.loads(snap_file.read_text(encoding="utf-8"))
+                snap = doc.get("value") or doc
+                rows = (snap.get("_rows") or snap.get("stocks")
+                        or snap.get("items") or [])
+                for r in rows:
+                    if isinstance(r, dict) and r.get("code"):
+                        try:
+                            out.add(_warehouse_key(str(r["code"])))
+                        except Exception:  # noqa: BLE001 - 键转换失败就用原 code
+                            out.add(str(r["code"]))
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults as _faults
+
+            _faults.record('silent.ivchannel.backfill:_symbols_snapshot', exc,
+                           kind="degraded")
         if out:
             return sorted(out)
         try:
@@ -277,27 +301,6 @@ class BackfillWorker:
         except Exception as exc:  # noqa: BLE001
             from kagent.runtime import faults as _faults
             _faults.record('silent.ivchannel.backfill:269', exc, kind="degraded")
-        # 3) 行情快照缓存的全量行（``market_snapshot._rows``）。
-        #    2026-12-15 实测：data/intraday 为空、dim_symbol 不存在 → 前两条都拿不到；
-        #    旧代码直接 return [] → 20 个 hday 全被标 done（done_symbols=0）→ **假完成**。
-        try:
-            from kagent.live import service as _svc
-
-            snap_file = _svc.CACHE_DIR / "market_snapshot.json"
-            if snap_file.exists():
-                doc = json.loads(snap_file.read_text(encoding="utf-8"))
-                snap = doc.get("value") or doc
-                rows = (snap.get("_rows") or snap.get("stocks")
-                        or snap.get("items") or [])
-                syms = sorted({str(r.get("code")) for r in rows
-                               if isinstance(r, dict) and r.get("code")})
-                if len(syms) > 100:
-                    return syms
-        except Exception as exc:  # noqa: BLE001
-            from kagent.runtime import faults as _faults
-
-            _faults.record('silent.ivchannel.backfill:_symbols_snapshot', exc,
-                           kind="degraded")
         return []
 
     def _backfill_one(self, hday: str, symbols: list[str], base: Path) -> None:
