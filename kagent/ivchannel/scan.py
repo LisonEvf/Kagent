@@ -292,7 +292,12 @@ class IvScanner:
             from kagent.live.api import get_service
 
             snap = get_service().market_snapshot()
-            rows = snap.get("stocks") or snap.get("items") or []
+            # D15-20：market_snapshot() 的内部全量行键是 ``_rows``（5578 条），
+            # 它**没有** ``stocks``/``items`` 这两个键 → 2026-12-15 全天
+            # ``_universe()`` 返回 [] → 每个区间 no_data「标的清单为空」。
+            # 三个键都认：前两个是旧接口/别名，``_rows`` 是当前真实形状。
+            rows = (snap.get("stocks") or snap.get("items")
+                    or snap.get("_rows") or [])
             syms = [str(r.get("code")) for r in rows if isinstance(r, dict) and r.get("code")]
             if syms:
                 return syms

@@ -305,7 +305,19 @@ def accuracy() -> dict:
     - ``confirmed_rate``：采信率；
     - ``calibration``：平均置信度 vs 实际采信率的偏差（负数=过度自信）。
     """
-    rows = _read_all()
+    # D15-20：要**全量**（默认 _read_all 只读最近 MAX_READ=400 行 → 只剩 ~25 张卡，
+    # 准确率被最近几天主导）。765 行全量 → 55 张卡。
+    rows = _read_all(limit=None)
+    # D15-20：同一张卡盘中会被 trail 记多次（D12-04 故意保留轨迹）→ 按行计数
+    # 会把同一张卡算 N 次：实测 765 行 → 195 confirmed / 13 falsified；
+    # **按 card_id 取最新一条** 是 21 / 5（55 张卡）。「历史镜」的准确率不能
+    # 把一张卡算 N 次。取**最后一条**（含最新 status / confidence）。
+    latest: dict[str, dict] = {}
+    for r in rows:
+        cid = str(r.get("card_id") or r.get("id") or "")
+        if cid:
+            latest[cid] = r
+    rows = list(latest.values())
     by_seq: dict[int, dict] = {}
     for r in rows:
         try:

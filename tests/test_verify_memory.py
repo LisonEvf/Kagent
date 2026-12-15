@@ -349,3 +349,33 @@ def test_memory_failure_does_not_break_bootstrap(monkeypatch, temp_history):
     body = c.get("/api/v2/bootstrap").json()
     assert len(body["judgements"]) == 5      # 主流程完好
     assert body["memory"] is not None
+
+
+def test_accuracy_dedupes_card_trail_rows(temp_history):
+    """D15-20：同一张卡的 trail 多行只能算一次（按 card_id 取最新状态）。"""
+    card = {"id": "J-DUP", "seq": 3, "title": "t", "confidence": 0.6,
+            "stance": "ATTACK", "status": "SUSPENDED"}
+    memory_mirror.record([card], "2026-12-01")
+    changed = {**card, "status": "CONFIRMED"}
+    assert memory_mirror.record([changed], "2026-12-01", force=True) == 1
+    s = memory_mirror.accuracy()[3]
+    assert s["decided"] == 1, "按行计数会把同一张卡算两次"
+    assert s["confirmed"] == 1 and s["total"] == 1
+
+
+def test_accuracy_reads_full_history_not_max_read_window(temp_history):
+    """D15-20：accuracy 要读全量（默认 _read_all 只读最近 400 行 → 老卡被挤出）。"""
+    import json as _json
+
+    memory_mirror.record([{"id": "J-OLD", "seq": 2, "title": "old",
+                           "confidence": 0.5, "status": "CONFIRMED"}], "2026-01-01")
+    # 直接造 450 行后面的记录（同 seq），把老卡挤出 400 行的窗口
+    extra = [{"card_id": f"J-NEW-{i}", "seq": 2, "as_of": "2026-12-01",
+              "status": "SUSPENDED", "confidence": 0.5, "title": "n"}
+             for i in range(450)]
+    with temp_history.open("a", encoding="utf-8") as fh:
+        for r in extra:
+            fh.write(_json.dumps(r, ensure_ascii=False) + "\n")
+    s = memory_mirror.accuracy()[2]
+    assert s["confirmed"] >= 1, "老卡被 MAX_READ 窗口挤掉 → accuracy 少了历史样本"
+    assert s["decided"] >= 1
