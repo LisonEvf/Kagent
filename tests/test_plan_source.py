@@ -202,18 +202,39 @@ def test_cost_is_subtracted_from_filled_returns_only():
 
 
 def test_cost_lowers_expectancy_r():
-    """同样的成交样本，扣费后期望 R 必须严格更低（否则成本没生效）。"""
-    ds = _mini_ds()
-    days = history_dataset.build_days(ds)
-    gross = backtest.run_backtest(days, plan_source={"kind": "proxy", "label": "t"})
-    net = backtest.run_backtest(days, cost_bps=15, commission_bps=3, stamp_bps=5,
-                                plan_source={"kind": "proxy", "label": "t"})
-    g, n = gross["summary"], net["summary"]
-    if g["filled_n"] == 0:
-        pytest.skip("最小数据集没有成交样本（说明撮合口径变了，请人工确认）")
-    assert n["filled_n"] == g["filled_n"], "扣费不应改变成交笔数"
-    if g["expectancy_r"] is not None and n["expectancy_r_net"] is not None:
-        assert n["expectancy_r_net"] < g["expectancy_r"]
+    """同样的成交样本，扣费后期望 R 必须严格更低（否则成本没生效）。
+
+    ⚠️ 这条用例原先依赖合成数据集能凑出成交样本，而实际上凑不出 →
+    永远走 ``pytest.skip``，**等于没测**。现在改成直接构造一天的成交样本
+    去调 ``summarize``，不依赖撮合能否命中。
+    """
+    def _sig(ret: float) -> dict:
+        return {
+            "code": "600001", "status": "filled", "win": ret > 0,
+            "weight": 0.2, "stop_pct": 0.06,
+            "returns": {"1": ret},
+            "exit_return_gross": ret,
+            "r_multiple": ret / 0.06 * 0.2,
+            "cost_pct": 0.0,
+        }
+
+    day = backtest.DayResult(date="2026-01-06", regime="STRUCTURE",
+                             signals=[_sig(1.0), _sig(-0.5), _sig(2.0)])
+    cm = backtest._CostModel(cost_bps=15, commission_bps=3, stamp_bps=5)
+    gross = backtest.summarize([day])
+
+    # 扣费后再汇总一次（apply 是原地改 returns 的，所以要用新构造的样本）
+    day2 = backtest.DayResult(date="2026-01-06", regime="STRUCTURE",
+                              signals=[_sig(1.0), _sig(-0.5), _sig(2.0)])
+    for s in day2.signals:
+        s["cost_pct"] = cm.apply(s["returns"])
+        s["r_multiple_net"] = s["returns"]["1"] / 0.06 * 0.2
+    net = backtest.summarize([day2])
+
+    assert net["filled_n"] == gross["filled_n"], "扣费不应改变成交笔数"
+    assert gross["expectancy_r"] is not None
+    assert net["expectancy_r_net"] is not None
+    assert net["expectancy_r_net"] < gross["expectancy_r"], "扣费后期望必须更低"
 
 
 def test_gross_r_is_computed_before_cost_mutation():
