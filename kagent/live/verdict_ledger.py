@@ -37,11 +37,14 @@ _LOCK = threading.RLock()
 # 归档路径：与其它记忆文件同目录（data/memory/），可用环境变量覆盖（测试用临时目录）
 _ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_PATH = _ROOT / "data" / "memory" / "verdict_log.jsonl"
+#: 失效标注（append-only，不改写旧账）：测试夹具 / 坏数据 claim / 不可信样本。
+INVALID_PATH = _ROOT / "data" / "memory" / "verdict_invalid.jsonl"
 
 # 记录类型
 KIND_SEAL = "seal"        # 结案（自动或人工）
 KIND_AMEND = "amend"      # 事后修正（不改原记录，追加一条）
 KIND_NOTE = "note"        # 纯备注（补充"为什么错"）
+KIND_INVALID = "invalid"  # 失效标注（单独文件，不写进 ledger）
 
 # 结案结果
 OUTCOME_CONFIRMED = "confirmed"     # 判断对（采信）
@@ -66,6 +69,69 @@ def _path() -> Path:
     if env:
         return Path(env)
     return DEFAULT_PATH
+
+
+def _invalid_path() -> Path:
+    """失效标注文件。测试里只改了 ledger 路径时，自动用同目录的兄弟文件（隔离）。"""
+    env = os.environ.get("KAGENT_VERDICT_INVALID_PATH")
+    if env:
+        return Path(env)
+    lp = os.environ.get("KAGENT_VERDICT_LEDGER_PATH")
+    if lp:
+        return Path(lp).with_name("verdict_invalid.jsonl")
+    return INVALID_PATH
+
+
+def invalid_ids() -> dict[str, str]:
+    """``card_id -> 失效原因``（最新一条为准）——账本只追加，不改写旧记录。"""
+    p = _invalid_path()
+    if not p.exists():
+        return {}
+    out: dict[str, str] = {}
+    try:
+        with _LOCK, p.open("r", encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    r = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                cid = str(r.get("card_id") or "")
+                if cid:
+                    out[cid] = str(r.get("reason") or "invalid")
+    except OSError:
+        return out
+    return out
+
+
+def mark_invalid(card_id: str, reason: str, *, by: str = "auto") -> dict:
+    """把一条结案标为**失效**（不删除、不改写原记录；幂等）。
+
+    用于：测试夹具、坏数据日（成交 0 亿等）、其他不可信样本。
+    ``stats()`` 与 ``review_weights`` 都按 ``invalid_ids()`` 排除它们。
+    """
+    cid = str(card_id or "")
+    if not cid:
+        return {"kind": KIND_INVALID, "card_id": "", "reason": reason}
+    cur = invalid_ids()
+    if cid in cur:
+        return {"kind": KIND_INVALID, "card_id": cid, "reason": cur[cid],
+                "already": True, "by": by}
+    rec = {"kind": KIND_INVALID, "card_id": cid,
+           "reason": str(reason or "invalid")[:200], "by": by,
+           "at": datetime.now().isoformat(timespec="seconds")}
+    try:
+        p = _invalid_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with _LOCK, p.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except OSError as exc:
+        from kagent.runtime import faults
+
+        faults.record("live.verdict_ledger.invalid_persist", exc, kind="persist_failed")
+    return rec
 
 
 def _read_all() -> list[dict]:
@@ -280,7 +346,9 @@ def effective(card_id: str, as_of: str = "") -> dict | None:
 
 def stats(since: str = "") -> dict[str, Any]:
     """统计：命中率、按主题/归因的分布（第 6 步复盘加权的输入）。"""
+    inv = invalid_ids()
     rows = [r for r in _read_all() if r.get("kind") == KIND_SEAL]
+    rows = [r for r in rows if str(r.get("card_id") or "") not in inv]
     if since:
         rows = [r for r in rows if str(r.get("as_of") or "") >= since[:10]]
     by_outcome: dict[str, int] = {}
@@ -372,6 +440,8 @@ __all__ = [
     "clear",
     "due_date",
     "effective",
+    "invalid_ids",
+    "mark_invalid",
     "note",
     "pending_for",
     "records",

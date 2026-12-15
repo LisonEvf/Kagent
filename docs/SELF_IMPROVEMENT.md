@@ -172,3 +172,48 @@ D12-14 才接，之前 20 条 seal 不会补样本，之后又没有新的 seal�
 > 结论：**它现在还不能「越用越准」——因为「用」产生不了可归结的样本；
 > 把上面 0→1→2 修好，才轮得到 3 的调权与校准。** 在那之前，
 > 它只能做到「把教训写进上下文、不再重犯已被证伪的错」。
+
+---
+
+## 五、D15-25 执行进度（本轮「开始修」）
+
+### 已修（Stage 0 + Stage 1 + 校准重建）
+
+| 项 | 结果 |
+|---|---|
+| **invalid 标记** | `verdict_ledger.mark_invalid/invalid_ids`（单独 `data/memory/verdict_invalid.jsonl`，append-only，不改旧账）；`stats()` / `review_weights` 排除 |
+| **账本清洗** | `scripts/feedback_cleanup.py` 标 14/26：6 测试夹具 + 8 坏数据 claim → 有效 **12**（8 confirmed / 4 falsified，`hit_rate 0.6667`，原 0.6538 含 6 测试+8 坏） |
+| **调权 samples** | 18 → **9/20**（有效样本少了；can_apply=false 不变——正确） |
+| **archive 根因** | `archive.save` 原来「同日只写一次」→ 每日首份（盘前/盘中）快照永久当收盘。现已改：**盘中不覆盖；收盘后(≥15:00)覆盖为终值**（`first_saved_at`/`revision` 留痕），`is_eod_snapshot()` |
+| **当日实证** | 重启后用 16:55 收盘快照覆盖 12-15 档案：`saved_at 19:34:49`（first 00:07:04, rev 2）；breadth = up 2145 / limit_up 42 / amount 13605.1 ✓ |
+| **重建 actual** | 新 `kagent/live/actuals_rebuild.py`：从 `data/history/kline` 重算 11 天（up_ratio/amount/limit_up/limit_down/median/mean；涨停=板别涨停价、pre_close 先 round(2)、不看 ST 名字） |
+| **结算口径** | `_actual_for` 拒绝非 eod 快照；`settle_all` 优先 rebuilt actual；`_review_digest_merged` 的 expected 数字也用 rebuilt（structure 仍只认 judgement_history 的 eod 唯一值，多值/缺→unknown） |
+| **重算结算** | `scripts/rebuild_review_actuals.py --resettle` → 9 天 append 覆盖旧 2 条坏结算；重启 + eod archive 后又补 12-14→12-15 → **10/11 已结算**（仅 12-15→12-16 待明天） |
+| **校准重建** | `scripts/rebuild_calibration.py`：清掉 5 条 (0.4,true) 冒烟（备份 `data/calibration.pre_d1525.json`），用 12 条有效 seal 重建：n=12，ECE .3934（n<30 → 仍未校准） |
+
+### 重算后的最新复盘结算（rebuild actual）
+
+| 复盘日 → 次日 | verdict | 说明 |
+|---|---|---|
+| 11-27 → 11-30 | miss | limit_up 434→230 −47% |
+| 12-02 → 12-03 | hit | 3 维延续 |
+| 12-03 → 12-04 | partly | lu −57% miss · up_ratio −55pct changed |
+| 12-04 → 12-07 | miss | up_ratio 0.0825→0.279 +19.7pct |
+| 12-07 → 12-08 | changed | lu 53→111、up .279→.938 换挡；amount hit |
+| 12-08 → 12-09 | partly | lu −50% miss · up_ratio −75pct changed |
+| 12-09 → 12-10 | changed | up_ratio .18→.84 换挡 |
+| 12-10 → 12-11 | partly | **structure 高位杀跌→撤退 miss** · up_ratio −31pct changed |
+| 12-11 → 12-14 | miss | up_ratio .524→.671 +14.7pct |
+| 12-14 → 12-15 | changed | 1 维换挡（12-15 actual = 16:55 收盘快照） |
+
+> ⚠️ 历史「复盘预期」里 limit_up/up_ratio/amount 用的是 **重建的当日收盘状态**
+> （原来的 archive 是盘中快照）。structure 维度多数 unknown（旧日 eod 未记结构）。
+> 所以这些结算是「复盘说的当日状态 vs 次日实际」，不是「当时盘中看到的数字」。
+
+### 仍阻塞（下一步）
+
+- 调权 samples 9/20 → 不动（正确）；cause 空 11/12，需人工补归因或继续积累新 seal。
+- 校准 n=12 <30 → 仍未校准。
+- flips 0（还没发生翻转）；漏判账未建（Stage 4）。
+- 12-15→12-16 待明天实际。
+

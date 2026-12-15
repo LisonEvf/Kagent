@@ -1248,3 +1248,23 @@ H-006..H-009 / 把本轮 DEV 的「改善」当正证据 / 降门槛。
 留痕、可回滚）→ 4 漏判账（T+1 混淆矩阵）→ 5 新数据 OOS。红线：不绕闸门、不自动改权重、
 append-only、changed≠wrong_judgement、不在 325 日上反复调参。
 
+## D15-25 开始修：archive 首份快照 bug、history 重建 actual、重算结算、invalid 清洗、校准重建
+
+- **archive bug**：`archive.save` 原来同日只写一次 → 每日首份（08:53/10:41/11:26 盘前盘中）快照
+  永久当「收盘档案」→ review_settlement 的「次日实际」全是盘中值。改：盘中不覆盖、
+  收盘后(≥15:00)覆盖为终值（`first_saved_at`/`revision`/`is_eod_snapshot`）。
+  重启后 12-15 档案被 16:55 收盘快照覆盖（saved_at 19:34:49 rev2），breadth 正确。
+- **actuals_rebuild.py**：从 data/history/kline 重算 11 天收盘宽度（up_ratio/amount/limit_up/
+  limit_down/median/mean；涨停=板别涨停价、pre_close round(2)、不看 ST 名字）。
+  验证：12-02 对上盘后快照（.682/.6815、18331/18348.7）；今天涨停规则复现 42/42。
+- **review_source**：`_actual_for` 拒绝非 eod 快照；settle_all 优先 rebuilt actual；
+  expected 数字也用 rebuilt（structure 仅用 judgement_history eod 唯一值）。
+  `scripts/rebuild_review_actuals.py --resettle` → 9 天 append 重算；重启后补 12-14→12-15
+  → **10/11 结算**（剩 12-15→12-16）。
+- **invalid 清洗**：verdict_ledger.mark_invalid/invalid_ids（verdict_invalid.jsonl，append-only）；
+  scripts/feedback_cleanup.py 标 14/26（6 测试夹具 + 8 坏数据 claim）→ 有效 12
+  （8 confirmed / 4 falsified，hit .6667）。review_weights 排除 invalid → samples 9/20。
+- **校准重建**：scripts/rebuild_calibration.py → 清 5 条 (0.4,true) 冒烟（备份
+  data/calibration.pre_d1525.json），用 12 条有效 seal 重建：n=12，ECE .3934（<30 未校准）。
+- 测试 2208（+7：archive eod 覆盖、invalid×2、_actual_for eod、actuals_rebuild×3）。
+

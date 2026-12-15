@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from kagent.live import archive as _archive
 from kagent.live import review_digest as rd
 
 
@@ -34,6 +35,29 @@ def _daily_summaries() -> dict[str, list[dict]]:
             continue
         by_day.setdefault(d, []).append(row)
     return by_day
+
+
+def _eod_structures() -> dict[str, str]:
+    """每天 eod 行里**唯一**的 structure（多值/缺 → 不填）。
+
+    D15-25：重建的 actual（来自日线）没有 structure。但 judgement_history
+    的 eod 行里记了当天结构（12-09 起）：唯一时拿它补 actual.structure，
+    多值（口径打架）就不填 —— 宁 unknown 不编造。
+    """
+    by: dict[str, set[str]] = {}
+    try:
+        from kagent.live import memory_mirror
+
+        for r in memory_mirror._read_all(limit=None):
+            if str(r.get("mode") or "eod") != "eod":
+                continue
+            st = str(r.get("structure") or "")
+            if st:
+                by.setdefault(str(r.get("as_of") or ""), set()).add(st)
+    except Exception as exc:  # noqa: BLE001
+        _log_degraded("review.settle.eod_structures", exc)
+        return {}
+    return {d: next(iter(v)) for d, v in by.items() if len(v) == 1}
 
 
 def _day_digest(as_of: str, rows: list[dict]) -> dict:
@@ -106,6 +130,11 @@ def _actual_for(date: str, client=None, snapshots=None) -> dict | None:
     snap = snapshots.get(d)
     if not snap:
         return None
+    # D15-25：只有**收盘后**写的快照才算「实际收盘」。
+    # archive 历史上存的多是 08:53/10:41/11:26 的盘前盘中快照 —— 拿它当
+    # 「次日实际」会把盘中当收盘（12-07→12-08 那条结算就是这么错的）。
+    if not _archive.is_eod_snapshot(snap):
+        return None
     b = snap.get("breadth") or {}
     amount = (snap.get("liquidity") or {}).get("amount_yi")
 
@@ -137,7 +166,8 @@ def _actual_for(date: str, client=None, snapshots=None) -> dict | None:
     }
 
 
-def _review_digest_merged(as_of: str, rows: list[dict], snapshots: dict) -> dict:
+def _review_digest_merged(as_of: str, rows: list[dict], snapshots: dict,
+                          rebuilt: dict | None = None) -> dict:
     """复盘日的**可检验命题**：档案优先，档案缺的用当日快照补。
 
     为什么可以补：复盘日的"预期"本质上就是"当时收盘看到的市场状态"
@@ -146,7 +176,7 @@ def _review_digest_merged(as_of: str, rows: list[dict], snapshots: dict) -> dict
     """
     d = _day_digest(as_of, rows)
     snap = (snapshots or {}).get(as_of) or {}
-    if snap:
+    if snap and _archive.is_eod_snapshot(snap):
         b = snap.get("breadth") or {}
         if not d.get("structure"):
             d["structure"] = str((snap.get("structure") or {}).get("type") or "")
@@ -156,6 +186,14 @@ def _review_digest_merged(as_of: str, rows: list[dict], snapshots: dict) -> dict
             d["up_ratio"] = b.get("up_ratio")
         if d.get("amount_yi") is None:
             d["amount_yi"] = (snap.get("liquidity") or {}).get("amount_yi")
+    # D15-25：用 history kline 重建的**收盘**宽度（up_ratio/amount/limit_up）。
+    # 它比盘中快照可信（12-02 对过：.682 vs .6815、amount 18331 vs 18348.7），
+    # 有则覆盖。structure 不从日线编造，仍按上面的来源（缺就是 unknown）。
+    rb = (rebuilt or {}).get(as_of)
+    if rb:
+        for k in ("limit_up", "up_ratio", "amount_yi"):
+            if rb.get(k) is not None:
+                d[k] = rb[k]
     return d
 
 
@@ -176,6 +214,16 @@ def settle_all() -> dict[str, Any]:
     except Exception:  # noqa: BLE001
         snapshots = {}
 
+    # D15-25：从 history kline 重建的收盘实际（优先于 archive 快照）。
+    try:
+        from kagent.live import actuals_rebuild
+
+        rebuilt = actuals_rebuild.load()
+    except Exception as exc:  # noqa: BLE001 - 重建缺失就退回旧路径
+        rebuilt = {}
+        _log_degraded("review.settle.rebuilt_actuals", exc)
+    structures = _eod_structures()
+
     done = set()
     try:
         from kagent.live import review_settlement as rs
@@ -193,11 +241,15 @@ def settle_all() -> dict[str, Any]:
         from kagent.live import review_settlement as rs2
 
         nxt = rs2._next_trading_day(d)
-        act = _actual_for(nxt, snapshots=snapshots)
+        act = rebuilt.get(nxt) or _actual_for(nxt, snapshots=snapshots)
         if not act:
             skipped.append(d)
             continue
-        rev = _review_digest_merged(d, by_day[d], snapshots)
+        if not str(act.get("structure") or ""):
+            st = structures.get(nxt)
+            if st:
+                act = {**act, "structure": st}
+        rev = _review_digest_merged(d, by_day[d], snapshots, rebuilt=rebuilt)
         newly.append(rs2.settle_day(d, rev, act, next_day=nxt).to_dict())
 
     return {"ok": True, "settled": newly, "pending": len(skipped),

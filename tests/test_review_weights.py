@@ -267,3 +267,16 @@ def test_theme0_seal_uses_history_seq_for_attribution(monkeypatch):
     assert res["per_factor"]["dominance"]["misses"] == n
     assert res["per_factor"]["persist_ratio"]["misses"] == n
     assert res["per_factor"]["concentration"]["misses"] == 0
+
+
+def test_invalid_seals_are_excluded_from_weights():
+    """D15-25：标 invalid 的（测试夹具 / 坏数据）不参与调权样本。"""
+    n = fw.MIN_SAMPLES + 5
+    for i in range(n):
+        _seal(f"J{i}", 1, vl.OUTCOME_FALSIFIED, vl.CAUSE_JUDGEMENT)
+    assert rw.analyze()["samples"] == n
+    for i in range(n):
+        vl.mark_invalid(f"J{i}", "test_fixture")
+    res = rw.analyze()
+    assert res["samples"] == 0
+    assert res["can_apply"] is False

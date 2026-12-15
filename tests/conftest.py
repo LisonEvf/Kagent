@@ -140,8 +140,17 @@ def _isolate_all_data_writes(tmp_path_factory):
     _old_pm = os.environ.get("KAGENT_PHASE_MARKS")
     os.environ["KAGENT_PHASE_MARKS"] = str(tmp / "memory" / "phase_marks.json")
 
+    # D15-25：从 history kline 重建的收盘 actual（review_source.settle_all 会读）。
+    # 不隔离的话测试会读到生产的 data/memory/review_actuals_rebuilt.json。
+    _old_ra = os.environ.get("KAGENT_REBUILT_ACTUALS_PATH")
+    os.environ["KAGENT_REBUILT_ACTUALS_PATH"] = str(tmp / "memory" / "review_actuals_rebuilt.json")
+
     yield
 
+    if _old_ra is None:
+        os.environ.pop("KAGENT_REBUILT_ACTUALS_PATH", None)
+    else:
+        os.environ["KAGENT_REBUILT_ACTUALS_PATH"] = _old_ra
     if _old_pm is None:
         os.environ.pop("KAGENT_PHASE_MARKS", None)
     else:

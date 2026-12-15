@@ -7,7 +7,7 @@
 只有标题和置信度，没有当时的宽度、量能、结构、龙头——翻回去看等于看天书。
 
 因此每次生成快照时（``LiveMarketService._build_snapshot`` 末尾）顺手落一份
-``data/memory/daily/<YYYY-MM-DD>.json``：**同日只写一次**（幂等），体积很小
+``data/memory/daily/<YYYY-MM-DD>.json``：**盘前/盘中只写首份，收盘后可覆盖为终值**（D15-25），体积很小
 （只留历史页要展示的字段，不是整份全 A 数据）。
 
 ## 与其它存储的分工
@@ -35,6 +35,25 @@ from kagent.paths import data_root
 DIR = data_root() / "memory" / "daily"
 _LOCK = threading.RLock()
 
+#: 收盘线（分钟数）：>=15:00 的存档才算「当日终值」。
+#: D15-25：此前 archive.save 是「同日只写一次」——而 service.market_snapshot()
+#: 每次构建都会 save，于是**当天第一份**快照（常常是 08:53 盘前 / 10:41 盘中）
+#: 被永久当成「收盘档案」→ review_settlement 拿它当「次日实际」去结算。
+#: 现在：盘中不覆盖（保留首份）；收盘后允许覆盖（换成收盘终值）。
+EOD_HHMM = 15 * 60
+
+
+def _is_eod_time(t: datetime) -> bool:
+    return t.hour * 60 + t.minute >= EOD_HHMM
+
+
+def is_eod_snapshot(snap: dict) -> bool:
+    """该日快照是不是**收盘后**写的（``saved_at`` 的时分 >=15:00）。"""
+    try:
+        return _is_eod_time(datetime.fromisoformat(str(snap.get("saved_at") or "")))
+    except ValueError:
+        return False
+
 
 def _path(date: str) -> Path:
     return DIR / f"{date}.json"
@@ -44,23 +63,37 @@ def exists(date: str) -> bool:
     return _path(date).exists()
 
 
-def save(date: str, snap: dict, cards: list[dict] | None = None) -> bool:
-    """落盘当日快照摘要 + 判断卡标题（同日只写一次，返回是否真的写入）。
+def save(date: str, snap: dict, cards: list[dict] | None = None, *,
+         now: datetime | None = None) -> bool:
+    """落盘当日快照摘要 + 判断卡标题（返回是否真的写入）。
 
     只保留历史页需要的字段：指数、宽度、量能、大小盘、结构、热概念、
     龙头前 3、涨停溢价、判断卡（标题/立场/置信度）。**不存全 A 行**。
+
+    同日语义（D15-25）：
+      - 盘中（<15:00）：已存在 → 不覆盖（保留首份）；
+      - 收盘后（>=15:00）：允许覆盖 —— 把当日盘中存档换成收盘终值。
+        （``first_saved_at`` 保留首次写入时间，``revision`` 自增。）
     """
     if not date:
         return False
+    now = now or datetime.now()
     with _LOCK:
-        if _path(date).exists():
-            return False
+        old = load(date) if _path(date).exists() else None
+        if old is not None:
+            if not _is_eod_time(now):
+                return False
+            # 不用降级快照覆盖已有的好快照
+            if old.get("quality") == "ok" and snap.get("quality") not in (None, "ok"):
+                return False
         b = snap.get("breadth") or {}
         liq = snap.get("liquidity") or {}
         size = snap.get("size_bias") or {}
         payload = {
             "date": date,
-            "saved_at": datetime.now().isoformat(timespec="seconds"),
+            "saved_at": now.isoformat(timespec="seconds"),
+            **({"first_saved_at": old.get("first_saved_at") or old.get("saved_at"),
+                "revision": int(old.get("revision") or 1) + 1} if old is not None else {}),
             "source": snap.get("source"),
             "quality": snap.get("quality"),
             "indexes": [{k: x.get(k) for k in ("code", "name", "chg", "close", "dev_ma20")}

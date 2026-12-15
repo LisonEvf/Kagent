@@ -78,6 +78,10 @@ def analyze(since: str = "") -> dict[str, Any]:
 
     rows = vl.records(since=since, limit=5000)
     seals = [r for r in rows if r.get("kind") == "seal"]
+    # D15-25：排除标了 invalid 的记录（测试夹具 / 坏数据 claim）——
+    # 之前 18 个样本里 4 条是测试夹具、5 条是坏数据日，调权就是拟合噪声。
+    inv = vl.invalid_ids()
+    seals = [r for r in seals if str(r.get("card_id") or "") not in inv]
 
     # 每个因子的「净错误分」：wrong_judgement 记为 +1（该下调），
     # confirmed 记为 −1（该上调，因为因子给对了信号）

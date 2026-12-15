@@ -198,3 +198,16 @@ def test_seal_takes_theme_from_seq():
          "confidence": 0.5, "falsify": ["x"]}
     r = vl.seal(c, as_of="2026-12-08", outcome=vl.OUTCOME_CONFIRMED)
     assert r["theme"] == 4, "theme 必须来自 seq（否则 review_weights 只能平摊 4 因子）"
+
+
+def test_invalid_marking_excludes_from_stats():
+    """D15-25：标 invalid 的记录不改写旧账，但 stats 不再计入（幂等）。"""
+    vl.seal(card(), as_of="2026-12-08", outcome=vl.OUTCOME_CONFIRMED)
+    assert vl.stats()["settled"] == 1
+    rec = vl.mark_invalid("J-20261208-101", "test_fixture")
+    assert rec["kind"] == vl.KIND_INVALID
+    assert vl.invalid_ids()["J-20261208-101"] == "test_fixture"
+    assert vl.stats()["settled"] == 0           # 被排除
+    again = vl.mark_invalid("J-20261208-101", "whatever")
+    assert again.get("already") is True          # 幂等
+    assert len(vl.records(card_id="J-20261208-101")) == 1   # 旧账仍在、未被改写

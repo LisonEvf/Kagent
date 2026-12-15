@@ -293,11 +293,44 @@ def test_archive_save_once_and_backfill(tmp_path, monkeypatch):
             "indexes": [{"code": "000001", "chg": 0.4}],
             "leaders": [{"code": "600410", "name": "华胜天成", "chg": 10.0}],
             "hot_concepts": [{"name": "东数西算"}]}
-    assert archive.save("2026-12-02", snap) is True
-    assert archive.save("2026-12-02", snap) is False          # 同日幂等
+    from datetime import datetime
+    morning = datetime(2026, 12, 2, 9, 30)
+    assert archive.save("2026-12-02", snap, now=morning) is True
+    # 盘中：同日不覆盖（保留首份）
+    assert archive.save("2026-12-02", snap, now=datetime(2026, 12, 2, 10, 41)) is False
     loaded = archive.load("2026-12-02")
     assert loaded["breadth"]["limit_up"] == 107
     assert archive.dates() == ["2026-12-02"]
+
+
+def test_archive_eod_overwrites_intraday_snapshot(tmp_path, monkeypatch):
+    """D15-25：收盘后的快照必须能覆盖当天的盘中/盘前首份（否则「次日实际」全是盘中值）。"""
+    from datetime import datetime
+
+    from kagent.live import archive
+
+    monkeypatch.setattr(archive, "DIR", tmp_path)
+
+    def snap(up_ratio, limit_up):
+        return {"as_of": "2026-12-08", "source": "opentdx", "quality": "ok",
+                "breadth": {"up_ratio": up_ratio, "limit_up": limit_up}}
+
+    assert archive.save("2026-12-08", snap(0.91, 91),
+                        now=datetime(2026, 12, 8, 11, 26)) is True
+    assert archive.is_eod_snapshot(archive.load("2026-12-08")) is False
+    # 收盘后覆盖成终值
+    assert archive.save("2026-12-08", snap(0.94, 108),
+                        now=datetime(2026, 12, 8, 15, 10)) is True
+    got = archive.load("2026-12-08")
+    assert got["breadth"]["up_ratio"] == 0.94
+    assert got["saved_at"] == "2026-12-08T15:10:00"
+    assert got["first_saved_at"] == "2026-12-08T11:26:00"
+    assert got["revision"] == 2
+    assert archive.is_eod_snapshot(got) is True
+    # 盘中再来一次（时钟回拨/补跑）不得把终值盖回盘中
+    assert archive.save("2026-12-08", snap(0.91, 91),
+                        now=datetime(2026, 12, 8, 14, 0)) is False
+    assert archive.load("2026-12-08")["breadth"]["up_ratio"] == 0.94
 
 
 def test_archive_backfill_from_index_bars(tmp_path, monkeypatch):

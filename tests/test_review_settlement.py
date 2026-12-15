@@ -232,3 +232,17 @@ def test_next_trading_day_skips_weekend():
     assert rs._next_trading_day("2026-12-04") == "2026-12-07"
     assert rs._next_trading_day("2026-12-11") == "2026-12-14"
     assert rs._next_trading_day("2026-12-15") == "2026-12-16"
+
+
+def test_actual_for_rejects_intraday_snapshot():
+    """D15-25：盘中/盘前快照不是「次日实际」——只有 savd_at >=15:00 的才认。"""
+    from kagent.live import review_source as rsrc
+
+    snap = {"saved_at": "2026-12-08T11:26:00",
+            "breadth": {"up_ratio": 0.9, "limit_up": 91},
+            "liquidity": {"amount_yi": 9405.6},
+            "structure": {"type": "x"}}
+    snaps = {"2026-12-08": snap}
+    assert rsrc._actual_for("2026-12-08", snapshots=snaps) is None
+    snap["saved_at"] = "2026-12-08T15:10:00"
+    assert rsrc._actual_for("2026-12-08", snapshots=snaps) is not None

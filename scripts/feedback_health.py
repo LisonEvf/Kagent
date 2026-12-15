@@ -44,15 +44,22 @@ def health() -> dict:
                      or re.match(r"^t\d+$", str(r.get("title") or ""))]
         rest = [r for r in seals if r not in test_rows]
         bad = [r for r in rest if _BAD_CLAIM.search(str(r.get("claim") or ""))]
+        inv = vl.invalid_ids()
+        valid = [r for r in seals if str(r.get("card_id") or "") not in inv]
         out["verdict"] = {
             "rows": len(rows),
             "seals": len(seals),
             "test_like": len(test_rows),
             "bad_claim": len(bad),
-            "valid_like": len(seals) - len(test_rows) - len(bad),
+            "invalid_marked": len(inv),
+            "valid_like": len(valid),
+            "valid_theme0": sum(1 for r in valid if not int(r.get("theme") or 0)),
+            "valid_cause_empty": sum(1 for r in valid if not r.get("cause")),
             "theme0": sum(1 for r in rest if not int(r.get("theme") or 0)),
             "cause_empty": sum(1 for r in seals if not r.get("cause")),
             "by_outcome": dict(Counter(r.get("outcome") for r in seals)),
+            "valid_by_outcome": dict(Counter(r.get("outcome") for r in valid)),
+            "stats": vl.stats(),
         }
     except Exception as exc:  # noqa: BLE001
         out["verdict"] = {"error": f"{type(exc).__name__}: {exc}"}
@@ -82,6 +89,9 @@ def health() -> dict:
         from kagent.live import review_settlement as rs
         from kagent.live import review_source as rsrc
 
+        from kagent.live import actuals_rebuild
+
+        rebuilt = actuals_rebuild.load()
         by_day = rsrc._daily_summaries()
         snaps = archive.load_all()
         done = rs.settled_days()
@@ -90,7 +100,7 @@ def health() -> dict:
             if d in done:
                 continue
             nxt = rs._next_trading_day(d)
-            act = rsrc._actual_for(nxt, snapshots=snaps)
+            act = rebuilt.get(nxt) or rsrc._actual_for(nxt, snapshots=snaps)
             if not act:
                 reasons["no_actual"].append(f"{d}->{nxt}")
             else:
@@ -98,8 +108,10 @@ def health() -> dict:
         out["settlement"] = {
             "review_days": len(by_day), "settled": len(done),
             "settled_days": sorted(done),
+            "rebuilt_days": len(rebuilt),
             "settleable_pending": reasons["pending"],
             "unsettled_no_actual": reasons["no_actual"],
+            "latest_verdicts": {d: s.get("verdict") for d, s in rs.latest_settlements().items()},
         }
     except Exception as exc:  # noqa: BLE001
         out["settlement"] = {"error": f"{type(exc).__name__}: {exc}"}
@@ -138,11 +150,14 @@ def health() -> dict:
     if w.get("applied") is False:
         blockers.append("权重当前=基线（从未真正调过）")
     v = out.get("verdict") or {}
-    if v.get("test_like") or v.get("bad_claim"):
-        blockers.append(f"账本污染：{v.get('test_like')} 条测试夹具 / {v.get('bad_claim')} 条坏数据 claim")
+    marked = v.get("invalid_marked", 0)
+    if (v.get("test_like") or v.get("bad_claim")) and marked < (v.get("test_like", 0) + v.get("bad_claim", 0)):
+        blockers.append(f"账本未清：{v.get('test_like')} 条测试夹具 / {v.get('bad_claim')} 条坏数据 claim，"
+                        f"已标 invalid {marked}")
     s = out.get("settlement") or {}
-    if s.get("settled", 0) <= 1:
-        blockers.append(f"复盘结算仅 {s.get('settled', 0)} 天 / 复盘日 {s.get('review_days', 0)} 天")
+    if s.get("settled", 0) < s.get("review_days", 0):
+        blockers.append(f"复盘结算 {s.get('settled', 0)}/{s.get('review_days', 0)} 天"
+                        f"（无 actual: {s.get('unsettled_no_actual')}）")
     c = out.get("calibration") or {}
     n_cal = max(c.get("n", {}).values() or [0])
     if n_cal < 30:
@@ -161,9 +176,9 @@ def main(argv: list[str] | None = None) -> int:
     print("## 反馈回路体检（只读）")
     print(f"- 时刻：{h['at']}")
     v = h.get("verdict", {})
-    print(f"- 证伪档案：seal {v.get('seals')} 条；疑似测试夹具 {v.get('test_like')}；"
-          f"坏数据 claim {v.get('bad_claim')}；有效≈{v.get('valid_like')}；"
-          f"theme=0 {v.get('theme0')}；cause 空 {v.get('cause_empty')}")
+    print(f"- 证伪档案：seal {v.get('seals')} 条；已标 invalid {v.get('invalid_marked')}；"
+          f"有效 {v.get('valid_like')}（{v.get('valid_by_outcome')}）；"
+          f"有效里 theme=0 {v.get('valid_theme0')} / cause 空 {v.get('valid_cause_empty')}")
     w = h.get("weights", {})
     print(f"- 调权：samples {w.get('samples')}/{w.get('min_samples')} · can_apply={w.get('can_apply')} · "
           f"changed={w.get('changed')} · 生效={w.get('applied')}")
@@ -173,7 +188,9 @@ def main(argv: list[str] | None = None) -> int:
     s = h.get("settlement", {})
     print(f"- 复盘结算：{s.get('settled')} 天已结算 / {s.get('review_days')} 个复盘日；"
           f"可结算待跑 {len(s.get('settleable_pending') or [])} 天；"
-          f"无实际数据 {len(s.get('unsettled_no_actual') or [])} 天")
+          f"无实际数据 {len(s.get('unsettled_no_actual') or [])} 天；"
+          f"重建 actual {s.get('rebuilt_days')} 天")
+    print(f"  latest verdicts: {s.get('latest_verdicts')}")
     c = h.get("calibration", {})
     print(f"- 校准：n={c.get('n')} · saved_at={c.get('saved_at')} · 值={c.get('values')}")
     print(f"- 翻转教训：{h.get('flips', {}).get('total')} 条")
