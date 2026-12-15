@@ -1836,12 +1836,23 @@ def _stage_action_prewarm(ctx: PulseContext) -> None:
 
 def _stage_evaluate(ctx: PulseContext) -> None:
     """纯规则告警评估（含计划标的的 T+1 门控）。"""
+    _holdings = holdings_store.list_holdings()
     ctx.alerts = evaluate(
-        ctx.snap, ctx.data["judgements"], holdings_store.list_holdings(),
+        ctx.snap, ctx.data["judgements"], _holdings,
         get_service().stock, plans=ctx.plans,
         fills=fills_store.list_fills(), as_of=ctx.as_of,
         prev_limit_up_n=_prev_limit_up_n(ctx.as_of),
         entry_tracker=_entry_tracker)
+    # P2-4：覆盖率对账。**独立复算**「本该报多少」，与 evaluate 结果比对，
+    # 把「漏报」变成一个持续累计的数字，而不是等人工读代码去数。
+    # 对账失败绝不影响告警本身。
+    try:
+        from kagent.live import alert_coverage
+
+        alert_coverage.reconcile(ctx.snap, _holdings, ctx.alerts,
+                                 stock_fn=get_service().stock)
+    except Exception:  # noqa: BLE001 - 测量层失败不影响告警
+        pass
 
 
 def _stage_invalidate_stops(ctx: PulseContext) -> None:
@@ -1913,6 +1924,16 @@ PULSE_STAGES: list[PulseStage] = [
     PulseStage("analyze", _stage_analyze, "api.pulse.analyze"),
     PulseStage("observe_watchlist", _stage_observe_watchlist, "api.pulse.watchlist"),
 ]
+
+
+def _alert_coverage() -> dict:
+    """告警覆盖率快照（P2-4）。失败不影响 /pulse。"""
+    try:
+        from kagent.live import alert_coverage
+
+        return alert_coverage.snapshot()
+    except Exception as exc:  # noqa: BLE001
+        return {"error": f"{type(exc).__name__}: {exc}"}
 
 
 def _phase_marks_today() -> dict:
@@ -2072,6 +2093,8 @@ def pulse_state() -> dict:
                          # P2-3：各阶段**实际执行过没有**（不是"谁负责"）。
                          # 此前 8 个 job 是 _noop，看板上完全看不出来。
                          "phase_marks": _phase_marks_today()},
+            # P2-4：告警覆盖率 —— 「本该报 / 实际报 / 漏在哪一类」
+            "coverage": _alert_coverage(),
             # D14-02：脉冲实际执行的阶段表（谁在跑、谁被开盘条件跳过、失败归哪个 scope）
             "stages": pulse_stages(st.get("ran_stages"), is_open=_is_open)}
 
