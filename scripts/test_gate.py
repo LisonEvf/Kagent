@@ -183,11 +183,11 @@ def main() -> int:
         print(f"⚠️  检测到后端正在运行（8000 端口，{who}）。")
         print("   本轮「数据污染」和「耗时」两项结论都会失真，建议先停掉后端再跑。")
 
-    print("[1/7] 生产数据目录保护检查（跑之前建快照）")
+    print("[1/8] 生产数据目录保护检查（跑之前建快照）")
     before = _snapshot()
     print(f"      {len(before)} 个文件")
 
-    print("[2/7] 默认回归（不含 live / slow / integration）")
+    print("[2/8] 默认回归（不含 live / slow / integration）")
     proc = _run(["-q", "-p", "no:faulthandler"])
     tail = (proc.stdout or "").strip().splitlines()[-3:]
     for line in tail:
@@ -210,7 +210,7 @@ def main() -> int:
     if " skipped" in (proc.stdout or "") and "skipped" in tail[-1]:
         failures.append("出现了 skip——skip 会让「全绿」失真，请确认是否为预期")
 
-    print("\n[3/7] 生产数据目录未被污染")
+    print("\n[3/8] 生产数据目录未被污染")
     after = _snapshot()
     changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
     if changed:
@@ -254,7 +254,7 @@ def main() -> int:
         else:
             print(f"      ✅ {seconds:.1f}s")
 
-    print("\n[4/7] README 数字与实测一致")
+    print("\n[4/8] README 数字与实测一致")
     # 手写的数字会随代码失真，而失真的数字比没有数字更糟（复盘 §4.6：曾有 7 个互斥的测试数）。
     # 这里直接调生成器的 --check：不一致就失败，让 README 永远追着代码跑。
     try:
@@ -272,7 +272,7 @@ def main() -> int:
     except (OSError, subprocess.SubprocessError) as exc:
         failures.append(f"无法校验 README 数字：{exc}")
 
-    print("\n[5/7] 契约快照与前端类型与代码一致")
+    print("\n[5/8] 契约快照与前端类型与代码一致")
     # 「契约零漂移」这句话曾经是**假的**：生成器只手写列了 12 个模块，
     # iv / stock_analysis 等后加的契约从来没有快照，于是没人比对过。
     # 现在两道检查：①契约 JSON 重生成无 diff ②types.gen.ts 重生成无 diff。
@@ -297,7 +297,7 @@ def main() -> int:
         except (OSError, subprocess.SubprocessError) as exc:
             failures.append(f"无法校验{label}：{exc}")
 
-    print("\n[6/7] 策略库条目合规 + 文档未过期")
+    print("\n[6/8] 策略库条目合规 + 文档未过期")
     # 策略库的价值全在"可追溯"：每个结论都要有复现命令与证伪条件。
     # 这里两道检查：①条目合规 ②docs/STRATEGY_LIBRARY.md 与代码一致。
     try:
@@ -324,7 +324,27 @@ def main() -> int:
     except (OSError, subprocess.SubprocessError) as exc:
         failures.append(f"无法校验策略库：{exc}")
 
-    print("\n[7/7] 前端断言")
+    print("\n[7/8] 因果链断点健在")
+    # 教训 → 可执行断言（P3-2）。这里只查「断言还在不在」，
+    # 不逐条跑 —— 那要 1 分钟，而全量回归已经把它们跑过了。
+    # 这一步拦的是**改名/删除**：文档说✅通过，实际测试早被删了，是最典型的腐烂。
+    try:
+        proc = subprocess.run([sys.executable, "-m", "scripts.causal_links"],
+                              cwd=ROOT, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=600)
+        lines = ((proc.stdout or "") + (proc.stderr or "")).strip().splitlines()
+        ok_line = next((ln.strip() for ln in lines if "条断言存在" in ln), "")
+        if proc.returncode != 0:
+            failures.append("因果链有断点（教训对应的断言已不存在）")
+            for ln in lines:
+                if ln.strip().startswith("x ") or "不存在" in ln:
+                    print("      " + ln.strip())
+        else:
+            print(f"      ✅ {ok_line}")
+    except (OSError, subprocess.SubprocessError) as exc:
+        failures.append(f"无法校验因果链：{exc}")
+
+    print("\n[8/8] 前端断言")
     # 前端此前**零断言**（计划验收 #11：前端断言 0 条）。
     # 这里跑 `npm test`（node:test，零依赖）。
     try:
