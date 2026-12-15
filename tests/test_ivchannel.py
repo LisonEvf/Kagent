@@ -389,7 +389,7 @@ def test_B2_worker_idempotent_when_coverage_ok(tmp_path, monkeypatch):
     assert w.running is False
 
 
-def test_B2_no_backfill_during_trading_hours(tmp_path):
+def test_B2_no_backfill_during_trading_hours(tmp_path, monkeypatch):
     """盘中不发起回补（把连接让给主链路）。"""
     from datetime import datetime
 
@@ -402,6 +402,11 @@ def test_B2_no_backfill_during_trading_hours(tmp_path):
     assert bf._is_trading_hours(datetime(2026, 12, 9, 12, 0)) is False
     assert bf._is_trading_hours(datetime(2026, 12, 9, 20, 0)) is False
     w = bf.BackfillWorker()
+    # D15-22：非交易时段这条会真的 start_if_needed → 起后台线程。
+    # 不隔离的话它会用**真实** intraday_dir 写 data/intraday（实测 16:42 留了
+    # 一个 6 只的 2026-11-18 残片）。把目录指到 tmp、标的清单置空，走新护栏立即退出。
+    monkeypatch.setattr(bf, "intraday_dir", lambda: tmp_path / "intraday")
+    monkeypatch.setattr(w, "_symbols", lambda: [])
     if not monkeypatch_always:
         started = w.start_if_needed(rep)
         # 取决于当前是否盘中：盘中应为 False

@@ -42,6 +42,8 @@ data/memory/
 # D11-24：历史行情数据集（脚本生成，约 140MB；用 scripts/build_history_dataset.py 重建）
 data/history/
 data/history_smoke/
+# 回补/扫描产出的分时（每交易日 5MB+，本地生成；var/iv_snapshot 是从它算出的）
+data/intraday/
 data/backtest_report.json
 data/regime_calibration.json
 data/regime_stability.json

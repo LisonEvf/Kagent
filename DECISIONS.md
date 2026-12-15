@@ -1178,3 +1178,10 @@ H-006..H-009 / 把本轮 DEV 的「改善」当正证据 / 降门槛。
 - 结论：能辅助「复盘 / 纪律 / 风控 / 证据审计 / 上下文」；**不能**选股择时
   （回测净 R −0.1024、K=14 全灭）；没有规则概率直到回补完成。
 
+### 补充（D15-22）
+- `.gitignore` 加 `data/intraday/`（回补产出的分时是本地生成数据，5MB+/日）。
+- `tests/test_ivchannel.py::test_B2_no_backfill_during_trading_hours` 非交易时段
+  会真的 `start_if_needed` → 起真实回补线程写真实 `data/intraday`
+  （16:42 留下一个 6 只的 2026-11-18 残片）→ 已 monkeypatch `intraday_dir` 到
+  tmp_path + `_symbols=[]`（走新护栏立即退出）。
+
