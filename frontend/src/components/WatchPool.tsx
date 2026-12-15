@@ -150,7 +150,7 @@ export function WatchPool({
           {watchlist.L3.length === 0 ? (
             <div className="wp-empty">
               空仓 · 无持仓风险暴露<br />
-              做 T 窗口不激活，风控 R4/R7 不适用
+              空仓不做 T（做 T 只动已有持仓）· 风控 R4/R7 不适用
             </div>
           ) : (
             watchlist.L3.map((it) => (

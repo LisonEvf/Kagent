@@ -32,7 +32,7 @@ const PHASE_LABEL: Record<string, string> = {
   AUCTION: '集合竞价',
   OPEN_VERIFY: '开盘验证',
   INTRADAY_MONITOR: '盘中监控',
-  T_WINDOW: '做 T 窗口',
+  T_WINDOW: '尾盘',
   CLOSE_JOURNAL: '收盘日志',
 }
 
