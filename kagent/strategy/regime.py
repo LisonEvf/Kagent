@@ -154,31 +154,6 @@ def factor_persistence(persist_ratio: float | None) -> float:
     return _tri(persist_ratio, PERSIST_STRONG, PERSIST_WEAK)
 
 
-# ---------------------------------------------------------------- D11-05 分位映射
-# 旧实现是**线性三段映射**（``_tri``）：persistence 0.55→+1、0.25→−1，中间线性。
-# 但真实关系大概率非线性——0.55 与 0.90 的区分度远小于 0.20 与 0.40。
-# 这里提供**分位映射**：给定该因子的历史分布，把当前值映射到其在分布中的位置。
-# 无历史分布时退回线性（保持向后兼容），并在 ``factors["basis"]`` 里标明用的是什么。
-
-def factor_by_percentile(value: float | None, series: list[float] | None) -> float | None:
-    """把 ``value`` 映射到 ``series`` 分布中的分位，再线性拉到 [−1, +1]。
-
-    :param value: 当日因子值。
-    :param series: 该因子的历史值（建议 ≥30 个交易日）；空/None → 返回 None（不参与）。
-    :return: ``(2 × 分位 − 1)`` ∈ [−1, 1]；分位 = 严格小于 value 的样本占比。
-    """
-    if value is None or not series:
-        return None
-    vals = [float(x) for x in series if x is not None]
-    if len(vals) < 5:
-        return None
-    below = sum(1 for x in vals if x < value)
-    same = sum(1 for x in vals if x == value)
-    # 并列取中点，避免整数型因子（连板高度）被系统性低估
-    pct = (below + same / 2.0) / len(vals)
-    return round(max(-1.0, min(1.0, 2.0 * pct - 1.0)), 4)
-
-
 def factor_concentration(concentration: float | None) -> float:
     """集中度因子：涨停是否挤在同一批概念里（分散 = 轮动）。"""
     if concentration is None:

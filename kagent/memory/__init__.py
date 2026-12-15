@@ -6,8 +6,12 @@
 - semantic（语义）：threshold_config 等，版本化
 - procedural（程序）：agent_prompts / rule_versions，版本化
 
-统一接口 :class:`MemoryStore`。本地/测试用 :class:`InMemoryMemoryStore`，
-生产用 :class:`PostgresMemoryStore`（情景+语义+程序）+ :class:`RedisMemoryStore`（工作）。
+统一接口 :class:`MemoryStore`；当前唯一实现是 :class:`InMemoryMemoryStore`。
+
+D15-14：原 ``postgres_store.py`` / ``redis_store.py`` 是「生产用」的接口草稿
+（含 7 处 ``NotImplementedError``），全仓零引用、本机也没有 PostgreSQL/Redis；
+按 P1-5「要么接线、要么删除」的约定已删除（git 历史可找回）。要做持久化时
+按 ``MemoryStore`` 接口重写即可，不必保留一个从未运行过的壳。
 """
 
 from __future__ import annotations
@@ -15,12 +19,3 @@ from __future__ import annotations
 from .store import InMemoryMemoryStore, MemoryStore
 
 __all__ = ["MemoryStore", "InMemoryMemoryStore"]
-
-try:  # 生产依赖，缺省不导入
-    from .postgres_store import PostgresMemoryStore
-    from .redis_store import RedisMemoryStore
-
-    __all__ += ["PostgresMemoryStore", "RedisMemoryStore"]
-except Exception as exc:  # noqa: BLE001 - 本地无 psycopg2/redis 时静默跳过
-    from kagent.runtime import faults as _faults
-    _faults.record('silent.memory.__init__:24', exc, kind="degraded")

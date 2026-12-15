@@ -226,15 +226,6 @@ def test_rule_result_defaults_matched():
 # ============================================================ C5 分位与敏感性
 
 
-def test_factor_by_percentile():
-    series = list(range(1, 101))
-    assert regime.factor_by_percentile(50, series) == pytest.approx(0.0, abs=0.02)
-    assert regime.factor_by_percentile(100, series) == pytest.approx(1.0, abs=0.02)
-    assert regime.factor_by_percentile(1, series) == pytest.approx(-1.0, abs=0.03)
-    assert regime.factor_by_percentile(None, series) is None
-    assert regime.factor_by_percentile(5, []) is None
-
-
 def test_weight_sensitivity_reports_fragile_factor():
     """权重在边界上时，±0.10 会让档位翻转，必须点名。"""
     factors = {"persistence": 0.5, "concentration": 0.5, "streak_max": 2,
