@@ -136,6 +136,47 @@ def _card_confidence(scores: list[tuple[float, float]]) -> float:
     return round(0.30 + 0.60 * strength, 3)
 
 
+def _calibrated_confidence(raw: float, name: str = "structure") -> dict:
+    """公式置信度 vs 校准后概率（P3-1 的展示层）。
+
+    ## 为什么只是"展示"而不是"替换"
+
+    计划原文是「样本 ≥30 后，把 ``_card_confidence`` 从公式分改为校准后概率」。
+    目前真实样本量是 **5 条**（``data/calibration.json``），远不到 30。
+
+    用 5 个样本拟合出一条映射再拿去指导决策，正是复盘里点名批评的
+    「准确地学会一个错误的策略」。所以这里：
+
+    - 样本够（≥30）→ 同时给出两者与差值，供人判断公式是否需要修正；
+    - 样本不够 → ``calibrated=None``，并在 ``note`` 里**明确写出来**，
+      而不是悄悄返回没校准过的原值（那样界面上看起来"已校准"）。
+
+    返回 ``{raw, calibrated, delta, n, sufficient, note}``——
+    前端要同时显示 `raw` 与 `calibrated`（计划要求），
+    而 ``note`` 必须能解释「为什么没有校准值」。
+    """
+    out = {"raw": round(float(raw), 3), "calibrated": None, "delta": None,
+           "n": 0, "sufficient": False, "note": ""}
+    try:
+        from kagent.metrics.calibration import MIN_SAMPLES
+        from kagent.metrics.calibration import CalibrationStore
+
+        store = CalibrationStore()
+        n = int(store.n_samples(name) or 0)
+        out["n"] = n
+        out["sufficient"] = n >= MIN_SAMPLES
+        if out["sufficient"]:
+            cal = round(float(store.calibrate(name, raw)), 3)
+            out["calibrated"] = cal
+            out["delta"] = round(cal - out["raw"], 3)
+            out["note"] = f"校准样本 n={n}"
+        else:
+            out["note"] = f"校准样本 n={n}（需 ≥{MIN_SAMPLES}，暂不校准）"
+    except Exception as exc:  # noqa: BLE001 - 校准失败不影响卡片生成
+        out["note"] = f"校准不可用（{type(exc).__name__}）"
+    return out
+
+
 def _history(daily: list[dict], fn: Callable[[dict], float], why: Callable[[dict], str],
              label: str) -> list[dict]:
     """按日重算置信度（同一公式，历史日真实数据）。"""

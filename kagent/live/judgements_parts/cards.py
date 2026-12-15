@@ -9,7 +9,7 @@ from kagent.live.judgements_parts.counterparts import (
 )
 from kagent.live.judgements_parts.scoring import (
     STATUS_LABEL, SUSPENDED, _blend, _card_confidence, _clamp, _history, _n, _pct,
-    _fmt_signed, _num, _signed, _stance_of, _tone, _yi,
+    _calibrated_confidence, _fmt_signed, _num, _signed, _stance_of, _tone, _yi,
 )
 from kagent.live.judgements_parts.rotation_card import build_rotation_card
 from kagent.live.service import next_trading_day
@@ -723,6 +723,11 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
     for c in cards:
         prev = c.get("confidence_prev")
         c["confidence_delta"] = round(c["confidence"] - prev, 3) if prev is not None else None
+        # P3-1：同时给出「公式分」与「校准后概率」及差值。
+        # 样本不足（当前 n=5 < 30）时 calibrated 为 None 并在 note 里写明，
+        # 绝不拿未校准的值冒充校准值（计划要求界面上必须显示 n=xx）。
+        c["confidence_calibration"] = _calibrated_confidence(
+            float(c.get("confidence") or 0.0), "structure")
         c["status_label"] = STATUS_LABEL[c["status"]].replace("待验证", f"待 {c['next_check']} 验证")
         c["narrative_source"] = "template"
         c["fallback_used"] = True

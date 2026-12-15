@@ -703,7 +703,7 @@ python -c "from kagent.runtime.trigger_owners import check; print(check()['noop_
 | 2 | 入场模板生效 | ✅ **已交付**（`6c189bd`+`d7a341d`）：候选池四路扩容 + 真实流通市值（股本快照 5582 只）；`evaluable_share` 0%→**88.1%**，`setup_hit` 0→**1926**（中军 598 / 回踩 1328） | 见 P0-1b | `scripts/diag_entry_setups.py` |
 | 3 | 已结案判断数 | 51（其中 SUSPENDED 44） | **≥30 且有结论** | 根因已修（`9d035a8` 验证状态持久化），需真跑数日验证 |
 | 4 | `cause` 静默为空 | 25/26 | **0** | 见 P0-3 |
-| 5 | 校准样本 n | 5（写侧已接，样本源只有 7 条结案） | **≥30** | 同上，等结案密度提升后自然积累 |
+| 5 | 校准样本 n | 5 | **≥30** | 展示层已交付（`confidence_calibration` 带 n 与 note）；n<30 时 calibrated 恒为 None，不冒充 |
 | 6 | README 数字可复现 | ✅ **已交付**（`67184c6`）：脚本生成 + 门禁第 4 步 | 100% 由脚本生成 | `scripts/docs_metrics.py --check` |
 | 7 | 契约漂移 | ✅ **已交付**（`262ef29`）：自动发现 20/20 模块 + TS 同源 + 门禁第 5 步 | **0/20** | `scripts/test_gate.py` |
 | 8 | 测试污染生产缓存 | ✅ **已交付**（`b35d233`）：实测 1014 个文件哈希前后一致 | **0** | 见 P1-4 |
