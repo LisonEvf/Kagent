@@ -699,14 +699,14 @@ python -c "from kagent.runtime.trigger_owners import check; print(check()['noop_
 
 | # | 指标 | 现状 | 目标 | 验证命令 |
 |---|---|---|---|---|
-| 1 | 决策口径回测存在 | ✅ **已交付**（`36fccae`）：口径轴 + 成本模型 + 口径标签；**489 笔 / 胜率 46.4% / 毛 +0.0024R / 扣费 −0.0017R** | 见 P0-1a | `scripts/run_backtest.py --plan-source judgement --cost-bps 15` |
-| 2 | 入场模板生效 | ✅ **已交付**：候选池扩容后 `evaluable_share` 0% → **88.1%**，`setup_hit` 0 → 1033；但**市值仍靠"未过滤"通道** | 补真实市值（P0-1b） | `scripts/diag_entry_setups.py` |
-| 3 | 已结案判断数 | 26 | **≥30**，且含 `intraday` | 见 P0-3 |
+| 1 | 决策口径回测存在 | ✅ **已交付**（`36fccae`+`ca2419d`）：口径轴/成本模型/口径标签/模板归因；**513 笔 / 胜率 43.9% / 毛 +0.0009R / 净 −0.0067R** | 见 P0-1b | `scripts/run_backtest.py --plan-source judgement --cost-bps 15` |
+| 2 | 入场模板生效 | ✅ **已交付**（`6c189bd`+`d7a341d`）：候选池四路扩容 + 真实流通市值（股本快照 5582 只）；`evaluable_share` 0%→**88.1%**，`setup_hit` 0→**1926**（中军 598 / 回踩 1328） | 见 P0-1b | `scripts/diag_entry_setups.py` |
+| 3 | 已结案判断数 | 51（其中 SUSPENDED 44） | **≥30 且有结论** | 见 P0-3 / D15-09 |
 | 4 | `cause` 静默为空 | 25/26 | **0** | 见 P0-3 |
-| 5 | 校准样本 n | 5 | **≥30** 且 ECE before≠after | `CalibrationStore('data/calibration.json').status()` |
-| 6 | README 数字可复现 | ❌ | 100% 由脚本生成 | `scripts/docs_metrics.py --check` |
-| 7 | 契约漂移 | 5/12 | **0/12** | `scripts/test_gate.py` |
-| 8 | 测试污染生产缓存 | 7 文件/次 | **0** | 见 P1-4 |
+| 5 | 校准样本 n | 5（写侧已接，样本源只有 7 条结案） | **≥30** | 见 P1-1 / D15-09 |
+| 6 | README 数字可复现 | ✅ **已交付**（`67184c6`）：脚本生成 + 门禁第 4 步 | 100% 由脚本生成 | `scripts/docs_metrics.py --check` |
+| 7 | 契约漂移 | ✅ **已交付**（`262ef29`）：自动发现 20/20 模块 + TS 同源 + 门禁第 5 步 | **0/20** | `scripts/test_gate.py` |
+| 8 | 测试污染生产缓存 | ✅ **已交付**（`b35d233`）：实测 1014 个文件哈希前后一致 | **0** | 见 P1-4 |
 | 9 | `noop_jobs` | 8 | **0**（P2-3 后） | `trigger_owners.check()` |
 | 10 | `entered_kagent=true` 占比 | 0% | > 0% 且 UI 可见 | P2-1 |
 | 11 | 前端断言 | 0 | ≥10 条 | `npm test` |
