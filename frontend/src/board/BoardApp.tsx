@@ -459,11 +459,11 @@ export default function App() {
 
         <StageArea data={data} decisions={decisions} onDecide={(j, a) => void decide(j.id, a)} onEvidence={(j, tab) => openEvidence(j, tab ?? 'input')} />
 
-        {/* 判断条（常驻，可收起 44px 竖条） */}
+        {/* 整体判断（整天层面，常驻右栏；时段具体判断在主图下方 PhaseJudgement） */}
         <aside className="bcol rail-judge sw">
           <div className="bcol-head">
-            <b>判断</b>
-            <span className="n">{data.judgements.length} 条</span>
+            <b>整体判断</b>
+            <span className="n">整天 · {data.judgements.length} 条</span>
             <button
               className="icobtn"
               onClick={() => toggle('judge')}
@@ -473,16 +473,7 @@ export default function App() {
             </button>
           </div>
           <div className="bcol-body">
-            <JudgeRail
-              data={data}
-              onOpen={(j) => {
-                // 点右栏一行 → 主舞台切到「判断卡」并滚动到这张卡（完整卡片，不再只是抽屉）
-                const st = useFocus.getState()
-                st.showBoard()
-                st.setComparison('deck')
-                st.setDeckFocus(j.id)
-              }}
-            />
+            <JudgeRail data={data} onOpen={(j) => openEvidence(j, 'input')} />
           </div>
         </aside>
 

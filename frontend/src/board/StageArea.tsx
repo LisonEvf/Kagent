@@ -32,8 +32,6 @@ export function StageArea({ data, onDecide, onEvidence, decisions }: {
   decisions: Record<string, import("../types").DecisionAction>
 }) {
   const mode = useFocus((s) => s.mode)
-  const comparison = useFocus((s) => s.comparison)
-  const setComparison = useFocus((s) => s.setComparison)
   const code = useFocus((s) => s.code)
   const name = useFocus((s) => s.name)
   const zen = useFocus((s) => s.zen)
@@ -77,13 +75,7 @@ export function StageArea({ data, onDecide, onEvidence, decisions }: {
       <div className="focusbar3">
         {/* 不再有「判断卡 / 板块对比 / 大盘 / 资金流」手动页签：
             内容随时段走，点时间轴即切换。仅在临时进入判断卡时给一个返回。 */}
-        {comparison === 'deck' ? (
-          <button className="modetab on" onClick={() => setComparison('sector')} title="返回对比视图">
-            ← 返回对比
-          </button>
-        ) : (
-          <span className="focus-hint">内容随时段切换 · 点上方时间轴查看该时段该关注什么</span>
-        )}
+        <span className="focus-hint">内容随时段切换：盘后 = 复盘报告；盘中 = 时段报告（做什么/不做什么 + 分时缩略图 + 关键点位）</span>
         <span className="grow" />
         <AutoHint />
         <button className={`icobtn wide ${zen ? 'on' : ''}`} onClick={() => setZen(!zen)} title="专注">
@@ -93,14 +85,14 @@ export function StageArea({ data, onDecide, onEvidence, decisions }: {
 
       <div className="focusbody3">
         {/*
-          主位 = 时段工作区：判断卡永远是第一块（用户："判断卡反而藏得太深了"），
-          时段专属块（竞价全景 / 持仓处置 / 明日计划 / 验证要点）紧随其后，
-          板块对比/大盘降为可折叠的辅助块。页签只决定"看哪个视角"，不藏判断。
+          主位 = 时段工作区（v5, D15-26）：
+            复盘阶段 → ReviewReport（判断卡并入复盘报告）
+            其他时段 → PhaseReport（做什么/不做什么 + 关注标的缩略图 + 关键点位 + 大盘分时）
+          主图下方 → PhaseJudgement（当前时段的具体判断：持仓处置 / 建仓建议）
         */}
         <PhaseWorkspace
           data={data}
           phase={contentPhase}
-          comparison={comparison}
           decisions={decisions}
           onDecide={onDecide}
           onEvidence={onEvidence}

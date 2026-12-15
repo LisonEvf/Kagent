@@ -1,62 +1,50 @@
 /**
- * 时段工作区（v4.2）：上半区随时段变化，下半区（判断）固定。
+ * 时段工作区（v5 · D15-26）：**时段报告 + 当前时段的具体判断**。
  *
- * 高度策略（用户第 2 条"按内容动态调整"）：
- *   - 竞价全景 / 明日计划 / 持仓 / 验证：内容驱动（自动撑开）
- *   - 板块对比 / 大盘：图表需要空间，clamp(200px, 40vh, 360px) 之间伸缩
- *   - 资金流：按题材条数算高度（每条 30px），最多显示 8 条，超出内部滚动
+ * 用户反馈（本轮 6 条）：
+ *   1. 复盘阶段没有准确的复盘报告、判断卡没意义 → 盘后直接是 ReviewReport（判断并入报告）
+ *   2. 各阶段差异几乎为零 → 每个时段有自己的 PhaseReport（做什么/不做什么 +
+ *      关注标的的分时缩略图 + 关键点位 + 关键读数）
+ *   4. 「判断卡上方的对比图」没意义 → 主区不再放 CompareBoard（板块/大盘归一化对比图）
+ *   5. 大盘指数要加分时缩略图 → PhaseReport 的「大盘分时」区（/api/v2/index-tick）
+ *   6. 判断条放整天整体判断（右栏 JudgeRail，悬浮卡展开）；主图下方放
+ *      **当前时段**的具体判断 → PhaseJudgement（持仓看空/持有、建仓建议）
+ *
+ * 布局：
+ *   ┌ 上半区 ── 时段报告（ReviewReport | PhaseReport） ──┐  ← 随时段变化
+ *   └ 下半区 ── 当前时段具体判断（PhaseJudgement） ─────┘  ← 当前时段该做什么
  */
 
 import type { Bootstrap } from '../types'
-import { ActionBanner, CompareBoard } from './BoardPanels'
-import { JudgeDeckMain } from './JudgeDeckMain'
-import { PhaseExtras } from './PhaseExtras'
-import { JudgeStrip } from './JudgeStrip'
+import { PhaseReport } from './PhaseReport'
+import { ReviewReport } from './ReviewReport'
+import { PhaseJudgement } from './PhaseJudgement'
 import type { PhaseKey } from './usePhaseRecipe'
 
 export function PhaseWorkspace({
-  data, phase, comparison, decisions, onDecide, onEvidence,
+  data, phase, onEvidence,
 }: {
   data: Bootstrap
   phase: PhaseKey
-  comparison: 'sector' | 'index' | 'flow' | 'deck'
   decisions: Record<string, import('../types').DecisionAction>
   onDecide: (j: import('../types').Judgement, a: import('../types').DecisionAction) => void
   onEvidence: (j: import('../types').Judgement, tab?: import('../types').EvidenceTab) => void
 }) {
-  const isAuction = phase === 'auction'
+  const isReview = phase === 'close' || phase === 'offhours'
 
   return (
     <div className="ws">
-      {/* ── 上半区：随时段 / 页签变化 ── */}
+      {/* ── 上半区：随时段变化（复盘报告 / 时段报告） ── */}
       <section className="ws-top">
-        {/* 竞价时段：竞价全景永远排第一块 */}
-        <PhaseExtras data={data} phase={phase} />
-
-        <div className={`ws-chart mode-compare`} data-phase={phase}>
-          <ActionBanner data={data} />
-          {/*
-            合并视图：指数条 + 题材线成员曲线。
-            不再有「板块对比 / 大盘」两个页签——它们本来就是同一个图的两个数据源。
-          */}
-          {comparison === 'deck' ? (
-            <JudgeDeckMain data={data} onOpen={(j) => onEvidence(j, 'input')} />
-          ) : (
-            <CompareBoard
-              data={data}
-              onDecide={onDecide}
-              onEvidence={(j) => onEvidence(j, 'input')}
-              decisions={decisions}
-            />
-          )}
-        </div>
-        {isAuction && (
-          <div className="ws-note">竞价时段以「竞价全景」为准；下面这块行情视图是辅助参考</div>
+        {isReview ? (
+          <ReviewReport data={data} phase={phase} onEvidence={onEvidence} />
+        ) : (
+          <PhaseReport data={data} phase={phase} />
         )}
       </section>
 
-      {/* ── 下半区：判断，位置与内容都固定 ── */}
-      <JudgeStrip data={data} onOpen={(j) => onEvidence(j, 'input')} />
+      {/* ── 下半区：当前时段的具体判断（持仓处置 / 建仓建议） ── */}
+      <PhaseJudgement data={data} phase={phase} />
     </div>
   )
 }
