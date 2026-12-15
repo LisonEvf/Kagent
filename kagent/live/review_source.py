@@ -192,7 +192,7 @@ def settle_all() -> dict[str, Any]:
             continue
         from kagent.live import review_settlement as rs2
 
-        nxt = rs2._next_calendar_day(d)
+        nxt = rs2._next_trading_day(d)
         act = _actual_for(nxt, snapshots=snapshots)
         if not act:
             skipped.append(d)

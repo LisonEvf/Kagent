@@ -247,3 +247,23 @@ def test_regime_uses_adjustable_weights(monkeypatch):
     rg.classify_regime(persist_ratio=0.8, concentration=0.8, streak_max=4,
                        dominance=0.5, breadth={"limit_up": 60, "up_ratio": 0.7})
     assert captured.get("called"), "regime 没有读可调权重"
+
+
+def test_theme0_seal_uses_history_seq_for_attribution(monkeypatch):
+    """D15-24：旧 seal theme=0 → 用 judgement_history 的 seq 回填主题再归因。"""
+    from kagent.live import memory_mirror
+
+    n = fw.MIN_SAMPLES + 1
+    for i in range(n):
+        vl.seal({"id": f"J-HIST-{i}", "theme": 0, "title": "t", "claim": "c",
+                 "stance": "ATTACK", "confidence": 0.6, "falsify": ["x"]},
+                as_of="2026-12-08", outcome=vl.OUTCOME_FALSIFIED,
+                cause=vl.CAUSE_JUDGEMENT)
+    monkeypatch.setattr(memory_mirror, "seq_by_card",
+                        lambda: {f"J-HIST-{i}": 1 for i in range(n)})
+    res = rw.analyze()
+    assert res["can_apply"] is True
+    # 主题 1 只连 dominance + persist_ratio → 只有它们记 miss
+    assert res["per_factor"]["dominance"]["misses"] == n
+    assert res["per_factor"]["persist_ratio"]["misses"] == n
+    assert res["per_factor"]["concentration"]["misses"] == 0

@@ -298,6 +298,25 @@ def _read_all(limit: int | None = MAX_READ) -> list[dict]:
     return rows[-limit:] if limit else rows
 
 
+def seq_by_card() -> dict[str, int]:
+    """``card_id -> 主题序号``（来自判断历史，供旧结案的 theme 回填）。
+
+    D15-24：2026-12-15 之前的 verdict seal 因字段名写错（读 ``theme`` 不是
+    ``seq``）全部 theme=0。verdict_log 是 append-only，不能改写旧记录；
+    ``review_weights`` 读侧用这张表把旧账的主题补回来（20/20 可查）。
+    """
+    out: dict[str, int] = {}
+    for r in _read_all(limit=None):
+        cid = str(r.get("card_id") or "")
+        seq = r.get("seq")
+        if cid and seq is not None:
+            try:
+                out[cid] = int(seq)
+            except (TypeError, ValueError):
+                continue
+    return out
+
+
 def accuracy() -> dict:
     """按主题统计历史判定准确率。
 

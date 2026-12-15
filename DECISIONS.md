@@ -1212,3 +1212,39 @@ H-006..H-009 / 把本轮 DEV 的「改善」当正证据 / 降门槛。
 - 副作用说明：TDX 用 F3 翻到上证指数页（原版面-evf），窗口已最小化还原；
   同花顺窗口保持最大化（原样）。
 
+## D15-24 反馈回路体检：为什么没真正调过 + 自我提升方案
+
+`docs/SELF_IMPROVEMENT.md`；只读体检 `python -m scripts.feedback_health`。
+结论：**不是算法不行，是入口断了 5 处**；调权被 18/20 的样本闸门**正当**挡住。
+
+### 根因（实测）
+1. **调权闸门**：review_weights.analyze() samples=18 < MIN_SAMPLES=20 → can_apply=false
+   （18 里还含 4 条测试夹具 → 真实 14）。falsified 只有 cause=wrong_judgement 才计，
+   26 条里 cause 空 25 → 7 条 falsified 仅 1 条有资格。
+2. **theme 恒 0（bug）**：verdict_ledger.seal 读 card["theme"]（真卡是中文标签/无），
+   主题序号在 seq → 20 条真实 seal theme 全 0 → _failing_factor 平摊 4 因子 →
+   per_factor 全 17/1 → suggested==current → 就算过闸也是 no-op。
+3. **复盘结算只 1/11 天**：archive 快照大面积坏（12-03/09/11 全 0；12-10 amount 0；
+   12-04 184.9；12-13/14/15 三天完全相同 1140/1.0/20）→ _actual_for 质量闸拒绝 9 天；
+   且 _next_calendar_day 用日历次日（12-04→12-05 周六、12-11→12-12 周六）。
+4. **校准 n=5**：5 条全是 (0.4,true)，对不上任何 seal 的 confidence（0.3–0.9）；
+   saved_at 12-14 22:04 晚于最后 seal(09:15) → 写侧 D12-14 才接，之前不补、之后无新 seal。
+5. **flips 0**：verify_state 当日 3 SUSPENDED/2 CONFIRMED，没发生过 CONFIRMED→FALSIFIED。
+6. **漏判无账**：只看「说过的话」；avoid/watch 无 T+1 结果。
+
+### 这轮修了
+- verdict_ledger.seal: theme 从 seq 取（_theme_id，兼容数字 theme）。
+- memory_mirror.seq_by_card + review_weights 读侧回填 theme=0 → 20/20 可查，
+  per_factor 有区分（persist 10/1 · concentration 11/0 · streak 4/0 · dominance 9/1）。
+- review_settlement._next_trading_day + review_source.settle_all + backfill 改用它
+  → 12-04→12-07 可结算（待跑 1 天）。
+- scripts/feedback_health.py（只读体检）；回归测试 +3 → 2201。
+- 未动：samples 18/20 仍不调权（正确）；archive 坏宽度未重建（9 天仍无 actual；
+  已验证 data/history/kline 可重建：12-08 .938 / 12-10 .837 vs archive .919/.462）。
+
+### 方案（详见 docs/SELF_IMPROVEMENT.md）
+0 测量做对（invalid 标签、seal 记 data_quality）→ 1 结算每天发生（重建 archive actual）
+→ 2 归因有料（theme/cause）→ 3 校准 n≥30 + 调权（20 valid 才动，人工确认、有界、
+留痕、可回滚）→ 4 漏判账（T+1 混淆矩阵）→ 5 新数据 OOS。红线：不绕闸门、不自动改权重、
+append-only、changed≠wrong_judgement、不在 325 日上反复调参。
+

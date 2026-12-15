@@ -189,3 +189,12 @@ def test_corrupt_line_is_skipped():
         fh.write("{坏行\n")
     rows = vl.records()
     assert len(rows) == 1, "坏行跳过，不影响其余记录"
+
+
+def test_seal_takes_theme_from_seq():
+    """D15-24：真卡只有 seq（theme 是中文标签）→ 结案 theme 不能恒为 0。"""
+    c = {"id": "J-20261208-102", "seq": 4, "theme": "大小盘风格",
+         "title": "大小盘风格", "claim": "c", "stance": "OBSERVE",
+         "confidence": 0.5, "falsify": ["x"]}
+    r = vl.seal(c, as_of="2026-12-08", outcome=vl.OUTCOME_CONFIRMED)
+    assert r["theme"] == 4, "theme 必须来自 seq（否则 review_weights 只能平摊 4 因子）"

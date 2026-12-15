@@ -173,7 +173,7 @@ def seal(
         "kind": KIND_SEAL,
         "card_id": str(card.get("id") or ""),
         "as_of": str(as_of)[:10],
-        "theme": int(card.get("theme") or 0),
+        "theme": _theme_id(card),
         "title": str(card.get("title") or "")[:120],
         "claim": str(card.get("claim") or "")[:400],
         "stance": str(card.get("stance") or ""),
@@ -186,6 +186,22 @@ def seal(
         "note": str(note or "")[:500],
         "by": by,
     })
+
+
+def _theme_id(card: dict) -> int:
+    """主题序号：真实判断卡用 ``seq``（1..5）；旧调用方可能传数字 ``theme``。
+
+    D15-24：此前直接 ``int(card.get("theme") or 0)`` —— 真卡的 ``theme`` 是
+    中文标签（「大小盘风格」）或根本不存在 → 26 条结案里 25 条 ``theme=0``
+    → ``review_weights`` 只能把「未知主题」平摊给 4 个因子 → 调权永远没信息。
+    """
+    raw = card.get("seq")
+    if raw is None:
+        raw = card.get("theme")
+    try:
+        return int(raw or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 def amend(card_id: str, *, cause: str = "", outcome: str = "",

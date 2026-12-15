@@ -86,6 +86,16 @@ def analyze(since: str = "") -> dict[str, Any]:
     misses: dict[str, int] = {k: 0 for k in fw.BASELINE}
     used = 0
 
+    # D15-24：旧结案 theme 恒 0（字段名写错，读 theme 不是 seq）。旧账不能改写
+    # （append-only），读侧用 judgement_history 的 card_id→seq 补主题。
+    theme_by_card: dict[str, int] = {}
+    try:
+        from kagent.live import memory_mirror
+
+        theme_by_card = memory_mirror.seq_by_card()
+    except Exception:  # noqa: BLE001 - 回填失败就按 theme=0（平摊）处理
+        theme_by_card = {}
+
     for r in seals:
         outcome = str(r.get("outcome") or "")
         cause = str(r.get("cause") or "")
@@ -97,7 +107,12 @@ def analyze(since: str = "") -> dict[str, Any]:
             continue
         used += 1
         sign = 1.0 if is_wrong else -1.0
-        for factor, share in _failing_factor(r):
+        rec = r
+        if int(r.get("theme") or 0) == 0:
+            t = theme_by_card.get(str(r.get("card_id") or ""))
+            if t:
+                rec = {**r, "theme": t}
+        for factor, share in _failing_factor(rec):
             if factor not in score:
                 continue
             score[factor] += sign * share

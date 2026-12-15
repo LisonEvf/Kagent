@@ -225,3 +225,10 @@ def test_next_calendar_day():
     assert rs._next_calendar_day("2026-12-08") == "2026-12-09"
     assert rs._next_calendar_day("2026-12-31") == "2027-01-01"
     assert rs._next_calendar_day("bad") == ""
+
+
+def test_next_trading_day_skips_weekend():
+    """D15-24：周五复盘 → 下周一实际（原先用日历次日，周末永远取不到数据）。"""
+    assert rs._next_trading_day("2026-12-04") == "2026-12-07"
+    assert rs._next_trading_day("2026-12-11") == "2026-12-14"
+    assert rs._next_trading_day("2026-12-15") == "2026-12-16"

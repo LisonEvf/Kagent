@@ -332,6 +332,21 @@ def _next_calendar_day(d: str) -> str:
         return ""
 
 
+def _next_trading_day(d: str) -> str:
+    """下一个**交易日**（周五复盘 → 下周一实际）。
+
+    D15-24：结算原先用 ``_next_calendar_day`` —— 12-04→12-05(周六)、
+    12-11→12-12(周六) 永远取不到实际数据 → 这些复盘永远无法结算。
+    非交易日 / 缺日历时退回日历次日（不抛）。
+    """
+    try:
+        from kagent.data.calendar import next_trading_day
+
+        return next_trading_day(d)
+    except Exception:  # noqa: BLE001 - 日历不可用时退回旧语义
+        return _next_calendar_day(d)
+
+
 def backfill(fetch_actual, review_days: list[dict]) -> list[dict]:
     """把断档的复盘日**一次性补算**。
 
@@ -345,7 +360,7 @@ def backfill(fetch_actual, review_days: list[dict]) -> list[dict]:
         d = str(rev.get("as_of") or "")[:10]
         if not d or d in done:
             continue
-        nxt = _next_calendar_day(d)
+        nxt = _next_trading_day(d)
         if not nxt:
             continue
         act = fetch_actual(nxt)
