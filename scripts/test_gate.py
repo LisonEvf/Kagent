@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import io
+import os
 import re
 import shutil
 import subprocess
@@ -166,6 +167,10 @@ def _git_porcelain() -> str:
 
 
 def main() -> int:
+    # D15-14：让所有子进程继承 UTF-8 输出。此前门禁自身设了 utf-8，子进程没有 ——
+    # 默认 GBK 控制台下 pytest 的 test_plan_refs / 因果链检查会因打印 ✅ 抛
+    # UnicodeEncodeError，**同一份代码在两种环境下一个失败一个通过**。
+    os.environ.setdefault("PYTHONIOENCODING", "utf-8")
     ap = argparse.ArgumentParser()
     ap.add_argument("--quick", action="store_true", help="跳过耗时检查")
     args = ap.parse_args()

@@ -162,4 +162,10 @@ def _main() -> None:
 
 
 if __name__ == "__main__":
+    try:
+        from scripts._console import force_utf8
+    except ImportError:  # 直接 python scripts/x.py 运行时
+        from _console import force_utf8
+
+    force_utf8()
     _main()
