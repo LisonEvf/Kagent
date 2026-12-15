@@ -1074,3 +1074,52 @@ H-006（TREND）· H-007（score）· H-008（T+3）· H-009（open）**全 reje
 `scripts/run_holdout.py` 一次性 OOS → t≥3.0 且聚类 CI 下界>0。禁止换说法重试
 H-006..H-009 / 把本轮 DEV 的「改善」当正证据 / 降门槛。
 
+## D15-20 转向「项目自持」：四块上下文 + 经验聚合（并修 scanner 标的清单 / 经验重复计数）
+
+> D15-19 Stop & Re-scope = 停之后。**停止找 alpha**，重心转到「自持」：
+> 用已有能力把此刻牌面说清楚 —— 不预测、不给买卖。
+
+### 1）新增 `kagent/live/self_context.py`
+
+五块（全部在项目里已有；本模块只聚合）：
+- `sentiment` ← snapshot.sentiment（analysis/sentiment_cycle + sentiment_wiring）+ breadth + structure；
+- `probability` ← live.iv_evidence.evidence_for_codes（scanner_core 规则汇总）；
+  `p_bull = 0.5 + 0.5*tanh(rule_score)`，**calibrated:false**（H-004/H-005 未过）；
+- `strength` ← service.stock(code)["intraday"] 的 p/avg/v → 现价 vs 均价、涨跌、
+  above_avg_ratio、range_pos → 强/弱/中性（口径写死）；
+- `game` ← ivchannel.infer（多日规则迁移 + 位置 → 意图/博弈点/falsify）；
+- `experience` ← memory_mirror.accuracy / verdict_ledger.stats / judgement_flips /
+  review_settlement / stock_memory.for_code。
+
+入口 `build_market_context` / `build_stock_context`；新路由
+`kagent/live/api_context.py` → `GET /api/v2/context/brief(?code=)`；app 注册。
+
+### 2）修 `ivchannel.scan._universe()` → 全天「标的清单为空」
+
+`market_snapshot()` 的全量行键是 **`_rows`**（5578），而 `_universe()` 只找
+`stocks`/`items` → 返回 [] → 今天每个区间 `no_data`。加 `_rows` 为第三候选。
+`tests/test_scan_universe.py` 3 条。**这卡住了「日内分时定强弱」和
+「scanner_core 规则定概率」两条链。**
+
+### 3）修 `memory_mirror.accuracy()`：按行重复计数 + 只读 400 行
+
+- 同一张卡盘中 trail 多次 → 765 行算成 195 confirmed / 13 falsified；
+  按 `card_id` 取最新 → 21 / 5（55 张卡，confirmed_rate 0.808）。
+- `_read_all()` 默认 MAX_READ=400 → 只剩 ~25 张卡；accuracy 改为读全量。
+- 影响：`mirror_prompt_text` 的「历史镜」准确率此前虚高。测试 +2。
+
+### 4）验证
+
+- 测试：test_self_context（8 条）+ test_scan_universe（3）+ verify_memory +2。
+- 实测 `build_stock_context("300666")`：sentiment overheat/过热、structure 撤退；
+  strength 强（+4.52%，above_avg 0.936，range_pos 0.914）；game 中位缩量整理 neutral；
+  probability 当日 no_data；experience 去重后 21/5（55 卡）。
+- 文档 `docs/SELF_CONTEXT.md`。
+- **未做**：还没把自持上下文接进 LLM prompt / 前端面板；概率仍未校准。
+- **scanner 还差一步（14:30 实测）**：修 `_universe` 后手动跑 A2 →
+  requested 5578 / ok 2718 / failed 185 / partial（120s budget）→ **no_baseline**。
+  根因：`data/intraday` 为空 → 20 日同时点基线建不出来；
+  `var/iv_snapshot` 有 12-09、12-11..14（12-14 的 source_hdays 到 12-11）→ 无 12-15。
+  下一步：回补 20 日历史分时（`ivchannel.backfill`，~11 万请求 ≈ 2h@15QPS），
+  或允许用最近 ≤hday 的快照（标 stale）。**没修，不假装。**
+

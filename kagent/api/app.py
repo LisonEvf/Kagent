@@ -305,6 +305,10 @@ def create_app(store: MemoryStore, event_bus: EventBus,
     from kagent.live.api_iv_chart import router as iv_chart_router
 
     app.include_router(iv_chart_router)
+    # 自持上下文（D15-20）：情绪 / 规则概率 / 分时强弱 / 多日博弈 / 经验
+    from kagent.live.api_context import router as context_router
+
+    app.include_router(context_router)
 
     # ---------- 健康 / 状态 ----------
 
