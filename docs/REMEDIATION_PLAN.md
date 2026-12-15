@@ -674,7 +674,7 @@ python -c "from kagent.runtime.trigger_owners import check; print(check()['noop_
 | 7 组循环依赖（`live.api ↔ live.stock_analyst` 等） | 抽 `kagent/live/ports.py` 放协议 |
 | `runtime → api` 反向依赖 | `event_bus` 下沉到 `kagent/runtime/` |
 | 70 个未使用 import / 23 个未使用变量 | `ruff --select F401,F841 --fix` |
-| `docs/ARCH_MERMAID.md` 图数 15≠16 | 改正或补图 |
+| `docs/ARCH_MERMAID.md` 图数 | ✅ **已核实：实为 15 张，文档自身自洽**（1-A~1-G + 2-A~2-H）。「自称 16 张」是复盘记录有误，已订正 | 无需补图 |
 | `frontend/scripts/contract_map_check.ts` 未挂 package.json | 挂上，或删 |
 
 ---

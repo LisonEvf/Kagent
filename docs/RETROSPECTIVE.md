@@ -256,7 +256,7 @@ premarket / auction / open30 / t_window / close_pipeline / sentinel_tick / plan_
 | 角落 | 现状 |
 |---|---|
 | **契约快照停更 10 天** | `docs/contracts/json/*` 全是 12-04；生成器漏 8 个模块（`iv.py` 12-12、`stock_analysis.py` 12-10 改了却没 JSON） |
-| **`docs/plan.md` 删除后约 350 处悬空引用** | `docs/ARCH_MERMAID.md` 自称 16 张图，实际 15 张 |
+| **`docs/plan.md` 删除后约 350 处悬空引用** | `docs/ARCH_MERMAID.md` 实为 15 张图，**文档自身自洽**（原记录的「自称 16 张」有误，2026-12-15 核实订正） |
 | **`scripts/verify_e2e.py:63` 名不副实** | 标题写「契约一致」，实现只断言 `limit_up`/`up_ratio` 非空 |
 | **双口径未合并** | `position_sizing` 与 `kelly` 两套仓位算法并存；三套龙头定义（`roles.py` / `echelon.py` / 降级「成交额最大」） |
 | **死代码堆** | `cli.py`、`prompts/registry.py`、`rsi/store.py`、`rsi/writer.py`、`memory/postgres_store.py`（7 处 `NotImplementedError`）零引用；`strategy/regime.factor_by_percentile` 零调用 |
