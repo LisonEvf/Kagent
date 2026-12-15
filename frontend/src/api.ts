@@ -322,6 +322,99 @@ export interface LlmTestResponse {
   error?: string
 }
 
+/** 自持上下文：情绪 / 规则概率 / 分时强弱 / 多日博弈 / 经验（只读状态聚合，不预测）。 */
+export interface SelfContextBrief {
+  available: boolean
+  as_of: string
+  built_at?: string
+  code?: string | null
+  missing?: string[]
+  note?: string
+  sentiment?: {
+    available?: boolean
+    phase?: string | null
+    phase_cn?: string | null
+    score?: number | null
+    description?: string
+    structure?: string
+    structure_reasons?: string[]
+    breadth?: Record<string, number | null>
+    missing?: string[]
+    degraded?: string[]
+  }
+  probability?: {
+    available?: boolean
+    hday?: string
+    rule_score?: number
+    verdict?: string
+    p_bull?: number
+    calibrated?: boolean
+    considered?: number
+    hits?: Array<{ rule_id?: string; rule_name?: string; iv_code?: string; level?: string }>
+    note?: string
+  }
+  strength?: {
+    available?: boolean
+    label?: string
+    p?: number
+    avg?: number
+    chg_pct?: number | null
+    above_avg?: boolean
+    above_avg_ratio?: number | null
+    range_pos?: number | null
+    day_high?: number
+    day_low?: number
+    n_minutes?: number
+    as_of_time?: string
+    note?: string
+  }
+  game?: {
+    available?: boolean
+    window?: [string, string] | null
+    n_days?: number
+    position?: { label?: string; position?: string; trend?: string; pos120?: number; pos250?: number }
+    intent?: {
+      label?: string
+      direction?: string
+      summary?: string
+      dominant_group?: string
+      group_intent?: string
+      evidence?: string[]
+      falsify?: string[]
+    }
+    battle?: {
+      available?: boolean
+      pivot?: number | null
+      support?: number | null
+      resistance?: number | null
+      invalidate_long?: number | null
+      invalidate_short?: number | null
+      note?: string
+    }
+    transition?: Record<string, unknown> | null
+    falsify?: string[]
+    disclaimer?: string
+    note?: string
+  }
+  experience?: {
+    available?: boolean
+    judgement?: {
+      confirmed?: number
+      falsified?: number
+      decided?: number
+      confirmed_rate?: number | null
+      themes?: Array<Record<string, unknown>>
+    }
+    verdict_ledger?: { settled?: number; hit_rate?: number | null; by_outcome?: Record<string, number>; total?: number }
+    lessons?: Array<{ title?: string; cause?: string; lesson?: string; at?: string }>
+    review?: Record<string, number | string>
+    stock?: { n?: number; recent?: Array<{ at?: string; action?: string; confidence?: number; source?: string }> }
+    flips_total?: number
+    note?: string
+    missing?: string[]
+  }
+}
+
 export const api = {
   /** 全市场搜索（代码或名称，快照驱动，不额外取数） */
   searchSymbols(q: string, limit = 20): Promise<{
@@ -714,6 +807,10 @@ export const api = {
     const q = new URLSearchParams({ days: String(days) })
     if (end) q.set('end', end)
     return request(`/api/v2/iv/infer/${encodeURIComponent(code)}?${q.toString()}`)
+  },
+  /** 自持上下文：情绪 / 规则概率 / 分时强弱 / 多日博弈 / 经验（只读，不预测） */
+  selfContext(code: string): Promise<SelfContextBrief> {
+    return request(`/api/v2/context/brief?code=${encodeURIComponent(code)}`, undefined, ANALYSIS_TIMEOUT_MS)
   },
   /** 题材线资金流聚合（/api/v2/flow/themes）：资金流模式的数据源 */
   flowThemes(): Promise<{

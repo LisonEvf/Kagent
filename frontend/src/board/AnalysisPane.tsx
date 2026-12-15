@@ -18,6 +18,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { useStore } from '../store/useStore'
 import { StockAnalysisCard, AnalysisTimeline } from '../components/StockAnalysisCard'
+import { SelfContextPanel } from '../components/SelfContextPanel'
 import { TracePanel } from '../components/TracePanel'
 import { IvInferPane } from './IvInferPane'
 import type { AnalysisTrace } from '../types'
@@ -105,6 +106,16 @@ export function AnalysisPane({ code }: { code: string }) {
           <span className="faint">连续多日的规则变化 + 位置 · 只给候选方向，不出买卖</span>
         </div>
         <IvInferPane code={code} />
+      </div>
+
+      {/* 自持上下文（D15-21）：情绪 / 规则概率 / 分时强弱 / 多日博弈 / 经验。
+          只读状态聚合，与上面「多日推演」并列；不预测、不出买卖。 */}
+      <div className="analysis-sec">
+        <div className="analysis-sec-h">
+          <b>自持上下文</b>
+          <span className="faint">情绪 · 规则概率（未校准）· 分时强弱 · 多日博弈 · 经验</span>
+        </div>
+        <SelfContextPanel code={code} />
       </div>
     </div>
   )

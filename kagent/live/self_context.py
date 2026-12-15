@@ -29,6 +29,7 @@ import math
 from datetime import datetime
 
 __all__ = [
+    "to_fact_lines",
     "build_market_context",
     "build_stock_context",
     "sentiment_block",
@@ -438,3 +439,98 @@ def build_stock_context(code: str, *, snap: dict | None = None,
         "note": ("自持上下文：只用项目现有能力聚合状态，不预测、不给买卖。"
                  "probability.p_bull 未校准，不能当胜率读。"),
     }
+
+
+# ---------------------------------------------------------------- 给 LLM 事实表的文本
+
+def _fmt(v, default: str = "—") -> str:
+    return default if v is None else str(v)
+
+
+def to_fact_lines(ctx: dict) -> list[str]:
+    """把 :func:`build_stock_context` 的输出压成 FactSheet 可用的几行（中文、短）。
+
+    这些行会进 LLM 的事实表（``stock_facts.FactSheet.lines``）→ 数字白名单
+    也会覆盖它们（模型可以引用这里的数字）。因此每行都只是「已有能力的聚合」，
+    语义上明确标注不是新信号、概率未校准。
+    """
+    out: list[str] = ["【自持上下文（项目已有能力聚合 · 不是新信号 · 不构成买卖建议）】"]
+
+    s = ctx.get("sentiment") or {}
+    if s.get("available"):
+        b = s.get("breadth") or {}
+        out.append(
+            f"情绪：{_fmt(s.get('phase_cn') or s.get('phase'))}（score {_fmt(s.get('score'))}）"
+            f" · 结构 {_fmt(s.get('structure'))} · 涨停 {_fmt(b.get('limit_up'))}"
+            f" / 跌停 {_fmt(b.get('limit_down'))} / 上涨占比 {_fmt(b.get('up_ratio'))}"
+            f" / 炸板率 {_fmt(b.get('fail_rate'))}"
+        )
+        if s.get("structure_reasons"):
+            out.append("· 结构理由：" + "；".join(str(x) for x in s["structure_reasons"][:2]))
+    else:
+        out.append("情绪：无数据（available=false）")
+
+    p = ctx.get("probability") or {}
+    if p.get("available"):
+        hits = "、".join(str(h.get("rule_name") or h.get("rule_id"))
+                        for h in (p.get("hits") or []))
+        out.append(
+            f"规则概率（未校准，不是胜率）：rule_score {_fmt(p.get('rule_score'))}"
+            f" · {_fmt(p.get('verdict'))} · p_bull {_fmt(p.get('p_bull'))}"
+            + (f" · 命中 {hits}" if hits else "")
+        )
+    else:
+        out.append(f"规则概率：{_fmt(p.get('note'))}")
+
+    st = ctx.get("strength") or {}
+    if st.get("available"):
+        out.append(
+            f"分时强弱：{_fmt(st.get('label'))} · 现价 {_fmt(st.get('p'))}"
+            f" / 均价 {_fmt(st.get('avg'))}（{_fmt(st.get('chg_pct'))}%）"
+            f" · 均价上方分钟占比 {_fmt(st.get('above_avg_ratio'))}"
+            f" · 区间位置 {_fmt(st.get('range_pos'))} · {_fmt(st.get('as_of_time'))}"
+        )
+    else:
+        out.append(f"分时强弱：{_fmt(st.get('note'))}")
+
+    g = ctx.get("game") or {}
+    if g.get("available"):
+        it = g.get("intent") or {}
+        pos = (g.get("position") or {}).get("label")
+        out.append(
+            f"多日博弈：{_fmt(it.get('label'))} / {_fmt(it.get('direction'))}"
+            f" · {_fmt(it.get('summary'))} · 位置 {_fmt(pos)}"
+        )
+        bt = g.get("battle") or {}
+        if bt.get("available"):
+            out.append(
+                f"· 博弈位：pivot {_fmt(bt.get('pivot'))} / 支撑 {_fmt(bt.get('support'))}"
+                f" / 压力 {_fmt(bt.get('resistance'))}"
+                f" / 失效 {_fmt(bt.get('invalidate_long'))}"
+            )
+        if g.get("falsify"):
+            out.append("· 证伪：" + "；".join(str(x) for x in g["falsify"][:2]))
+    else:
+        out.append(f"多日博弈：{_fmt(g.get('note'))}")
+
+    e = ctx.get("experience") or {}
+    j = e.get("judgement") or {}
+    if j.get("decided"):
+        out.append(
+            f"经验：判断卡按 card 去重后 confirmed {_fmt(j.get('confirmed'))}"
+            f" / falsified {_fmt(j.get('falsified'))}（{_fmt(j.get('decided'))} 已决"
+            f"，confirmed_rate {_fmt(j.get('confirmed_rate'))}）"
+        )
+    vl = e.get("verdict_ledger") or {}
+    if vl.get("settled"):
+        out.append(f"· 证伪档案 settled {_fmt(vl.get('settled'))}"
+                   f" · hit_rate {_fmt(vl.get('hit_rate'))}")
+    for ls in (e.get("lessons") or [])[:2]:
+        out.append(f"· 教训：{_fmt(ls.get('title'))} → {_fmt(ls.get('lesson'))}")
+    stk = e.get("stock") or {}
+    if stk.get("n"):
+        out.append("· 该票近期分析：" + "；".join(
+            f"{_fmt(x.get('at'))} {_fmt(x.get('action'))} {_fmt(x.get('confidence'))}"
+            for x in (stk.get("recent") or [])))
+    out.append("（以上为状态汇总；不要把它当买卖信号；概率未校准。）")
+    return out

@@ -1123,3 +1123,28 @@ H-006..H-009 / 把本轮 DEV 的「改善」当正证据 / 降门槛。
   下一步：回补 20 日历史分时（`ivchannel.backfill`，~11 万请求 ≈ 2h@15QPS），
   或允许用最近 ≤hday 的快照（标 stale）。**没修，不假装。**
 
+## D15-21 「接入自持」：自持上下文进 LLM 事实表 + 分析页
+
+### 1）LLM 分析
+- `self_context.to_fact_lines(ctx)`：五块 → 几行中文（情绪 / 规则概率（未校准）/
+  分时强弱 / 多日博弈 / 经验），首行注明「不是新信号 · 不构成买卖建议」。
+- `StockAnalyst._build_facts` 末尾 append 到 `FactSheet.lines` → 每次个股 LLM
+  分析的 `facts.text` / `facts_text` 都带；**失败 try/except 静默不影响分析**。
+- 数字白名单自动覆盖（`build_allowed_numbers(sheet.lines)`）。
+- 实测 300666：facts.text 98 行含【自持上下文】段；情绪过热 75 / 结构撤退 /
+  分时强 +4.82% / 多日中位整理 neutral / 经验 20 确认 5 证伪。
+
+### 2）前端
+- `frontend/src/components/SelfContextPanel.tsx`（复用 iv-infer 样式）
+  + `api.selfContext(code)`（api.ts: SelfContextBrief 接口 + 方法）
+  + `AnalysisPane` 在「多日推演」下新增「自持上下文」section。
+- tsc -b --noEmit 通过；浏览器实测 300666 面板渲染五块（probability no_data 如实显示）。
+- `frontend/dist` 不入库（vite dev 5173 直接读 src）。
+
+### 3）验证
+- tests: `test_self_context` 12 条（+4：to_fact_lines 渲染/不可用不崩、
+  _build_facts 追加、自持失败不影响分析）。
+- 全量 2196 passed；gate 通过。
+- 重启后端（PID 17540）加载新代码；`/api/v2/context/brief?code=300666` 200。
+- 已知缺口未变：probability 未校准；scanner 仍卡 `no_baseline`（见 D15-20）。
+

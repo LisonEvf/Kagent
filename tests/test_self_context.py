@@ -112,3 +112,81 @@ def test_build_stock_context_composes_all_five(monkeypatch):
     assert out["code"] == "300666"
     assert out["strength"]["label"] in ("强", "中性/分歧", "弱")
     assert "missing" in out
+
+
+# ---------------------------------------------------------------- 接入 LLM 事实表
+
+def _full_ctx():
+    return {
+        "sentiment": {"available": True, "phase": "overheat", "phase_cn": "过热",
+                      "score": 75.0, "structure": "撤退",
+                      "structure_reasons": ["炸板率 41%"],
+                      "breadth": {"limit_up": 42, "limit_down": 3,
+                                  "up_ratio": 0.42, "fail_rate": 40.85}},
+        "probability": {"available": True, "rule_score": 0.8, "verdict": "bullish",
+                        "p_bull": 0.66, "calibrated": False,
+                        "hits": [{"rule_id": "5★", "rule_name": "放量上涨"}]},
+        "strength": {"available": True, "label": "强", "p": 243.4, "avg": 237.5,
+                     "chg_pct": 4.52, "above_avg_ratio": 0.936,
+                     "range_pos": 0.914, "as_of_time": "14:23"},
+        "game": {"available": True, "intent": {"label": "中位整理",
+                                               "direction": "neutral",
+                                               "summary": "缩量整理"},
+                 "position": {"label": "中位 · 上升趋势"},
+                 "battle": {"available": True, "pivot": 240.0, "support": 226.5,
+                            "resistance": 256.88, "invalidate_long": 220.0},
+                 "falsify": ["跌破 226.5"]},
+        "experience": {"judgement": {"confirmed": 21, "falsified": 5, "decided": 26,
+                                     "confirmed_rate": 0.808},
+                       "verdict_ledger": {"settled": 26, "hit_rate": 0.6538},
+                       "lessons": [], "stock": {"n": 2, "recent": []}},
+    }
+
+
+def test_to_fact_lines_renders_five_blocks():
+    lines = sc.to_fact_lines(_full_ctx())
+    text = "\n".join(lines)
+    assert "自持上下文" in text
+    assert "情绪：过热" in text and "撤退" in text
+    assert "规则概率" in text and "未校准" in text and "放量上涨" in text
+    assert "分时强弱：强" in text and "4.52" in text
+    assert "多日博弈：中位整理" in text and "pivot 240.0" in text
+    assert "经验：判断卡" in text and "21" in text and "5" in text
+    assert "买卖信号" in text
+
+
+def test_to_fact_lines_unavailable_blocks_dont_crash():
+    lines = sc.to_fact_lines({"sentiment": {"available": False},
+                              "probability": {"available": False,
+                                              "note": "当日没有入证据的区间命中"},
+                              "strength": {"available": False},
+                              "game": {"available": False},
+                              "experience": {}})
+    text = "\n".join(lines)
+    assert "无数据" in text and "当日没有入证据" in text
+
+
+def test_build_facts_appends_self_context(monkeypatch):
+    from kagent.live import self_context as _sc
+    from kagent.live.stock_analyst import StockAnalyst
+    from tests.test_live_v2 import STOCK, make_snapshot
+
+    monkeypatch.setattr(_sc, "build_stock_context",
+                        lambda code, **kw: _full_ctx())
+    sheet = StockAnalyst._build_facts(STOCK, make_snapshot(), None)
+    assert "自持上下文" in sheet.text
+    assert "分时强弱：强" in sheet.text
+
+
+def test_build_facts_survives_self_context_failure(monkeypatch):
+    from kagent.live import self_context as _sc
+    from kagent.live.stock_analyst import StockAnalyst
+    from tests.test_live_v2 import STOCK, make_snapshot
+
+    def _boom(*a, **k):
+        raise RuntimeError("自持上下文炸了")
+
+    monkeypatch.setattr(_sc, "build_stock_context", _boom)
+    sheet = StockAnalyst._build_facts(STOCK, make_snapshot(), None)
+    assert sheet.text, "自持上下文失败不能影响分析事实表"
+    assert "自持上下文" not in sheet.text

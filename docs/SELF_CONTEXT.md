@@ -56,11 +56,31 @@ experience   判断卡按 card 去重：confirmed 21 / falsified 5 / 55 张卡
   「历史镜」prompt（`mirror_prompt_text`）用的就是这个 accuracy —— 修前它给的
   准确率是虚高的。
 
-## 还没有做（写在这里，不假装有）
+## 已接入（D15-21）
 
-- 自持上下文**还没接进 LLM 分析的 prompt**（下一步：把 `build_stock_context`
-  压成一段 `context` 文本，挂在 `stock_analyst` 的事实表/历史镜旁边）。
-- 前端还没有「自持上下文」面板（只有 API）。
+### 1) LLM 分析事实表
+
+- `self_context.to_fact_lines(ctx)`：把 `build_stock_context` 的输出压成 FactSheet 的
+  几行中文（`【自持上下文（项目已有能力聚合 · 不是新信号 · 不构成买卖建议）】`）。
+- `stock_analyst.StockAnalyst._build_facts` 末尾 append 到 `FactSheet.lines` ——
+  每次个股 LLM 分析的 `facts.text` / `facts_text` 里都能看到。
+- 自持上下文取数失败时 `try/except` 静默跳过，**不影响分析**。
+- 数字白名单（`build_allowed_numbers(sheet.lines)`）自动覆盖这几行；模型可以引用
+  这里的数字，但每行都写明「未校准」「不是买卖信号」。
+- 实测 300666（15:00）：facts.text 共 98 行，含自持上下文段
+  （情绪过热 75 / 结构撤退 / 分时强 +4.82% / 多日中位整理 / 经验 20 确认 5 证伪）。
+
+### 2) 前端「分析」页
+
+- `frontend/src/components/SelfContextPanel.tsx` + `api.selfContext(code)`
+  + `AnalysisPane` 新增「自持上下文」section（在「多日推演」下面）。
+- 复用 `iv-infer*` 样式；`npx tsc -b --noEmit` 通过。
+- 浏览器实测 300666：面板显示 情绪 过热（75）/ 结构 撤退 / 规则概率（未校准）no_data /
+  分时强弱 强 +4.81% / 多日博弈 中位整理 neutral / 经验 20 确认·5 证伪。
+- `frontend/dist` 不入库；UI 走 5173 vite dev（src 热更新）。
+
+## 还没做 / 已知缺口
+
 - `probability` 的校准：H-004/H-005 没过；这里只标未校准，不再声称概率。
 - **scanner 还差一步（2026-12-15 14:30 实测）**：`_universe` 修好后，手动跑 A2：
   `requested 5578 / ok 2718 / failed 185 / partial`（120s budget 截断）→ 计算层

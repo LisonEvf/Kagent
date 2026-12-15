@@ -1101,7 +1101,7 @@ class StockAnalyst:
             fills = fills_store.list_fills()
         except Exception:  # noqa: BLE001 - 持仓不可用退化为单条判定
             holdings = [holding] if holding else []
-        return build_stock_facts(
+        sheet = build_stock_facts(
             stock, snap, holding,
             as_of=str(snap.get("as_of") or stock.get("as_of") or ""),
             collected_at=str((stock.get("data_quality") or {}).get("collected_at") or ""),
@@ -1110,6 +1110,21 @@ class StockAnalyst:
             holdings=holdings,
             fills=fills,
         )
+        # D15-21：把「自持上下文」（情绪 / 规则概率 / 分时强弱 / 多日博弈 / 经验）
+        # 接进 LLM 的事实表 —— 之前它只有 API（/api/v2/context/brief），分析时看不到。
+        # 失败不影响分析：自持上下文只是已有的状态聚合，不是必须项。
+        try:
+            from kagent.live import self_context as _self_context
+
+            _ctx = _self_context.build_stock_context(
+                str(stock.get("code") or ""), snap=snap or {}, stock=stock,
+                hday=str(snap.get("as_of") or stock.get("as_of") or ""))
+            sheet.lines.extend(_self_context.to_fact_lines(_ctx))
+        except Exception as exc:  # noqa: BLE001 - 自持上下文不可用不影响分析
+            from kagent.runtime import faults
+
+            faults.record("stock_analysis.self_context", exc, kind="degraded")
+        return sheet
 
     @staticmethod
     def _user_prompt(facts: FactSheet, trigger: str) -> str:
