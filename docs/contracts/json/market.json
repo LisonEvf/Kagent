@@ -662,6 +662,11 @@
         "title": "Golden Sample",
         "type": "boolean"
       },
+      "total_count": {
+        "default": 0,
+        "title": "Total Count",
+        "type": "integer"
+      },
       "timestamp": {
         "format": "date-time",
         "title": "Timestamp",

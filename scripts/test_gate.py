@@ -131,6 +131,16 @@ def _run(args: list[str]) -> subprocess.CompletedProcess:
     )
 
 
+def _git_porcelain() -> str:
+    """``git status --porcelain`` 的输出（用于判断生成器有没有改动工作区）。"""
+    try:
+        return subprocess.run(["git", "status", "--porcelain"], cwd=ROOT,
+                              capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=60).stdout or ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--quick", action="store_true", help="跳过耗时检查")
@@ -194,7 +204,7 @@ def main() -> int:
         else:
             print(f"      ✅ {seconds:.1f}s")
 
-    print("\n[4/4] README 数字与实测一致")
+    print("\n[4/5] README 数字与实测一致")
     # 手写的数字会随代码失真，而失真的数字比没有数字更糟（复盘 §4.6：曾有 7 个互斥的测试数）。
     # 这里直接调生成器的 --check：不一致就失败，让 README 永远追着代码跑。
     try:
@@ -211,6 +221,31 @@ def main() -> int:
             print("      ✅ 一致")
     except (OSError, subprocess.SubprocessError) as exc:
         failures.append(f"无法校验 README 数字：{exc}")
+
+    print("\n[5/5] 契约快照与前端类型与代码一致")
+    # 「契约零漂移」这句话曾经是**假的**：生成器只手写列了 12 个模块，
+    # iv / stock_analysis 等后加的契约从来没有快照，于是没人比对过。
+    # 现在两道检查：①契约 JSON 重生成无 diff ②types.gen.ts 重生成无 diff。
+    for label, argv, topup in (
+        ("契约 JSON", [str(ROOT / "docs" / "generate_contract_schemas.py")], None),
+        ("前端类型", ["-m", "scripts.gen_types", "--check"], None),
+    ):
+        try:
+            before = _git_porcelain()
+            proc = subprocess.run([sys.executable, *argv], cwd=ROOT, capture_output=True,
+                                  text=True, encoding="utf-8", errors="replace", timeout=300)
+            after = _git_porcelain()
+            out = ((proc.stdout or "") + (proc.stderr or "")).strip().splitlines()
+            for line in out[-1:]:
+                print("      " + line)
+            if proc.returncode != 0:
+                failures.append(f"{label} 校验失败（exit={proc.returncode}）")
+            elif before != after and label == "契约 JSON":
+                failures.append(f"{label} 重新生成后有变化——快照已过期，请提交 docs/contracts/")
+            else:
+                print(f"      ✅ {label}")
+        except (OSError, subprocess.SubprocessError) as exc:
+            failures.append(f"无法校验{label}：{exc}")
 
     print("\n" + "=" * 52)
     if failures:

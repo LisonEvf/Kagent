@@ -18,11 +18,31 @@
           },
           "structure_confidence": {
             "default": 0.0,
-            "description": "结构置信度",
+            "description": "结构置信度（经 Area 3 校准器，样本不足时=原始值）",
             "maximum": 1.0,
             "minimum": 0.0,
             "title": "Structure Confidence",
             "type": "number"
+          },
+          "raw_structure_confidence": {
+            "default": 0.0,
+            "description": "结构置信度原始值（校准前）",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Raw Structure Confidence",
+            "type": "number"
+          },
+          "confidence_label": {
+            "default": "MEDIUM",
+            "description": "HIGH/MEDIUM/LOW",
+            "title": "Confidence Label",
+            "type": "string"
+          },
+          "confidence_detail": {
+            "default": "",
+            "description": "自然语言置信度详情",
+            "title": "Confidence Detail",
+            "type": "string"
           },
           "evidence": {
             "additionalProperties": true,
@@ -343,11 +363,31 @@
       },
       "structure_confidence": {
         "default": 0.0,
-        "description": "结构置信度",
+        "description": "结构置信度（经 Area 3 校准器，样本不足时=原始值）",
         "maximum": 1.0,
         "minimum": 0.0,
         "title": "Structure Confidence",
         "type": "number"
+      },
+      "raw_structure_confidence": {
+        "default": 0.0,
+        "description": "结构置信度原始值（校准前）",
+        "maximum": 1.0,
+        "minimum": 0.0,
+        "title": "Raw Structure Confidence",
+        "type": "number"
+      },
+      "confidence_label": {
+        "default": "MEDIUM",
+        "description": "HIGH/MEDIUM/LOW",
+        "title": "Confidence Label",
+        "type": "string"
+      },
+      "confidence_detail": {
+        "default": "",
+        "description": "自然语言置信度详情",
+        "title": "Confidence Detail",
+        "type": "string"
       },
       "evidence": {
         "additionalProperties": true,

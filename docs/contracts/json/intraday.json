@@ -1,0 +1,232 @@
+{
+  "IntradayAlert": {
+    "description": "单条盘中告警。\n\n``confidence`` 由规则引擎给出（命中维度数 / 最大维度数），不得由 LLM 生成。\n``evidence`` 每条引用一个输入字段名（§15.7）。\n``flow_crosscheck`` 仅承载资金流交叉验证，标「仅疑问」，不进入触发。",
+    "properties": {
+      "code": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Code"
+      },
+      "sector": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Sector"
+      },
+      "kind": {
+        "description": "style_shift/structure_alert/…",
+        "title": "Kind",
+        "type": "string"
+      },
+      "conclusion": {
+        "description": "style_shift | structure_alert | flow_alert | bull_trap | bear_trap | accelerate | retreat",
+        "title": "Conclusion",
+        "type": "string"
+      },
+      "confidence": {
+        "default": 0.0,
+        "title": "Confidence",
+        "type": "number"
+      },
+      "confidence_label": {
+        "default": "MEDIUM",
+        "description": "HIGH/MEDIUM/LOW",
+        "title": "Confidence Label",
+        "type": "string"
+      },
+      "confidence_detail": {
+        "default": "",
+        "description": "自然语言置信度详情",
+        "title": "Confidence Detail",
+        "type": "string"
+      },
+      "evidence": {
+        "description": "引用字段名（每条一个）",
+        "items": {
+          "type": "string"
+        },
+        "title": "Evidence",
+        "type": "array"
+      },
+      "evidence_readable": {
+        "default": "",
+        "description": "证据自然语言版本",
+        "title": "Evidence Readable",
+        "type": "string"
+      },
+      "flow_crosscheck": {
+        "description": "资金流交叉验证，标『仅疑问』，不进入触发条件",
+        "items": {
+          "type": "string"
+        },
+        "title": "Flow Crosscheck",
+        "type": "array"
+      },
+      "suggested_action": {
+        "default": "",
+        "description": "动作建议（≤仓位数字，仅说明）",
+        "maxLength": 300,
+        "title": "Suggested Action",
+        "type": "string"
+      },
+      "timestamp": {
+        "format": "date-time",
+        "title": "Timestamp",
+        "type": "string"
+      }
+    },
+    "required": [
+      "kind",
+      "conclusion"
+    ],
+    "title": "IntradayAlert",
+    "type": "object"
+  },
+  "IntradayAlerts": {
+    "$defs": {
+      "IntradayAlert": {
+        "description": "单条盘中告警。\n\n``confidence`` 由规则引擎给出（命中维度数 / 最大维度数），不得由 LLM 生成。\n``evidence`` 每条引用一个输入字段名（§15.7）。\n``flow_crosscheck`` 仅承载资金流交叉验证，标「仅疑问」，不进入触发。",
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Code"
+          },
+          "sector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sector"
+          },
+          "kind": {
+            "description": "style_shift/structure_alert/…",
+            "title": "Kind",
+            "type": "string"
+          },
+          "conclusion": {
+            "description": "style_shift | structure_alert | flow_alert | bull_trap | bear_trap | accelerate | retreat",
+            "title": "Conclusion",
+            "type": "string"
+          },
+          "confidence": {
+            "default": 0.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "confidence_label": {
+            "default": "MEDIUM",
+            "description": "HIGH/MEDIUM/LOW",
+            "title": "Confidence Label",
+            "type": "string"
+          },
+          "confidence_detail": {
+            "default": "",
+            "description": "自然语言置信度详情",
+            "title": "Confidence Detail",
+            "type": "string"
+          },
+          "evidence": {
+            "description": "引用字段名（每条一个）",
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "evidence_readable": {
+            "default": "",
+            "description": "证据自然语言版本",
+            "title": "Evidence Readable",
+            "type": "string"
+          },
+          "flow_crosscheck": {
+            "description": "资金流交叉验证，标『仅疑问』，不进入触发条件",
+            "items": {
+              "type": "string"
+            },
+            "title": "Flow Crosscheck",
+            "type": "array"
+          },
+          "suggested_action": {
+            "default": "",
+            "description": "动作建议（≤仓位数字，仅说明）",
+            "maxLength": 300,
+            "title": "Suggested Action",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "conclusion"
+        ],
+        "title": "IntradayAlert",
+        "type": "object"
+      }
+    },
+    "description": "单交易日盘中告警汇总。",
+    "properties": {
+      "date": {
+        "title": "Date",
+        "type": "string"
+      },
+      "alerts": {
+        "items": {
+          "$ref": "#/$defs/IntradayAlert"
+        },
+        "title": "Alerts",
+        "type": "array"
+      },
+      "style_shift": {
+        "default": false,
+        "title": "Style Shift",
+        "type": "boolean"
+      },
+      "market_trend": {
+        "default": "normal",
+        "title": "Market Trend",
+        "type": "string"
+      },
+      "timestamp": {
+        "format": "date-time",
+        "title": "Timestamp",
+        "type": "string"
+      }
+    },
+    "required": [
+      "date"
+    ],
+    "title": "IntradayAlerts",
+    "type": "object"
+  }
+}

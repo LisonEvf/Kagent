@@ -1,5 +1,83 @@
 {
   "Scenario": {
+    "$defs": {
+      "ScenarioAction": {
+        "description": "Area 7 §7.3.4：结构化动作指令（替代自由文本 action）。\n\n向后兼容：旧字符串格式自动包装为 ScenarioAction(description=old_str)。",
+        "properties": {
+          "description": {
+            "default": "",
+            "description": "原自由文本（保留兼容）",
+            "maxLength": 300,
+            "title": "Description",
+            "type": "string"
+          },
+          "action_type": {
+            "default": "WAIT",
+            "description": "ADD/REDUCE/HOLD/CLOSE/WAIT",
+            "title": "Action Type",
+            "type": "string"
+          },
+          "target_codes": {
+            "description": "标的列表",
+            "items": {
+              "type": "string"
+            },
+            "title": "Target Codes",
+            "type": "array"
+          },
+          "size_ratio": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "目标仓位比例",
+            "title": "Size Ratio"
+          },
+          "stop_loss": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "止损价",
+            "title": "Stop Loss"
+          },
+          "take_profit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "止盈价",
+            "title": "Take Profit"
+          },
+          "falsify": {
+            "default": "",
+            "description": "证伪条件",
+            "maxLength": 300,
+            "title": "Falsify",
+            "type": "string"
+          }
+        },
+        "title": "ScenarioAction",
+        "type": "object"
+      }
+    },
     "description": "单档预案：如果{条件}就{动作}，含证伪条件。",
     "properties": {
       "condition": {
@@ -13,6 +91,18 @@
         "maxLength": 300,
         "title": "Action",
         "type": "string"
+      },
+      "structured_action": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ScenarioAction"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "结构化动作指令"
       },
       "falsify": {
         "description": "该档的证伪条件（至少一条）",
@@ -32,6 +122,82 @@
     "title": "Scenario",
     "type": "object"
   },
+  "ScenarioAction": {
+    "description": "Area 7 §7.3.4：结构化动作指令（替代自由文本 action）。\n\n向后兼容：旧字符串格式自动包装为 ScenarioAction(description=old_str)。",
+    "properties": {
+      "description": {
+        "default": "",
+        "description": "原自由文本（保留兼容）",
+        "maxLength": 300,
+        "title": "Description",
+        "type": "string"
+      },
+      "action_type": {
+        "default": "WAIT",
+        "description": "ADD/REDUCE/HOLD/CLOSE/WAIT",
+        "title": "Action Type",
+        "type": "string"
+      },
+      "target_codes": {
+        "description": "标的列表",
+        "items": {
+          "type": "string"
+        },
+        "title": "Target Codes",
+        "type": "array"
+      },
+      "size_ratio": {
+        "anyOf": [
+          {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "目标仓位比例",
+        "title": "Size Ratio"
+      },
+      "stop_loss": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "止损价",
+        "title": "Stop Loss"
+      },
+      "take_profit": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "止盈价",
+        "title": "Take Profit"
+      },
+      "falsify": {
+        "default": "",
+        "description": "证伪条件",
+        "maxLength": 300,
+        "title": "Falsify",
+        "type": "string"
+      }
+    },
+    "title": "ScenarioAction",
+    "type": "object"
+  },
   "ScenarioPlan": {
     "$defs": {
       "Scenario": {
@@ -49,6 +215,18 @@
             "title": "Action",
             "type": "string"
           },
+          "structured_action": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ScenarioAction"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "结构化动作指令"
+          },
           "falsify": {
             "description": "该档的证伪条件（至少一条）",
             "items": {
@@ -65,6 +243,82 @@
           "falsify"
         ],
         "title": "Scenario",
+        "type": "object"
+      },
+      "ScenarioAction": {
+        "description": "Area 7 §7.3.4：结构化动作指令（替代自由文本 action）。\n\n向后兼容：旧字符串格式自动包装为 ScenarioAction(description=old_str)。",
+        "properties": {
+          "description": {
+            "default": "",
+            "description": "原自由文本（保留兼容）",
+            "maxLength": 300,
+            "title": "Description",
+            "type": "string"
+          },
+          "action_type": {
+            "default": "WAIT",
+            "description": "ADD/REDUCE/HOLD/CLOSE/WAIT",
+            "title": "Action Type",
+            "type": "string"
+          },
+          "target_codes": {
+            "description": "标的列表",
+            "items": {
+              "type": "string"
+            },
+            "title": "Target Codes",
+            "type": "array"
+          },
+          "size_ratio": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "目标仓位比例",
+            "title": "Size Ratio"
+          },
+          "stop_loss": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "止损价",
+            "title": "Stop Loss"
+          },
+          "take_profit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "止盈价",
+            "title": "Take Profit"
+          },
+          "falsify": {
+            "default": "",
+            "description": "证伪条件",
+            "maxLength": 300,
+            "title": "Falsify",
+            "type": "string"
+          }
+        },
+        "title": "ScenarioAction",
         "type": "object"
       },
       "ScenarioPlanThreeGears": {
@@ -172,6 +426,18 @@
             "title": "Action",
             "type": "string"
           },
+          "structured_action": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ScenarioAction"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "结构化动作指令"
+          },
           "falsify": {
             "description": "该档的证伪条件（至少一条）",
             "items": {
@@ -188,6 +454,82 @@
           "falsify"
         ],
         "title": "Scenario",
+        "type": "object"
+      },
+      "ScenarioAction": {
+        "description": "Area 7 §7.3.4：结构化动作指令（替代自由文本 action）。\n\n向后兼容：旧字符串格式自动包装为 ScenarioAction(description=old_str)。",
+        "properties": {
+          "description": {
+            "default": "",
+            "description": "原自由文本（保留兼容）",
+            "maxLength": 300,
+            "title": "Description",
+            "type": "string"
+          },
+          "action_type": {
+            "default": "WAIT",
+            "description": "ADD/REDUCE/HOLD/CLOSE/WAIT",
+            "title": "Action Type",
+            "type": "string"
+          },
+          "target_codes": {
+            "description": "标的列表",
+            "items": {
+              "type": "string"
+            },
+            "title": "Target Codes",
+            "type": "array"
+          },
+          "size_ratio": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "目标仓位比例",
+            "title": "Size Ratio"
+          },
+          "stop_loss": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "止损价",
+            "title": "Stop Loss"
+          },
+          "take_profit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "止盈价",
+            "title": "Take Profit"
+          },
+          "falsify": {
+            "default": "",
+            "description": "证伪条件",
+            "maxLength": 300,
+            "title": "Falsify",
+            "type": "string"
+          }
+        },
+        "title": "ScenarioAction",
         "type": "object"
       }
     },

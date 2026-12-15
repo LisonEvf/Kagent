@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import json
 import os
-import re
+import importlib
+import pkgutil
 import inspect
 import sys
 
@@ -19,22 +20,29 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-from kagent.contracts import base, market, review, plan, verification, signal, risk, journal, divergence, llm, chart, premarket
+import kagent.contracts as _contracts
 
-MODULES = {
-    "base": base,
-    "market": market,
-    "review": review,
-    "plan": plan,
-    "verification": verification,
-    "signal": signal,
-    "risk": risk,
-    "journal": journal,
-    "divergence": divergence,
-    "llm": llm,
-    "chart": chart,
-    "premarket": premarket,
-}
+
+def _discover_modules() -> dict:
+    """**自动发现** ``kagent.contracts`` 下所有含 pydantic 模型的模块。
+
+    旧实现手写 12 个模块名，于是 ``iv``（12-12）、``stock_analysis``（12-10）
+    这些后加的契约**从来没有 JSON 快照**——「契约零漂移」的话说得出口，
+    是因为根本没人比对过它们。改成自动发现后，新增契约模块自动进入导出。
+
+    跳过以下划线开头的模块（``__init__`` 等），语义各模块自行负责。
+    """
+    out: dict = {}
+    for info in pkgutil.iter_modules(_contracts.__path__):
+        name = info.name
+        if name.startswith("_"):
+            continue
+        mod = importlib.import_module(f"kagent.contracts.{name}")
+        out[name] = mod
+    return out
+
+
+MODULES = _discover_modules()
 
 
 def _model_name(m: type[pydantic.BaseModel]) -> str:

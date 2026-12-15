@@ -1,0 +1,164 @@
+{
+  "ActionItem": {
+    "description": "单条行动指令。",
+    "properties": {
+      "priority": {
+        "description": "DO=执行 / DON'T=禁止 / WATCH=观察等待",
+        "enum": [
+          "DO",
+          "DON'T",
+          "WATCH"
+        ],
+        "title": "Priority",
+        "type": "string"
+      },
+      "category": {
+        "description": "开仓/止损/做T/仓位/观察/风控",
+        "title": "Category",
+        "type": "string"
+      },
+      "target": {
+        "default": "全市场",
+        "description": "标的代码或'全市场'",
+        "title": "Target",
+        "type": "string"
+      },
+      "instruction": {
+        "description": "自然语言指令",
+        "maxLength": 300,
+        "title": "Instruction",
+        "type": "string"
+      },
+      "condition": {
+        "default": "",
+        "description": "触发条件",
+        "maxLength": 300,
+        "title": "Condition",
+        "type": "string"
+      },
+      "confidence_label": {
+        "default": "MEDIUM",
+        "description": "HIGH/MEDIUM/LOW（来自 confidence_translate）",
+        "title": "Confidence Label",
+        "type": "string"
+      },
+      "source": {
+        "default": "",
+        "description": "来源 agent（ReviewAgent/Sentinel/RiskAgent/...）",
+        "title": "Source",
+        "type": "string"
+      }
+    },
+    "required": [
+      "priority",
+      "category",
+      "instruction"
+    ],
+    "title": "ActionItem",
+    "type": "object"
+  },
+  "ActionSummary": {
+    "$defs": {
+      "ActionItem": {
+        "description": "单条行动指令。",
+        "properties": {
+          "priority": {
+            "description": "DO=执行 / DON'T=禁止 / WATCH=观察等待",
+            "enum": [
+              "DO",
+              "DON'T",
+              "WATCH"
+            ],
+            "title": "Priority",
+            "type": "string"
+          },
+          "category": {
+            "description": "开仓/止损/做T/仓位/观察/风控",
+            "title": "Category",
+            "type": "string"
+          },
+          "target": {
+            "default": "全市场",
+            "description": "标的代码或'全市场'",
+            "title": "Target",
+            "type": "string"
+          },
+          "instruction": {
+            "description": "自然语言指令",
+            "maxLength": 300,
+            "title": "Instruction",
+            "type": "string"
+          },
+          "condition": {
+            "default": "",
+            "description": "触发条件",
+            "maxLength": 300,
+            "title": "Condition",
+            "type": "string"
+          },
+          "confidence_label": {
+            "default": "MEDIUM",
+            "description": "HIGH/MEDIUM/LOW（来自 confidence_translate）",
+            "title": "Confidence Label",
+            "type": "string"
+          },
+          "source": {
+            "default": "",
+            "description": "来源 agent（ReviewAgent/Sentinel/RiskAgent/...）",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "priority",
+          "category",
+          "instruction"
+        ],
+        "title": "ActionItem",
+        "type": "object"
+      }
+    },
+    "description": "单 Phase 的行动汇总面板。",
+    "properties": {
+      "date": {
+        "description": "交易日 YYYY-MM-DD",
+        "title": "Date",
+        "type": "string"
+      },
+      "phase": {
+        "description": "AUCTION/OPEN_VERIFY/INTRADAY/T_WINDOW/CLOSE",
+        "title": "Phase",
+        "type": "string"
+      },
+      "items": {
+        "items": {
+          "$ref": "#/$defs/ActionItem"
+        },
+        "title": "Items",
+        "type": "array"
+      },
+      "risk_status": {
+        "default": "NORMAL",
+        "description": "当前风控状态",
+        "enum": [
+          "NORMAL",
+          "HALT",
+          "CAUTION"
+        ],
+        "title": "Risk Status",
+        "type": "string"
+      },
+      "generated_at": {
+        "format": "date-time",
+        "title": "Generated At",
+        "type": "string"
+      }
+    },
+    "required": [
+      "date",
+      "phase"
+    ],
+    "title": "ActionSummary",
+    "type": "object"
+  }
+}

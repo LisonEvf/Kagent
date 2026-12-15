@@ -32,6 +32,18 @@
         "title": "Confidence",
         "type": "number"
       },
+      "confidence_label": {
+        "default": "MEDIUM",
+        "description": "HIGH/MEDIUM/LOW",
+        "title": "Confidence Label",
+        "type": "string"
+      },
+      "confidence_detail": {
+        "default": "",
+        "description": "自然语言置信度详情",
+        "title": "Confidence Detail",
+        "type": "string"
+      },
       "suggested_action": {
         "default": "",
         "description": "动作建议",

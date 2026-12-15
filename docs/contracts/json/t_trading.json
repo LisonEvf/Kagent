@@ -1,0 +1,183 @@
+{
+  "TTradeRecord": {
+    "$defs": {
+      "TTradeSuggestion": {
+        "description": "做 T 建议：仅持仓股。\n\n``direction`` 为第一步动作：``buy``=正 T（低买高卖）、``sell``=反 T（高卖低买）。\n``position`` 必须 ≤1/3；``settled_today`` 必须为 True（当日了结）。",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "direction": {
+            "description": "buy(正T) | sell(反T)",
+            "title": "Direction",
+            "type": "string"
+          },
+          "t_type": {
+            "description": "positive | reverse",
+            "title": "T Type",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 300,
+            "title": "Reason",
+            "type": "string"
+          },
+          "falsify": {
+            "description": "必设证伪条件",
+            "maxLength": 200,
+            "title": "Falsify",
+            "type": "string"
+          },
+          "position": {
+            "description": "做 T 仓位占比 ≤1/3",
+            "title": "Position",
+            "type": "number"
+          },
+          "settled_today": {
+            "default": true,
+            "title": "Settled Today",
+            "type": "boolean"
+          },
+          "confidence": {
+            "default": 0.0,
+            "description": "建议置信度：偏离中值接近度 × 量能衰减度（plan §5.2，N-12）",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "direction",
+          "t_type",
+          "reason",
+          "falsify",
+          "position"
+        ],
+        "title": "TTradeSuggestion",
+        "type": "object"
+      }
+    },
+    "description": "做 T 落地记录：建议 → 风控裁决（只追加）。",
+    "properties": {
+      "suggestion": {
+        "$ref": "#/$defs/TTradeSuggestion"
+      },
+      "risk_passed": {
+        "title": "Risk Passed",
+        "type": "boolean"
+      },
+      "risk_blocks": {
+        "description": "拦截的 rule_id",
+        "items": {
+          "type": "string"
+        },
+        "title": "Risk Blocks",
+        "type": "array"
+      },
+      "approved_by": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Approved By"
+      },
+      "timestamp": {
+        "format": "date-time",
+        "title": "Timestamp",
+        "type": "string"
+      }
+    },
+    "required": [
+      "suggestion",
+      "risk_passed"
+    ],
+    "title": "TTradeRecord",
+    "type": "object"
+  },
+  "TTradeSuggestion": {
+    "description": "做 T 建议：仅持仓股。\n\n``direction`` 为第一步动作：``buy``=正 T（低买高卖）、``sell``=反 T（高卖低买）。\n``position`` 必须 ≤1/3；``settled_today`` 必须为 True（当日了结）。",
+    "properties": {
+      "code": {
+        "title": "Code",
+        "type": "string"
+      },
+      "name": {
+        "title": "Name",
+        "type": "string"
+      },
+      "direction": {
+        "description": "buy(正T) | sell(反T)",
+        "title": "Direction",
+        "type": "string"
+      },
+      "t_type": {
+        "description": "positive | reverse",
+        "title": "T Type",
+        "type": "string"
+      },
+      "reason": {
+        "maxLength": 300,
+        "title": "Reason",
+        "type": "string"
+      },
+      "falsify": {
+        "description": "必设证伪条件",
+        "maxLength": 200,
+        "title": "Falsify",
+        "type": "string"
+      },
+      "position": {
+        "description": "做 T 仓位占比 ≤1/3",
+        "title": "Position",
+        "type": "number"
+      },
+      "settled_today": {
+        "default": true,
+        "title": "Settled Today",
+        "type": "boolean"
+      },
+      "confidence": {
+        "default": 0.0,
+        "description": "建议置信度：偏离中值接近度 × 量能衰减度（plan §5.2，N-12）",
+        "maximum": 1.0,
+        "minimum": 0.0,
+        "title": "Confidence",
+        "type": "number"
+      },
+      "timestamp": {
+        "format": "date-time",
+        "title": "Timestamp",
+        "type": "string"
+      }
+    },
+    "required": [
+      "code",
+      "name",
+      "direction",
+      "t_type",
+      "reason",
+      "falsify",
+      "position"
+    ],
+    "title": "TTradeSuggestion",
+    "type": "object"
+  }
+}

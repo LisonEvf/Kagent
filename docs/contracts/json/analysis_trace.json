@@ -1,0 +1,214 @@
+{
+  "AnalysisTrace": {
+    "$defs": {
+      "ToolCallRecord": {
+        "description": "一次工具调用的记录。\n\n单票分析目前**不启用 LLM 主动调工具**（本地小模型会陷入工具循环，\n见 v1 时期的教训），数据由事实表预取直接喂入。所以这里记录的是\n\"程序替模型做了哪些取数动作\"——这恰恰是用户最想看的\"调用了什么\"。",
+        "properties": {
+          "name": {
+            "description": "工具/数据源名，如 opentdx.stock / openkph.dadan_trend",
+            "title": "Name",
+            "type": "string"
+          },
+          "args": {
+            "additionalProperties": true,
+            "title": "Args",
+            "type": "object"
+          },
+          "ok": {
+            "default": true,
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "latency_ms": {
+            "default": 0,
+            "title": "Latency Ms",
+            "type": "integer"
+          },
+          "bytes": {
+            "default": 0,
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "note": {
+            "default": "",
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ToolCallRecord",
+        "type": "object"
+      }
+    },
+    "description": "一次分析的完整轨迹。",
+    "properties": {
+      "id": {
+        "description": "与 StockAnalysis.id 一一对应",
+        "title": "Id",
+        "type": "string"
+      },
+      "code": {
+        "title": "Code",
+        "type": "string"
+      },
+      "at": {
+        "title": "At",
+        "type": "string"
+      },
+      "system_prompt": {
+        "default": "",
+        "title": "System Prompt",
+        "type": "string"
+      },
+      "user_prompt": {
+        "default": "",
+        "title": "User Prompt",
+        "type": "string"
+      },
+      "facts_text": {
+        "default": "",
+        "title": "Facts Text",
+        "type": "string"
+      },
+      "prompt_chars": {
+        "default": 0,
+        "title": "Prompt Chars",
+        "type": "integer"
+      },
+      "prompt_truncated": {
+        "default": false,
+        "title": "Prompt Truncated",
+        "type": "boolean"
+      },
+      "raw_response": {
+        "default": "",
+        "title": "Raw Response",
+        "type": "string"
+      },
+      "response_chars": {
+        "default": 0,
+        "title": "Response Chars",
+        "type": "integer"
+      },
+      "response_truncated": {
+        "default": false,
+        "title": "Response Truncated",
+        "type": "boolean"
+      },
+      "parsed_ok": {
+        "default": false,
+        "title": "Parsed Ok",
+        "type": "boolean"
+      },
+      "finish_reason": {
+        "default": "",
+        "title": "Finish Reason",
+        "type": "string"
+      },
+      "prompt_tokens": {
+        "default": 0,
+        "title": "Prompt Tokens",
+        "type": "integer"
+      },
+      "completion_tokens": {
+        "default": 0,
+        "title": "Completion Tokens",
+        "type": "integer"
+      },
+      "reasoning_chars": {
+        "default": 0,
+        "title": "Reasoning Chars",
+        "type": "integer"
+      },
+      "tool_calls": {
+        "items": {
+          "$ref": "#/$defs/ToolCallRecord"
+        },
+        "title": "Tool Calls",
+        "type": "array"
+      },
+      "attempts": {
+        "description": "每次尝试的结果（一次失败重试过一次就有两条）",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "title": "Attempts",
+        "type": "array"
+      },
+      "final_source": {
+        "default": "rules",
+        "enum": [
+          "llm",
+          "rules"
+        ],
+        "title": "Final Source",
+        "type": "string"
+      },
+      "failure_kind": {
+        "default": "",
+        "description": "失败分类：numeric/forbidden/json/...",
+        "title": "Failure Kind",
+        "type": "string"
+      },
+      "model": {
+        "default": "",
+        "title": "Model",
+        "type": "string"
+      },
+      "latency_ms": {
+        "default": 0,
+        "title": "Latency Ms",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "id",
+      "code"
+    ],
+    "title": "AnalysisTrace",
+    "type": "object"
+  },
+  "ToolCallRecord": {
+    "description": "一次工具调用的记录。\n\n单票分析目前**不启用 LLM 主动调工具**（本地小模型会陷入工具循环，\n见 v1 时期的教训），数据由事实表预取直接喂入。所以这里记录的是\n\"程序替模型做了哪些取数动作\"——这恰恰是用户最想看的\"调用了什么\"。",
+    "properties": {
+      "name": {
+        "description": "工具/数据源名，如 opentdx.stock / openkph.dadan_trend",
+        "title": "Name",
+        "type": "string"
+      },
+      "args": {
+        "additionalProperties": true,
+        "title": "Args",
+        "type": "object"
+      },
+      "ok": {
+        "default": true,
+        "title": "Ok",
+        "type": "boolean"
+      },
+      "latency_ms": {
+        "default": 0,
+        "title": "Latency Ms",
+        "type": "integer"
+      },
+      "bytes": {
+        "default": 0,
+        "title": "Bytes",
+        "type": "integer"
+      },
+      "note": {
+        "default": "",
+        "title": "Note",
+        "type": "string"
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "title": "ToolCallRecord",
+    "type": "object"
+  }
+}

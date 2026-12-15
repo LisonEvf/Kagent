@@ -2,7 +2,7 @@
   "LLMCallRecord": {
     "$defs": {
       "LLMValidation": {
-        "description": "LLM 输出校验结果（plan §16.5 六道校验）。",
+        "description": "LLM 输出校验结果（plan §16.5 六道校验）。\n\n``degraded``（D11-02）：本次是否**走了 fallback 降级**。降级时六个布尔量会被\n置为 True（因为 fallback 输出本身是规则模板，天然合规），但``degraded=True``\n必须保留——否则下游只看布尔量会把「降级」读成「校验通过」。",
         "properties": {
           "schema_valid": {
             "title": "Schema Valid",
@@ -33,6 +33,18 @@
               "type": "string"
             },
             "title": "Errors",
+            "type": "array"
+          },
+          "degraded": {
+            "default": false,
+            "title": "Degraded",
+            "type": "boolean"
+          },
+          "failed_checks": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Failed Checks",
             "type": "array"
           }
         },
@@ -152,7 +164,7 @@
     "type": "object"
   },
   "LLMValidation": {
-    "description": "LLM 输出校验结果（plan §16.5 六道校验）。",
+    "description": "LLM 输出校验结果（plan §16.5 六道校验）。\n\n``degraded``（D11-02）：本次是否**走了 fallback 降级**。降级时六个布尔量会被\n置为 True（因为 fallback 输出本身是规则模板，天然合规），但``degraded=True``\n必须保留——否则下游只看布尔量会把「降级」读成「校验通过」。",
     "properties": {
       "schema_valid": {
         "title": "Schema Valid",
@@ -183,6 +195,18 @@
           "type": "string"
         },
         "title": "Errors",
+        "type": "array"
+      },
+      "degraded": {
+        "default": false,
+        "title": "Degraded",
+        "type": "boolean"
+      },
+      "failed_checks": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Failed Checks",
         "type": "array"
       }
     },

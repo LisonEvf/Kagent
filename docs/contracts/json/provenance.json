@@ -1,0 +1,57 @@
+{
+  "Provenance": {
+    "properties": {
+      "source": {
+        "default": "fixture",
+        "title": "Source",
+        "type": "string"
+      },
+      "quality": {
+        "default": "ok",
+        "title": "Quality",
+        "type": "string"
+      },
+      "collected_at": {
+        "format": "date-time",
+        "title": "Collected At",
+        "type": "string"
+      },
+      "data_time": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Data Time"
+      },
+      "derived": {
+        "default": false,
+        "title": "Derived",
+        "type": "boolean"
+      },
+      "method": {
+        "default": "",
+        "title": "Method",
+        "type": "string"
+      },
+      "formula": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Formula"
+      }
+    },
+    "title": "Provenance",
+    "type": "object"
+  }
+}

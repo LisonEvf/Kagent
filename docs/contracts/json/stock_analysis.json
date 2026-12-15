@@ -1,0 +1,502 @@
+{
+  "AnalysisPlan": {
+    "description": "交易计划（**预期判断**，不属于事实）。\n\nv2 新增：目标位/止损/盈亏比/仓位都是模型的判断，不是盘面数据，\n因此不参与\"数字白名单\"校验——这是 v1 把主观判断憋死的主因之一。",
+    "properties": {
+      "entry": {
+        "default": "",
+        "description": "入场条件（什么信号/价位出现才算）",
+        "title": "Entry",
+        "type": "string"
+      },
+      "target_price": {
+        "default": 0.0,
+        "title": "Target Price",
+        "type": "number"
+      },
+      "stop_loss": {
+        "default": 0.0,
+        "title": "Stop Loss",
+        "type": "number"
+      },
+      "rrr": {
+        "default": 0.0,
+        "description": "盈亏比 = 预期盈利 / 预期亏损",
+        "title": "Rrr",
+        "type": "number"
+      },
+      "kelly_pct": {
+        "default": 0.0,
+        "description": "半凯利建议仓位（0~1）",
+        "title": "Kelly Pct",
+        "type": "number"
+      },
+      "size_reason": {
+        "default": "",
+        "title": "Size Reason",
+        "type": "string"
+      }
+    },
+    "title": "AnalysisPlan",
+    "type": "object"
+  },
+  "FactRef": {
+    "description": "一条事实：LLM 只能引用这里出现过的数。\n\n结构与证据抽屉 ``inputs`` 同构（field / value / source / quality ），\n但 ``value`` 统一是**格式化后的字符串**——LLM 要引用的是\"3.62%\"这种，\n不是 0.0361783 这种，避免\"引用了但格式对不上\"的白名单误判。",
+    "properties": {
+      "field": {
+        "description": "事实表中的键名，如 close / main_net_yi / ma20_dev",
+        "title": "Field",
+        "type": "string"
+      },
+      "value": {
+        "description": "给人看的取值文本，如 12.34 / +3.62% / 1.21 亿",
+        "title": "Value",
+        "type": "string"
+      },
+      "source": {
+        "default": "opentdx",
+        "description": "数据出处，如 opentdx:stock / opentdx:market_snapshot",
+        "title": "Source",
+        "type": "string"
+      },
+      "collected_at": {
+        "default": "",
+        "description": "采集时刻 ISO 字符串",
+        "title": "Collected At",
+        "type": "string"
+      },
+      "quality": {
+        "default": "ok",
+        "description": "ok | degraded",
+        "title": "Quality",
+        "type": "string"
+      },
+      "derived": {
+        "default": false,
+        "description": "是否派生值（MA/筹码/偏离等）",
+        "title": "Derived",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "field",
+      "value"
+    ],
+    "title": "FactRef",
+    "type": "object"
+  },
+  "StockAnalysis": {
+    "$defs": {
+      "AnalysisPlan": {
+        "description": "交易计划（**预期判断**，不属于事实）。\n\nv2 新增：目标位/止损/盈亏比/仓位都是模型的判断，不是盘面数据，\n因此不参与\"数字白名单\"校验——这是 v1 把主观判断憋死的主因之一。",
+        "properties": {
+          "entry": {
+            "default": "",
+            "description": "入场条件（什么信号/价位出现才算）",
+            "title": "Entry",
+            "type": "string"
+          },
+          "target_price": {
+            "default": 0.0,
+            "title": "Target Price",
+            "type": "number"
+          },
+          "stop_loss": {
+            "default": 0.0,
+            "title": "Stop Loss",
+            "type": "number"
+          },
+          "rrr": {
+            "default": 0.0,
+            "description": "盈亏比 = 预期盈利 / 预期亏损",
+            "title": "Rrr",
+            "type": "number"
+          },
+          "kelly_pct": {
+            "default": 0.0,
+            "description": "半凯利建议仓位（0~1）",
+            "title": "Kelly Pct",
+            "type": "number"
+          },
+          "size_reason": {
+            "default": "",
+            "title": "Size Reason",
+            "type": "string"
+          }
+        },
+        "title": "AnalysisPlan",
+        "type": "object"
+      },
+      "FactRef": {
+        "description": "一条事实：LLM 只能引用这里出现过的数。\n\n结构与证据抽屉 ``inputs`` 同构（field / value / source / quality ），\n但 ``value`` 统一是**格式化后的字符串**——LLM 要引用的是\"3.62%\"这种，\n不是 0.0361783 这种，避免\"引用了但格式对不上\"的白名单误判。",
+        "properties": {
+          "field": {
+            "description": "事实表中的键名，如 close / main_net_yi / ma20_dev",
+            "title": "Field",
+            "type": "string"
+          },
+          "value": {
+            "description": "给人看的取值文本，如 12.34 / +3.62% / 1.21 亿",
+            "title": "Value",
+            "type": "string"
+          },
+          "source": {
+            "default": "opentdx",
+            "description": "数据出处，如 opentdx:stock / opentdx:market_snapshot",
+            "title": "Source",
+            "type": "string"
+          },
+          "collected_at": {
+            "default": "",
+            "description": "采集时刻 ISO 字符串",
+            "title": "Collected At",
+            "type": "string"
+          },
+          "quality": {
+            "default": "ok",
+            "description": "ok | degraded",
+            "title": "Quality",
+            "type": "string"
+          },
+          "derived": {
+            "default": false,
+            "description": "是否派生值（MA/筹码/偏离等）",
+            "title": "Derived",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "field",
+          "value"
+        ],
+        "title": "FactRef",
+        "type": "object"
+      }
+    },
+    "description": "一次单票分析的完整记录（落盘到 ``data/memory/stock_analysis.jsonl``）。",
+    "properties": {
+      "id": {
+        "description": "SA-YYYYMMDD-HHMMSS-<code>",
+        "title": "Id",
+        "type": "string"
+      },
+      "code": {
+        "title": "Code",
+        "type": "string"
+      },
+      "name": {
+        "default": "",
+        "title": "Name",
+        "type": "string"
+      },
+      "market": {
+        "default": "",
+        "title": "Market",
+        "type": "string"
+      },
+      "as_of": {
+        "default": "",
+        "description": "交易日 YYYY-MM-DD",
+        "title": "As Of",
+        "type": "string"
+      },
+      "at": {
+        "default": "",
+        "description": "生成时刻 ISO 字符串",
+        "title": "At",
+        "type": "string"
+      },
+      "trigger": {
+        "default": "manual",
+        "enum": [
+          "manual",
+          "watch",
+          "pulse_alert",
+          "schedule"
+        ],
+        "title": "Trigger",
+        "type": "string"
+      },
+      "action": {
+        "default": "watch",
+        "enum": [
+          "buy",
+          "watch",
+          "avoid",
+          "sell"
+        ],
+        "title": "Action",
+        "type": "string"
+      },
+      "confidence": {
+        "default": 0.0,
+        "maximum": 1.0,
+        "minimum": 0.0,
+        "title": "Confidence",
+        "type": "number"
+      },
+      "p_bull": {
+        "default": 0.0,
+        "description": "主观多头概率",
+        "maximum": 1.0,
+        "minimum": 0.0,
+        "title": "P Bull",
+        "type": "number"
+      },
+      "verdict": {
+        "default": "",
+        "description": "结论先行：一句判断 + 动作",
+        "title": "Verdict",
+        "type": "string"
+      },
+      "structure": {
+        "default": "",
+        "description": "大级别结构（缠论走势/中枢/均线/突破）",
+        "title": "Structure",
+        "type": "string"
+      },
+      "divergence": {
+        "default": "",
+        "description": "背驰分析",
+        "title": "Divergence",
+        "type": "string"
+      },
+      "buy_sell_point": {
+        "default": "",
+        "description": "买卖点定位（第几类/无明确买卖点）",
+        "title": "Buy Sell Point",
+        "type": "string"
+      },
+      "sentiment": {
+        "default": "",
+        "description": "市场情绪（事实表给定，LLM 只转述）",
+        "title": "Sentiment",
+        "type": "string"
+      },
+      "money": {
+        "default": "",
+        "description": "资金意图",
+        "title": "Money",
+        "type": "string"
+      },
+      "pattern": {
+        "default": "",
+        "description": "识别到的形态及其强弱",
+        "title": "Pattern",
+        "type": "string"
+      },
+      "bull_factors": {
+        "description": "多头因素（含权重）",
+        "items": {
+          "type": "string"
+        },
+        "title": "Bull Factors",
+        "type": "array"
+      },
+      "bear_factors": {
+        "description": "空头因素（含权重）",
+        "items": {
+          "type": "string"
+        },
+        "title": "Bear Factors",
+        "type": "array"
+      },
+      "judgement": {
+        "default": "",
+        "description": "多空权衡（核心主观输出）",
+        "title": "Judgement",
+        "type": "string"
+      },
+      "plan": {
+        "$ref": "#/$defs/AnalysisPlan"
+      },
+      "dont_do": {
+        "description": "明确不该做的事",
+        "items": {
+          "type": "string"
+        },
+        "title": "Dont Do",
+        "type": "array"
+      },
+      "reason": {
+        "default": "",
+        "description": "一句话总结",
+        "title": "Reason",
+        "type": "string"
+      },
+      "falsify": {
+        "description": "证伪条件，必填 ≥1",
+        "items": {
+          "type": "string"
+        },
+        "title": "Falsify",
+        "type": "array"
+      },
+      "history_used": {
+        "description": "本次分析引用的历史判定（date/text），供 UI 展示对照",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "title": "History Used",
+        "type": "array"
+      },
+      "holding": {
+        "additionalProperties": true,
+        "description": "持仓上下文（成本/浮盈/规则止损/距止损/T+1/建议档 stance）；空=未持仓",
+        "title": "Holding",
+        "type": "object"
+      },
+      "position_view": {
+        "description": "调仓落地说明：把 action 翻译成「对你这个仓位意味着什么」（如「T+1 锁定：今日只能等，不补仓不做 T」）",
+        "items": {
+          "type": "string"
+        },
+        "title": "Position View",
+        "type": "array"
+      },
+      "facts": {
+        "items": {
+          "$ref": "#/$defs/FactRef"
+        },
+        "title": "Facts",
+        "type": "array"
+      },
+      "facts_text": {
+        "description": "事实表人话行（喂 LLM 的原文，留档可回放）",
+        "items": {
+          "type": "string"
+        },
+        "title": "Facts Text",
+        "type": "array"
+      },
+      "source": {
+        "default": "rules",
+        "enum": [
+          "llm",
+          "rules"
+        ],
+        "title": "Source",
+        "type": "string"
+      },
+      "fallback_used": {
+        "default": false,
+        "title": "Fallback Used",
+        "type": "boolean"
+      },
+      "failed_checks": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Failed Checks",
+        "type": "array"
+      },
+      "plan_notes": {
+        "description": "程序对模型计划做的**校正**（如盈亏比按价位反算）。不影响结论，仅供核对",
+        "items": {
+          "type": "string"
+        },
+        "title": "Plan Notes",
+        "type": "array"
+      },
+      "model": {
+        "default": "",
+        "title": "Model",
+        "type": "string"
+      },
+      "latency_ms": {
+        "default": 0,
+        "title": "Latency Ms",
+        "type": "integer"
+      },
+      "prompt_id": {
+        "default": "P_STOCK_01",
+        "title": "Prompt Id",
+        "type": "string"
+      },
+      "prompt_version": {
+        "default": "v1.0",
+        "title": "Prompt Version",
+        "type": "string"
+      },
+      "trace_id": {
+        "default": "",
+        "description": "对应 AnalysisTrace.id，供 UI 打开「分析轨迹」；空=无轨迹",
+        "title": "Trace Id",
+        "type": "string"
+      },
+      "failure_kind": {
+        "default": "",
+        "description": "降级原因分类：truncated/refusal/tool_loop/format/numeric/forbidden/action/falsify/confidence/provider/empty/unsupported/other。不同类别修法完全不同，UI 据此给不同提示",
+        "title": "Failure Kind",
+        "type": "string"
+      },
+      "failure_hint": {
+        "additionalProperties": {
+          "type": "string"
+        },
+        "description": "{'kind','label','hint'}：给人看的一句话原因 + 该怎么修",
+        "title": "Failure Hint",
+        "type": "object"
+      }
+    },
+    "required": [
+      "id",
+      "code"
+    ],
+    "title": "StockAnalysis",
+    "type": "object"
+  },
+  "WatchItem": {
+    "description": "自选（持续观察）条目。",
+    "properties": {
+      "code": {
+        "title": "Code",
+        "type": "string"
+      },
+      "name": {
+        "default": "",
+        "title": "Name",
+        "type": "string"
+      },
+      "added_at": {
+        "title": "Added At",
+        "type": "string"
+      },
+      "note": {
+        "default": "",
+        "title": "Note",
+        "type": "string"
+      },
+      "last_analysis_id": {
+        "default": "",
+        "title": "Last Analysis Id",
+        "type": "string"
+      },
+      "last_action": {
+        "default": "",
+        "title": "Last Action",
+        "type": "string"
+      },
+      "last_confidence": {
+        "default": 0.0,
+        "title": "Last Confidence",
+        "type": "number"
+      },
+      "last_at": {
+        "default": "",
+        "title": "Last At",
+        "type": "string"
+      },
+      "next_due_ms": {
+        "default": 0,
+        "title": "Next Due Ms",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "code"
+    ],
+    "title": "WatchItem",
+    "type": "object"
+  }
+}

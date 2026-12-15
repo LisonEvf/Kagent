@@ -1,0 +1,761 @@
+{
+  "BackfillStatus": {
+    "description": "静默回补进度（融合方案 G1 / B2）。",
+    "properties": {
+      "running": {
+        "default": false,
+        "title": "Running",
+        "type": "boolean"
+      },
+      "started_at": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Started At"
+      },
+      "finished_at": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Finished At"
+      },
+      "target_hdays": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Target Hdays",
+        "type": "array"
+      },
+      "done_hdays": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Done Hdays",
+        "type": "array"
+      },
+      "current": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Current"
+      },
+      "done_symbols": {
+        "default": 0,
+        "title": "Done Symbols",
+        "type": "integer"
+      },
+      "total_symbols": {
+        "default": 0,
+        "title": "Total Symbols",
+        "type": "integer"
+      },
+      "failed_symbols": {
+        "default": 0,
+        "title": "Failed Symbols",
+        "type": "integer"
+      },
+      "last_error": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Last Error"
+      }
+    },
+    "title": "BackfillStatus",
+    "type": "object"
+  },
+  "CoverageReport": {
+    "description": "历史分时覆盖自检（融合方案 G1 / B1）。",
+    "properties": {
+      "hdays_required": {
+        "title": "Hdays Required",
+        "type": "integer"
+      },
+      "hdays_available": {
+        "title": "Hdays Available",
+        "type": "integer"
+      },
+      "coverage_ratio": {
+        "minimum": 0.0,
+        "title": "Coverage Ratio",
+        "type": "number"
+      },
+      "recent_hdays": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Recent Hdays",
+        "type": "array"
+      },
+      "missing_hdays": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Missing Hdays",
+        "type": "array"
+      },
+      "status": {
+        "enum": [
+          "ok",
+          "backfilling",
+          "insufficient"
+        ],
+        "title": "Status",
+        "type": "string"
+      }
+    },
+    "required": [
+      "hdays_required",
+      "hdays_available",
+      "coverage_ratio",
+      "status"
+    ],
+    "title": "CoverageReport",
+    "type": "object"
+  },
+  "IntervalFeature": {
+    "$defs": {
+      "IntervalRef": {
+        "description": "区间引用：下标 + 代码 + 边界时刻。三者必须自洽。",
+        "properties": {
+          "iv_idx": {
+            "maximum": 9,
+            "minimum": 0,
+            "title": "Iv Idx",
+            "type": "integer"
+          },
+          "iv_code": {
+            "title": "Iv Code",
+            "type": "string"
+          },
+          "start": {
+            "title": "Start",
+            "type": "string"
+          },
+          "end": {
+            "title": "End",
+            "type": "string"
+          }
+        },
+        "required": [
+          "iv_idx",
+          "iv_code",
+          "start",
+          "end"
+        ],
+        "title": "IntervalRef",
+        "type": "object"
+      },
+      "RuleHit": {
+        "description": "一条规则命中。\n\n**不管 Kagent 要不要，全部落库、全部展示**（融合方案 G3 / C6）。\n``entered_kagent`` 只记录「是否被 Kagent 决策链采用」，不参与过滤。",
+        "properties": {
+          "rule_id": {
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "rule_name": {
+            "title": "Rule Name",
+            "type": "string"
+          },
+          "direction": {
+            "enum": [
+              "bullish",
+              "bearish",
+              "neutral",
+              "faking"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "strength": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Strength",
+            "type": "number"
+          },
+          "evidence_level": {
+            "enum": [
+              "O",
+              "O1",
+              "M1",
+              "M2"
+            ],
+            "title": "Evidence Level",
+            "type": "string"
+          },
+          "entered_kagent": {
+            "default": false,
+            "title": "Entered Kagent",
+            "type": "boolean"
+          },
+          "basis": {
+            "default": "",
+            "title": "Basis",
+            "type": "string"
+          },
+          "confirm": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Confirm",
+            "type": "array"
+          },
+          "falsify": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Falsify",
+            "type": "array"
+          }
+        },
+        "required": [
+          "rule_id",
+          "rule_name",
+          "direction",
+          "strength",
+          "evidence_level"
+        ],
+        "title": "RuleHit",
+        "type": "object"
+      }
+    },
+    "description": "单个标的在一个评估区间上的全部量价特征。\n\n价格一律来自**差分 VWAP**（``vwap_diff``），``last_price`` 只做交叉校验，\n不参与形态计算（融合方案 C4）。",
+    "properties": {
+      "code": {
+        "title": "Code",
+        "type": "string"
+      },
+      "iv": {
+        "$ref": "#/$defs/IntervalRef"
+      },
+      "z_pts": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Z Pts"
+      },
+      "pctl120": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Pctl120"
+      },
+      "n_valid": {
+        "default": 0,
+        "title": "N Valid",
+        "type": "integer"
+      },
+      "iv_ret": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Iv Ret"
+      },
+      "close_pos": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Close Pos"
+      },
+      "upper_shadow": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Upper Shadow"
+      },
+      "lower_shadow": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Lower Shadow"
+      },
+      "body_ratio": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Body Ratio"
+      },
+      "suppressed_extreme": {
+        "default": false,
+        "title": "Suppressed Extreme",
+        "type": "boolean"
+      },
+      "pending_missing": {
+        "default": false,
+        "title": "Pending Missing",
+        "type": "boolean"
+      },
+      "illiquid": {
+        "default": false,
+        "title": "Illiquid",
+        "type": "boolean"
+      },
+      "hits": {
+        "items": {
+          "$ref": "#/$defs/RuleHit"
+        },
+        "title": "Hits",
+        "type": "array"
+      }
+    },
+    "required": [
+      "code",
+      "iv"
+    ],
+    "title": "IntervalFeature",
+    "type": "object"
+  },
+  "IntervalRef": {
+    "description": "区间引用：下标 + 代码 + 边界时刻。三者必须自洽。",
+    "properties": {
+      "iv_idx": {
+        "maximum": 9,
+        "minimum": 0,
+        "title": "Iv Idx",
+        "type": "integer"
+      },
+      "iv_code": {
+        "title": "Iv Code",
+        "type": "string"
+      },
+      "start": {
+        "title": "Start",
+        "type": "string"
+      },
+      "end": {
+        "title": "End",
+        "type": "string"
+      }
+    },
+    "required": [
+      "iv_idx",
+      "iv_code",
+      "start",
+      "end"
+    ],
+    "title": "IntervalRef",
+    "type": "object"
+  },
+  "IvBatch": {
+    "$defs": {
+      "IntervalFeature": {
+        "description": "单个标的在一个评估区间上的全部量价特征。\n\n价格一律来自**差分 VWAP**（``vwap_diff``），``last_price`` 只做交叉校验，\n不参与形态计算（融合方案 C4）。",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "iv": {
+            "$ref": "#/$defs/IntervalRef"
+          },
+          "z_pts": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Z Pts"
+          },
+          "pctl120": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Pctl120"
+          },
+          "n_valid": {
+            "default": 0,
+            "title": "N Valid",
+            "type": "integer"
+          },
+          "iv_ret": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Iv Ret"
+          },
+          "close_pos": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Close Pos"
+          },
+          "upper_shadow": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Upper Shadow"
+          },
+          "lower_shadow": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Lower Shadow"
+          },
+          "body_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Body Ratio"
+          },
+          "suppressed_extreme": {
+            "default": false,
+            "title": "Suppressed Extreme",
+            "type": "boolean"
+          },
+          "pending_missing": {
+            "default": false,
+            "title": "Pending Missing",
+            "type": "boolean"
+          },
+          "illiquid": {
+            "default": false,
+            "title": "Illiquid",
+            "type": "boolean"
+          },
+          "hits": {
+            "items": {
+              "$ref": "#/$defs/RuleHit"
+            },
+            "title": "Hits",
+            "type": "array"
+          }
+        },
+        "required": [
+          "code",
+          "iv"
+        ],
+        "title": "IntervalFeature",
+        "type": "object"
+      },
+      "IntervalRef": {
+        "description": "区间引用：下标 + 代码 + 边界时刻。三者必须自洽。",
+        "properties": {
+          "iv_idx": {
+            "maximum": 9,
+            "minimum": 0,
+            "title": "Iv Idx",
+            "type": "integer"
+          },
+          "iv_code": {
+            "title": "Iv Code",
+            "type": "string"
+          },
+          "start": {
+            "title": "Start",
+            "type": "string"
+          },
+          "end": {
+            "title": "End",
+            "type": "string"
+          }
+        },
+        "required": [
+          "iv_idx",
+          "iv_code",
+          "start",
+          "end"
+        ],
+        "title": "IntervalRef",
+        "type": "object"
+      },
+      "RuleHit": {
+        "description": "一条规则命中。\n\n**不管 Kagent 要不要，全部落库、全部展示**（融合方案 G3 / C6）。\n``entered_kagent`` 只记录「是否被 Kagent 决策链采用」，不参与过滤。",
+        "properties": {
+          "rule_id": {
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "rule_name": {
+            "title": "Rule Name",
+            "type": "string"
+          },
+          "direction": {
+            "enum": [
+              "bullish",
+              "bearish",
+              "neutral",
+              "faking"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "strength": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Strength",
+            "type": "number"
+          },
+          "evidence_level": {
+            "enum": [
+              "O",
+              "O1",
+              "M1",
+              "M2"
+            ],
+            "title": "Evidence Level",
+            "type": "string"
+          },
+          "entered_kagent": {
+            "default": false,
+            "title": "Entered Kagent",
+            "type": "boolean"
+          },
+          "basis": {
+            "default": "",
+            "title": "Basis",
+            "type": "string"
+          },
+          "confirm": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Confirm",
+            "type": "array"
+          },
+          "falsify": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Falsify",
+            "type": "array"
+          }
+        },
+        "required": [
+          "rule_id",
+          "rule_name",
+          "direction",
+          "strength",
+          "evidence_level"
+        ],
+        "title": "RuleHit",
+        "type": "object"
+      }
+    },
+    "description": "一个边界的扫描结果（全市场）。",
+    "properties": {
+      "hday": {
+        "title": "Hday",
+        "type": "string"
+      },
+      "iv": {
+        "$ref": "#/$defs/IntervalRef"
+      },
+      "triggered_at": {
+        "title": "Triggered At",
+        "type": "string"
+      },
+      "quality": {
+        "default": "ok",
+        "enum": [
+          "ok",
+          "degraded",
+          "missing"
+        ],
+        "title": "Quality",
+        "type": "string"
+      },
+      "n_symbols": {
+        "default": 0,
+        "title": "N Symbols",
+        "type": "integer"
+      },
+      "n_hits": {
+        "default": 0,
+        "title": "N Hits",
+        "type": "integer"
+      },
+      "features": {
+        "items": {
+          "$ref": "#/$defs/IntervalFeature"
+        },
+        "title": "Features",
+        "type": "array"
+      }
+    },
+    "required": [
+      "hday",
+      "iv",
+      "triggered_at"
+    ],
+    "title": "IvBatch",
+    "type": "object"
+  },
+  "RuleHit": {
+    "description": "一条规则命中。\n\n**不管 Kagent 要不要，全部落库、全部展示**（融合方案 G3 / C6）。\n``entered_kagent`` 只记录「是否被 Kagent 决策链采用」，不参与过滤。",
+    "properties": {
+      "rule_id": {
+        "title": "Rule Id",
+        "type": "string"
+      },
+      "rule_name": {
+        "title": "Rule Name",
+        "type": "string"
+      },
+      "direction": {
+        "enum": [
+          "bullish",
+          "bearish",
+          "neutral",
+          "faking"
+        ],
+        "title": "Direction",
+        "type": "string"
+      },
+      "strength": {
+        "maximum": 1.0,
+        "minimum": 0.0,
+        "title": "Strength",
+        "type": "number"
+      },
+      "evidence_level": {
+        "enum": [
+          "O",
+          "O1",
+          "M1",
+          "M2"
+        ],
+        "title": "Evidence Level",
+        "type": "string"
+      },
+      "entered_kagent": {
+        "default": false,
+        "title": "Entered Kagent",
+        "type": "boolean"
+      },
+      "basis": {
+        "default": "",
+        "title": "Basis",
+        "type": "string"
+      },
+      "confirm": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Confirm",
+        "type": "array"
+      },
+      "falsify": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Falsify",
+        "type": "array"
+      }
+    },
+    "required": [
+      "rule_id",
+      "rule_name",
+      "direction",
+      "strength",
+      "evidence_level"
+    ],
+    "title": "RuleHit",
+    "type": "object"
+  }
+}

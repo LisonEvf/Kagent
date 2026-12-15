@@ -1,0 +1,46 @@
+{
+  "HumanDecision": {
+    "description": "人工审核决策。",
+    "properties": {
+      "action": {
+        "choices": [
+          "confirm",
+          "reject",
+          "amend"
+        ],
+        "description": "confirm | reject | amend",
+        "title": "Action",
+        "type": "string"
+      },
+      "target": {
+        "description": "被决策的预案 id / hypothesis_ref",
+        "title": "Target",
+        "type": "string"
+      },
+      "reason": {
+        "default": "",
+        "description": "决策理由（留痕）",
+        "maxLength": 500,
+        "title": "Reason",
+        "type": "string"
+      },
+      "approved_by": {
+        "default": "",
+        "description": "操作人工号/昵称",
+        "title": "Approved By",
+        "type": "string"
+      },
+      "timestamp": {
+        "format": "date-time",
+        "title": "Timestamp",
+        "type": "string"
+      }
+    },
+    "required": [
+      "action",
+      "target"
+    ],
+    "title": "HumanDecision",
+    "type": "object"
+  }
+}
