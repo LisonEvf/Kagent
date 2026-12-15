@@ -60,11 +60,11 @@
 
 | 数字 | 值 | 来源 |
 |---|---|---|
-| 自动化测试 | **2152 项收集**（`pytest --collect-only`） | 本次生成时实测 |
+| 自动化测试 | **2173 项收集**（`pytest --collect-only`） | 本次生成时实测 |
 | 区间扫描落盘 | **197,253 行 / 4 个交易日** | `var/iv/*.parquet` 实读 |
 | 决策口径回测 | 505 笔（计划 519）· 毛胜率 43.6% / 净胜率 37.0% · **逐笔 R** 毛 +0.0248 / 净 -0.1024（组合贡献净 -0.0057） | `var/backtest_judgement.json`（slippage 15bps/side + commission 3bps/side + stamp 5bps = 0.4100%/round-trip） |
 | 代理口径回测（**不能用于评价系统**） | 421 笔，毛胜率 34.4%，逐笔 R 净 -0.2687 | `var/backtest_proxy_open_cost.json` |
-| 日终判断行 | **56 条**（其中 **SUSPENDED 49** / 有结论 7；另有盘中轨迹 676 条，**不计入**） | `data/memory/judgement_history.jsonl` |
+| 日终判断行 | **56 条**（其中 **SUSPENDED 49** / 有结论 7；盘中轨迹不计入） | `data/memory/judgement_history.jsonl` |
 | 置信度校准样本 | 5 条（**低于 30，不足以校准**） | `data/calibration.json` |
 <!--METRICS:END-->
 

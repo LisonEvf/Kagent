@@ -214,6 +214,72 @@ def _builtin() -> list[Hypothesis]:
             notes=("6/10 条规则方向与实测相反，其中 4 条三天全一致（1★ / 19 / 26 / 16）。"
                    "**教训：语义直觉不能代替数据定标。** 见 DECISIONS D15-10。"),
         ),
+        # ---------------------------------------------------------------- D15-16
+        # 预注册（计划里定的）：H-007/H-008/H-009 status=idea，尚未在数据上跑。
+        # 判据先写死，跑完只许落 supported/rejected，不许改 claim。
+        Hypothesis(
+            id="H-006",
+            title="只在 TREND 状态开仓能把期望翻正",
+            claim="把开仓日限定为 regime=TREND 后，逐笔净 R 期望为正",
+            falsify=["TREND 日净期望 R ≤ 0", "样本外净期望 ≤ 0"],
+            window="DEV ≤2026-06-30 / OOS >2026-06-30（各看一次）",
+            conclusion=NEGATIVE,
+            samples=215,
+            metrics={"dev_n": 100, "dev_net_r": 0.0093,
+                     "oos_n": 115, "oos_net_r": -0.1040},
+            cost={"slippage_bps": 15, "commission_bps": 3, "stamp_bps": 5},
+            source=("python -m scripts.run_backtest --plan-source judgement "
+                    "--start 2025-08-12 --end 2026-06-30 （DEV） / --start 2026-07-01 "
+                    "--end 2026-12-15 （OOS）+ 分 regime 汇总；D15-16"),
+            status="rejected",
+            notes=("D15-16：DEV 100 笔净 +0.0093（刚过零）→ 换到 OOS 立刻 −0.1040（115 笔）。"
+                   "典型「样本内微正不可信」；已 rejected，不再调。"
+                   "注意：这次切分是在同一轮里紧接着看的，已不算是 virgin holdout。"),
+        ),
+        Hypothesis(
+            id="H-007",
+            title="Setup.score 的排序能力",
+            claim="同一天命中的候选里，Setup.score 越高的票，次日净 R 越高（秩相关 > 0）",
+            falsify=["DEV 上 score 与 r_multiple_net 的 Spearman IC ≤ 0",
+                     "top 分位净 R 与其余之差 CI 含 0"],
+            window="DEV（已看过的 325 日数据集）→ 通过后需新数据 OOS",
+            conclusion=MIXED,
+            samples=0,
+            metrics={},
+            cost={},
+            source="",
+            status="idea",
+            notes=("预注册（D15-16）。诊断步骤：回测 signal 里加 score（entry_setups.Setup.score 已有"
+                   "只是没存）→ DEV n=280 上算 IC + 置换检验；IC>0 且 p<0.05 才进排序规则。"),
+        ),
+        Hypothesis(
+            id="H-008",
+            title="持有期 T+3 / T+5 比 T+1 好",
+            claim="把持有期从 T+1 延长到 T+3 或 T+5，逐笔净收益 % 的均值高于 T+1 基线",
+            falsify=["DEV 上 per_trade_raw_pct_net 不高于 T+1 基线", "日聚类 CI 下界 ≤ 0"],
+            window="DEV（已看过的 325 日数据集）→ 通过后需新数据 OOS",
+            conclusion=MIXED,
+            samples=0,
+            metrics={},
+            cost={},
+            source="",
+            status="idea",
+            notes="预注册（D15-16）。用 --hold-days 3（ledger.OFFSETS 已支持 T+3/T+5）。主指标是净 %，不是 R（R 的分母会变）。",
+        ),
+        Hypothesis(
+            id="H-009",
+            title="入场方式/成本能省出正期望",
+            claim="用限价/更优入场取代开盘价，或把入场门槛提高（少交易），逐笔净 % 高于基线",
+            falsify=["DEV 上净 % 不高于基线", "日聚类 CI 下界 ≤ 0"],
+            window="DEV（已看过的 325 日数据集）→ 通过后需新数据 OOS",
+            conclusion=MIXED,
+            samples=0,
+            metrics={},
+            cost={},
+            source="",
+            status="idea",
+            notes="预注册（D15-16）。最直接 lever：每笔 0.41% 成本 = 0.127R（≈ 平均止损 3.2%）。",
+        ),
     ]
 
 

@@ -953,3 +953,65 @@ R 口径、回测数据过期、GBK 门禁等硬伤。本轮逐项修复；过�
   的数字，**全部作废**；策略库 H-001/H-002/H-003 已按本表重写。
 - 这是在同一份数据上做的回测（模板排序等调整也看过它）→ **不是样本外**，不能当「有效」的证据。
 
+## D15-16 统计闸门 / 试验记账 / holdout 锁（落实 D15-15 的方法论）
+
+> 2026-12-15 下午。D15-15 之后谈的「前沿方法论」落到代码与制度。
+
+### 1）新增 `kagent/strategy/backtest_stats.py`
+
+纯函数、固定种子：`cluster_bootstrap_ci`（**按日聚类**）、`mean_and_t`、`required_n`（power）、
+`deflated_sharpe_ratio`（Bailey-López de Prado 2014，按试验次数 K 折算）、`pbo_cscv`
+（Bailey 等 PBO，组合对称交叉验证）。测试 `tests/test_backtest_stats.py`（12 条）。
+
+对现有 505 笔复核：net **−0.1024**，日聚类 95% CI **[−0.1791, −0.0225]**，t **−2.90**，
+sd 0.794；gross CI [−0.0530, +0.1054]（跨 0）；power：0.10R→495 笔 / 0.05R→1980 笔 /
+0.15R→220 笔。
+
+### 2）`backtest.summarize()["robustness"]`（并回填 `var/backtest_judgement.json`）
+
+`ci_net_r`、`ci_gross_r`、`t_net`、`sd_net`、`clusters`、`cost_r_per_trade`、
+`solid_only_net_r`（−0.0878）、`cost_x1_5_net_r`（−0.1660）、`drop_top5_net_r`（−0.2088）、
+`drop_worst5_net_r`（−0.0400）。以后 `docs_metrics`/README 读的 505/−0.1024 之外，
+多了一组「这个数有多可靠」的字段。
+
+### 3）数据集身份
+
+- 新增 `history_dataset.fingerprint()`（kline/boards/names/shares/meta 的 sha256 前 16 位）；
+  `Dataset.fingerprint` / `describe()["fingerprint"]` / 回测报告 `dataset.fingerprint`。
+  当前：**d0133b3ad8628c05**。
+- **修** `data/history/meta.json` 的 `trading_days`：它写 290（只数了 ≥2025-09-30），
+  实际 325 天（2025-08-12 起）→ 改 325 / first 2025-08-12，并注 `trading_days_fixed`。
+
+### 4）试验记账：`docs/TRIAL_LEDGER.md`
+
+历史 K 不可考 → 保守 **K0=10**；之后每检验一个候选假设 +1。发现门槛：**t≥3.0** 且聚类
+CI 下界 >0，或 DSR（n_trials=K_total）>0.95。当前 K=11（含 H-006）。
+
+### 5）holdout：`docs/HOLDOUT.md` + `scripts/run_holdout.py` + `docs/holdout_used.json`
+
+**本轮把原先计划的 DEV/OOS 切分真的算了一遍 → 这段数据不再有 holdout**（自认）：
+
+| 切片 | n | net R |
+|---|---|---|
+| DEV ≤2026-06-30 | 280 | −0.0491 |
+| OOS >2026-06-30 | 225 | −0.1687 |
+| DEV TREND | 100 | **+0.0093** |
+| OOS TREND | 115 | **−0.1040** |
+
+- **H-006（只在 TREND 交易）→ rejected**：DEV 刚过零、OOS −0.1040（115 笔）。
+  写进 `hypotheses`（samples=215）。**不再调**。
+- **H-007（Setup.score 排序）/ H-008（持有期 T+3/T+5）/ H-009（入场/成本）**：预注册
+  `status="idea"`，判据先写死。**没有在数据上跑。**
+- `scripts/run_holdout.py`：把 `history_dataset.fingerprint()` + 假设 id 作键；
+  同键第二次 **exit 3**；`--force` 允许但账本 `forced=true` 留痕；`--dry-run` 只查锁。
+  账本进 git：`docs/holdout_used.json`。
+- 新 OOS 只能来自未见过的数据：**2026-12-16 起的未来数据**（~110 交易日才够 220 笔）
+  或**新抓的历史**（抓之前预注册）。
+
+### 6）前沿依据（写入文档）
+
+Harvey-Liu-Zhu 2016（t≥3.0）；Harvey-Sancetta-Zhao NBER 2026（相关/零分布/选择偏差 → ≥3.0）；
+Hou-Xue-Zhang 2020（452 异象，65% 5% 不显著 / t>3 后 85%）；McLean-Pontiff 2016（OOS −26%、
+发表后 −58%）；Bailey 等 PBO/CSCV；Arnott-Harvey-Markowitz 2019 回测协议；
+Liu-Stambaugh-Yuan 2019（A 股最小 30% 壳价值）；AlphaAgent KDD 2025（LLM alpha 的 alpha decay）。
+

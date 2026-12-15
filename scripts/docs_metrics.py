@@ -200,9 +200,12 @@ def render(m: dict) -> str:
             f"| 代理口径回测（**不能用于评价系统**） | {b.get('n')} 笔，毛胜率 "
             f"{(b.get('win_rate') or 0):.1%}，逐笔 R 净 {b.get('r_net')} | "
             f"`var/backtest_proxy_open_cost.json` |")
+    # D15-16：**盘中轨迹条数不进这个门禁校验的块** —— 后端在跑时它每轮都在变
+    # （681→685），会让「README 数字一致」这项在 100 秒的 pytest 里随机变红。
+    # 只留稳定的日终行 / SUSPENDED / 有结论 三个。
     lines.append(f"| 日终判断行 | **{jd['total']} 条**（其中 **SUSPENDED {jd.get('suspended', 0)}**"
-                 f" / 有结论 {jd.get('concluded', 0)}；另有盘中轨迹 {jd.get('trail', 0)} 条，"
-                 f"**不计入**） | `data/memory/judgement_history.jsonl` |")
+                 f" / 有结论 {jd.get('concluded', 0)}；盘中轨迹不计入） | "
+                 f"`data/memory/judgement_history.jsonl` |")
     if m.get("calib_n") is not None:
         n = m["calib_n"]
         flag = "（**低于 30，不足以校准**）" if n < 30 else ""
