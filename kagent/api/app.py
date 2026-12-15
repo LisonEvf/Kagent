@@ -314,7 +314,12 @@ def create_app(store: MemoryStore, event_bus: EventBus,
         data_source = await store.work_get("data_source_health") or {
             "source": "unknown", "quality": "ok",
         }
-        return {"store": store_health, "data_source": data_source}
+        # ``pid`` 供 scripts/test_gate.py 判断「data/ 的变化是不是这个常驻后端写的」。
+        # 没有它，门禁会把后端的正常写入误判成"测试污染"——实测踩到：
+        # 后端在 8000 常驻时跑门禁，每次都报一堆 data/memory、data/cache 被改写，
+        # 而真正的原因只是后端脉冲在跑。
+        return {"store": store_health, "data_source": data_source,
+                "pid": os.getpid()}
 
     @app.get("/status")
     async def status() -> dict:

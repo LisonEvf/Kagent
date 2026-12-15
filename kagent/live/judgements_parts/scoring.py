@@ -32,7 +32,7 @@ def _n(x: float, lo: float, hi: float) -> float:
     return _clamp((x - lo) / (hi - lo))
 
 
-def _signed(x: float, zero_at: float, span: float) -> float:
+def _signed(x: float | None, zero_at: float, span: float) -> float:
     """**有符号**归一：``zero_at`` 是中性点，``span`` 是满幅距离，输出 −1~+1。
 
     与 ``_n`` 的区别是保留了方向：x 低于中性点时返回负值，于是
@@ -42,6 +42,11 @@ def _signed(x: float, zero_at: float, span: float) -> float:
     :param span: 距中性点多远算满幅（如 12 个百分点、0.7x）
     """
     if span <= 0:
+        return 0.0
+    # ``x`` 可能是 None（取数失败 / 盘前无报价）。``None - 0.0`` 会抛 TypeError，
+    # 把整张卡打挂。工具函数在底层兜住，比在每个调用点写 ``if x is not None``
+    # 更可靠 —— 实测有 6 个调用点，逐个加防护漏掉一个就前功尽弃。
+    if x is None:
         return 0.0
     return max(-1.0, min(1.0, (x - zero_at) / span))
 
@@ -81,6 +86,37 @@ def _pct(x: float | None, sign: bool = True) -> str:
 
 def _yi(x: float) -> str:
     return f"{x:,.0f} 亿"
+
+
+def _tone(x: float | None) -> str:
+    """涨跌色调：取不到值（``None``）时为 ``flat``，**绝不当成下跌**。
+
+    ``cards.py`` 里曾直接写 ``"up" if kc["chg"] > 0 else "down"``，
+    遇到 ``chg=None`` 时抛 ``TypeError``，把整张判断卡打挂
+    （实测：一个缺字段的测试夹具就让 ``/action`` 500）。
+    「取不到」和「在跌」是两件事，不能混。
+    """
+    if x is None:
+        return "flat"
+    return "up" if x > 0 else "down"
+
+
+def _fmt_signed(x: float | None, digits: int = 2, unit: str = "") -> str:
+    """带符号数字格式化；``None`` → 「数据不足」。
+
+    ``{None:+.2f}`` 会抛 TypeError。而 ``tech``（科技强度）在科创50/创业板
+    两个指数都取不到时**按设计就是 None**，所以每个格式化点都必须防。
+    """
+    if x is None:
+        return "数据不足"
+    return f"{x:+.{digits}f}{unit}"
+
+
+def _num(x: float | None, digits: int = 2) -> str:
+    """普通数字格式化；``None`` → 「数据不足」（``{None:.2f}`` 会抛 TypeError）。"""
+    if x is None:
+        return "数据不足"
+    return f"{x:.{digits}f}"
 
 
 def _card_confidence(scores: list[tuple[float, float]]) -> float:

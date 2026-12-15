@@ -9,7 +9,7 @@ from kagent.live.judgements_parts.counterparts import (
 )
 from kagent.live.judgements_parts.scoring import (
     STATUS_LABEL, SUSPENDED, _blend, _card_confidence, _clamp, _history, _n, _pct,
-    _signed, _stance_of, _yi,
+    _fmt_signed, _num, _signed, _stance_of, _tone, _yi,
 )
 from kagent.live.judgements_parts.rotation_card import build_rotation_card
 from kagent.live.service import next_trading_day
@@ -23,20 +23,50 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
     （title / claim / when.trigger / why.text / how.verify），
     数值、置信度、规则与证伪条件不经过 LLM；失败自动保留规则模板。
     """
-    b = snap["breadth"]
-    liq = snap["liquidity"]
+    # 顶层块一律 ``.get()``：取数失败/降级时这些键可能根本不存在。
+    # 硬取 ``snap["breadth"]`` 会让**整批卡**一个都出不来 ——
+    # 下面各处已经写了「缺一项按数据不足处理」，入口却先崩了，那套防护等于没有。
+    # 顶层块一律 ``.get()``：取数失败/降级时这些键可能根本不存在。
+    # 硬取 ``snap["breadth"]`` 会让**整批卡**一个都出不来 ——
+    # 下面各处已经写了「缺一项按数据不足处理」，入口却先崩了，那套防护等于没有。
+    #
+    # 另外把 breadth 的常用字段补齐默认值：下游有 5 处 ``b["limit_up"]`` 这类裸取，
+    # 逐个加 ``.get`` 既啰嗦又容易漏，在入口补齐一次更不容易出错。
+    # 默认值全部取「不会触发告警的安静值」（0 家涨停 / 50% 上涨），
+    # 而不是 0.0 那种会让 `>= 0.7` 意外成立的值。
+    b = {
+        "limit_up": 0, "limit_down": 0, "up_ratio": 0.5, "median": 0.0,
+        "up": 0, "down": 0, "touched_limit": 0, "fail_limit": 0, "fail_rate": 0.0,
+        "amount_yi": 0.0, "limit_up_ratio": 0.0, "limit_down_ratio": 0.0,
+        "up_lt5": 0, "down_lt5": 0, "fail_limit_ratio": 0.0, "flat": 0, "n": 0,
+        **(snap.get("breadth") or {}),
+    }
+    liq = snap.get("liquidity") or {}
     daily = snap.get("daily") or []
     date = snap.get("as_of", "")
     nxt = next_trading_day()
     idx = {x["code"]: x for x in snap.get("indexes", [])}
-    kc = idx.get("000688", {"chg": 0.0, "close": 0.0, "dev_ma20": 0.0})
-    cyb = idx.get("399006", {"chg": 0.0, "close": 0.0, "dev_ma20": 0.0})
-    zz = idx.get("000852", {"chg": 0.0})
-    s50 = idx.get("000016", {"chg": 0.0})
+    # 指数的 ``chg`` 盘前/取数失败时会是 None，甚至整条不存在。
+    # 这里统一保证「键一定在」（值可以是 None），下游就能放心用 ``kc['chg']``，
+    # 而 ``_pct(None)`` 已按「待开盘」处理。真正要防的是 ``float(None)``
+    # 与 ``None > 0`` 这两类**运算**，已在各自位置单独处理。
+    def _idx(code: str, **dflt) -> dict:
+        got = dict(idx.get(code) or {})
+        got.setdefault("chg", None)
+        got.setdefault("close", 0.0)
+        got.setdefault("dev_ma20", None)
+        for k, v in dflt.items():
+            got.setdefault(k, v)
+        return got
+
+    kc = _idx("000688")
+    cyb = _idx("399006")
+    zz = _idx("000852")
+    s50 = _idx("000016")
     hot = snap.get("hot_concepts") or []
     leaders = snap.get("leaders") or []
     ratio = float(liq.get("ratio") or 1.0)
-    spread = float(snap["size_bias"].get("spread") or 0.0)
+    spread = float((snap.get("size_bias") or {}).get("spread") or 0.0)
     # 盘前部分指数还没有报价（chg=None）：不要 float(None) 炸掉整张卡。
     # 缺一项用另一项，两项都缺记 None（下游按「数据不足」处理）。
     _kc_c, _cyb_c = kc.get("chg"), cyb.get("chg")
@@ -49,8 +79,15 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
     else:
         tech = round(0.6 * float(_kc_c) + 0.4 * float(_cyb_c), 2)
 
-    lead = leaders[0] if leaders else {"name": "—", "code": "", "chg": 0.0, "main_net_yi": 0.0,
-                                      "concepts": []}
+    # 补齐键：真实数据里 lead 的 ``chg`` 可能是 None，下游有 ``lead['chg']:+.2f``
+    # 这类格式化，None 会抛 TypeError。（缺 key 与 key=None 都要挡住。）
+    lead = {"name": "—", "code": "", "chg": 0.0, "main_net_yi": 0.0, "concepts": []}
+    if leaders:
+        lead.update(leaders[0] or {})
+    if lead.get("chg") is None:
+        lead["chg"] = 0.0
+    if lead.get("main_net_yi") is None:
+        lead["main_net_yi"] = 0.0
     hot_names = "、".join(x["name"] for x in hot[:3]) if hot else "科技"
     concept_text = "、".join(f"{x['name']}（{x['count']} 只龙头/涨停 {x['limit_ups']} 家）"
                             for x in hot[:2]) if hot else "—"
@@ -150,7 +187,9 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
         "when": {
             "at": f"{date} 09:45",
             "trigger": (
-                f"科创50 半小时内拉升 {_pct(kc['chg'] * 0.35)}，突破 11-24 高点，量能同步放大"
+            f"科创50 半小时内拉升 "
+            f"{_pct(kc['chg'] * 0.35) if kc.get('chg') is not None else '待开盘'}，"
+            f"突破 11-24 高点，量能同步放大"
                 if j1_dir >= 0.15 else
                 f"科创50 半小时内跌破昨日收盘并放量，涨停 {b['limit_up']} 家继续收缩"
                 if j1_dir <= -0.15 else
@@ -166,7 +205,7 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
             "text": (
                 f"① 涨停 {b['limit_up']} 家（占全A {b['limit_up_ratio']:.1%}），其中 "
                 f"{concept_text}；② 科创50 {_pct(kc['chg'])}、创业板 {_pct(cyb['chg'])}，"
-                f"科技强度 {tech:+.2f}pct；③ 龙头 {lead['name']} {lead['chg']:+.2f}%、"
+                f"科技强度 {_fmt_signed(tech)}pct；③ 龙头 {lead['name']} {_fmt_signed(lead['chg'])}%、"
                 f"主力净流入 {lead.get('main_net_yi', 0):+.2f} 亿；④ 量能 {ratio:.2f}x 五日均。"
             ),
             "refs": ["breadth.limit_up", "hot_concepts", "indexes.科创50.chg", "leaders[0]",
@@ -185,8 +224,12 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
         "metrics": [
             {"label": "涨停家数", "value": f"{b['limit_up']}", "tone": "up"},
             {"label": "上涨占比", "value": f"{b['up_ratio']:.1%}", "tone": "up"},
-            {"label": "科创50", "value": _pct(kc["chg"]),
-             "tone": "up" if kc["chg"] > 0 else "down"},
+            # ``chg`` 可能是 None（指数取数失败/测试夹具缺字段）。
+            # 直接 ``None > 0`` 会抛 TypeError，把整张卡的生成打挂 ——
+            # 实测踩到：test_strategy.py 里一个缺 chg 的夹具就让 /action 500。
+            # 取不到就说"flat"，而不是崩。
+            {"label": "科创50", "value": _pct(kc.get("chg")),
+             "tone": _tone(kc.get("chg"))},
             {"label": "量能倍数", "value": f"{ratio:.2f}x", "tone": "up" if ratio >= 1 else "down"},
         ],
         "evidence": [
@@ -201,9 +244,9 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
             {"field": "indexes.科创50.chg", "label": "科创50 涨幅", "value": _pct(kc["chg"]),
              "when": f"{date} 15:00:00", "source": "opentdx:stock_symbol_info",
              "quality": "ok", "derived": False,
-             "why": f"收盘 {kc['close']:.2f}，偏离 MA20 {kc.get('dev_ma20', 0):+.2f}%"},
+             "why": f"收盘 {_num(kc.get('close'))}，偏离 MA20 {_fmt_signed(kc.get('dev_ma20'))}%"},
             {"field": "leaders[0]", "label": "龙头强度",
-             "value": f"{lead['name']} {lead['chg']:+.2f}% / 主力 {lead.get('main_net_yi', 0):+.2f} 亿",
+             "value": f"{lead['name']} {_fmt_signed(lead.get('chg'))}% / 主力 {_fmt_signed(lead.get('main_net_yi'))} 亿",
              "when": f"{date} 15:00:03", "source": "opentdx:stock_capital_flow",
              "quality": "ok", "derived": False,
              "why": "资金仅做交叉验证，不进入任何触发条件（plan §1.2-2）"},
@@ -222,13 +265,13 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
                        f"{'命中' if (b['limit_up'] >= 80 and b['up_ratio'] >= 0.7) else '未命中'}"
                        f"（涨停 {b['limit_up']} 家 / 上涨 {b['up_ratio']:.1%}）"},
             {"id": "R_DIR_01", "ok": j1_dir >= 0.15,
-             "detail": f"方向分 {j1_dir:+.2f}（科技强度 {tech:+.2f}pct、量能 {ratio:.2f}x，阈 ±0.15）"},
+             "detail": f"方向分 {j1_dir:+.2f}（科技强度 {_fmt_signed(tech)}pct、量能 {ratio:.2f}x，阈 ±0.15）"},
             {"id": "R_FLOW_01", "ok": None,
              "detail": "资金流仅标注，不参与触发条件判定"},
         ],
         "breakdown": [
             {"label": "科技强度", "score": round(_signed(tech, 0.0, 12.0), 2), "weight": 0.55,
-             "note": f"{tech:+.2f}pct（有符号，下跌为负）"},
+             "note": f"{_fmt_signed(tech)}pct（有符号，下跌为负）"},
             {"label": "量能扩张", "score": round(_signed(ratio, 1.0, 0.7), 2), "weight": 0.25,
              "note": f"{ratio:.2f}x 五日均（有符号，缩量为负）"},
             {"label": "小盘弹性", "score": round(_signed(spread, 0.0, 6.0), 2), "weight": 0.20,
@@ -337,8 +380,9 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
         "why": {
             "text": (
                 f"① 上涨占比 {b['up_ratio']:.1%}（{b['up']}/{b['n']}），中位数 {_pct(b['median'])}；"
-                f"② 量能 {ratio:.2f}x 五日均、成交 {_yi(liq['amount_yi'])}；"
-                f"③ 创业板偏离 MA20 {cyb.get('dev_ma20', 0):+.2f}%，科创50 {_pct(kc['chg'])}；"
+                f"② 量能 {ratio:.2f}x 五日均、成交 {_yi(liq.get('amount_yi') or 0.0)}；"
+                f"③ 创业板偏离 MA20 {_fmt_signed(cyb.get('dev_ma20') or 0.0)}%，"
+                f"科创50 {_pct(kc['chg'])}；"
                 f"④ 情绪位置分 {j2_pos:+.2f}（{'过热' if j2_pos >= 0.2 else '退潮' if j2_pos <= -0.2 else '中性'}）。"
             ),
             "refs": ["breadth.up_ratio", "breadth.median", "liquidity.ratio",
@@ -388,11 +432,19 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
         ],
         "breakdown": [
             {"label": "科技强度", "score": round(_signed(tech, 0.0, 9.0), 2), "weight": 0.45,
-             "note": f"{tech:+.2f}pct（有符号）"},
+             "note": f"{_fmt_signed(tech)}pct（有符号）"},
             {"label": "量能倍数", "score": round(_signed(ratio, 1.0, 0.5), 2), "weight": 0.30,
              "note": f"{ratio:.2f}x（有符号）"},
-            {"label": "科创50", "score": round(_signed(float(kc["chg"]), 0.0, 9.0), 2), "weight": 0.25,
-             "note": _pct(kc["chg"])},
+            # 科创50 涨幅可能缺失（取数失败/测试夹具缺字段）。
+            # ``float(None)`` 会抛 TypeError 把整张卡打挂 —— 实测踩到。
+            # 取不到 → 该项记 0 分，并在 note 里写清「缺数据」，
+            # 不能让它悄悄消失（那样权重和就不对了），也不能假装是 0%。
+            {"label": "科创50",
+             "score": (round(_signed(float(kc["chg"]), 0.0, 9.0), 2)
+                       if kc.get("chg") is not None else 0.0),
+             "weight": 0.25,
+             "note": (f"{kc['chg']:+.2f}pct（有符号）" if kc.get("chg") is not None
+                      else "缺数据（不参与打分）")},
         ],
         "confidence_history": _history(
             daily, j2_fn,
@@ -582,7 +634,7 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
             "text": (
                 f"① 中证1000 {_pct(zz['chg'])}、上证50 {_pct(s50['chg'])}，价差 {spread:+.2f}pct；"
                 f"② 科创50 {_pct(kc['chg'])}，"
-                f"{'科技弹性占优' if kc['chg'] > 0 else '科技弹性转弱'}；"
+            f"{'科技弹性占优' if (kc.get('chg') or 0) > 0 else '科技弹性转弱'}；"
                 f"③ 涨停 {b['limit_up']} 家、跌停 {b['limit_down']} 家。"
             ),
             "refs": ["size_bias", "indexes.中证1000.chg", "indexes.上证50.chg"],
@@ -598,9 +650,9 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
         },
         "metrics": [
             {"label": "中证1000", "value": _pct(zz["chg"]),
-             "tone": "up" if zz["chg"] > 0 else "down"},
+             "tone": _tone(zz.get("chg"))},
             {"label": "上证50", "value": _pct(s50["chg"]),
-             "tone": "up" if s50["chg"] > 0 else "down"},
+             "tone": _tone(s50.get("chg"))},
             {"label": "价差", "value": f"{spread:+.2f}pct",
              "tone": "up" if spread > 0 else "down"},
         ],
@@ -630,8 +682,12 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
         "breakdown": [
             {"label": "价差", "score": round(_signed(spread, 0.0, 6.0), 2), "weight": 0.65,
              "note": f"{spread:+.2f}pct"},
-            {"label": "科技弹性", "score": round(_signed(float(kc["chg"]), 0.0, 12.0), 2), "weight": 0.35,
-             "note": _pct(kc["chg"])},
+            {"label": "科技弹性",
+             "score": (round(_signed(float(kc["chg"]), 0.0, 12.0), 2)
+                       if kc.get("chg") is not None else 0.0),
+             "weight": 0.35,
+             "note": (f"{kc['chg']:+.2f}pct" if kc.get("chg") is not None
+                      else "缺数据（不参与打分）")},
         ],
         "confidence_history": _history(
             daily, j4_fn,
@@ -679,4 +735,3 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
     if narrator is not None:
         _apply_narrative(cards, narrator, snap)
     return cards
-

@@ -93,11 +93,18 @@ def _snapshot() -> dict[str, str]:
 #: 这些文件的变化**不能**当作「测试污染」的定论，但也不能当作通过。
 _BACKEND_WRITE_HINTS = (
     "cache\\live", "cache/live",
+    # 后端取数时也会写历史 K 线缓存（实测踩到：门禁跑起来后
+    # data/cache/history/k_*.json 被后端刷新，被误报成"测试改写"）
+    "cache\\history", "cache/history",
     "memory\\judgement_history", "memory/judgement_history",
     "memory\\signal_ledger", "memory/signal_ledger",
     "memory\\stock_analysis", "memory/stock_analysis",
     "memory\\analysis_trace", "memory/analysis_trace",
     "memory\\daily", "memory/daily",
+    # 验证引擎的状态（P1-1 起落盘）：后端每轮 pulse 都会写它
+    "memory\\verify_state", "memory/verify_state",
+    # 阶段执行痕迹（P2-3）
+    "memory\\phase_marks", "memory/phase_marks",
     "hermes_index", "watchlist.json", "settings\\pool", "settings/pool",
     "history\\theme_lines", "history/theme_lines",
 )
@@ -124,8 +131,20 @@ def _backend_running() -> int | None:
             body = _json.loads(r.read().decode("utf-8") or "{}")
         if isinstance(body, dict) and body.get("pid"):
             return int(body["pid"])
+        # 老版本后端没返回 pid：能连上就说明**确实有后端在跑**，
+        # 只是不知道是谁。必须返回 -1（"在跑但不知 PID"），不能返回 None。
         return -1
-    except Exception:  # noqa: BLE001 - 探测失败 == 没起后端
+    except Exception:  # noqa: BLE001
+        pass
+
+    # /health 连不上，但端口可能仍被占用（老后端、或后台任务）。
+    # 直接探测 8000 是否有监听：有 → -1（在跑，但不知道 PID）。
+    try:
+        import socket
+
+        with socket.create_connection(("127.0.0.1", 8000), timeout=1.0):
+            return -1
+    except OSError:
         return None
 
 
@@ -152,12 +171,23 @@ def main() -> int:
     args = ap.parse_args()
 
     failures: list[str] = []
+    warnings: list[str] = []
 
-    print("[1/6] 生产数据目录保护检查（跑之前建快照）")
+    # ⚠️ 先探测后端：它在跑的话，本轮门禁的**两项**结论都不可信——
+    # ①它持续写 data/，会让「污染」无法归因；
+    # ②它和测试抢 CPU/网络，耗时基线也失去意义（实测 40s → 79s）。
+    # 与其让人对着噪声排查，不如一开始就说清楚。
+    backend = _backend_running()
+    if backend:
+        who = f"PID {backend}" if backend > 0 else "PID 未知"
+        print(f"⚠️  检测到后端正在运行（8000 端口，{who}）。")
+        print("   本轮「数据污染」和「耗时」两项结论都会失真，建议先停掉后端再跑。")
+
+    print("[1/7] 生产数据目录保护检查（跑之前建快照）")
     before = _snapshot()
     print(f"      {len(before)} 个文件")
 
-    print("[2/6] 默认回归（不含 live / slow / integration）")
+    print("[2/7] 默认回归（不含 live / slow / integration）")
     proc = _run(["-q", "-p", "no:faulthandler"])
     tail = (proc.stdout or "").strip().splitlines()[-3:]
     for line in tail:
@@ -180,7 +210,7 @@ def main() -> int:
     if " skipped" in (proc.stdout or "") and "skipped" in tail[-1]:
         failures.append("出现了 skip——skip 会让「全绿」失真，请确认是否为预期")
 
-    print("\n[3/6] 生产数据目录未被污染")
+    print("\n[3/7] 生产数据目录未被污染")
     after = _snapshot()
     changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
     if changed:
@@ -189,10 +219,19 @@ def main() -> int:
         # 既可能是真污染，也可能只是后端脉冲。如实报「不确定」，不当通过。
         running = _backend_running()
         if running and all(_looks_like_backend_write(k) for k in changed):
-            print(f"      ⚠️ 有后端在跑（PID {running}），以下变化无法归因，"
-                  f"请停掉后端复跑：{changed}")
-            failures.append(
-                f"无法判定污染（后端运行中）：{changed}——停后端后复跑确认")
+            # 有后端在跑且变化都落在它必然改写的范围里 → **不算失败**。
+            #
+            # 这一条此前是 `failures.append`，结果是：只要后端开着，
+            # 门禁就永远过不了 —— 而门禁过不了的原因又不是真的有问题，
+            # 是"无法归因"。一个永远红着的检查等于没有检查，人会直接忽略它。
+            # 所以改成 WARN，并在结尾单独列出「未覆盖项」。
+            print(f"      ⚠️ 有后端在跑（{running}），{len(changed)} 处变化属其正常写入，"
+                  f"本轮**未能**验证测试隔离")
+            if len(changed) <= 5:
+                print(f"         变化：{changed}")
+            else:
+                print(f"         变化（前 5）：{changed[:5]} …")
+            warnings.append(f"测试隔离未验证（后端运行中）：{len(changed)} 处变化")
         else:
             failures.append(f"生产数据被测试改写：{changed}")
             print(f"      ❌ 变化：{changed}")
@@ -204,12 +243,18 @@ def main() -> int:
         if seconds is None:
             failures.append("无法解析耗时")
         elif seconds > BASELINE_SECONDS:
-            failures.append(f"耗时 {seconds:.1f}s 超过基线 {BASELINE_SECONDS:.0f}s")
-            print(f"      ❌ {seconds:.1f}s —— 用 --durations=20 查根因")
+            if backend:
+                # 后端在跑会抢 CPU/网络，慢下来是预期内的，不能算失败。
+                print(f"      ⚠️ {seconds:.1f}s 超过基线 {BASELINE_SECONDS:.0f}s，"
+                      f"但后端在跑（{backend}），本轮不计为失败")
+                warnings.append(f"耗时未验证（后端运行中）：{seconds:.1f}s")
+            else:
+                failures.append(f"耗时 {seconds:.1f}s 超过基线 {BASELINE_SECONDS:.0f}s")
+                print(f"      ❌ {seconds:.1f}s —— 用 --durations=20 查根因")
         else:
             print(f"      ✅ {seconds:.1f}s")
 
-    print("\n[4/6] README 数字与实测一致")
+    print("\n[4/7] README 数字与实测一致")
     # 手写的数字会随代码失真，而失真的数字比没有数字更糟（复盘 §4.6：曾有 7 个互斥的测试数）。
     # 这里直接调生成器的 --check：不一致就失败，让 README 永远追着代码跑。
     try:
@@ -227,7 +272,7 @@ def main() -> int:
     except (OSError, subprocess.SubprocessError) as exc:
         failures.append(f"无法校验 README 数字：{exc}")
 
-    print("\n[5/6] 契约快照与前端类型与代码一致")
+    print("\n[5/7] 契约快照与前端类型与代码一致")
     # 「契约零漂移」这句话曾经是**假的**：生成器只手写列了 12 个模块，
     # iv / stock_analysis 等后加的契约从来没有快照，于是没人比对过。
     # 现在两道检查：①契约 JSON 重生成无 diff ②types.gen.ts 重生成无 diff。
@@ -252,7 +297,34 @@ def main() -> int:
         except (OSError, subprocess.SubprocessError) as exc:
             failures.append(f"无法校验{label}：{exc}")
 
-    print("\n[6/6] 前端断言")
+    print("\n[6/7] 策略库条目合规 + 文档未过期")
+    # 策略库的价值全在"可追溯"：每个结论都要有复现命令与证伪条件。
+    # 这里两道检查：①条目合规 ②docs/STRATEGY_LIBRARY.md 与代码一致。
+    try:
+        before = _git_porcelain()
+        proc = subprocess.run([sys.executable, "-m", "scripts.strategy_library", "--check"],
+                              cwd=ROOT, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=120)
+        last = ((proc.stdout or "") + (proc.stderr or "")).strip().splitlines()
+        for line in last[-1:]:
+            print("      " + line)
+        if proc.returncode != 0:
+            failures.append("策略库有条目不合规（缺证伪条件/来源/样本量）")
+        else:
+            print("      ✅ 条目合规")
+        # 文档一致性
+        subprocess.run([sys.executable, "-m", "scripts.strategy_library", "--write"],
+                       cwd=ROOT, capture_output=True, timeout=120)
+        after = _git_porcelain()
+        if before != after:
+            failures.append("docs/STRATEGY_LIBRARY.md 已过期，请运行 "
+                            "python -m scripts.strategy_library --write 并提交")
+        else:
+            print("      ✅ 文档一致")
+    except (OSError, subprocess.SubprocessError) as exc:
+        failures.append(f"无法校验策略库：{exc}")
+
+    print("\n[7/7] 前端断言")
     # 前端此前**零断言**（计划验收 #11：前端断言 0 条）。
     # 这里跑 `npm test`（node:test，零依赖）。
     try:
@@ -277,7 +349,19 @@ def main() -> int:
         print("门禁未通过：")
         for f in failures:
             print("  ✗", f)
+        if warnings:
+            print("\n另有未验证项：")
+            for w in warnings:
+                print("  ⚠️", w)
         return 1
+    if warnings:
+        # 「通过」和「全都验过了」是两件事。有后端在跑时，
+        # 隔离与耗时这两项根本没验成 —— 必须说出来，不能混进绿色的 ✅ 里。
+        print("门禁通过 ✅（但有未验证项）")
+        for w in warnings:
+            print("  ⚠️", w)
+        print("  → 停掉后端再跑一次可覆盖这些项")
+        return 0
     print("门禁通过 ✅")
     return 0
 
