@@ -45,3 +45,8 @@ data/history_smoke/
 data/backtest_report.json
 data/regime_calibration.json
 data/regime_stability.json
+# ── data/calibration.json 是**有意入库**的，不要加进忽略列表 ──
+# 它保存的是校准样本 (raw_conf, correct)，是**积累出来的数据资产**：
+# 入库才能复现"为什么模型当时那么自信"、也才能在样本够了之后重拟合。
+# 其余 data/ 子目录（cache / settings / memory / history）都是本地状态或可重建，
+# 已经忽略。P4 复查时确认这个区分是对的，故在此显式注明，防止下一个人"顺手统一"。

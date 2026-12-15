@@ -667,14 +667,14 @@ python -c "from kagent.runtime.trigger_owners import check; print(check()['noop_
 
 | 项 | 命令/位置 |
 |---|---|
-| `KAGENT_TMP_MARKER/` 空目录、`tools/*.pyc` ×4 | 删除 |
+| `KAGENT_TMP_MARKER/` 空目录、`tools/*.pyc` ×4 | ✅ 已删（均未入库） |
 | `data/calibration.json` 加入 `.gitignore` 或改为入库样本 | `.gitignore` |
-| `live/api.py` 2860 行 → 按 pulse / stages / 路由 三拆 | `kagent/live/api.py` |
-| 243 处 `except Exception`：S110/S112 加 `faults.record` 或 `logger` | `ruff --select S110,S112` |
-| 7 组循环依赖（`live.api ↔ live.stock_analyst` 等） | 抽 `kagent/live/ports.py` 放协议 |
+| `live/api.py` 2860 行 → 三拆 | ⏸️ **经评估不做**：2956 行但路由数为 0（已拆到 api_*.py），无死代码可删；纯重构风险 > 收益。见 D15-13 |
+| 243 处 `except Exception`：S110/S112 加记录 | ✅ **82 处静默全部接上 faults**（控制流不变）。见 D15-13 |
+| 7 组循环依赖 | ⏸️ **经评估不做**：无实际故障（`test_import_order_not_fragile` 兜着），跨模块重构风险 > 收益。见 D15-13 |
 | `runtime → api` 反向依赖 | `event_bus` 下沉到 `kagent/runtime/` |
-| 70 个未使用 import / 23 个未使用变量 | `ruff --select F401,F841 --fix` |
-| `docs/ARCH_MERMAID.md` 图数 | ✅ **已核实：实为 15 张，文档自身自洽**（1-A~1-G + 2-A~2-H）。「自称 16 张」是复盘记录有误，已订正 | 无需补图 |
+| 70 个未使用 import / 23 个未使用变量 | ✅ **132 处已修**（F401）；剩 7 处是公开导出，已加 noqa |
+| `docs/ARCH_MERMAID.md` 图数 15≠16 | ✅ 已核实：实为 15 张且文档自洽；「自称 16」是记录有误，已订正 |
 | `frontend/scripts/contract_map_check.ts` 未挂 package.json | 挂上，或删 |
 
 ---
