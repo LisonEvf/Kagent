@@ -262,14 +262,21 @@ def _builtin() -> list[Hypothesis]:
             title="持有期 T+3 / T+5 比 T+1 好",
             claim="把持有期从 T+1 延长到 T+3 或 T+5，逐笔净收益 % 的均值高于 T+1 基线",
             falsify=["DEV 上 per_trade_raw_pct_net 不高于 T+1 基线", "日聚类 CI 下界 ≤ 0"],
-            window="DEV（已看过的 325 日数据集）→ 通过后需新数据 OOS",
-            conclusion=MIXED,
-            samples=0,
-            metrics={},
-            cost={},
-            source="",
-            status="idea",
-            notes="预注册（D15-16）。用 --hold-days 3（ledger.OFFSETS 已支持 T+3/T+5）。主指标是净 %，不是 R（R 的分母会变）。",
+            window="DEV ≤2026-06-30（143 个交易日 / 280 笔，hold_days=3）",
+            conclusion=NEGATIVE,
+            samples=280,
+            metrics={"per_trade_raw_pct_net": -0.0161, "baseline_pct_net": -0.132,
+                     "ci_net_pct": [-0.6297, 0.6212], "expectancy_r_net": -0.0486,
+                     "t_net": -0.62},
+            cost={"slippage_bps": 15, "commission_bps": 3, "stamp_bps": 5},
+            source=("python -m scripts.run_backtest --plan-source judgement "
+                    "--start 2025-08-12 --end 2026-06-30 --hold-days 3 --cost-bps 15 "
+                    "--commission-bps 3 --stamp-bps 5 --benchmark "
+                    "--report var/dev_h008_hold3.json"),
+            status="rejected",
+            notes=("D15-18：净 % 从 −0.132% 改善到 −0.0161%（方向对了），但日聚类 95% CI "
+                   "[−0.6297, +0.6212] 仍跨 0；逐笔净 R −0.0486（vs −0.0491，几乎没动）。"
+                   "未过预注册判据 → rejected。中军 23 笔 net +0.445R 但 n=23，不足为凭。"),
         ),
         Hypothesis(
             id="H-009",

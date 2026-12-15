@@ -10,7 +10,7 @@
 
 ## 概览
 
-9 条假设：6 条负期望（已证伪 6）、1 条正期望、1 条待验证
+9 条假设：7 条负期望（已证伪 7）、1 条正期望、1 条待验证
 
 ### H-003 · 回踩确认：缩量回踩 20 日高点附近
 
@@ -44,6 +44,17 @@
 - **复现**：`python -m scripts.diag_score_ic --report var/backtest_judgement.json --end 2026-06-30（D15-16 / D15-17）`
 - **备注**：D15-17：DEV 90 天/280 笔，**IC 为负**（mean −0.2322，t −3.08）——score 越高净 R 反而越低；top1 vs 其余 −0.1835R，CI [−0.3728, 0.0123] 含 0。未通过预注册判据 → rejected。**不能事后翻成「反向用」**：那是另一个假设，得重新预注册（且 top CI 含 0）。
 
+### H-008 · 持有期 T+3 / T+5 比 T+1 好
+
+- **结论**：负期望（已证伪）
+- **假设**：把持有期从 T+1 延长到 T+3 或 T+5，逐笔净收益 % 的均值高于 T+1 基线
+- **证伪条件**：DEV 上 per_trade_raw_pct_net 不高于 T+1 基线；日聚类 CI 下界 ≤ 0
+- **窗口**：DEV ≤2026-06-30（143 个交易日 / 280 笔，hold_days=3）　**样本**：280
+- **指标**：per_trade_raw_pct_net=-0.0161　baseline_pct_net=-0.132　ci_net_pct=[-0.6297, 0.6212]　expectancy_r_net=-0.0486　t_net=-0.62
+- **成本口径**：{'slippage_bps': 15, 'commission_bps': 3, 'stamp_bps': 5}
+- **复现**：`python -m scripts.run_backtest --plan-source judgement --start 2025-08-12 --end 2026-06-30 --hold-days 3 --cost-bps 15 --commission-bps 3 --stamp-bps 5 --benchmark --report var/dev_h008_hold3.json`
+- **备注**：D15-18：净 % 从 −0.132% 改善到 −0.0161%（方向对了），但日聚类 95% CI [−0.6297, +0.6212] 仍跨 0；逐笔净 R −0.0486（vs −0.0491，几乎没动）。未过预注册判据 → rejected。中军 23 笔 net +0.445R 但 n=23，不足为凭。
+
 ### H-006 · 只在 TREND 状态开仓能把期望翻正
 
 - **结论**：负期望（已证伪）
@@ -75,15 +86,6 @@
 - **指标**：rules_checked=10　rules_contradicted=6　rules_all_days_contradicted=4
 - **复现**：`python -m scripts.calibrate_iv_rules --limit-days 4`
 - **备注**：6/10 条规则方向与实测相反，其中 4 条三天全一致（1★ / 19 / 26 / 16）。**教训：语义直觉不能代替数据定标。** 见 DECISIONS D15-10。
-
-### H-008 · 持有期 T+3 / T+5 比 T+1 好
-
-- **结论**：混合（未测）
-- **假设**：把持有期从 T+1 延长到 T+3 或 T+5，逐笔净收益 % 的均值高于 T+1 基线
-- **证伪条件**：DEV 上 per_trade_raw_pct_net 不高于 T+1 基线；日聚类 CI 下界 ≤ 0
-- **窗口**：DEV（已看过的 325 日数据集）→ 通过后需新数据 OOS　**样本**：0
-- **复现**：`—`
-- **备注**：预注册（D15-16）。用 --hold-days 3（ledger.OFFSETS 已支持 T+3/T+5）。主指标是净 %，不是 R（R 的分母会变）。
 
 ### H-009 · 入场方式/成本能省出正期望
 
