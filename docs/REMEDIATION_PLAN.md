@@ -695,24 +695,37 @@ python -c "from kagent.runtime.trigger_owners import check; print(check()['noop_
 
 ---
 
-# §7 · 验收总表（完成即勾）
+# §7 · 验收总表（D15-14 复核后重写）
 
-| # | 指标 | 现状 | 目标 | 验证命令 |
+> 2026-12-15 中午。上一版把 **P2-1 / P2-3 / P2-4 勾成 ✅「已交付」**，独立复核发现
+> 三者都没有真正生效（生产 0 调用 / payload 全 null / 覆盖率恒 0）。本表按复核事实重写；
+> 并补上原表**漏掉的 P2-2（未做）**。
+>
+> **R 口径**：`r_multiple` = 逐笔 R（离场收益 ÷ 止损幅度），**不再乘 weight**；
+> `weighted_r` 是组合贡献（× weight）。上一版的「−0.0067R」是加权口径且被当成逐笔 R
+> 与 0.41% 成本比较 —— 已作废。两者相差约 15 倍。
+
+| # | 指标 | 现状（2026-12-15 复核） | 目标 | 验证命令 |
 |---|---|---|---|---|
-| 1 | 决策口径回测存在 | ✅ **已交付**（`36fccae`+`ca2419d`）：口径轴/成本模型/口径标签/模板归因；**513 笔 / 胜率 43.9% / 毛 +0.0009R / 净 −0.0067R** | 见 P0-1b | `scripts/run_backtest.py --plan-source judgement --cost-bps 15` |
-| 2 | 入场模板生效 | ✅ **已交付**（`6c189bd`+`d7a341d`）：候选池四路扩容 + 真实流通市值（股本快照 5582 只）；`evaluable_share` 0%→**88.1%**，`setup_hit` 0→**1926**（中军 598 / 回踩 1328） | 见 P0-1b | `scripts/diag_entry_setups.py` |
-| 3 | 已结案判断数 | 51（其中 SUSPENDED 44） | **≥30 且有结论** | 根因已修（`9d035a8` 验证状态持久化），需真跑数日验证 |
-| 4 | `cause` 静默为空 | 25/26 | **0** | 见 P0-3 |
-| 5 | 校准样本 n | 5 | **≥30** | 展示层已交付（`confidence_calibration` 带 n 与 note）；n<30 时 calibrated 恒为 None，不冒充 |
-| 6 | README 数字可复现 | ✅ **已交付**（`67184c6`）：脚本生成 + 门禁第 4 步 | 100% 由脚本生成 | `scripts/docs_metrics.py --check` |
-| 7 | 契约漂移 | ✅ **已交付**（`262ef29`）：自动发现 20/20 模块 + TS 同源 + 门禁第 5 步 | **0/20** | `scripts/test_gate.py` |
-| 8 | 测试污染生产缓存 | ✅ **已交付**（`b35d233`）：实测 1014 个文件哈希前后一致 | **0** | 见 P1-4 |
-| 9 | `noop_jobs` | ✅ **8 → 2**（`aaac575`）：6 个阶段 job 真接线；剩余 2 个是刻意保留（sentinel_tick 与 pulse 重叠 / plan_confirm_lock 仅人工中断路径） | **0**（P2-3 后） | `trigger_owners.check()` |
-| 10 | `entered_kagent=true` 占比 | ✅ **0% → 有值**（`86ed00c`）：区间证据进入 entry_setups 打分（不改准入闸门） | > 0% 且 UI 可见 | `scripts/iv_evidence_value.py` |
-| 11 | 前端断言 | ✅ **0 → 26**（`5218e10`）：node:test 零依赖；第一条测试即抓到 yi() 两个显示 bug | ≥10 条 | `npm test`（已入门禁第 6 步） |
-| 12 | 悬空 `plan §X` 引用 | ~350 | 0（恢复 spec 或改写） | `grep -rn "plan §" kagent/` |
+| 1 | 决策口径回测存在 | 🟡 已重跑（325 日数据集 → **256 个可评估交易日**）：**计划 519 / 成交 505 / 未成交 8**，毛胜率 **43.6%**，**逐笔 R 毛 +0.0248 / 净 −0.1024**，净胜率 **37.0%**，组合贡献净 **−0.0057R**，累计 −8.83%，最大回撤 10.30%。基准（171 天）：计划等权 −0.161%（超额 −0.157pct）· 涨停池等权 +1.471%（超额 −1.788pct）· 全 A 等权 −0.077%（超额 −0.241pct）。**仍缺**：样本外验证 | 见 P0-1b | `python -m scripts.run_backtest --plan-source judgement --cost-bps 15 --commission-bps 3 --stamp-bps 5 --benchmark --report var/backtest_judgement.json` |
+| 2 | 入场模板生效 | 🟡 部分：真实流通市值 + 候选池四路扩容；probe（256 日）**候选 924,256 / 可评估 825,293（89.29%）/ 形态命中 32,877（中军 6,771 / 回踩 26,106）/ data_missing=0 / mv_unfiltered=0 / 未成交 0**。**仍缺**：`scripts/diag_entry_setups.py`（验收脚本不存在）、`_CANDIDATE_KEYS` AST 测试、P75 定标与 `ENTRY_SETUP_CALIBRATION.md`（阈值仍 30 亿手拍）；市值 = 当前股本 × QFQ close（非时点） | 见 P0-1b | `python -m scripts.run_backtest … --benchmark`（含 probe 打印） |
+| 3 | 已结案判断数 | 🟡 56 条（eod 31 + legacy 25）里 **49 条 SUSPENDED / 真正有结论 7 条**；目标「≥30 且有结论」**未达**。验证状态持久化（`9d035a8`）+ 并发锁（D15-14）已修，需真跑数日 | ≥30 有结论 | 见 P0-3 |
+| 4 | `cause` 静默为空 | 🟡 旧数据 **25/26 仍空**；新写入自动带 cause。**原验证命令读 `r.get('result')` 而字段叫 `outcome` → 恒 0（假通过）**；改读 `outcome` 为 25 | 0 | `python -c "import json;rows=[json.loads(l) for l in open('data/memory/verdict_log.jsonl',encoding='utf-8')];print(sum(1 for r in rows if r.get('outcome') in ('confirmed','falsified') and not (r.get('cause') or '').strip()))"` |
+| 5 | 校准样本 n | 🟡 **n=5**（<30 未达）。展示层已修：`CalibrationStore(settings.calibration_store_path)` → 报 n=5（此前误报 n=0）；前端仍未渲染 `confidence_calibration` | ≥30 | `python -c "from kagent.live.judgements_parts.scoring import _calibrated_confidence as f;print(f(0.62))"` |
+| 6 | README 数字可复现 | 🟡 顶部区块由 `docs_metrics` 生成 + 门禁第 4 步（D15-14 重生成）；只保证该区块；「已知限制」已刷新（56/49/7、阶段 handler 现状、P2-2 未做、回测无样本外） | 区块 100% | `python -m scripts.docs_metrics --check` |
+| 7 | 契约漂移 | 🟡 生成层成立：20/20 模块 JSON + `types.gen.ts`（D15-14 修 `RuleHit` 同名冲突 → `IvRuleHit`）+ `types.ts` re-export `Contract` + gate 第 5 步 + `tsc --noEmit` 过。**页面尚未全量迁移到 `Contract.*`** | 生成层 0/20 | `scripts/test_gate.py` |
+| 8 | 测试污染生产缓存 | 🟡 代码已交付（`b35d233`）+ 回归测试；**本轮复跑时后端在跑，门禁报「未验证」** —— 不能算通过 | 0 | 停后端后 `python scripts/test_gate.py` |
+| 9 | `noop_jobs` | 🟡 **8 → 2**（`aaac575`）：6 个阶段 handler 已接；**D15-14 修了其中 4 个调错 API 的**（`svc.snapshot()`×3 / `watchlist.load()` / `holdings_store.load()`）→ 真实 payload 有数。剩 `sentinel_tick` / `plan_confirm_lock` 刻意 deferred；目标 0 未达 | 0 | `trigger_owners.check(noop_jobs=…)` |
+| 10 | `entered_kagent=true` 占比 | 🟡 **0 → 39,612 / 197,253 = 20.1%**（D15-14：= 被证据汇总采纳的命中；回填 4 个交易日）；`/api/v2/iv/day` 返回 `kagent_usage {total, entered, ratio}`；`_setups_for` 真把证据传给 `evaluate_setup`。**仍缺**：`IV_CONFLICT`、回测侧证据（plan_source 禁 import live）、12-15 扫描 all `no_data` | >0% 且 UI 可见 | `python -m scripts.iv_evidence_value --limit-days 4` / `/api/v2/iv/day/2026-12-14` |
+| 11 | 前端断言 | ✅ **0 → 26**（`5218e10`）：node:test 零依赖；**仅纯函数**（format 17 + desktop 9），组件级（BoardApp/MoreMenu/证据按钮）未测 | ≥10 | `npm test` |
+| 12 | 悬空 `plan §X` 引用 | 🟡 521 引用 / 387 可查 / **137 lost**；`plan_v1.md` 已存档；`plan_refs --check` 默认 max-lost 400 放行 → 目标 0 **未达** | 0 | `python -m scripts.plan_refs --check --max-lost 0`（当前会失败） |
+| 13 | **P2-2 事件推导** | ❌ **未做**：`reactor.py` / `test_reactor.py` / `replay_reactor.py` 都不存在；`poll_interval` 仍只按 phase；无 `triggered_by`。上一轮 `b10daac`「P2 全部完成」把 P2-2 改名成「区间证据」——错，已补本行 | ≥1 类预设外触发 + UI 可见 | 未开工 |
+| 14 | P1-6 桌面版 | 🟡 源码已进 main；D15-14 重建 `dist/Kagent/Kagent.exe` 并记录 git sha/校验（见 `docs/DESKTOP.md`）；旧分支已删除 | 构建配方可复现 | `powershell -File scripts/build_win.ps1` |
+| 15 | P4 卫生 | 🟡 82 处静默接 faults、ruff F401、plan 存档；D15-14：10 个零引用 `analysis/` 模块 + `rsi/` 整包 + postgres/redis stores + `cli.py` + `factor_by_percentile` 已删；`faults.record` 自递归已修；`event_bus` 已下沉到 `runtime/`。**137 lost 未清零**；api.py 拆分 / 循环依赖 2 项明确不做 | — | — |
 
----
+> 结论：18 项计划里，**回测口径与测量已真正成立（P0-1 部分/P0-2 部分）**，
+> **P1 可信度与 P3-2/P3-3 大体到位**；**P2 的「主动性」仍差三块**：
+> P2-2 完全未做、P2-4 修复后**尚未在线上重跑验证**、`entered_kagent` 只进 live 不进回测。
 
 # §8 · 复用已有成果（不要重造）
 

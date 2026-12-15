@@ -832,3 +832,124 @@ P3-1 真正完成需要：
 
 `ruff --fix` 删掉 `api.candidate_rows` 那次：**模块级再导出**被 F401 误判成未使用，
 全量立刻红 3 个。自动修复必须跑全量，且 `__init__.py` 这类导出文件要显式排除。
+
+## D15-14 审查后修复：三处「接了但没通」接上真实数据；R 口径改回逐笔
+
+> 2026-12-15 中午。依据：对 `6292f09..7382d6c`（40 提交 / 197 文件）的独立复核。
+
+复核发现 3 个**自报 ✅ 已交付、实际不生效**的 P2 项（P2-1 / P2-3 / P2-4），以及
+R 口径、回测数据过期、GBK 门禁等硬伤。本轮逐项修复；过程与证据如下。
+
+### 1）P2-1 区间证据：从 helper+测试 → 生产消费
+
+- 复核：`iv_evidence` 在生产代码 **0 import**；两个 `evaluate_setup` 调用点都没传
+  `iv_evidence`；`entered_kagent` 仍 **0 / 197,253**；`/iv/day` 没有 ratio。
+- 修：
+  - `live/api.py::_setups_for` 给候选票取当日证据并传 `evaluate_setup(iv_evidence=…)`
+    （只叠分 ±15，不改闸门）；
+  - `ivchannel/scan.py::scan_boundary` 落盘后调 `iv_evidence.refresh_entered_kagent(hday)`
+    回写 `entered_kagent`；
+  - `live/api_iv.py::iv_day` 增 `kagent_usage {total, entered, ratio}` + `entered_n/entered_ratio`。
+- **口径**：`entered_kagent=True` ⇔ 该条命中**被当日证据汇总采纳**（`ev.hits`：
+  每区间取最强、跨区间至多 3 条）。回填 4 个交易日：**39,612 / 197,253 = 20.1%**
+  （12-09 11,634/57,026 · 12-10 11,482/56,592 · 12-11 11,259/55,965 · 12-14 5,237/27,670）。
+  - 没采用「有证据的票的全部命中」（47%，≈ 全部 rule hit 行）——它和"有命中"没区分度。
+- 仍缺：回测（`plan_source`）**不 import live**（C-03 用 AST 钉死），所以回测没有 iv 加分；
+  `IV_CONFLICT` 未做；12-15 的 IV 扫描全部 `no_data`（分时取不到）→ 今日无新证据。
+
+### 2）P2-3 阶段 handler：修 5 处写错的 API
+
+- 复核：`svc.snapshot()`×3、`watchlist.load()`、`holdings_store.load()` **都不存在** →
+  `hasattr`/`except` 把错误变成「空快照」→ 12-15 早上的 `phase_marks` 里
+  auction/open30 payload **全 null**、premarket `watch_n=null`。
+- 修：`_snapshot()` → `market_snapshot()`；`watchlist.list_items()`；
+  `holdings_store.list_holdings()`。测试改为「payload 必须有数」+ 数据源 fixture
+  （此前那条 `monkeypatch.setattr(..., "snapshot", boom, raising=False)` 是围着 bug 写的）。
+- 实测：`open30("2026-12-15")` → `{up:1533, limit_up:31, fail_limit:30, fail_rate:0.4918, touched_limit:61}`。
+
+### 3）P2-4 覆盖率：真实快照下不再抛异常
+
+- 复核：`expected_from_snapshot` 把 `snap["indexes"]` 当 dict 用 `.get(code)`；
+  **真实快照是 list[dict]** → 每轮 `AttributeError`，线上 `except: pass` 吞掉 →
+  `coverage.rounds` **恒 0**；测试 fixture 恰好构造成 dict。
+- 修：`_index_map` 兼容 dict/list；kind 名对齐（`HOLDING_STOP` / `BREADTH_COLLAPSE`，
+  `T1_TRAP` 作为 `HOLDING_STOP` 别名）；止损用分板 `cost_stop_pct`；宽度阈值走
+  `threshold_config("monitor.breadth_weak_ratio", 0.30)`（与 monitor 同源，新增两个阈值键）；
+  去重抑制数 `AlertHub.count_would_suppress` → `suppressed_dedup`；连续 3 轮
+  should>0 & did==0 → `DATA_DEGRADED` 告警；`/health.data_source` 由新
+  `live/health_state.py` 写入（此前恒 `unknown/ok`）。
+- 实测：真实缓存快照 `reconcile` → `should=1 (BREADTH_COLLAPSE)` 且不抛异常。
+
+### 4）其他实测 bug 与口径
+
+- **verify_state 并发**：固定 `.tmp` + 无锁 → 线上 `live.verify.save` 的 `PermissionError
+  [WinError 32]` 在 10:00 / 10:37 / 10:43 各 1 次。修：进程内锁 + 唯一 tmp 名 + 3 次短重试
+  + `dict(self._state)` 快照；新增并发回归测试。
+- **校准展示层**：`scoring._calibrated_confidence` 里 `CalibrationStore()` 没传 path →
+  空内存库 → 永远报 `n=0`（`data/calibration.json` 里是 5）。修：传
+  `settings.calibration_store_path` → n=5。
+- **GBK 门禁**：默认控制台下 `test_plan_refs` 与门禁第 7 步因打印 `✅` 抛
+  `UnicodeEncodeError`（加 `PYTHONIOENCODING=utf-8` 才过 → 两种环境结论相反）。
+  修：新 `scripts/_console.py`，各脚本 `__main__` 里 `force_utf8()`；gate 给子进程
+  继承 `PYTHONIOENCODING=utf-8`；新增 `tests/test_console_encoding.py`。
+- **回测**：
+  - `r_multiple = weight × 收益/止损` → **口径错**：均 weight 0.059，使「净 −0.0067R」
+    只有逐笔真实 R（约 −0.10R）的 1/15，还被拿去和 0.41% 来回成本比。改为
+    `r_multiple = 收益/止损`（逐笔 R），另存 `weighted_r`（组合贡献）；summary 两份都给；
+    新增 `net_win_rate` / `n_judged` / `unfilled_n`；`pending_n` 改按 status 数（原恒 0）；
+    `caveats` 去掉过期的「未计成本」。
+  - `--benchmark` 的结果**只打印没写进报告** → `vs_benchmark.available` 恒 false；
+    现在写入 `summary.vs_benchmark` + `res.benchmarks`。
+  - `build_benchmarks` 的 `market_equal` 是 O(天数×股票×bar)（325×5585×245≈4.4 亿次比较）
+    → 重跑时进程 0xC0000005。改为 O(n) 预计算 `_ret_map`。
+  - CLI 的 commission/stamp 默认 3/5 → 默认等于偷偷扣 0.11%，与「默认不建模」自相矛盾；
+    改为默认 0。对外结论仍用 `--cost-bps 15 --commission-bps 3 --stamp-bps 5`。
+- **`faults.record` 自递归**：except 里又调 `faults.record` → 改为 `return`。
+- **`event_bus` 下沉**：`runtime/driver.py`、`runtime/scheduler.py` 反向 import
+  `kagent.api.event_bus` → 实现搬到 `kagent/runtime/event_bus.py`，api 留 shim。
+- **P1-5 死代码**：10 个零引用 `analysis/` 模块（+各自测试）、`kagent/rsi/` 整包、
+  `memory/postgres_store.py`、`memory/redis_store.py`、`cli.py`（+pyproject `kagent-record`）、
+  `regime.factor_by_percentile` 全部删除。`ANALYSIS_WIRING_STATUS.md` 重写为明确决定。
+  **订正**：上一轮 review 说 `roles.py` / `breadth.main_net_yi` 不存在是误报 —— 两者真实存在。
+- **P1-3**：`gen_types._collect` 遇到同名不同义直接 `continue`，把 iv 版 `RuleHit` 静默丢掉
+  （`IntervalFeature.hits` 被推断成 base 版）→ 冲突时加模块前缀改名（`IvRuleHit`）并重写 `$ref`；
+  `types.ts` 现在真正 `export type { Contract } from './types.gen'`；`package.json` 增
+  `gen:types`。`tsc --noEmit` 通过。
+
+## D15-15 回测重跑（2026-12-15）：逐笔 R 口径下的新数字
+
+**命令**：`python -m scripts.run_backtest --plan-source judgement --cost-bps 15 --commission-bps 3 --stamp-bps 5 --benchmark --report var/backtest_judgement.json`
+**数据**：`data/history` 实测 **325 个交易日**（2025-08-12 ~ 2026-12-15，5585 只）；其中 breadth n≥100 的
+**256 个可评估交易日**（跳过 83 天：regime/门控挡掉）；耗时 354.7s。
+（此前 §7 写的 317 日 / 257 日 / 数据已重建的 290 日 都是不同时间点的读数，**以本次产物为准**。）
+
+### 决策口径（judgement）
+
+| 指标 | 值 |
+|---|---|
+| 计划笔数 `n_judged` | **519** |
+| 成交 | **505**（未成交 8 / 待定 0） |
+| 毛胜率 / 净胜率 | **43.6%** / **37.0%** |
+| 逐笔 R 毛 / 净 | **+0.0248** / **−0.1024** |
+| 组合贡献（weighted_r）毛 / 净 | +0.0017 / **−0.0057** |
+| 累计 / 最大回撤 | −8.83% / 10.30% |
+| 按 regime | STRUCTURE 290 笔 39.0% · TREND 215 笔 49.8% · DEFENSE 0 笔 |
+| 按模板 · 回踩确认 | 437 笔 · 胜率 43.7% · 逐笔 R 毛 +0.0307 / 净 −0.1058 · 净胜率 36.6% |
+| 按模板 · 中军蓄势 | 68 笔 · 胜率 42.6% · 逐笔 R 毛 −0.0132 / 净 −0.0806 · 净胜率 39.7% |
+| 基准（171 天，等权） | 计划等权 −0.161% → 超额 **−0.157pct**；涨停池等权 +1.471% → 超额 **−1.788pct**；全 A 等权 −0.077% → 超额 **−0.241pct** |
+| probe | 候选 924,256 / 可评估 825,293（89.29%）/ setup_hit 32,877（中军 6,771 / 回踩 26,106）/ data_missing 0 / mv_unfiltered 0 / not_tradable 0 / regime_blocked 83 天 |
+
+### 代理口径（proxy，次日开盘买入涨停池）
+
+计划 762 / 成交 421 / 未成交 157；毛胜率 34.4% / 净胜率 32.3%；逐笔 R 毛 **−0.2149** / 净 **−0.2687**；
+加权净 −0.0155R；最大回撤 39.28%；基准：涨停池等权 +1.481% vs 策略 −1.992%（超额 −3.473pct，189 天）。
+
+### 结论（与上一版不同的地方）
+
+- 两种口径的**净期望都为负**。逐笔口径下「净 −0.10R」≈ 每笔亏 0.1 个止损幅度
+  （6% 止损 → 约 −0.6%），而不是上一版说的「−0.0067R 已贴近零」。
+- **跑输全部三组基准**：计划等权 −0.157pct · 涨停池等权 −1.788pct · 全 A 等权 −0.241pct。
+- 上一版「中军 486 笔 / 毛 +0.0034 / 净 −0.0006」「回踩 513 笔 / 净 −0.0067」是旧配置 + 加权口径
+  的数字，**全部作废**；策略库 H-001/H-002/H-003 已按本表重写。
+- 这是在同一份数据上做的回测（模板排序等调整也看过它）→ **不是样本外**，不能当「有效」的证据。
+

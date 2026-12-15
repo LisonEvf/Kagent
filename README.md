@@ -60,11 +60,11 @@
 
 | 数字 | 值 | 来源 |
 |---|---|---|
-| 自动化测试 | **2234 项收集**（`pytest --collect-only`） | 本次生成时实测 |
+| 自动化测试 | **2152 项收集**（`pytest --collect-only`） | 本次生成时实测 |
 | 区间扫描落盘 | **197,253 行 / 4 个交易日** | `var/iv/*.parquet` 实读 |
-| 决策口径回测 | 513 笔，胜率 43.9%，净期望 -0.0067R | `var/backtest_judgement.json`（扣费口径 `slippage 15bps/side + commission 3bps/side + stamp 5bps = 0.4100%/round-trip`） |
-| 代理口径回测（**不能用于评价系统**） | 335 笔，胜率 35.8%，净期望 -0.0055R | `var/backtest_proxy_cost.json` |
-| 已结案判断 | **56 条**（另有盘中轨迹 672 条，**不计入结案**） | `data/memory/judgement_history.jsonl` |
+| 决策口径回测 | 505 笔（计划 519）· 毛胜率 43.6% / 净胜率 37.0% · **逐笔 R** 毛 +0.0248 / 净 -0.1024（组合贡献净 -0.0057） | `var/backtest_judgement.json`（slippage 15bps/side + commission 3bps/side + stamp 5bps = 0.4100%/round-trip） |
+| 代理口径回测（**不能用于评价系统**） | 421 笔，毛胜率 34.4%，逐笔 R 净 -0.2687 | `var/backtest_proxy_open_cost.json` |
+| 日终判断行 | **56 条**（其中 **SUSPENDED 49** / 有结论 7；另有盘中轨迹 676 条，**不计入**） | `data/memory/judgement_history.jsonl` |
 | 置信度校准样本 | 5 条（**低于 30，不足以校准**） | `data/calibration.json` |
 <!--METRICS:END-->
 
@@ -442,13 +442,16 @@ python run_backend.py 8000
 | 限制 | 现状 |
 |---|---|
 | **没有离线推送通道** | 全仓无 smtp/webhook/钉钉/飞书；**用户不打开页面 = 告警没发生** |
-| **决策口径回测净期望为负** | 257 个交易日、513 笔、胜率 43.9%、净期望 **−0.0067R**。最好的配置（仅中军模板）也是 −0.0006R。**这套规则目前没有被证明能赚钱** |
-| **已结案判断太少** | 51 条（eod）对 635 条盘中轨迹 —— 样本量不足以支撑任何统计结论 |
-| **置信度不是概率** | 校准样本仅 5 条（门槛 30），界面上的 `0.87` 是公式分，不能当概率读 |
-| **部分阶段 job 未接线** | `premarket/auction/open30/t_window/close_pipeline` 等仍指向 `_noop` |
-| **`kagent/analysis/` 多数未接线** | 12 个模块中仅少数进入主链路，其余有书面决定（见 `docs/ANALYSIS_WIRING_STATUS.md`） |
-| **跨市场联动未接** | 数据源实测全空（期指/美股/港股/国际指数均返回 `[]`），**决定不接**而非遗忘 |
-| **契约快照非实时** | `docs/contracts/json/*` 为按需导出，不等于"零漂移" |
+| **决策口径回测净期望为负** | 256 个可评估交易日、计划 519 / 成交 505、毛胜率 43.6%、**逐笔 R 毛 +0.0248 / 净 −0.1024**（净胜率 37.0%、组合贡献净 −0.0057R、累计 −8.83%）。跑输三组基准（计划等权 −0.157pct / 涨停池等权 −1.788pct / 全 A −0.241pct）。**这套规则目前没有被证明能赚钱** |
+| **有结论的判断太少** | 56 条 eod/legacy 里 **49 条是 SUSPENDED**、真正有结论仅 **7 条** —— 样本量不足以支撑任何统计结论。验证状态持久化已修（2026-12-15），待真跑数日 |
+| **置信度不是概率** | 校准样本仅 5 条（门槛 30），界面上的 `0.87` 是公式分，不能当概率读。展示层已能报出 n（此前误报 n=0） |
+| **阶段 job 只做事实采集** | 6 个阶段 handler 已接（payload 实测有数）；`sentinel_tick` / `plan_confirm_lock` 仍 deferred。handler **不做判定**，判断仍由 `journal`/pulse 负责 |
+| **`kagent/analysis/` 只保留 2 个** | 仅 `sector_rotation` / `sentiment_cycle` 进入主链；其余 10 个零引用模块已删除（D15-14，见 `docs/ANALYSIS_WIRING_STATUS.md`） |
+| **跨市场联动已删** | 数据源实测全空（期指/美股/港股/国际指数均返回 `[]`）→ 模块已删除，结论留档 |
+| **P2-2 事件推导未做** | 「预设触发 → 推导触发」的 reactor（分时斜率/异常形态临时插入判断窗口）**没有开工**；`poll_interval` 仍只按阶段。上一轮计划把它算进「P2 全部完成」是错的 |
+| **区间证据只进 live 入场模板** | `entered_kagent=True` 39,612/197,253（20.1%，= 被证据汇总采纳的命中）；**回测侧不加分**（`plan_source` 禁 import live）；`IV_CONFLICT` 未做 |
+| **回测没有样本外** | 决策口径回测是同一份历史数据上做的（模板排序等调整也在同一份数据上看过）→ 数字只说明「这套规则在这 325 天里怎样」，不是样本外验证 |
+| **契约同源只到生成层** | `docs/contracts/json/*` 由生成器导出 + 门禁校验；`types.gen.ts` 已生成并被 `types.ts` re-export（`Contract` 命名空间）。**页面尚未全量迁移到 `Contract.*`**，UI 手写类型仍在 |
 
 ---
 

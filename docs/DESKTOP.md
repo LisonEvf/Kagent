@@ -150,3 +150,18 @@ pointerdown（指针在状态条矩形内）
    最大化仍可用，缩放能力默认关闭（原因见上面的坑表）。
 4. **前端自绘窗口按钮**（`frontend/src/components/WindowControls.tsx`）：
    只在 `window.pywebview` 存在时渲染，浏览器开发时完全不受影响。
+
+## 构建记录（可核对）
+
+> `dist/` 在 `.gitignore` 里（exe 86MB 不进 git），所以用 sha256 + git 版本核对本地产物。
+
+| 项 | 值 |
+|---|---|
+| 构建时间 | 2026-12-15 12:47 |
+| 源码版本 | `33fd4ae`（main，D15-14 修复后；含 types.gen.ts 的 `IvRuleHit` 改名） |
+| `Kagent.exe` sha256 | `FB9A6D1F5FF9A790333C1566A6EA423ECF016E1548F4E98463698074369D5E4D` |
+| `Kagent.exe` 大小 | 27,128,795 bytes（整套 `dist/Kagent` 87.1 MB） |
+| 构建命令 | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_win.ps1 -SkipInstall` |
+| 冒烟 | 前端产物 `_internal/web` 在包、opentdx 37 文件、WebView2 绑定在包 |
+
+**上一版 exe 是 2026-12-08 06:11 的**（落后 82 个提交，且没有 sha）。本版由 D15-14 重建。
