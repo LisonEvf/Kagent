@@ -202,7 +202,11 @@ def main() -> int:
     for line in (proc.stdout or "").splitlines()[::-1]:
         if " in " in line and ("passed" in line or "failed" in line):
             try:
-                seconds = float(line.rsplit(" in ", 1)[1].rstrip("s").strip())
+                # 形如 ``2217 passed, 2 deselected in 67.48s (0:01:07)``：
+                # 超过 60s 后 pytest 会追加 ``(M:SS)``，直接 rstrip("s") 解析不了。
+                # 用正则只取 ``in`` 之后的第一段数字。
+                m = re.search(r"\bin\s+([\d.]+)s", line)
+                seconds = float(m.group(1)) if m else None
             except ValueError:
                 pass
             break
