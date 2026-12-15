@@ -56,10 +56,10 @@ def main() -> None:
                     help="[proxy] 回踩挂单 or 次日开盘买入")
     ap.add_argument("--cost-bps", type=float, default=0.0,
                     help="单边滑点（基点）。0 = 不建模；建议对外结论用 15")
-    ap.add_argument("--commission-bps", type=float, default=3.0,
-                    help="单边佣金（基点，默认 3）")
-    ap.add_argument("--stamp-bps", type=float, default=5.0,
-                    help="卖出印花税（基点，默认 5）")
+    ap.add_argument("--commission-bps", type=float, default=0.0,
+                    help="单边佣金（基点，默认 0 = 不建模；对外结论用 3）")
+    ap.add_argument("--stamp-bps", type=float, default=0.0,
+                    help="卖出印花税（基点，默认 0 = 不建模；对外结论用 5）")
     args = ap.parse_args()
 
     from kagent.strategy import backtest, history_dataset, plan_source
@@ -109,6 +109,12 @@ def main() -> None:
         for name, bmap in benches.items():
             bench_report[name] = backtest.compare_benchmark(
                 backtest._to_day_results(res["per_day"]), bmap)
+        # D15-14：此前 bench_report 只打印、**没有写进报告** → JSON 里
+        # ``vs_benchmark.available`` 永远是 False。现在把「计划标的等权」
+        # 写进 summary（三组对照打印在 stdout，完整数据留在 bench_report）。
+        res["summary"]["vs_benchmark"] = bench_report.get(
+            "plan_equal", {"available": False, "note": "无 plan_equal 基准"})
+        res["benchmarks"] = bench_report
 
     meta = s.get("plan_source") or {}
     # 口径标签必须打在最前面：读者第一眼要知道「这些数字是谁选的标的」
@@ -129,7 +135,8 @@ def main() -> None:
     print(f"  交易日        {s['days_total']}（跳过 {s['days_skipped']}）")
     for reason in s["days_skipped_reason"]:
         print(f"    跳过原因：{reason}")
-    print(f"  成交笔数      {s['filled_n']}（未平仓/待定 {s['pending_n']}）")
+    print(f"  计划笔数      {s.get('n_judged', 0)}（来源给出的计划）")
+    print(f"  成交笔数      {s['filled_n']}（未成交 {s.get('unfilled_n', 0)} / 待定 {s['pending_n']}）")
     if s["filled_n"] == 0:
         # 0 笔 = 结论，不是成功。「跑完了、0 成交」与「跑不起来」在报告里必须可区分。
         print("  " + "-" * 68)
@@ -145,10 +152,16 @@ def main() -> None:
     print(f"  胜负          {s['wins']} 胜 / {s['losses']} 负")
     print(f"  胜率          {s['win_rate']:.1%}" if s["win_rate"] is not None else "  胜率          —")
     if s["expectancy_r"] is not None:
-        print(f"  期望          {s['expectancy_r']:+.4f} R")
+        extra = ""
+        if s.get("net_win_rate") is not None:
+            extra = f"  净胜率 {s['net_win_rate']:.1%}"
+        print(f"  期望(逐笔 R)  {s['expectancy_r']:+.4f} R{extra}")
     if s.get("expectancy_r_net") is not None and s.get("cost_applied_n"):
-        print(f"  期望(扣费)    {s['expectancy_r_net']:+.4f} R"
+        print(f"  期望(逐笔净)  {s['expectancy_r_net']:+.4f} R"
               f"   （{s['cost_applied_n']} 笔已扣费）")
+    if s.get("expectancy_weighted_r_net") is not None:
+        print(f"  组合贡献(净)  {s['expectancy_weighted_r_net']:+.4f} R"
+              f"（weighted_r；与 total_return_pct 同尺度）")
     print(f"  累计(T+1)     {s['total_return_pct']:+.2f}%   最大回撤 {s['max_drawdown']:.2%}")
     print(f"  样本充足      {'是' if s['sufficient'] else '否（< ' + str(s['min_days']) + ' 个交易日）'}")
 
@@ -188,6 +201,22 @@ def main() -> None:
     print(f"  · 标的来源：{meta.get('label')}")
     print(f"\n耗时 {time.time() - t0:.1f}s")
 
+    # D15-14：诊断计数（probe）此前只在「0 笔成交」时打印，正常跑完反而看不到
+    # 「候选多少 / 多少可评估 / 多少命中」—— 没有它，§7 里那些数字无法当场核对。
+    if hasattr(source, "probe"):
+        try:
+            pr = source.probe()
+            print("\n-- 决策来源诊断（probe）--")
+            print(f"  天数 {pr.get('days')} | 候选 {pr.get('candidates_seen')} | "
+                  f"可评估 {pr.get('evaluable')}（{pr.get('evaluable_share')}）")
+            print(f"  形态命中 {pr.get('setup_hit')}（中军 {pr.get('zb_hit')} / "
+                  f"回踩 {pr.get('pb_hit')}） | 缺数据淘汰 {pr.get('data_missing')} | "
+                  f"未过滤市值 {pr.get('mv_unfiltered', 0)}")
+            print(f"  次日买不到 {pr.get('not_tradable')} | 被 regime/门控挡掉 "
+                  f"{pr.get('regime_blocked')} 天")
+        except Exception as exc:  # noqa: BLE001 - 诊断打印失败不影响主结果
+            print(f"  （probe 不可用：{type(exc).__name__}: {exc}）")
+
     if args.top:
         print("\n" + "=" * 72)
         print(f"前 {args.top} 天明细")
@@ -210,4 +239,10 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    try:
+        from scripts._console import force_utf8
+    except ImportError:  # 直接 python scripts/x.py 运行时
+        from _console import force_utf8
+
+    force_utf8()
     main()

@@ -174,14 +174,14 @@ class JudgementSource:
 
     ## 已知简化（必须写在结论旁边，不能假装没有）
 
-    - **没有板块归属**：``entry_setups`` 的「主线内」上下文是 ``sector_limit_ups``，
-      需要板块成分，历史数据集里有 ``boards.json`` 但没有「当日板块涨停数」，
-      这里给 **0**（= 模板只按个股形态判断）。这会让候选**偏少**而不是偏多。
+    - **板块上下文是反算的**：``entry_setups`` 的「主线内」上下文是
+      ``sector_limit_ups``；历史数据集有 ``boards.json`` → 由
+      ``_sector_limit_up_counts`` 反算板块内当日涨停家数（口径与实盘略有差异）。
     - **主力净流入缺失**：历史日 K 没有主力资金字段，``main_net_yi`` 给 ``None``；
-      ``entry_setups`` 对 ``None`` 的处理是「不因资金流淘汰」（它会判 ``-∞`` 吗？
-      见 ``evaluate_setup`` 内 ``main_net_yi`` 分支），本模块在 ``probe()`` 里如实统计。
-    - **市值缺失**：见 D15-05（``total_market_cap_ab``），中军模板会因此**全部淘汰**。
-      本模块把这类淘汰单独计数成 ``data_missing``，**与「真的不是中军」分开报**。
+      ``entry_setups`` 对 ``None`` 的处理是「不因资金流淘汰」。
+    - **市值是派生的、不是时点值**（D15-08）：``float_mv_yi`` = ``shares.json`` 的
+      当前流通股本 × 当日收盘（固定股本、变动股价）。仍缺市值时计 ``data_missing``，
+      **与「真的不是中军」分开报**；``mv_unfiltered`` 只在显式开候选通道时出现（默认关闭）。
     """
 
     kind: str = "judgement"
@@ -209,9 +209,9 @@ class JudgementSource:
     #: 这两项**故意做成可读的类属性**，因为它们是「决策口径回测为什么可能为 0」的
     #: 直接原因，必须能被报告读到、被文档引用，而不是藏在一个 None 里。
     DATA_GAPS = (
-        "市值（mv_yi / total_market_cap_ab）：历史日 K 没有该字段 → "
-        "中军蓄势模板的「市值 ≥30 亿」硬闸门必然淘汰，命中数恒为 0。"
-        "本口径默认把市值降级为「未知（未过滤）」，故命中必须标注 mv_unfiltered",
+        "市值口径：历史日 K 没有市值字段 → 用 data/history/shares.json（当前流通股本）"
+        " × 当日收盘 派生 float_mv_yi（D15-08）。固定股本、变动股价：送转/增发处会失真"
+        "（split_suspects 尚未量化）；不是时点股本。",
         "板块上下文（sector_limit_ups）：历史数据集有 boards.json 但无「当日板块涨停数」"
         " → 由 boards.json 反算（板块内当日涨停家数），口径与实盘略有差异",
     )

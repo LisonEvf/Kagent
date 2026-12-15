@@ -71,13 +71,15 @@ class DayResult:
     signals: list = field(default_factory=list)
     #: 当天的标的是谁选的（``proxy`` / ``judgement`` / ``empty``）——D15-01
     source: str = ""
+    #: 当日来源给出的计划笔数（``n_judged`` 的分子来源）——D15-14
+    n_plans: int = 0
 
     def to_dict(self) -> dict:
         return {
             "date": self.date, "regime": self.regime, "regime_score": self.regime_score,
             "gate": self.gate, "max_total": self.max_total, "action": self.action,
             "status": self.status, "reason": self.reason, "signals": self.signals,
-            "source": self.source,
+            "source": self.source, "n_plans": self.n_plans,
         }
 
 
@@ -219,7 +221,7 @@ def run_backtest(
 
         dr = DayResult(date=date, regime=rg.state, regime_score=rg.score,
                        gate=gate_obj.verdict, max_total=max_total, action=action,
-                       source=day_source)
+                       source=day_source, n_plans=len(plans))
         if rg.state == regime.REGIME_DATA_MISSING:
             dr.status = "skipped"
             dr.reason = "证据不足（可用因子 <2），无仓位可分配"
@@ -254,7 +256,13 @@ def run_backtest(
             # 会让 r_multiple 与 r_multiple_net 完全相同（实测踩到：335 笔
             # 扣费前后期望都是 −0.0055R，成本看似生效、实则只扣了一次且扣错了口径）。
             r1 = (sig.get("returns") or {}).get("1")
-            sig["r_multiple"] = round(weight * (float(r1) / 100.0) / stop_pct, 4) if r1 is not None else None
+            # D15-14：``r_multiple`` = **逐笔 R**（离场收益 / 止损幅度），不再乘 weight。
+            # 此前乘了 weight（均值 0.059）→ 「净 −0.0067R」被拿去和 0.41% 的来回
+            # 成本比，两个口径不同尺度（逐笔实际是 −0.10R）。组合贡献另存
+            # ``weighted_r``，汇总里两份都给。
+            per_trade_r = (float(r1) / 100.0) / stop_pct if r1 is not None else None
+            sig["r_multiple"] = round(per_trade_r, 4) if per_trade_r is not None else None
+            sig["weighted_r"] = round(weight * per_trade_r, 4) if per_trade_r is not None else None
             # 把**毛**离场收益也存一份：``exit_return`` 读的是 ``returns``，
             # 而 ``apply`` 是原地扣费的 —— 不存这一份，汇总里的「毛均收益」
             # 会等于「净均收益」（实测踩到：per_trade_raw_pct 与 net 全同为 -0.0569）。
@@ -264,8 +272,10 @@ def run_backtest(
             sig["cost_pct"] = cost.apply(sig.get("returns") or {})
             # 以 R 计的收益（扣费后）：离场日收益 / 止损幅度
             rc = _net_exit_return(sig)
-            sig["r_multiple_net"] = (round(weight * (float(rc) / 100.0) / stop_pct, 4)
-                                     if rc is not None else None)
+            per_trade_r_net = (float(rc) / 100.0) / stop_pct if rc is not None else None
+            sig["r_multiple_net"] = round(per_trade_r_net, 4) if per_trade_r_net is not None else None
+            sig["weighted_r_net"] = (round(weight * per_trade_r_net, 4)
+                                     if per_trade_r_net is not None else None)
             dr.signals.append(sig)
         per_day.append(dr)
 
@@ -374,6 +384,8 @@ def _to_day_results(per_day: list[dict]) -> list[DayResult]:
             gate=str(d.get("gate") or ""), max_total=float(d.get("max_total") or 0.0),
             action=str(d.get("action") or ""), status=str(d.get("status") or "ok"),
             reason=str(d.get("reason") or ""), signals=list(d.get("signals") or []),
+            source=str(d.get("source") or ""),
+            n_plans=int(d.get("n_plans") or 0),
         ))
     return out
 
@@ -397,17 +409,33 @@ def build_benchmarks(days: list[dict], ds=None) -> dict[str, dict[str, dict[str,
     out: dict[str, dict[str, dict[str, float]]] = {
         "plan_equal": {}, "pool_equal": {}, "market_equal": {}}
 
-    def _next_ret(bars: list[dict], date: str) -> float | None:
-        idx = next((i for i, b in enumerate(bars) if b.get("d") == date), None)
-        if idx is None or idx + 1 >= len(bars):
-            return None
-        cur, nxt = bars[idx], bars[idx + 1]
-        try:
-            c0 = float(cur.get("c") or 0)
-            c1 = float(nxt.get("c") or 0)
-        except (TypeError, ValueError):
-            return None
-        return round((c1 / c0 - 1) * 100, 4) if c0 > 0 and c1 > 0 else None
+    def _ret_map(bars: list[dict]) -> dict[str, float]:
+        """一次遍历算出 {date: 次日收盘收益%}。
+
+        D15-14：旧实现每个 (day, code) 都 ``next(i for i,b in enumerate(bars) ...)``
+        —— 290 天 × 5582 只 × 245 根 ≈ **4 亿次比较**，benchmark 一开就跑了
+        数分钟并导致进程 0xC0000005。这里改成 O(n) 预计算。
+        """
+        out: dict[str, float] = {}
+        for i in range(len(bars) - 1):
+            cur, nxt = bars[i], bars[i + 1]
+            date = str(cur.get("d") or "")
+            if not date:
+                continue
+            try:
+                c0 = float(cur.get("c") or 0)
+                c1 = float(nxt.get("c") or 0)
+            except (TypeError, ValueError):
+                continue
+            if c0 > 0 and c1 > 0:
+                out[date] = round((c1 / c0 - 1) * 100, 4)
+        return out
+
+    # 全 A 的次日收益表只算一次（按 code），避免在日循环里重扫
+    mkt_maps: dict[str, dict[str, float]] = {}
+    if ds is not None:
+        for code, bars in ds.klines.items():
+            mkt_maps[str(code)] = _ret_map(list(bars or []))
 
     for day in days:
         date = str(day.get("date") or "")
@@ -415,7 +443,7 @@ def build_benchmarks(days: list[dict], ds=None) -> dict[str, dict[str, dict[str,
         plans = day.get("plans") or []
         d_plan = {}
         for p in plans:
-            r = _next_ret(bars_map.get(str(p.get("code"))) or [], date)
+            r = _ret_map(list(bars_map.get(str(p.get("code"))) or [])).get(date)
             if r is not None:
                 d_plan[str(p.get("code"))] = r
         if d_plan:
@@ -425,16 +453,16 @@ def build_benchmarks(days: list[dict], ds=None) -> dict[str, dict[str, dict[str,
             code = str(s.get("code") or "")
             if not code:
                 continue
-            r = _next_ret((ds.klines.get(code) if ds is not None else None)
-                          or bars_map.get(code) or [], date)
+            bars = (ds.klines.get(code) if ds is not None else None) or bars_map.get(code) or []
+            r = (_ret_map(list(bars)).get(date) if bars else None)
             if r is not None:
                 d_pool[code] = r
         if d_pool:
             out["pool_equal"][date] = d_pool
-        if ds is not None:
+        if mkt_maps:
             d_mkt = {}
-            for code, bars in ds.klines.items():
-                r = _next_ret(bars, date)
+            for code, rm in mkt_maps.items():
+                r = rm.get(date)
                 if r is not None:
                     d_mkt[code] = r
             if d_mkt:
@@ -522,7 +550,10 @@ def summarize(per_day: list[DayResult]) -> dict:
     skipped = [d for d in per_day if d.status == "skipped"]
     wins = [s for s in filled if s.get("win")]
     losses = [s for s in filled if s.get("win") is False]
-    pending = [s for s in filled if s.get("win") is None]
+    # D15-14：``pending_n`` 此前拿「filled 里 win 为 None」来数 —— 实测恒为 0，
+    # 而 signals 里明确有 3 条 ``status="pending"``。改为按 status 数。
+    pending = [s for d in per_day for s in d.signals if s.get("status") == "pending"]
+    unfilled = [s for d in per_day for s in d.signals if s.get("status") == "not_filled"]
 
     # 按 regime 分组胜率（回测的核心产出：哪类市场里这套规则有效）
     by_regime: dict[str, dict] = {}
@@ -596,9 +627,17 @@ def summarize(per_day: list[DayResult]) -> dict:
             b["wins"] += 1
         elif s.get("win") is False:
             b["losses"] += 1
-    for b in by_kind.values():
+    for k, b in by_kind.items():
         dec = b["wins"] + b["losses"]
         b["win_rate"] = round(b["wins"] / dec, 4) if dec else None
+        # D15-14：模板归因不能只有胜率 —— 没有 R 就回答不了「哪个模板给的正期望」。
+        rows_k = [s for s in filled if str(s.get("setup_kind") or "unknown") == k]
+        rg = [s["r_multiple"] for s in rows_k if s.get("r_multiple") is not None]
+        rn = [s["r_multiple_net"] for s in rows_k if s.get("r_multiple_net") is not None]
+        b["expectancy_r"] = round(sum(rg) / len(rg), 4) if rg else None
+        b["expectancy_r_net"] = round(sum(rn) / len(rn), 4) if rn else None
+        b["net_win_rate"] = (round(sum(1 for x in rn if x > 0) / len(rn), 4)
+                             if rn else None)
 
     # D11-25：**逐笔口径**（不累乘、不假设天天满仓），与上面的权益曲线互为对照。
     # 权益曲线按「每天 3 只 × 仓位权重」连续复利，隐含「天天都有 3 个可成交标的」；
@@ -620,6 +659,21 @@ def summarize(per_day: list[DayResult]) -> dict:
                      if s.get("r_multiple_net") is not None]
     net_expectancy = (round(sum(net_multiples) / len(net_multiples), 4)
                       if net_multiples else None)
+    # 组合贡献口径（weight × 逐笔 R）：与 total_return_pct 同尺度
+    weighted_multiples = [s.get("weighted_r", s.get("r_multiple"))
+                          for s in filled
+                          if s.get("weighted_r", s.get("r_multiple")) is not None]
+    weighted_net = [s.get("weighted_r_net", s.get("r_multiple_net"))
+                    for s in filled
+                    if s.get("weighted_r_net", s.get("r_multiple_net")) is not None]
+    weighted_exp = (round(sum(weighted_multiples) / len(weighted_multiples), 4)
+                    if weighted_multiples else None)
+    weighted_exp_net = (round(sum(weighted_net) / len(weighted_net), 4)
+                        if weighted_net else None)
+    # 净胜率：扣费后仍为正的占比（毛胜率会把成本赚回来的输单算成赢）
+    net_win_rate = (round(sum(1 for x in net_multiples if x > 0) / len(net_multiples), 4)
+                    if net_multiples else None)
+    n_judged = sum(int(getattr(d, "n_plans", 0) or 0) for d in per_day)
     net_raw = None
     if cost_hits:
         nr = [exit_return(s) for s in filled]      # 扣费后（原地改过的 returns）
@@ -632,6 +686,8 @@ def summarize(per_day: list[DayResult]) -> dict:
         "days_skipped_reason": sorted({d.reason for d in skipped if d.reason}),
         "filled_n": len(filled),
         "pending_n": len(pending),
+        "unfilled_n": len(unfilled),
+        "n_judged": n_judged,
         "wins": len(wins), "losses": len(losses),
         "win_rate": round(len(wins) / decided, 4) if decided else None,
         "expectancy_r": round(sum(r_multiples) / len(r_multiples), 4) if r_multiples else None,
@@ -646,6 +702,9 @@ def summarize(per_day: list[DayResult]) -> dict:
         # 扣费口径（只有传了 --cost-bps/--commission-bps/--stamp-bps 才不同）
         "cost_applied_n": len(cost_hits),
         "expectancy_r_net": net_expectancy,
+        "net_win_rate": net_win_rate,
+        "expectancy_weighted_r": weighted_exp,
+        "expectancy_weighted_r_net": weighted_exp_net,
         "per_trade_raw_pct_net": net_raw,
         "exit_histogram": exit_hist,
         "by_setup_kind": by_kind,
@@ -654,11 +713,15 @@ def summarize(per_day: list[DayResult]) -> dict:
         "sufficient": len(per_day) >= MIN_DAYS,
         "min_days": MIN_DAYS,
         "caveats": [
-            "胜率以 T+1 收盘判定；未计手续费与滑点（成交假设沿用 ledger 口径）",
+            ("胜率以 T+1 收盘判定、毛口径（net_win_rate 为扣费后）；成本 "
+             f"{cost_hits[0].get('cost_pct')}%/round-trip")
+            if cost_hits else
+            "胜率以 T+1 收盘判定；未计手续费与滑点（cost_model=unmodeled）",
             "凯利使用保守先验胜率（不是回测结果），避免样本内自欺",
             "total_return_pct 按「每天 3 只 × 仓位权重」连续复利，隐含「天天满仓」；"
             "真实交易中空仓与出手交替，请以 per_trade_mean_pct 作为更保守的参照",
             "fill_quality=optimistic 的成交在真实盘中可能排不到，胜率需相应打折",
+            "r_multiple 为逐笔 R（收益/止损幅度）；weighted_r 为组合贡献口径（× weight），两者不可混比",
         ],
     }
 

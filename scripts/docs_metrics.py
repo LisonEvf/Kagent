@@ -81,7 +81,7 @@ def _backtest() -> dict:
     out: dict = {}
     for name, path in (
         ("judgement", ROOT / "var" / "backtest_judgement.json"),
-        ("proxy_cost", ROOT / "var" / "backtest_proxy_cost.json"),
+        ("proxy_cost", ROOT / "var" / "backtest_proxy_open_cost.json"),
     ):
         if not path.exists():
             continue
@@ -91,9 +91,12 @@ def _backtest() -> dict:
             continue
         out[name] = {
             "n": s.get("filled_n"),
+            "n_judged": s.get("n_judged"),
             "win_rate": s.get("win_rate"),
+            "net_win_rate": s.get("net_win_rate"),
             "r_gross": s.get("expectancy_r"),
             "r_net": s.get("expectancy_r_net"),
+            "weighted_r_net": s.get("expectancy_weighted_r_net"),
             "source": (s.get("plan_source") or {}).get("kind"),
             "cost_model": (s.get("plan_source") or {}).get("cost_model"),
         }
@@ -115,7 +118,8 @@ def _judged() -> dict:
     **把轨迹当结案，等于把「说了 635 次」当成「判对/判错 686 次」**
     ——这正是复盘里批评的那类自欺。
     """
-    out = {"eod": 0, "trail": 0, "legacy": 0, "total": 0}
+    out = {"eod": 0, "trail": 0, "legacy": 0, "total": 0,
+           "suspended": 0, "concluded": 0}
     p = ROOT / "data" / "memory" / "judgement_history.jsonl"
     if not p.exists():
         return out
@@ -133,6 +137,11 @@ def _judged() -> dict:
         else:
             out["legacy"] += 1       # 早期日终行（无 mode 字段）
         out["total"] += 1
+        st = str(r.get("status") or "").upper()
+        if st == "SUSPENDED":
+            out["suspended"] += 1
+        elif st in ("CONFIRMED", "FALSIFIED"):
+            out["concluded"] += 1
     return out
 
 
@@ -177,18 +186,23 @@ def render(m: dict) -> str:
     if "judgement" in bt:
         b = bt["judgement"]
         rn = b.get("r_net")
-        lines.append(f"| 决策口径回测 | {b.get('n')} 笔，胜率 "
-                     f"{(b.get('win_rate') or 0):.1%}，净期望 "
-                     f"{'+' if (rn or 0) >= 0 else ''}{rn}R | "
-                     f"`var/backtest_judgement.json`（扣费口径 `{b.get('cost_model')}`） |")
+        nwr = b.get("net_win_rate")
+        lines.append(
+            f"| 决策口径回测 | {b.get('n')} 笔（计划 {b.get('n_judged')}）· 毛胜率 "
+            f"{(b.get('win_rate') or 0):.1%}"
+            + (f" / 净胜率 {nwr:.1%}" if nwr is not None else "")
+            + f" · **逐笔 R** 毛 {b.get('r_gross'):+.4f} / 净 {rn:+.4f}"
+            f"（组合贡献净 {b.get('weighted_r_net')}） | "
+            f"`var/backtest_judgement.json`（{b.get('cost_model')}） |")
     if "proxy_cost" in bt:
         b = bt["proxy_cost"]
-        lines.append(f"| 代理口径回测（**不能用于评价系统**） | {b.get('n')} 笔，胜率 "
-                     f"{(b.get('win_rate') or 0):.1%}，净期望 "
-                     f"{b.get('r_net')}R | `var/backtest_proxy_cost.json` |")
-    lines.append(f"| 已结案判断 | **{jd['total']} 条**"
-                 f"（另有盘中轨迹 {jd.get('trail', 0)} 条，**不计入结案**） | "
-                 f"`data/memory/judgement_history.jsonl` |")
+        lines.append(
+            f"| 代理口径回测（**不能用于评价系统**） | {b.get('n')} 笔，毛胜率 "
+            f"{(b.get('win_rate') or 0):.1%}，逐笔 R 净 {b.get('r_net')} | "
+            f"`var/backtest_proxy_open_cost.json` |")
+    lines.append(f"| 日终判断行 | **{jd['total']} 条**（其中 **SUSPENDED {jd.get('suspended', 0)}**"
+                 f" / 有结论 {jd.get('concluded', 0)}；另有盘中轨迹 {jd.get('trail', 0)} 条，"
+                 f"**不计入**） | `data/memory/judgement_history.jsonl` |")
     if m.get("calib_n") is not None:
         n = m["calib_n"]
         flag = "（**低于 30，不足以校准**）" if n < 30 else ""
@@ -232,4 +246,10 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    try:
+        from scripts._console import force_utf8
+    except ImportError:  # 直接 python scripts/x.py 运行时
+        from _console import force_utf8
+
+    force_utf8()
     main()

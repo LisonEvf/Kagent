@@ -214,7 +214,9 @@ def test_cost_lowers_expectancy_r():
             "weight": 0.2, "stop_pct": 0.06,
             "returns": {"1": ret},
             "exit_return_gross": ret,
-            "r_multiple": ret / 0.06 * 0.2,
+            # D15-14：r_multiple 是逐笔 R（不再乘 weight）；组合贡献另存 weighted_r
+            "r_multiple": ret / 0.06,
+            "weighted_r": ret / 0.06 * 0.2,
             "cost_pct": 0.0,
         }
 
@@ -228,7 +230,8 @@ def test_cost_lowers_expectancy_r():
                               signals=[_sig(1.0), _sig(-0.5), _sig(2.0)])
     for s in day2.signals:
         s["cost_pct"] = cm.apply(s["returns"])
-        s["r_multiple_net"] = s["returns"]["1"] / 0.06 * 0.2
+        s["r_multiple_net"] = s["returns"]["1"] / 0.06
+        s["weighted_r_net"] = s["returns"]["1"] / 0.06 * 0.2
     net = backtest.summarize([day2])
 
     assert net["filled_n"] == gross["filled_n"], "扣费不应改变成交笔数"
@@ -248,12 +251,36 @@ def test_gross_r_is_computed_before_cost_mutation():
     sig_returns = {"1": 2.0}
     cm = backtest._CostModel(cost_bps=15, commission_bps=3, stamp_bps=5)
     weight, stop_pct = 0.1, 0.06
-    # 正确顺序：先毛后扣
-    gross = weight * (sig_returns["1"] / 100.0) / stop_pct
+    # 正确顺序：先毛后扣。D15-14：逐笔 R 不含 weight；weighted_r 才是组合贡献。
+    gross = (sig_returns["1"] / 100.0) / stop_pct
     cm.apply(sig_returns)
-    net = weight * (sig_returns["1"] / 100.0) / stop_pct
+    net = (sig_returns["1"] / 100.0) / stop_pct
     assert net < gross
-    assert gross - net == pytest.approx(weight * (0.41 / 100.0) / stop_pct)
+    assert gross - net == pytest.approx((0.41 / 100.0) / stop_pct)
+    assert weight * gross == pytest.approx(0.1 * (2.0 / 100.0) / stop_pct)
+
+
+def test_r_multiple_is_per_trade_r_not_weight_scaled():
+    """**D15-14 口径钉死**：r_multiple = 收益/止损幅度，不乘 weight。
+
+    此前 ``r_multiple = weight × 收益/止损``（均 weight 0.059）→ 报告里的
+    「−0.0067R」只有逐笔真实 R（−0.10R）的约 1/15，还被拿去和 0.41% 的成本比。
+    """
+    r = round(1.0 / 0.06, 4)                 # 收益 1% / 止损 6% → 逐笔 R = 0.1667
+    sig = {
+        "code": "600001", "status": "filled", "win": True, "weight": 0.2,
+        "stop_pct": 0.06, "returns": {"1": 1.0}, "exit_return_gross": 1.0,
+        "r_multiple": r, "weighted_r": round(0.2 * r, 4),
+        "r_multiple_net": r, "weighted_r_net": round(0.2 * r, 4), "cost_pct": 0.0,
+    }
+    day = backtest.DayResult(date="2026-01-06", regime="STRUCTURE", signals=[sig])
+    out = backtest.summarize([day])
+    assert out["expectancy_r"] == pytest.approx(r), "逐笔 R 不得被 weight 缩小"
+    assert out["expectancy_weighted_r"] == pytest.approx(round(0.2 * r, 4))
+    assert out["expectancy_weighted_r"] != out["expectancy_r"]
+    for k in ("expectancy_r_net", "expectancy_weighted_r_net", "net_win_rate",
+              "n_judged", "unfilled_n"):
+        assert k in out, f"summary 缺 {k}"
 
 
 def test_summary_gross_and_net_returns_are_different():

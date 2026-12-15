@@ -144,12 +144,19 @@ def test_sources_point_at_reproducible_commands():
 
 
 def test_backtest_numbers_match_decisions_record():
-    """H-002 / H-003 的数字必须与 DECISIONS D15-08 一致（防止两边各记一套）。"""
+    """H-002 / H-003 的样本数与胜率必须能在 DECISIONS 里找到（防止两边各记一套）。
+
+    D15-14：数字改为从策略库条目动态取 —— 旧版硬编码 486/513/46.9/43.9，
+    重跑后忘了改测试就会「测试说旧数、代码说新数」。
+    """
     text = (ROOT / "DECISIONS.md").read_text("utf-8")
     items = {h.id: h for h in hy.load()}
-    # D15-08 记的是 486 笔 / 46.9% 与 513 笔 / 43.9%
-    assert items["H-002"].samples == 486 and "46.9" in text
-    assert items["H-003"].samples == 513 and "43.9" in text
+    for hid in ("H-002", "H-003"):
+        h = items[hid]
+        assert str(h.samples) in text, f"{hid} 的样本数 {h.samples} 不在 DECISIONS 中"
+        pct = f"{h.metrics['win_rate'] * 100:.1f}"
+        assert pct in text, f"{hid} 的胜率 {pct}% 不在 DECISIONS 中"
+        assert h.metrics["expectancy_r_net"] < 0, f"{hid} 净期望应为负"
 
 
 # ---------------------------------------------------------------- CLI
