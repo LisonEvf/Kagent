@@ -129,7 +129,18 @@ async def lifespan(app: FastAPI):
     from kagent.runtime.scheduler import TradeScheduler
     store = getattr(app.state, "store", None)
     scheduler = TradeScheduler(store=store)
-    scheduler.register_defaults()
+    # P2-3：把真实的分阶段处理器接上。
+    #
+    # 此前这里不传 handlers，于是 8 个 job 全落到 ``_noop`` ——
+    # 「阶段状态机自己推进」实际只有 ``journal`` 那一次闭环在跑，
+    # 而 trigger_owners 把它们标成 deferred 之后自检返回 0 条问题，
+    # **"没有报警"被当成了"没问题"**。
+    #
+    # handler 只做该阶段的事实采集与落盘，不跑完整闭环（run_day 由 journal 负责），
+    # 否则同一交易日会被重跑 5 次。
+    from kagent.runtime.job_handlers import as_async_handlers
+
+    scheduler.register_defaults(handlers=as_async_handlers())
     # 标记为「应用默认实例」，供 /pulse 的 triggers.selfcheck 读取
     scheduler.is_default = True
     app.state.trade_scheduler = scheduler

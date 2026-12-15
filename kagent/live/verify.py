@@ -327,11 +327,18 @@ class VerificationEngine:
         if state_path is not None:
             # 显式指定优先（测试用 tmp 路径）
             self._path = Path(state_path)
+            self._explicit = True
         else:
             # 环境变量 → data_root()/memory/verify_state.json
             try:
                 from kagent.paths import data_root
 
+                # ⚠️ 这里**不固化**环境变量：``api.py`` 在模块导入时就构造了
+                # 引擎（早于 tests/conftest.py 设 ``KAGENT_VERIFY_STATE``），
+                # 若此时把路径定死，测试仍会写进生产 ``data/memory/``。
+                # 实测踩到：门禁报 ``data\memory\verify_state.json`` 被测试改写。
+                # 现在只在**写入时**解析；这里仅记录"没显式指定"。
+                self._explicit = False
                 env = os.environ.get("KAGENT_VERIFY_STATE")
                 self._path = (Path(env) if env
                               else (data_root() / "memory" / "verify_state.json"))
@@ -339,14 +346,29 @@ class VerificationEngine:
                 self._path = None
         self._restore()
 
+    def _resolve_path(self) -> Path | None:
+        """每次读写前重新解析路径（让 env 覆盖能穿透"模块导入时构造"的实例）。"""
+        if getattr(self, "_explicit", False):
+            return self._path
+        try:
+            from kagent.paths import data_root
+
+            env = os.environ.get("KAGENT_VERIFY_STATE")
+            if env:
+                return Path(env)
+            return data_root() / "memory" / "verify_state.json"
+        except Exception:  # noqa: BLE001
+            return self._path
+
     # ---------------------------------------------------------- 持久化
 
     def _restore(self) -> None:
         """从磁盘恢复状态。读失败**不抛**：验证层失败绝不影响判断卡。"""
-        if self._path is None or not self._path.exists():
+        path = self._resolve_path()
+        if path is None or not path.exists():
             return
         try:
-            doc = json.loads(self._path.read_text(encoding="utf-8"))
+            doc = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             self._load_error = f"{type(exc).__name__}: {exc}"
             from kagent.runtime import faults
@@ -362,14 +384,15 @@ class VerificationEngine:
 
     def _save(self) -> None:
         """整份回写。失败只记账，不影响判定。"""
-        if self._path is None:
+        path = self._resolve_path()
+        if path is None:
             return
         try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self._path.with_suffix(self._path.suffix + ".tmp")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(path.suffix + ".tmp")
             tmp.write_text(json.dumps({"states": self._state}, ensure_ascii=False),
                            encoding="utf-8")
-            tmp.replace(self._path)          # 原子替换：避免半截文件
+            tmp.replace(path)                # 原子替换：避免半截文件
         except OSError as exc:
             from kagent.runtime import faults
 

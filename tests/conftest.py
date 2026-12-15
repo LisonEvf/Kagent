@@ -136,8 +136,16 @@ def _isolate_all_data_writes(tmp_path_factory):
     _old_vs = os.environ.get("KAGENT_VERIFY_STATE")
     os.environ["KAGENT_VERIFY_STATE"] = str(tmp / "memory" / "verify_state.json")
 
+    # 阶段执行痕迹（P2-3 起落盘）：同理由，不隔离会写进 data/memory/
+    _old_pm = os.environ.get("KAGENT_PHASE_MARKS")
+    os.environ["KAGENT_PHASE_MARKS"] = str(tmp / "memory" / "phase_marks.json")
+
     yield
 
+    if _old_pm is None:
+        os.environ.pop("KAGENT_PHASE_MARKS", None)
+    else:
+        os.environ["KAGENT_PHASE_MARKS"] = _old_pm
     if _old_vs is None:
         os.environ.pop("KAGENT_VERIFY_STATE", None)
     else:

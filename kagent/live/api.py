@@ -1915,6 +1915,22 @@ PULSE_STAGES: list[PulseStage] = [
 ]
 
 
+def _phase_marks_today() -> dict:
+    """各阶段今天**实际执行**的痕迹（P2-3）。
+
+    与 ``triggers.owners`` 的区别：后者说「谁负责」，这里说「跑没跑」。
+    8 个 job 曾经是 ``_noop``，看板上两者看起来一模一样 —— 这正是要补的。
+    """
+    try:
+        from datetime import datetime as _dt
+
+        from kagent.live import phase_marks
+
+        return phase_marks.today(_dt.now().strftime("%Y-%m-%d"))
+    except Exception as exc:  # noqa: BLE001 - 观测失败不影响 /pulse
+        return {"error": f"{type(exc).__name__}: {exc}"}
+
+
 def _trigger_selfcheck() -> dict:
     """两套调度的启动期自检摘要（供 ``/pulse`` 的 ``triggers.selfcheck``）。
 
@@ -2052,7 +2068,10 @@ def pulse_state() -> dict:
             # 2026-12-15：附上自检摘要 —— 只给 OWNERS 归类时，
             # 看板看不出「有几个 job 其实到点什么都不做」。
             "triggers": {**trigger_owners.describe(),
-                         "selfcheck": _trigger_selfcheck()},
+                         "selfcheck": _trigger_selfcheck(),
+                         # P2-3：各阶段**实际执行过没有**（不是"谁负责"）。
+                         # 此前 8 个 job 是 _noop，看板上完全看不出来。
+                         "phase_marks": _phase_marks_today()},
             # D14-02：脉冲实际执行的阶段表（谁在跑、谁被开盘条件跳过、失败归哪个 scope）
             "stages": pulse_stages(st.get("ran_stages"), is_open=_is_open)}
 

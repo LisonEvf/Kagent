@@ -52,16 +52,17 @@ OWNERS: dict[str, dict] = {
     # 什么都不做，``/pulse`` 的 triggers 还会把它们列在 scheduler 名下。
     # 现在统一标 deferred：**没接线就说没接线**，由其闭环 ``journal``
     # → ``run_day`` 一次性覆盖（见各条 notes），不制造「在跑」的假象。
-    "close_pipeline": {"owner": "deferred", "what": "收盘流水线（15:05，处理器 _noop）",
-                       "notes": "分阶段处理器未注入；收盘结论由 journal→run_day 的 CLOSE 节点覆盖"},
-    "premarket": {"owner": "deferred", "what": "盘前归因（08:30，处理器 _noop）",
-                  "notes": "分阶段处理器未注入；盘前节点由 journal→run_day 的 PREMARKET 节点覆盖"},
-    "auction": {"owner": "deferred", "what": "竞价验证（09:15，处理器 _noop）",
-                "notes": "分阶段处理器未注入；竞价节点由 journal→run_day 的 AUCTION 节点覆盖"},
-    "open30": {"owner": "deferred", "what": "开盘 30 分钟验证（10:00，处理器 _noop）",
-               "notes": "分阶段处理器未注入；open30 由 run_day 的 OPEN_VERIFY 节点覆盖"},
-    "t_window": {"owner": "deferred", "what": "做 T 窗口（14:00，处理器 _noop）",
-                 "notes": "分阶段处理器未注入；做 T 窗由 run_day 的 T_WINDOW 节点覆盖"},
+    #
+    # P2-3（2026-12-15）：上面 5 个 job **已接真实处理器**
+    # （``kagent/runtime/job_handlers.py``），从 deferred 改为 scheduler。
+    # handler 只做该阶段的事实采集与落盘，不跑完整闭环——``run_day``
+    # 仍由 ``journal`` 独占，否则同一交易日会被重跑 5 次。
+    "close_pipeline": {"owner": "scheduler", "what": "收盘流水线（15:05）：记录收盘事实"},
+    "premarket": {"owner": "scheduler", "what": "盘前（08:30）：昨日结账核对 + 观察池快照"},
+    "auction": {"owner": "scheduler", "what": "竞价（09:15）：竞价快照落盘"},
+    "open30": {"owner": "scheduler", "what": "开盘 30 分（10:00）：宽度/炸板快照落盘"},
+    "t_window": {"owner": "scheduler", "what": "做 T 窗口（14:00）：持仓触达统计"},
+    "t_window_stop": {"owner": "scheduler", "what": "做 T 窗口收盘（14:57）：窗口关闭留痕"},
     "journal": {"owner": "scheduler", "what": "收盘 journal → run_day 闭环（15:00）"},
     # ---- 在线看板（按秒、只在有人看时才有意义）----
     "snapshot_refresh": {"owner": "pulse", "what": "全 A 快照刷新 + 缓存"},
@@ -73,12 +74,13 @@ OWNERS: dict[str, dict] = {
     "narrative_regenerate": {"owner": "request", "what": "LLM 叙述重算（/llm/regenerate）"},
     "monitor_check": {"owner": "request", "what": "手动跑一次告警评估（/monitor/check）"},
     # ---- 明确未接线（不要假装在跑）----
-    "sentinel_tick": {"owner": "deferred", "what": "30s 周期 Sentinel（缺省 noop）",
-                      "notes": "与 pulse 的 alert_eval 语义重叠，接线前必须先决定归属"},
+    "sentinel_tick": {"owner": "deferred", "what": "30s 周期 Sentinel（保持 noop）",
+                      "notes": "与 pulse 的 alert_eval 语义重叠；**决定不接**——"
+                               "pulse 已在做同一件事，接上等于同一批规则评估两遍。"
+                               "若将来要接，必须先让 pulse 不再评估这些规则"},
     "plan_confirm_lock": {"owner": "deferred", "what": "预案确认锁定（缺省 noop）",
-                          "notes": "D4 人工中断路径（run_day_checkpointed）才需要"},
-    "t_window_stop": {"owner": "deferred", "what": "做 T 窗口收盘（缺省 noop）",
-                      "notes": "尚未实现处理器"},
+                          "notes": "**按设计不接**：只有 D4 人工中断路径"
+                                   "（run_day_checkpointed）才需要它，常规闭环不需要"},
 }
 
 # 已知的语义重叠：只记录、不自动消解（需要人工决策后改动代码）
