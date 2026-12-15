@@ -262,16 +262,18 @@ def _start_concept_warmer_once() -> None:
             return snap.get("hot_concepts") or []
 
         theme_lines_source.start_concept_warmer(svc, _hot)
-    except Exception:  # noqa: BLE001 - 预热失败不影响服务
-        pass
+    except Exception as exc:  # noqa: BLE001 - 预热失败不影响服务
+        from kagent.runtime import faults as _faults
+        _faults.record('silent.live.api:265', exc, kind="degraded")
 
 
 def warm() -> None:
     """后台预热（应用启动时调用，避免首个请求等 2–3 秒）。"""
     try:
         get_service().warm()
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        from kagent.runtime import faults as _faults
+        _faults.record('silent.live.api:275', exc, kind="degraded")
     # 概念线预热线程：独立于快照，慢慢算，绝不阻塞首屏
     _start_concept_warmer_once()
 
@@ -333,7 +335,9 @@ def _alternatives_for(snap: dict, svc) -> dict:
                 continue
             try:
                 members_by_hot[code] = svc.board_members(code, count=500) or []
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                from kagent.runtime import faults as _faults
+                _faults.record('silent.live.api:340', exc, kind="degraded")
                 continue
     # 前置：哪些股票在候选池里「没涨停、量价健康」
     from kagent.strategy.selection import evaluate_member
@@ -610,8 +614,9 @@ def attach_strategy(payload: dict, snap: dict, cards: list[dict], ctx: dict) -> 
         as_of = str(payload.get("as_of") or snap.get("as_of") or "")
         signal_ledger.freeze(as_of=as_of, cards=cards, plans=plans,
                              playbook=payload["playbook"], regime=rg.to_dict())
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        from kagent.runtime import faults as _faults
+        _faults.record('silent.live.api:619', exc, kind="degraded")
     # 剥离仅供策略层使用的原始行情，避免响应体里出现大段无关数据
     for p in plans:
         p.pop("_stock", None)
@@ -684,16 +689,18 @@ def _bootstrap(snap: dict, cards: list[dict] | None = None) -> dict:
     # 判断 ↔ 题材线：按全量成员反查，结果写进卡片，供前端双向联动
     try:
         cards = _attach_theme_lines(cards, snap)
-    except Exception:  # noqa: BLE001 - 联动是增强项，失败不影响判断
-        pass
+    except Exception as exc:  # noqa: BLE001 - 联动是增强项，失败不影响判断
+        from kagent.runtime import faults as _faults
+        _faults.record('silent.live.api:695', exc, kind="degraded")
     # 问题1（D7-27）：盘中实时验证——按当前快照求值，把徽章与逐条结果写回卡片。
     # 纯规则、不调 LLM、不阻塞；验证不通过也绝不抛异常影响首屏。
     try:
         _verifier.run(snap, cards)
         cards = _verifier.apply(cards)
         cards = _attach_corrections(cards, snap)
-    except Exception:  # noqa: BLE001 - 验证层失败绝不影响判断卡
-        pass
+    except Exception as exc:  # noqa: BLE001 - 验证层失败绝不影响判断卡
+        from kagent.runtime import faults as _faults
+        _faults.record('silent.live.api:705', exc, kind="degraded")
     # 问题3（D7-29）：历史记忆落盘 + 生成「历史镜」（供分析与 LLM 参考）
     mirror: dict = {}
     try:
@@ -1615,7 +1622,9 @@ def auction_panel() -> dict:
             continue
         try:
             members = svc.board_members(code)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.live.api:1630', exc, kind="degraded")
             continue
         boards.append({"name": h["name"], "code": code,
                        "stats": summarize_board_open(members)})
@@ -1650,14 +1659,17 @@ def auction_panel() -> dict:
     try:
         if to_save and snap.get("as_of"):
             pool_store.save_auction(snap["as_of"], to_save)
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        from kagent.runtime import faults as _faults
+        _faults.record('silent.live.api:1667', exc, kind="degraded")
 
     t_list = []
     for h in holdings_store.list_holdings():
         try:
             st = svc.stock(h["code"])
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.live.api:1676', exc, kind="degraded")
             continue
         # 做 T 提示阈值随板块放宽（告警阈值的 0.6 倍：主板 3%、创业 4.2%）
         hint_th = round(t_dev_pct(str(h["code"]), str(h.get("name") or "")) * 0.6, 1)
@@ -1703,8 +1715,9 @@ def start_monitor() -> None:
         from kagent.live import review_source
 
         review_source.auto_settle()
-    except Exception:  # noqa: BLE001 - 补算失败不影响服务启动
-        pass
+    except Exception as exc:  # noqa: BLE001 - 补算失败不影响服务启动
+        from kagent.runtime import faults as _faults
+        _faults.record('silent.live.api:1724', exc, kind="degraded")
 
     try:
         if _fast is None:
@@ -1712,8 +1725,9 @@ def start_monitor() -> None:
                                interval_s=settings.fast_tick_interval_s,
                                slow_interval_s=settings.fast_tick_slow_s)
         _fast.start()
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        from kagent.runtime import faults as _faults
+        _faults.record('silent.live.api:1735', exc, kind="degraded")
     try:
         if get_analyst() is None:
             set_analyst(PhaseAnalyst())
@@ -1721,8 +1735,9 @@ def start_monitor() -> None:
         set_analyst(None)
     try:
         _alerts.start(_run_monitor, interval_fn=poll_interval)
-    except Exception:  # noqa: BLE001 - 告警线程失败不影响主服务
-        pass
+    except Exception as exc:  # noqa: BLE001 - 告警线程失败不影响主服务
+        from kagent.runtime import faults as _faults
+        _faults.record('silent.live.api:1746', exc, kind="degraded")
 
 
 def _prev_limit_up_n(as_of: str) -> int | None:
@@ -1753,8 +1768,9 @@ def _maybe_analyze(phase: str, snap: dict) -> dict | None:
                 extra["board_name"] = b["name"]
             if panel.get("leaders"):
                 extra["leader_open"] = panel["leaders"][0]["auction"]["open_pct"]
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.live.api:1780', exc, kind="degraded")
     tick = _fast.latest() if _fast is not None else None
     result = get_analyst().analyze(phase, snap, tick, extra)
     msg = analysis_to_message(result)
@@ -1852,8 +1868,9 @@ def _stage_evaluate(ctx: PulseContext) -> None:
 
         alert_coverage.reconcile(ctx.snap, _holdings, ctx.alerts,
                                  stock_fn=get_service().stock)
-    except Exception:  # noqa: BLE001 - 测量层失败不影响告警
-        pass
+    except Exception as exc:  # noqa: BLE001 - 测量层失败不影响告警
+        from kagent.runtime import faults as _faults
+        _faults.record('silent.live.api:1881', exc, kind="degraded")
 
 
 def _stage_invalidate_stops(ctx: PulseContext) -> None:
@@ -2441,7 +2458,9 @@ def _paper_inputs() -> dict:
     for code in codes:
         try:
             prices[code] = float(svc.stock(code)["quote"]["close"])
-        except Exception:  # noqa: BLE001 - 个股取数失败则用计划里的收盘价
+        except Exception as exc:  # noqa: BLE001 - 个股取数失败则用计划里的收盘价
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.live.api:2472', exc, kind="degraded")
             continue
     for p in plans:
         prices.setdefault(str(p.get("code")), float(p.get("close") or 0))
@@ -2570,8 +2589,9 @@ def _maybe_backfill_archive() -> None:
         if as_of:
             archive.save(as_of, snap)
         archive.backfill(client, as_of=as_of, days=12)
-    except Exception:  # noqa: BLE001 - 补建失败不影响历史页读取
-        pass
+    except Exception as exc:  # noqa: BLE001 - 补建失败不影响历史页读取
+        from kagent.runtime import faults as _faults
+        _faults.record('silent.live.api:2603', exc, kind="degraded")
 
 
 @router.get("/history")
@@ -2658,8 +2678,9 @@ def analysis_run(phase: str | None = None) -> dict:
                 b = panel["boards"][0]
                 extra = {"board_ratio": b["stats"]["ratio"], "board_name": b["name"],
                          "leader_open": panel["leaders"][0]["auction"]["open_pct"] if panel.get("leaders") else None}
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.live.api:2693', exc, kind="degraded")
     result = get_analyst().analyze(p, snap, _fast.latest() if _fast else None, extra)
     msg = analysis_to_message(result)
     with _msg_lock:
@@ -2776,7 +2797,9 @@ def _flow_from_concept_quotes(snap: dict, limit: int = 8) -> list[dict]:
             continue
         try:
             rows = svc.board_members(code, count=40) or []
-        except Exception:  # noqa: BLE001 - 单个概念取数失败不影响整体
+        except Exception as exc:  # noqa: BLE001 - 单个概念取数失败不影响整体
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.live.api:2813', exc, kind="degraded")
             continue
         members: list[dict] = []
         for r in rows:

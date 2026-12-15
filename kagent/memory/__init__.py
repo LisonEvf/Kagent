@@ -21,5 +21,6 @@ try:  # 生产依赖，缺省不导入
     from .redis_store import RedisMemoryStore
 
     __all__ += ["PostgresMemoryStore", "RedisMemoryStore"]
-except Exception:  # noqa: BLE001 - 本地无 psycopg2/redis 时静默跳过
-    pass
+except Exception as exc:  # noqa: BLE001 - 本地无 psycopg2/redis 时静默跳过
+    from kagent.runtime import faults as _faults
+    _faults.record('silent.memory.__init__:24', exc, kind="degraded")

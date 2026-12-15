@@ -281,8 +281,9 @@ def fetch_flow_layers(stock_id: str, timeout: float = 12.0) -> FlowLayers:
     try:
         _, items = client.get_stock_duidao(sid)
         out.duidao_total = float(sum(getattr(x, "amount", 0) for x in (items or [])))
-    except Exception:  # noqa: BLE001 - 对倒是加分项，失败不影响主数据
-        pass
+    except Exception as exc:  # noqa: BLE001 - 对倒是加分项，失败不影响主数据
+        from kagent.runtime import faults as _faults
+        _faults.record('silent.live.openkph_source:284', exc, kind="degraded")
 
     if errors and not out.dadan and not out.bs and not out.weituo:
         return FlowLayers(available=False, reason="；".join(errors))

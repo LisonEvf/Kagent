@@ -93,8 +93,9 @@ def premarket(date: str) -> dict:
             from kagent.live import phase_marks
 
             phase_marks.mark(d, "premarket", out)
-        except Exception:  # noqa: BLE001 - 记录失败不影响
-            pass
+        except Exception as exc:  # noqa: BLE001 - 记录失败不影响
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.runtime.job_handlers:96', exc, kind="degraded")
         return out
 
     return _safe("premarket", run, _today(date))
@@ -126,8 +127,9 @@ def auction(date: str) -> dict:
             from kagent.live import phase_marks
 
             phase_marks.mark(d, "auction", rows)
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.runtime.job_handlers:131', exc, kind="degraded")
         return rows
 
     return _safe("auction", run, _today(date))
@@ -161,8 +163,9 @@ def open30(date: str) -> dict:
             from kagent.live import phase_marks
 
             phase_marks.mark(d, "open30", rows)
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.runtime.job_handlers:168', exc, kind="degraded")
         return rows
 
     return _safe("open30", run, _today(date))
@@ -190,8 +193,9 @@ def t_window(date: str) -> dict:
             from kagent.live import phase_marks
 
             phase_marks.mark(d, "t_window", rows)
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.runtime.job_handlers:199', exc, kind="degraded")
         return rows
 
     return _safe("t_window", run, _today(date))
@@ -216,8 +220,9 @@ def t_window_stop(date: str) -> dict:
             from kagent.live import phase_marks
 
             phase_marks.mark(d, "t_window_stop", rows)
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.runtime.job_handlers:227', exc, kind="degraded")
         return rows
 
     return _safe("t_window_stop", run, _today(date))
@@ -245,8 +250,9 @@ def close_pipeline(date: str) -> dict:
             from kagent.live import phase_marks
 
             phase_marks.mark(d, "close_pipeline", rows)
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.runtime.job_handlers:258', exc, kind="degraded")
         return rows
 
     return _safe("close_pipeline", run, _today(date))

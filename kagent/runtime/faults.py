@@ -99,8 +99,9 @@ def record(scope: str, exc: BaseException | str | None = None, *, kind: str | No
             _STATE.recent.append(rec)
             _STATE.total += 1
             _STATE.last_ts = ts
-    except Exception:  # noqa: BLE001,S110 - 有意吞掉
-        pass
+    except Exception as exc:  # noqa: BLE001,S110 - 有意吞掉
+        from kagent.runtime import faults as _faults
+        _faults.record('silent.runtime.faults:102', exc, kind="degraded")
 
 
 def snapshot(since: float | None = None, *, repeat_threshold: int = 3) -> dict:

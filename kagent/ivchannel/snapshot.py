@@ -139,7 +139,9 @@ def build_snapshot(
                 f, columns=["symbol_key", "time", "price", "vol", "avg"]
             ).to_pylist()
             bars = build_day_bars(rows)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.ivchannel.snapshot:142', exc, kind="degraded")
             continue
         if bars.n == 0:
             continue

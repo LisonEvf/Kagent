@@ -128,8 +128,9 @@ class FastTicker:
             self._client = opentdx.TdxClient()
             try:  # 首连握手：第一次请求可能被丢
                 self._client.stock_symbol_info(MARKET.SH, "000001")
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                from kagent.runtime import faults as _faults
+                _faults.record('silent.live.fast:131', exc, kind="degraded")
         c = self._client
         now = datetime.now()
         hm = now.hour * 60 + now.minute
@@ -150,15 +151,18 @@ class FastTicker:
             for h in holdings_store.list_holdings():
                 if all(w["code"] != h["code"] for w in watch):
                     watch.append({"code": h["code"], "name": h.get("name") or ""})
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.live.fast:155', exc, kind="degraded")
 
         quotes = []
         for w in watch:
             code = bare_code(w["code"])
             try:
                 quotes.append(_quote(c, market_of(code), code, w["name"]))
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                from kagent.runtime import faults as _faults
+                _faults.record('silent.live.fast:165', exc, kind="degraded")
                 continue
 
         # 竞价窗口：每 2s 拉一次 9:15 序列（源本身 3–6s 更新一次）
@@ -181,7 +185,9 @@ class FastTicker:
                         "unmatched": int(_f(last.get("unmatched"))),
                         "n": len(valid),
                     }
-                except Exception:  # noqa: BLE001
+                except Exception as exc:  # noqa: BLE001
+                    from kagent.runtime import faults as _faults
+                    _faults.record('silent.live.fast:190', exc, kind="degraded")
                     continue
         if auction_active:
             for w in watch[:3]:

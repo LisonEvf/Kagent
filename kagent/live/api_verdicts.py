@@ -83,8 +83,9 @@ def seal_record(body: SealBody) -> dict:
         data = bootstrap()
         card = next((c for c in (data.get("judgements") or [])
                      if str(c.get("id")) == body.card_id), card)
-    except Exception:  # noqa: BLE001 - 找不到卡也要能补录
-        pass
+    except Exception as exc:  # noqa: BLE001 - 找不到卡也要能补录
+        from kagent.runtime import faults as _faults
+        _faults.record('silent.live.api_verdicts:86', exc, kind="degraded")
     row = verdict_ledger.seal(
         card, as_of=body.as_of or str(card.get("as_of") or ""),
         outcome=body.outcome, cause=body.cause, note=body.note,

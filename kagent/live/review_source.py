@@ -18,8 +18,9 @@ def _log_degraded(where: str, exc: Exception) -> None:
         from kagent.runtime import faults
 
         faults.record(where, exc, kind="degraded")
-    except Exception:  # noqa: BLE001, S110 - 连记录日志都失败时只能放弃，不能再抛
-        pass
+    except Exception as exc:  # noqa: BLE001, S110 - 连记录日志都失败时只能放弃，不能再抛
+        from kagent.runtime import faults as _faults
+        _faults.record('silent.live.review_source:21', exc, kind="degraded")
 
 
 def _daily_summaries() -> dict[str, list[dict]]:
@@ -180,8 +181,9 @@ def settle_all() -> dict[str, Any]:
         from kagent.live import review_settlement as rs
 
         done = rs.settled_days()
-    except Exception:  # noqa: BLE001, S110 - 结算模块不可用时按"未结算"继续，主流程不能挂
-        pass
+    except Exception as exc:  # noqa: BLE001, S110 - 结算模块不可用时按"未结算"继续，主流程不能挂
+        from kagent.runtime import faults as _faults
+        _faults.record('silent.live.review_source:185', exc, kind="degraded")
 
     newly: list[dict] = []
     skipped: list[str] = []

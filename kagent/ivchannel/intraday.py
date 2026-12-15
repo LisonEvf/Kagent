@@ -64,8 +64,9 @@ def _clients_pool() -> list:
                 if hasattr(c, "connect"):
                     try:
                         c.connect()
-                    except Exception:  # noqa: BLE001 - 惰性连接也算可用
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - 惰性连接也算可用
+                        from kagent.runtime import faults as _faults
+                        _faults.record('silent.ivchannel.intraday:67', exc, kind="degraded")
                 _clients.append(c)
             except Exception as exc:  # noqa: BLE001
                 log.warning("[iv] 分时连接创建失败：%s", exc)
@@ -191,8 +192,9 @@ def close() -> None:
         try:
             if hasattr(c, "close"):
                 c.close()
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.ivchannel.intraday:196', exc, kind="degraded")
 
 
 __all__ = ["enabled", "fetch_universe", "close"]

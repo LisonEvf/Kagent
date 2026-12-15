@@ -320,7 +320,9 @@ class ScannerBackend:
                 rows = pq.read_table(
                     f, columns=["symbol_key", "time", "price", "vol", "avg"]
                 ).to_pylist()
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                from kagent.runtime import faults as _faults
+                _faults.record('silent.scanner_core.iv_backend:323', exc, kind="degraded")
                 continue
             out[d] = build_day_bars(rows)
         return dict(sorted(out.items())[-self.history_days:])
@@ -360,7 +362,9 @@ class ScannerBackend:
                 t = pq.read_table(
                     f, columns=["dt", "high", "low", "close", "symbol_key"]
                 ).to_pandas()
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                from kagent.runtime import faults as _faults
+                _faults.record('silent.scanner_core.iv_backend:365', exc, kind="degraded")
                 continue
             if len(t) < 20:
                 continue

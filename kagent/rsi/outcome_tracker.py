@@ -185,8 +185,9 @@ class OutcomeTracker:
         try:
             raw = self.llm("rsi-logic", context, {"temperature": 0.2})
             text = str(raw)[:500]
-        except Exception:  # noqa: BLE001 - 模板降级
-            pass
+        except Exception as exc:  # noqa: BLE001 - 模板降级
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.rsi.outcome_tracker:188', exc, kind="degraded")
         self.store.set_logic_validation(record.id, text)
 
     def _template_logic(self, record: AnalysisRecord) -> str:

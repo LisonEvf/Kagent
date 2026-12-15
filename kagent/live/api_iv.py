@@ -226,7 +226,9 @@ def _kline_from_warehouse(code: str) -> list[dict]:
                 t = pq.read_table(
                     p, columns=["dt", "open", "high", "low", "close", "vol", "symbol_key"]
                 ).to_pandas()
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                from kagent.runtime import faults as _faults
+                _faults.record('silent.live.api_iv:229', exc, kind="degraded")
                 continue
             if "symbol_key" in t.columns:
                 t = t[t["symbol_key"].astype(str) == key]

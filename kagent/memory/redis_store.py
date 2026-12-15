@@ -33,8 +33,9 @@ class RedisMemoryStore(MemoryStore):
     def close(self) -> None:
         try:
             self._r.close()
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.memory.redis_store:36', exc, kind="degraded")
 
     # ---------- 工作记忆 ----------
     async def work_set(self, key: str, value, ttl_seconds: int | None = None) -> None:

@@ -448,7 +448,9 @@ def evaluate(v: IvVector, th: Thresholds | None = None) -> list[Fired]:
     for fn in P2_RULES:
         try:
             fired = fn(v, th)
-        except Exception:  # noqa: BLE001 - 单条规则异常不得中断整批
+        except Exception as exc:  # noqa: BLE001 - 单条规则异常不得中断整批
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.scanner_core.rules:451', exc, kind="degraded")
             continue
         if fired is not None:
             out.append(fired)

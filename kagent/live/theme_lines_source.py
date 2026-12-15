@@ -130,7 +130,9 @@ def _seal_times(svc, codes: list[str]) -> dict[str, str]:
             if lu <= 0:
                 continue
             pts = client.stock_tick_chart(market_of(code), code)
-        except Exception:  # noqa: BLE001 - 单只失败不影响其它
+        except Exception as exc:  # noqa: BLE001 - 单只失败不影响其它
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.live.theme_lines_source:133', exc, kind="degraded")
             continue
         t = seal_stats.seal_time_from_minutes(pts or [], lu)
         if t:
@@ -229,8 +231,9 @@ def name_line(names: list[str], provider=None) -> tuple[str, str]:
             with _LOCK:
                 _NAME_CACHE[key] = {"name": name, "by": "llm"}
             return name, "llm"
-    except Exception:  # noqa: BLE001 - 命名失败退回缩写，不影响题材线本身
-        pass
+    except Exception as exc:  # noqa: BLE001 - 命名失败退回缩写，不影响题材线本身
+        from kagent.runtime import faults as _faults
+        _faults.record('silent.live.theme_lines_source:234', exc, kind="degraded")
     return fallback, "fallback"
 
 
@@ -299,8 +302,9 @@ def build_lines(
                 break
             picked[str(r["code"])] = r
             turnover_added += 1
-    except Exception:  # noqa: BLE001 - 换手字段缺失就跳过这一段
-        pass
+    except Exception as exc:  # noqa: BLE001 - 换手字段缺失就跳过这一段
+        from kagent.runtime import faults as _faults
+        _faults.record('silent.live.theme_lines_source:306', exc, kind="degraded")
 
     # ④ 上限保护：相关性矩阵 O(n²)，超过就只保留成交额最大的那部分
     pool = sorted(picked.values(), key=lambda r: -(r.get("amount") or 0))[:POOL_N_MAX]
@@ -476,7 +480,9 @@ def build_concept_lines(
         stats["concepts_tried"] += 1
         try:
             rows = svc.board_members(ccode, count=CONCEPT_MAX) or []
-        except Exception:  # noqa: BLE001 - 单个概念失败不影响其它
+        except Exception as exc:  # noqa: BLE001 - 单个概念失败不影响其它
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.live.theme_lines_source:485', exc, kind="degraded")
             continue
         # 只保留有量的（停牌/无成交剔除），按成交额降序截断
         rows = [r for r in rows if float(r.get("amount") or 0) > 0]
@@ -681,8 +687,9 @@ def refresh_concept_lines(svc, hot_concepts: list[dict], as_of: str = "") -> dic
             drop = getattr(svc, "invalidate_snapshot", None)
             if callable(drop):
                 drop()
-        except Exception:  # noqa: BLE001 - 失效失败不影响概念线本身
-            pass
+        except Exception as exc:  # noqa: BLE001 - 失效失败不影响概念线本身
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.live.theme_lines_source:692', exc, kind="degraded")
         return data.get("stats") or {}
     finally:
         with _CONCEPT_LOCK:
@@ -699,8 +706,9 @@ def start_concept_warmer(svc, hot_provider) -> None:
                 if hot:
                     refresh_concept_lines(svc, hot)
                     ok = True
-            except Exception:  # noqa: BLE001 - 预热失败不影响服务
-                pass
+            except Exception as exc:  # noqa: BLE001 - 预热失败不影响服务
+                from kagent.runtime import faults as _faults
+                _faults.record('silent.live.theme_lines_source:712', exc, kind="degraded")
             # 拿不到概念池（快照还没建好）时快速重试，别一睡就是 5 分钟
             time.sleep(CONCEPT_REFRESH_S if ok else 15.0)
 

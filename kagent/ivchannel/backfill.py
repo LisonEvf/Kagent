@@ -252,7 +252,9 @@ class BackfillWorker:
 
                 t = pq.read_table(f, columns=["symbol_key"])
                 out.update(str(x) for x in t.column("symbol_key").to_pylist() if x)
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                from kagent.runtime import faults as _faults
+                _faults.record('silent.ivchannel.backfill:255', exc, kind="degraded")
                 continue
         if out:
             return sorted(out)
@@ -264,8 +266,9 @@ class BackfillWorker:
                 t = pq.read_table(p)
                 if t.num_rows > 100 and "symbol_key" in t.column_names:
                     return sorted({str(x) for x in t.column("symbol_key").to_pylist() if x})
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.ivchannel.backfill:269', exc, kind="degraded")
         return []
 
     def _backfill_one(self, hday: str, symbols: list[str], base: Path) -> None:
@@ -322,8 +325,9 @@ class BackfillWorker:
         if p.exists():
             try:
                 return pd.read_parquet(p)
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                from kagent.runtime import faults as _faults
+                _faults.record('silent.ivchannel.backfill:329', exc, kind="degraded")
         return pd.DataFrame(columns=["symbol_key", "time", "price", "vol", "avg"])
 
     def _fetch(self, sym: str, hday: str) -> list[dict] | None:

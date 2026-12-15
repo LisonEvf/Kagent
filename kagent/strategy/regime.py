@@ -334,8 +334,9 @@ def classify_regime(
             from kagent.agents import advisors as adv
 
             w = adv.apply_weight_bias(w)
-        except Exception:  # noqa: BLE001 - 顾问异常不影响权重本体
-            pass
+        except Exception as exc:  # noqa: BLE001 - 顾问异常不影响权重本体
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.strategy.regime:337', exc, kind="degraded")
     except Exception:  # noqa: BLE001 - 权重模块异常时退回代码基线，绝不阻断判定
         w = {"persist_ratio": W_PERSIST, "concentration": W_CONC,
              "streak_max": W_STREAK, "dominance": W_DOM}

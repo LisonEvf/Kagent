@@ -136,7 +136,9 @@ def backfill(client, *, as_of: str, days: int = 12) -> int:
                       ("zz1000", "000852"), ("sz50", "000016")):
         try:
             kl = client.stock_kline(MARKET.SH, code, PERIOD.DAILY, start=0, count=days + 2)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.live.archive:139', exc, kind="degraded")
             continue
         ks = list(reversed(list(kl or [])))
         bars[key] = [{"d": str(k.get("datetime"))[:10], "c": float(k.get("close") or 0)}

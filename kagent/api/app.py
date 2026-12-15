@@ -233,8 +233,9 @@ def _iv_shutdown() -> None:
 
         backfill.worker().stop()
         datasource.close()
-    except Exception:  # noqa: BLE001 - 收尾失败不影响主进程退出
-        pass
+    except Exception as exc:  # noqa: BLE001 - 收尾失败不影响主进程退出
+        from kagent.runtime import faults as _faults
+        _faults.record('silent.api.app:236', exc, kind="degraded")
 
 
 def _iv_startup() -> None:

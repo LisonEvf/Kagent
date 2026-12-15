@@ -108,7 +108,9 @@ def max_streak(rows: list[dict], client, sample: int | None = None) -> int | Non
         code = bare_code(str(r["code"]))
         try:
             kl = client.stock_kline(market_of(code), code, PERIOD.DAILY, start=0, count=15)
-        except Exception:  # noqa: BLE001 - 单只失败不影响整体
+        except Exception as exc:  # noqa: BLE001 - 单只失败不影响整体
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.live.regime_factors:111', exc, kind="degraded")
             continue
         # opentdx 的 stock_kline 返回**升序**（旧→新），直接取 close 即可。
         # ⚠️ 曾经写成 reversed(list(kl))，把序列倒成了"新→旧"，
@@ -148,7 +150,9 @@ def concept_persistence(snap: dict, client, top_n: int = PERSIST_TOP_N,
         try:
             kl = client.stock_kline(MARKET.SH, code, PERIOD.DAILY, start=0,
                                     count=max(days + 2, 7))
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.live.regime_factors:153', exc, kind="degraded")
             continue
         ks = list(reversed(list(kl or [])))
         if len(ks) < days + 1:
@@ -213,7 +217,9 @@ def concept_concentration(snap: dict, svc, limit_up_codes: list[str],
             continue
         try:
             members = svc.board_members(code, count=2000) or []
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.live.regime_factors:220', exc, kind="degraded")
             continue
         if not members:
             continue

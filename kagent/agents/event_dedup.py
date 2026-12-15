@@ -85,8 +85,9 @@ class RedisDedupBackend(DedupBackend):
     def reset(self) -> None:
         try:  # pragma: no cover - 仅清理测试
             self._r.delete(f"{self._prefix}*")
-        except Exception:  # noqa: BLE001,S110
-            pass
+        except Exception as exc:  # noqa: BLE001,S110
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.agents.event_dedup:88', exc, kind="degraded")
 
 
 def _default_backend() -> DedupBackend:

@@ -20,8 +20,9 @@ def _prune() -> None:
         keep = dates()[:KEEP_DAYS]
         for d in dates()[KEEP_DAYS:]:
             (_DIR / f"{d}.json").unlink(missing_ok=True)
-    except Exception:  # noqa: BLE001 - 清理失败不影响主流程
-        pass
+    except Exception as exc:  # noqa: BLE001 - 清理失败不影响主流程
+        from kagent.runtime import faults as _faults
+        _faults.record('silent.live.theme_lines_history:23', exc, kind="degraded")
 
 
 def _path(date: str) -> Path:

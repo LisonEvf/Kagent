@@ -161,7 +161,9 @@ def batch_quotes(codes: list[str], client, fields=None) -> dict[str, dict]:
         chunk = pairs[i:i + 80]
         try:
             rows = client.stock_quotes_fields(chunk, f) or []
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.strategy.history_data:164', exc, kind="degraded")
             continue
         for r in rows:
             code = _bare(str(r.get("code") or ""))

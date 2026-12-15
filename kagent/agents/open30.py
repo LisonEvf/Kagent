@@ -196,8 +196,9 @@ class Open30Agent:
                 parsed = rec.parsed_output
                 if isinstance(parsed, dict) and parsed.get("new_structure_hint_text"):
                     return str(parsed["new_structure_hint_text"])
-            except Exception:  # noqa: BLE001 - LLM 不可用即降级
-                pass
+            except Exception as exc:  # noqa: BLE001 - LLM 不可用即降级
+                from kagent.runtime import faults as _faults
+                _faults.record('silent.agents.open30:199', exc, kind="degraded")
 
         # 规则模板降级（§16.12）
         return _FALLBACK_HINT.get(fallback_structure, "原结构假设不再成立，转向备选结构。")

@@ -349,7 +349,9 @@ def build_action(snap: dict, cards: list[dict], stock_fn, holdings: list[dict],
     for leader in (snap.get("leaders") or [])[:3]:
         try:
             stock = stock_fn(leader["code"])
-        except Exception:  # noqa: BLE001 - 单票取数失败不影响整体
+        except Exception as exc:  # noqa: BLE001 - 单票取数失败不影响整体
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.live.action:352', exc, kind="degraded")
             continue
         plan = build_plan(leader, stock, cards)
         plan["_stock"] = stock  # 供策略层取 pre_close / 买一量等字段，交付前再剥离
@@ -422,7 +424,9 @@ def build_action(snap: dict, cards: list[dict], stock_fn, holdings: list[dict],
                 )
             hp["t2"] = f"T+2：跌破 MA20 {hp['ma20']:.2f} 减半；板块涨停腰斩先减半"
             hs.append(hp)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.live.action:427', exc, kind="degraded")
             continue
 
     executable = [p for p in plans if p["stance"] in ("可计划", "轻仓试错", "只做竞价确认")]

@@ -71,8 +71,9 @@ def _reset_llm_runtime() -> None:
     if get_analyst() is not None:
         try:
             get_analyst().reload_provider()
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.live.api_llm:74', exc, kind="degraded")
 
 
 @router_llm.get("/llm/config")
@@ -195,8 +196,9 @@ def llm_regenerate() -> dict:
     if get_analyst() is not None:
         try:
             get_analyst().reload_provider()
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.live.api_llm:200', exc, kind="degraded")
     snap = get_service().market_snapshot()
     _narrative.clear()
     _narrative_fail.clear()

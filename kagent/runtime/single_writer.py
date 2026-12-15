@@ -63,8 +63,9 @@ class SingleWriter:
         if self._client is not None and self._held_key is not None:
             try:  # pragma: no cover - Redis 清理
                 self._client.delete(self._held_key)
-            except Exception:  # noqa: BLE001,S110
-                pass
+            except Exception as exc:  # noqa: BLE001,S110
+                from kagent.runtime import faults as _faults
+                _faults.record('silent.runtime.single_writer:66', exc, kind="degraded")
             self._held_key = None
         elif self._async_lock.locked():
             self._async_lock.release()

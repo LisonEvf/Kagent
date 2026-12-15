@@ -65,7 +65,9 @@ def _boards_for_limit_ups(client, rows: list[dict]) -> dict[str, int]:
         try:
             kl = client.stock_kline(market_of(code), code, PERIOD.DAILY,
                                     start=0, count=15)
-        except Exception:  # noqa: BLE001 - 单只失败不影响整体
+        except Exception as exc:  # noqa: BLE001 - 单只失败不影响整体
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.live.service:68', exc, kind="degraded")
             continue
         closes = [float(k.get("close") or 0) for k in (kl or [])]
         if len(closes) < 2:
@@ -108,8 +110,9 @@ def _theme_lines_block(svc: "LiveMarketService", rows: list[dict], trade_date: s
         #    先把涨停价登记给封板时间用（「先锋」判定依赖它），再建线。
         try:
             theme_lines_source.register_seal_prices(rows)
-        except Exception:  # noqa: BLE001 - 登记失败只影响先锋判定精度
-            pass
+        except Exception as exc:  # noqa: BLE001 - 登记失败只影响先锋判定精度
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.live.service:113', exc, kind="degraded")
         data = theme_lines_source.build_lines(
             svc, rows, as_of=trade_date, boards_by_code=boards)
         market_lines = data.get("lines") or []
@@ -147,8 +150,9 @@ def _theme_lines_block(svc: "LiveMarketService", rows: list[dict], trade_date: s
                 from kagent.live import theme_lines_history
 
                 theme_lines_history.save(trade_date, concept_lines)
-            except Exception:  # noqa: BLE001 - 归档失败不影响快照
-                pass
+            except Exception as exc:  # noqa: BLE001 - 归档失败不影响快照
+                from kagent.runtime import faults as _faults
+                _faults.record('silent.live.service:154', exc, kind="degraded")
 
         # ③ 风格切换：按交易日累积排名历史
         with _SHIFT_LOCK:
@@ -470,8 +474,9 @@ class LiveMarketService:
             # 先用一次廉价调用把连接打热，避免首屏快照拿到空数据。
             try:
                 client.stock_symbol_info(MARKET.SH, "000001")
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                from kagent.runtime import faults as _faults
+                _faults.record('silent.live.service:479', exc, kind="degraded")
             self._client = client
         return self._client
 
@@ -514,8 +519,9 @@ class LiveMarketService:
                             key, got, SNAPSHOT_SCHEMA)
                 try:
                     p.unlink(missing_ok=True)
-                except Exception:  # noqa: BLE001
-                    pass
+                except Exception as exc:  # noqa: BLE001
+                    from kagent.runtime import faults as _faults
+                    _faults.record('silent.live.service:525', exc, kind="degraded")
                 with self._lock:
                     self._mem.pop(key, None)
                 return None
@@ -530,8 +536,9 @@ class LiveMarketService:
                            ensure_ascii=False, default=str),
                 encoding="utf-8",
             )
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.live.service:543', exc, kind="degraded")
 
     def cached(self, key: str, ttl: int, fn: Callable[[], Any], disk: bool = True) -> Any:
         """带 TTL + 磁盘降级的取数。
@@ -916,7 +923,9 @@ class LiveMarketService:
                 boards = self._retry(
                     lambda r=r: c.stock_belong_board(market_of(r["code"]), bare_code(r["code"])),
                     tries=2, delay=0.4, validate=lambda b: bool(b)) or []
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                from kagent.runtime import faults as _faults
+                _faults.record('silent.live.service:931', exc, kind="degraded")
                 continue
             r["boards"] = []
             for b in boards:
@@ -1385,8 +1394,9 @@ class LiveMarketService:
     def warm(self) -> None:
         try:
             self.market_snapshot()
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.live.service:1402', exc, kind="degraded")
 
 
 def stat_median(xs: list[float]) -> float:
@@ -1455,7 +1465,9 @@ def _build_rotation(rows: list[dict], candidates: list[dict],
                 lambda r=r: client.stock_belong_board(
                     market_of(r["code"]), bare_code(r["code"])),
                 tries=2, delay=0.35, validate=lambda b: bool(b)) or []
-        except Exception:  # noqa: BLE001 - 单票查不到就跳过，不影响整体
+        except Exception as exc:  # noqa: BLE001 - 单票查不到就跳过，不影响整体
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.live.service:1474', exc, kind="degraded")
             continue
         for b in boards:
             bname = str(b.get("board_symbol_name") or "")

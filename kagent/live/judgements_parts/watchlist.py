@@ -55,8 +55,9 @@ def build_watchlist(snap: dict, cards: list[dict], holdings: list[dict] | None =
         if price_fn is not None:
             try:
                 close = float(price_fn(h["code"])["quote"]["close"])
-            except Exception:  # noqa: BLE001 - 取价失败用成本兜底
-                pass
+            except Exception as exc:  # noqa: BLE001 - 取价失败用成本兜底
+                from kagent.runtime import faults as _faults
+                _faults.record('silent.live.judgements_parts.watchlist:58', exc, kind="degraded")
         cost = float(h.get("cost") or 0)
         pnl = round((close / cost - 1) * 100, 2) if cost else 0.0
         l3.append({

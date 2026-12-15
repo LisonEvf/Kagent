@@ -437,7 +437,9 @@ def evaluate(snap: dict, cards: list[dict], holdings: list[dict], stock_fn,
         code = h["code"]
         try:
             stock = stock_fn(code)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.live.monitor:440', exc, kind="degraded")
             continue
         q = stock.get("quote") or {}
         # Fix #5: 个股取数失败（close=0 且 pre_close=0）时跳过，避免误触发止损告警
@@ -556,7 +558,9 @@ def evaluate(snap: dict, cards: list[dict], holdings: list[dict], stock_fn,
             continue  # 持仓标的已在上面按卖出侧处理，避免重复告警
         try:
             stock = stock_fn(code)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.live.monitor:561', exc, kind="degraded")
             continue
         q = stock.get("quote") or {}
         # Fix #5: 计划标的取数失败时跳过，避免误触发停止建仓告警
@@ -798,7 +802,9 @@ class AlertHub:
                     if session_phase()[0] not in ("AUCTION", "OPEN_VERIFY", "INTRADAY_MONITOR", "T_WINDOW", "CLOSE_JOURNAL"):
                         continue
                     self.push(runner())
-                except Exception:  # noqa: BLE001 - 后台线程不能死
+                except Exception as exc:  # noqa: BLE001 - 后台线程不能死
+                    from kagent.runtime import faults as _faults
+                    _faults.record('silent.live.monitor:805', exc, kind="degraded")
                     continue
 
         self._thread = threading.Thread(target=loop, name="alert-hub", daemon=True)
