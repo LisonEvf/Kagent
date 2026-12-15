@@ -20,6 +20,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import io
+import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -35,6 +37,9 @@ def _utf8_stdout() -> None:
         pass
 
 ROOT = Path(__file__).resolve().parents[1]
+
+#: npm 可执行文件（Windows 上是 npm.cmd，需要 shell=False 时能找到）
+NPM = shutil.which('npm') or shutil.which('npm.cmd') or 'npm'
 
 #: 需要防测试污染的生产目录。早先只看 ``data/settings/pool``——而本轮新接的
 #: ``data/calibration.json``、``data/memory/*.jsonl``、``data/history/theme_lines``
@@ -148,11 +153,11 @@ def main() -> int:
 
     failures: list[str] = []
 
-    print("[1/3] 生产数据目录保护检查（跑之前建快照）")
+    print("[1/6] 生产数据目录保护检查（跑之前建快照）")
     before = _snapshot()
     print(f"      {len(before)} 个文件")
 
-    print("[2/3] 默认回归（不含 live / slow / integration）")
+    print("[2/6] 默认回归（不含 live / slow / integration）")
     proc = _run(["-q", "-p", "no:faulthandler"])
     tail = (proc.stdout or "").strip().splitlines()[-3:]
     for line in tail:
@@ -175,7 +180,7 @@ def main() -> int:
     if " skipped" in (proc.stdout or "") and "skipped" in tail[-1]:
         failures.append("出现了 skip——skip 会让「全绿」失真，请确认是否为预期")
 
-    print("\n[3/3] 生产数据目录未被污染")
+    print("\n[3/6] 生产数据目录未被污染")
     after = _snapshot()
     changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
     if changed:
@@ -204,7 +209,7 @@ def main() -> int:
         else:
             print(f"      ✅ {seconds:.1f}s")
 
-    print("\n[4/5] README 数字与实测一致")
+    print("\n[4/6] README 数字与实测一致")
     # 手写的数字会随代码失真，而失真的数字比没有数字更糟（复盘 §4.6：曾有 7 个互斥的测试数）。
     # 这里直接调生成器的 --check：不一致就失败，让 README 永远追着代码跑。
     try:
@@ -222,7 +227,7 @@ def main() -> int:
     except (OSError, subprocess.SubprocessError) as exc:
         failures.append(f"无法校验 README 数字：{exc}")
 
-    print("\n[5/5] 契约快照与前端类型与代码一致")
+    print("\n[5/6] 契约快照与前端类型与代码一致")
     # 「契约零漂移」这句话曾经是**假的**：生成器只手写列了 12 个模块，
     # iv / stock_analysis 等后加的契约从来没有快照，于是没人比对过。
     # 现在两道检查：①契约 JSON 重生成无 diff ②types.gen.ts 重生成无 diff。
@@ -246,6 +251,26 @@ def main() -> int:
                 print(f"      ✅ {label}")
         except (OSError, subprocess.SubprocessError) as exc:
             failures.append(f"无法校验{label}：{exc}")
+
+    print("\n[6/6] 前端断言")
+    # 前端此前**零断言**（计划验收 #11：前端断言 0 条）。
+    # 这里跑 `npm test`（node:test，零依赖）。
+    try:
+        fe = subprocess.run(
+            [NPM, "test", "--silent"], cwd=ROOT / "frontend", capture_output=True,
+            text=True, encoding="utf-8", errors="replace", timeout=300, shell=False)
+        out = ((fe.stdout or "") + (fe.stderr or ""))
+        passed = re.search(r"ℹ pass (\d+)", out)
+        failed = re.search(r"ℹ fail (\d+)", out)
+        if fe.returncode != 0:
+            failures.append(f"前端测试失败（pass={passed.group(1) if passed else '?'}）")
+            tail = (out.strip().splitlines() or ["(无输出)"])[-1]
+            print("      ❌ " + tail[:120])
+        else:
+            print(f"      ✅ {passed.group(1) if passed else '?'} 条通过"
+                  f"，{failed.group(1) if failed else '0'} 条失败")
+    except (OSError, subprocess.SubprocessError) as exc:
+        failures.append(f"无法运行前端测试：{exc}")
 
     print("\n" + "=" * 52)
     if failures:
