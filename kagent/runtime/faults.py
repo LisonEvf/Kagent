@@ -99,9 +99,11 @@ def record(scope: str, exc: BaseException | str | None = None, *, kind: str | No
             _STATE.recent.append(rec)
             _STATE.total += 1
             _STATE.last_ts = ts
-    except Exception as exc:  # noqa: BLE001,S110 - 有意吞掉
-        from kagent.runtime import faults as _faults
-        _faults.record('silent.runtime.faults:102', exc, kind="degraded")
+    except Exception:  # noqa: BLE001,S110 - 记账骨架绝不外抛
+        # D15-14：这里以前**又调了一次** ``_faults.record(...)`` —— 记录失败时
+        # 自递归（参数非法等情况下会一路 RecursionError）。记账是排障脚手架，
+        # 记不上就算了，不能再成为故障源。
+        return
 
 
 def snapshot(since: float | None = None, *, repeat_threshold: int = 3) -> dict:

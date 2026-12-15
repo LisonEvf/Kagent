@@ -24,7 +24,7 @@ from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
-from kagent.api.event_bus import EventBus
+from kagent.runtime.event_bus import EventBus
 from kagent.memory.store import MemoryStore
 from kagent.runtime.clock import Clock
 

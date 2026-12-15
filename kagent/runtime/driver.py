@@ -26,7 +26,7 @@ from kagent.agents.orchestrator import (
     compile_orchestrator,
     invoke_orchestrator,
 )
-from kagent.api.event_bus import EventBus
+from kagent.runtime.event_bus import EventBus
 from kagent.contracts.journal import DeviationRecord, JournalEntry
 from kagent.contracts.plan import ScenarioPlan
 from kagent.contracts.review import ReviewCard, StructureHypothesis
