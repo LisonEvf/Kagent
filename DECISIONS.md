@@ -1268,3 +1268,35 @@ append-only、changed≠wrong_judgement、不在 325 日上反复调参。
   data/calibration.pre_d1525.json），用 12 条有效 seal 重建：n=12，ECE .3934（<30 未校准）。
 - 测试 2208（+7：archive eod 覆盖、invalid×2、_actual_for eod、actuals_rebuild×3）。
 
+## D15-26 UI 重做（按用户 6 条）：复盘报告 / 时段报告 / 大盘分时缩略图 / 当前时段判断
+
+用户 6 条反馈 → 全部落在主区与两侧栏：
+
+1. **复盘阶段 = 复盘报告**（`ReviewReport.tsx`）：盘后不再摆判断卡 deck + 对比图；
+   今日快照（结构/涨停跌停/上涨占比/成交/炸板率/平均置信）+ **今日复盘结论（原判断卡
+   并入报告，逐条可点证据）** + **历史复盘结算**（`/api/v2/review` settlement_stats +
+   最近结算 dims）+ 较上一有效复盘的变化 + 明日计划/验证要点。
+2. **各时段有差异**（`PhaseReport.tsx`）：按 `action.windows` 的 goal / look / do / avoid
+   给出该时段「做什么 / 不做什么 / 关键读数·对照目标」；**关注标的卡** = 持仓 + 计划
+   加分时缩略图（`useStock` 的 intraday）+ 关键点位（买点/止损/目标/盈亏比 或 成本/止损/MA20）。
+3. **做 T 全天**：`_timeline` 的 14:00 节点 `做 T 窗口` → **尾盘**（focus 明确「做 T 全天
+   盘中 09:30–15:00 可做；14:00 后收尾」）；`action.windows.intraday` time 09:30–15:00
+   （含做 T）+ do 加一条；tail goal 改为「尾盘收尾」；`session_phase` T_WINDOW 说明、
+   TopBar/StatusBar/orchestrator 的 T_WINDOW 显示名都改「尾盘」。
+4. **删掉「判断卡上方的对比图」**：`PhaseWorkspace` 不再渲染 CompareBoard/CompareChart
+   （板块/指数归一化对比图）与 JudgeStrip。
+5. **大盘指数分时缩略图**：新端点 `GET /api/v2/index-tick`（6 指数 × 240 点，30s 缓存；
+   `stock_tick_chart` 的 market 必须是 `MARKET` 枚举，字符串会空）。PhaseReport
+   「大盘分时」6 个 `IndexMini`（`Sparkline` 组件，昨收虚线基准 + 均价虚线）。
+6. **判断分层**：右栏 `JudgeRail` = **整天整体判断**（主题标签/动作词/置信+变动/标题/
+   claim 摘要/下一验证；**悬停悬浮卡**显示完整 claim/why/metrics/证伪/下一验证）；
+   主图下方新 `PhaseJudgement` = **当前时段具体判断**（持仓持有/减半/止损看空 + 建仓建议
+   + 本时段约束，点一行跳个股分时）。
+
+改动文件：`frontend/src/board/{Sparkline,PhaseReport,ReviewReport,PhaseJudgement}.tsx`（新）、
+`PhaseWorkspace.tsx`、`JudgeRail.tsx`、`StageArea.tsx`、`BoardApp.tsx`、`TopBar.tsx`、
+`frontend/src/components/{StatusBar,WatchPool}.tsx`、`frontend/src/{types,api}.ts`、
+`frontend/src/board-v4.css`；后端 `kagent/live/{api,action,service}.py`、`agents/orchestrator.py`。
+验证：tsc 通过、npm test 26/26、vite build 通过、契约 gen_types --check 通过、后端 action/live/trading 测试 93 passed。
+备注：盘后重启后端后快照重建，concept 线 `board_members` 盘后报价为 0（数据源现象，与本轮 UI 无关）。
+
