@@ -82,11 +82,23 @@ def test_by_kind_accumulates():
 # ---------------------------------------------------------------- 事后复算
 
 
-def _snap(*, idx_chg=None, up_ratio=None) -> dict:
-    idx = {}
-    if idx_chg is not None:
-        idx["000001"] = {"chg": idx_chg}
-    b = {}
+def _snap(*, idx_chg=None, up_ratio=None, idx_shape="dict", valid=True) -> dict:
+    """构造快照。
+
+    ``idx_shape="list"`` 是**真实快照**的形状（D15-14：之前 fixture 只用 dict，
+    于是线上 indexes 是 list 时对账每轮抛 AttributeError、coverage 恒为 0，
+    测试却全绿）。
+    """
+    if idx_shape == "list":
+        idx = [{"code": "000001", "chg": idx_chg}] if idx_chg is not None else []
+    else:
+        idx = {}
+        if idx_chg is not None:
+            idx["000001"] = {"chg": idx_chg}
+    if valid:
+        b = {"n": 5000, "up": 2500, "down": 2500, "flat": 0}
+    else:
+        b = {}
     if up_ratio is not None:
         b["up_ratio"] = up_ratio
     return {"indexes": idx, "breadth": b}
@@ -112,7 +124,7 @@ def test_expected_detects_stop_loss():
     snap = _snap()
     holdings = [{"code": "600001", "cost": 10.0}]
     exp = ac.expected_from_snapshot(snap, holdings, stock_fn=lambda c: {"quote": {"close": 9.0}})
-    assert exp["expected"].get("STOP_LOSS") == 1
+    assert exp["expected"].get("HOLDING_STOP") == 1
 
 
 def test_stock_fetch_failure_counts_as_skipped():
@@ -122,8 +134,55 @@ def test_stock_fetch_failure_counts_as_skipped():
 
     exp = ac.expected_from_snapshot(_snap(), [{"code": "600001", "cost": 10.0}],
                                     stock_fn=boom)
-    assert exp["expected"].get("STOP_LOSS") is None
+    assert exp["expected"].get("HOLDING_STOP") is None
     assert exp["skipped_no_data"] >= 1
+
+
+# ---------------------------------------------------------------- D15-14 回归
+
+
+def test_expected_handles_real_list_indexes():
+    """真实快照的 indexes 是 list[dict]，不是 dict。"""
+    exp = ac.expected_from_snapshot(_snap(idx_chg=-3.0, idx_shape="list"), [])
+    assert exp["expected"].get("INDEX_DROP") == 1
+
+
+def test_expected_breadth_kind_matches_monitor():
+    """monitor 发的是 BREADTH_COLLAPSE；不能再拿 BREADTH_WEAK 去对账。"""
+    exp = ac.expected_from_snapshot(_snap(up_ratio=0.2), [])
+    assert exp["expected"].get("BREADTH_COLLAPSE") == 1
+    assert ac.expected_from_snapshot(_snap(up_ratio=0.31), [])["expected"].get(
+        "BREADTH_COLLAPSE") is None
+
+
+def test_expected_index_not_counted_when_cross_section_invalid():
+    """横截面为空时 monitor 不评指数 → 对账也不能算「本该报」。"""
+    exp = ac.expected_from_snapshot(_snap(idx_chg=-3.0, idx_shape="list", valid=False), [])
+    assert exp["expected"].get("INDEX_DROP") is None
+    assert exp["skipped_no_data"] >= 6
+
+
+def test_t1_trap_counts_as_holding_stop():
+    """当日建仓跌破止损时 monitor 发 T1_TRAP —— 不能算成漏报。"""
+    snap = _snap(valid=False)  # 只让持仓部分参与，避免其它 kind 干扰
+    holdings = [{"code": "600001", "cost": 10.0}]
+    out = ac.reconcile(snap, holdings,
+                       alerts=[{"kind": "T1_TRAP", "code": "600001"}],
+                       stock_fn=lambda c: {"quote": {"close": 9.0}})
+    assert out["by_kind_detail"]["HOLDING_STOP"]["should"] == 1
+    assert out["by_kind_detail"]["HOLDING_STOP"]["missing"] == 0
+
+
+def test_reconcile_on_real_snapshot_shape_runs():
+    """6 个指数都是 list 行、宽度有效 —— 不抛异常且有数。"""
+    snap = _snap(valid=True)
+    snap["indexes"] = [
+        {"code": c, "chg": -3.0 if c == "000001" else 0.2}
+        for c in ac.INDEX_CODES
+    ]
+    out = ac.reconcile(snap, [], alerts=[])
+    assert out["rounds"] == 1
+    assert out["by_kind_detail"]["INDEX_DROP"]["should"] == 1
 
 
 # ---------------------------------------------------------------- 对账
@@ -147,6 +206,21 @@ def test_reconcile_clean_when_alert_present():
 def test_reconcile_does_not_panic_on_empty_snap():
     out = ac.reconcile({}, [], alerts=[])
     assert "coverage" in out
+
+
+def test_reconcile_records_dedup_suppressed():
+    out = ac.reconcile(_snap(idx_chg=-3.0), [], alerts=[{"kind": "INDEX_DROP"}],
+                       suppressed=2)
+    assert out["suppressed_dedup"] == 2
+    assert out["missing"] == 0
+
+
+def test_gap_streak_three_rounds_then_reset():
+    for _ in range(3):
+        out = ac.record_round(alerts=[], should=1, did=0)
+    assert out["gap_streak"] == 3
+    out = ac.record_round(alerts=[], should=1, did=1)
+    assert out["gap_streak"] == 0
 
 
 # ---------------------------------------------------------------- 边界

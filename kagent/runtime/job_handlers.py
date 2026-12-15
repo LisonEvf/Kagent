@@ -59,6 +59,20 @@ def _safe(name: str, fn, date: str) -> dict:
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
+def _snapshot() -> dict:
+    """取一次全市场快照。
+
+    D15-14 修正：此前这里写的是 ``svc.snapshot()`` —— ``LiveMarketService``
+    没有这个方法（只有 ``market_snapshot()``）。``hasattr`` 守卫让错误变成了
+    静默的 ``{}``，于是 2026-12-15 早上 auction / open30 的 phase_marks
+    payload **全是 null**，而测试只断言「有痕迹」所以全绿。
+    """
+    from kagent.live.service import LiveMarketService
+
+    svc = LiveMarketService()
+    return svc.market_snapshot() or {}
+
+
 # ---------------------------------------------------------------- premarket
 
 
@@ -85,7 +99,8 @@ def premarket(date: str) -> dict:
         try:
             from kagent.live import watchlist
 
-            out["watch_n"] = len(watchlist.load() or [])
+            # D15-14：watchlist 没有 load()，正确入口是 list_items()。
+            out["watch_n"] = len(watchlist.list_items() or [])
         except Exception:  # noqa: BLE001
             out["watch_n"] = None
         # 3) 记一行「盘前已执行」，供 /pulse 的 triggers 显示
@@ -111,10 +126,7 @@ def auction(date: str) -> dict:
     这里抢先判一遍只会产生两个口径。
     """
     def run(d: str) -> dict:
-        from kagent.live.service import LiveMarketService
-
-        svc = LiveMarketService()
-        snap = svc.snapshot() if hasattr(svc, "snapshot") else {}
+        snap = _snapshot()
         breadth = (snap or {}).get("breadth") or {}
         rows = {
             "date": d,
@@ -146,10 +158,7 @@ def open30(date: str) -> dict:
     事后只能凭记忆复述。这里把快照留死。
     """
     def run(d: str) -> dict:
-        from kagent.live.service import LiveMarketService
-
-        svc = LiveMarketService()
-        snap = svc.snapshot() if hasattr(svc, "snapshot") else {}
+        snap = _snapshot()
         breadth = (snap or {}).get("breadth") or {}
         rows = {
             "date": d,
@@ -183,9 +192,9 @@ def t_window(date: str) -> dict:
     def run(d: str) -> dict:
         from kagent.live import holdings_store
 
-        holdings = []
+        # D15-14：holdings_store 没有 load()，正确入口是 list_holdings()。
         try:
-            holdings = holdings_store.load() or []
+            holdings = holdings_store.list_holdings() or []
         except Exception:  # noqa: BLE001
             holdings = []
         rows = {"date": d, "holdings_n": len(holdings)}
@@ -235,10 +244,7 @@ def close_pipeline(date: str) -> dict:
     两台机器都跑一遍会重复写账本。收盘流水线只负责**收尾观测**。
     """
     def run(d: str) -> dict:
-        from kagent.live.service import LiveMarketService
-
-        svc = LiveMarketService()
-        snap = svc.snapshot() if hasattr(svc, "snapshot") else {}
+        snap = _snapshot()
         breadth = (snap or {}).get("breadth") or {}
         rows = {
             "date": d,

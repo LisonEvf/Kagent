@@ -448,10 +448,28 @@ def _setups_for(rows: list[dict], svc, hot: list[dict], today: str = "") -> dict
         enriched.append(row)
 
     sector_lu = int(hot[0].get("limit_ups") or 0) if hot else 0
+
+    # P2-1（D15-14）：把当日区间证据真正递给入场模板。
+    # 此前 ``entry_setups.evaluate_setup`` 有 ``iv_evidence`` 形参、``iv_evidence.py``
+    # 有纯函数与测试，但生产代码**一处都没调用** —— ``entered_kagent`` 恒 0。
+    # 只叠分（±15 上限），不改任何准入闸门；读不到 = 无证据，不是负面证据。
+    try:
+        from kagent.live import iv_evidence as _iv_ev
+
+        _ev_map = _iv_ev.evidence_for_codes(
+            [str(r.get("code") or "") for r in enriched], str(today))
+    except Exception as _exc:  # noqa: BLE001 - 证据只是加分项，失败不影响模板
+        from kagent.runtime import faults as _faults
+
+        _faults.record("live.setups.iv_evidence", _exc, kind="degraded")
+        _ev_map = {}
+
     got: list[es.Setup] = []
     rejected: list[str] = []
     for r in enriched:
-        s, why = es.evaluate_setup(r, sector_limit_ups=sector_lu)
+        s, why = es.evaluate_setup(
+            r, sector_limit_ups=sector_lu,
+            iv_evidence=_ev_map.get(str(r.get("code") or "")))
         if s is None:
             if len(rejected) < 5:
                 rejected.append(f"{r.get('name') or r.get('code')}：{why}")
@@ -1866,8 +1884,33 @@ def _stage_evaluate(ctx: PulseContext) -> None:
     try:
         from kagent.live import alert_coverage
 
-        alert_coverage.reconcile(ctx.snap, _holdings, ctx.alerts,
-                                 stock_fn=get_service().stock)
+        # 去重抑制数（预演 AlertHub.push 的窗口，只读）。「规则没产」与
+        # 「产了但被去重」是两回事，不能混进漏报。
+        try:
+            _suppressed = _alerts.count_would_suppress(ctx.alerts)
+        except Exception:  # noqa: BLE001 - 计数失败不影响对账
+            _suppressed = 0
+        _cov = alert_coverage.reconcile(ctx.snap, _holdings, ctx.alerts,
+                                        stock_fn=get_service().stock,
+                                        suppressed=_suppressed)
+        # P2-4 自检：连续 3 轮「本该报 > 0 却一条都没报」→ 升级为 DATA_DEGRADED。
+        # 这不是行情判断，而是对「告警链路本身挂了」的告警。
+        if int(_cov.get("gap_streak") or 0) >= 3 and not any(
+                a.get("kind") == "DATA_DEGRADED" for a in ctx.alerts):
+            from kagent.live.monitor import _mk
+
+            ctx.alerts.append(_mk(
+                "DATA_DEGRADED", "danger", "", "数据质量",
+                "告警覆盖率异常：连续 3 轮「本该报但一条没报」",
+                f"should_alert={_cov.get('should_alert')} · "
+                f"did_alert={_cov.get('did_alert')}",
+                [
+                    "覆盖率对账连续 3 轮为 0：可能是规则/数据链路故障，而不是没有风险",
+                    "查看 /api/v2/pulse 的 coverage 与 faults 定位",
+                ],
+                0.9, need_confirm=False,
+                dedup_key="DATA_DEGRADED:COVERAGE_GAP",
+            ))
     except Exception as exc:  # noqa: BLE001 - 测量层失败不影响告警
         from kagent.runtime import faults as _faults
         _faults.record('silent.live.api:1881', exc, kind="degraded")
@@ -2039,6 +2082,14 @@ def _run_monitor() -> list[dict]:
     phase = session_phase()[0]
     data = bootstrap()
     snap = get_service().market_snapshot()
+    # P2-4：把本次快照的数据源健康写入运行时状态，供 /health 返回。
+    # 此前 /health 的 data_source 恒为 {"source":"unknown","quality":"ok"}。
+    try:
+        from kagent.live import health_state
+
+        health_state.set_data_source(snap)
+    except Exception as exc:  # noqa: BLE001 - 观测失败不影响脉冲
+        faults.record("live.health_state", exc, kind="degraded")
 
     as_of = snap.get("as_of") or datetime.now().strftime("%Y-%m-%d")
     # D11-29：建仓确认状态机在**脉冲之间**延续——这就是「连续 N 次站稳」的载体

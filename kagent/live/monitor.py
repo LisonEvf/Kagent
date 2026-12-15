@@ -365,7 +365,8 @@ def evaluate(snap: dict, cards: list[dict], holdings: list[dict], stock_fn,
         ))
 
     # 5) 宽度崩塌（Fix #5: 仅在数据有效时评估）
-    if _data_valid and b.get("up_ratio", 1.0) < 0.30:
+    _breadth_th = float(threshold_config("monitor.breadth_weak_ratio", 0.30) or 0.30)
+    if _data_valid and b.get("up_ratio", 1.0) < _breadth_th:
         out.append(_mk(
             "BREADTH_COLLAPSE", "danger", "", "全市场",
             f"宽度转弱：上涨占比仅 {b['up_ratio']:.0%}",
@@ -745,6 +746,26 @@ class AlertHub:
             if len(self.alerts) > self._maxlen:
                 self.alerts = self.alerts[-self._maxlen:]
         return fresh
+
+    def count_would_suppress(self, alerts: list[dict]) -> int:
+        """预演 ``push``：这批告警里会有几条被去重窗口挡掉。
+
+        P2-4 用它把「规则没产出」与「产出但被去重」分开计数
+        （``/pulse.coverage.suppressed_dedup``）。只读，不改变 ``_seen``。
+        """
+        now = time.time()
+        seen: dict[str, float] = {}
+        suppressed = 0
+        with self._lock:
+            for a in alerts:
+                key = str(a.get("dedup_key") or f"{a['kind']}:{a.get('code') or 'MKT'}")
+                window = DEDUP_WINDOWS.get(a["kind"], DEDUP_DEFAULT_S)
+                last = seen.get(key, self._seen.get(key, 0))
+                if now - last < window:
+                    suppressed += 1
+                    continue
+                seen[key] = now
+        return suppressed
 
     def force(self, alert: dict) -> list[dict]:
         """绕过去重（演示/测试用）。"""

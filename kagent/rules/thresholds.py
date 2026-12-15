@@ -66,6 +66,9 @@ _DEFAULTS: dict[str, float | int] = {
     "monitor.holding.sector_retreat_pct": -3.0,
     # 尾盘决策窗起始时刻（HH:MM）：之后满足减半条件且可卖 → 提醒当日最后一次机会
     "monitor.holding.tail_window": "14:30",
+    # 市场级告警阈值（monitor.evaluate / alert_coverage 共用同源，别各写各的）
+    "monitor.index_drop_pct": -2.0,     # 指数跌幅 ≤ 此值 → INDEX_DROP
+    "monitor.breadth_weak_ratio": 0.30,  # 上涨占比 < 此值 → BREADTH_COLLAPSE
 }
 
 # 同步缓存：由 async store 在读取前 populate；测试可直接写入

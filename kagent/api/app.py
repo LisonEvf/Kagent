@@ -311,10 +311,20 @@ def create_app(store: MemoryStore, event_bus: EventBus,
     @app.get("/health")
     async def health() -> dict:
         store_health = await store.health()
-        # 数据源健康由运行时写入工作记忆（避免每次探活触发网络）
-        data_source = await store.work_get("data_source_health") or {
-            "source": "unknown", "quality": "ok",
-        }
+        # 数据源健康由运行时写入（避免每次探活触发网络）。
+        # D15-14：此前读的 ``work_get("data_source_health")`` 全仓无人写入，
+        # 于是恒为 ``{"source": "unknown", "quality": "ok"}`` —— 假健康。
+        # 现在 ``_run_monitor`` 每轮把快照的 source/quality 写进 health_state。
+        data_source = await store.work_get("data_source_health")
+        if not data_source:
+            try:
+                from kagent.live.health_state import get_data_source
+
+                data_source = get_data_source()
+            except Exception:  # noqa: BLE001 - 健康端点不能因读取失败而挂
+                data_source = None
+        if not data_source:
+            data_source = {"source": "unknown", "quality": "ok"}
         # ``pid`` 供 scripts/test_gate.py 判断「data/ 的变化是不是这个常驻后端写的」。
         # 没有它，门禁会把后端的正常写入误判成"测试污染"——实测踩到：
         # 后端在 8000 常驻时跑门禁，每次都报一堆 data/memory、data/cache 被改写，

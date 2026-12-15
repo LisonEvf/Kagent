@@ -270,3 +270,82 @@ def test_iv_evidence_none_is_noop():
     # entered=False 的也一样不生效
     score2, txt2 = _with_iv_evidence(42.0, {"entered": False, "score": 5.0})
     assert score2 == 42.0 and txt2 == ""
+
+
+# ---------------------------------------------------------------- 接线（D15-14）
+
+def _hit(sym: str, rule_id: str, **kw) -> dict:
+    base = {"hday": "2026-12-14", "iv_code": "O1", "sym": sym, "rule_id": rule_id,
+            "rule_name": "", "evidence_level": "M1", "strength": 0.5,
+            "direction": "bullish", "basis": "", "entered_kagent": False}
+    base.update(kw)
+    return base
+
+
+def test_evidence_for_codes_reads_day_parquet(tmp_path, monkeypatch):
+    """生产路径：从 var/iv 读当日命中 → 按票汇总出证据。"""
+    monkeypatch.setenv("IV_OUT_DIR", str(tmp_path))
+    from kagent.ivchannel import store
+    from kagent.live import iv_evidence as ie
+
+    ie.clear_cache()
+    store.write_day("2026-12-14", [
+        _hit("SZ.600001", "5★"),
+        _hit("SZ.600002", "6★"),
+        _hit("SZ.600003", "99"),          # 非白名单 → 不产证据
+    ])
+    ev = ie.evidence_for_codes(["600001", "600002", "600003"], "2026-12-14")
+    assert set(ev) == {"600001", "600002"}
+    assert ev["600001"]["entered"] is True and ev["600001"]["score"] > 0
+    assert ie.evidence_for_codes(["600001"], "2099-01-01") == {}
+
+
+def test_refresh_entered_kagent_writes_back(tmp_path, monkeypatch):
+    """回写：被采用的票的白名单命中 → True；其余仍 False。"""
+    monkeypatch.setenv("IV_OUT_DIR", str(tmp_path))
+    from kagent.ivchannel import store
+    from kagent.live import iv_evidence as ie
+
+    ie.clear_cache()
+    store.write_day("2026-12-14", [
+        _hit("SZ.600001", "5★"),          # 有证据 → True
+        _hit("SZ.600001", "99"),          # 非白名单 → False
+        _hit("SZ.600002", "38"),          # 方向 0 → 不产证据 → False
+    ])
+    out = ie.refresh_entered_kagent("2026-12-14")
+    assert out["total"] == 3 and out["entered"] == 1
+    got = {r["rule_id"]: r["entered_kagent"] for r in store.read_day("2026-12-14")}
+    assert got["5★"] is True and got["99"] is False and got["38"] is False
+
+
+def test_setups_for_passes_iv_evidence_to_evaluate_setup(monkeypatch):
+    """生产接线：``_setups_for`` 必须真的把 iv_evidence 传给 evaluate_setup。
+
+    此前 ``evaluate_setup`` 有 iv_evidence 形参、有 8 处测试，但生产调用点
+    一次都没传 —— 这就是 P2-1 上一版"已交付"的全部内容。
+    """
+    from kagent.live import api
+    from kagent.live import iv_evidence as ie
+    from kagent.strategy import entry_setups as es
+
+    calls: list[dict] = []
+
+    def spy(row, **kw):
+        calls.append({"code": row.get("code"), "kw": kw})
+        return None, "stub"
+
+    monkeypatch.setattr(es, "evaluate_setup", spy)
+    monkeypatch.setattr(ie, "evidence_for_codes",
+                        lambda codes, hday: {"600001": {
+                            "entered": True, "score": 1.2, "verdict": "bullish",
+                            "hits": [{"rule_id": "5★", "rule_name": "放量上涨"}]}})
+    rows = [
+        {"code": "600001", "name": "甲", "chg": 2.0, "amount": 3e8, "vol_ratio": 1.2},
+        {"code": "600002", "name": "乙", "chg": 1.0, "amount": 1e8, "vol_ratio": 1.1},
+    ]
+    api._setups_for(rows, object(), [{"limit_ups": 3}], today="2026-12-14")
+    assert calls, "evaluate_setup 未被调用"
+    by = {c["code"]: c["kw"] for c in calls}
+    assert by["600001"].get("iv_evidence") is not None
+    assert by["600001"]["iv_evidence"]["score"] == 1.2
+    assert by["600002"].get("iv_evidence") is None, "没有证据的票必须传 None（=无证据）"

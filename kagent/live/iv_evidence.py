@@ -33,6 +33,7 @@
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass, field
 
 #: 证据等级权重（M1=最硬，见 scanner_core 的 evidence_level 定义）
@@ -213,6 +214,7 @@ def summarize_hits(code: str, hits: list[dict]) -> IvEvidence:
         # 不会被当成多个区间投票（合成数据/旧数据都可能没有 iv_code）。
         key = str(h.get("iv_code") or f"_{rid}")
         by_iv.setdefault(key, []).append({
+            "iv_code": key,
             "rule_id": rid,
             "rule_name": str(h.get("rule_name") or DECISION_RULES.get(rid, "")),
             "level": str(h.get("evidence_level") or ""),
@@ -253,4 +255,125 @@ def mark_entered(hits: list[dict], codes: set[str]) -> list[dict]:
     return out
 
 
-__all__ = ["IvEvidence", "DECISION_RULES", "admitted", "summarize_hits", "mark_entered"]
+# ---------------------------------------------------------------- 读盘 / 回写（D15-14）
+#
+# P2-1 上一版只交付了本文件的纯函数 + 测试，**生产代码一处都没有 import 它**：
+# ``entered_kagent`` 仍是 0 / 197,253，``/api/v2/iv/day`` 也没有 ratio。
+# 下面两个函数把它接上：
+#   - ``evidence_for_codes``：live 入场模板给候选票取当日证据；
+#   - ``refresh_entered_kagent``：把当日落盘的 ``entered_kagent`` 按证据重算并写回。
+#
+# 口径（写进文档，避免又一次"字段名字比事实大"）：
+#   entered_kagent=True ⇔ 该行命中**被当日证据汇总采纳**（出现在该票
+#   ``summarize_hits(...).hits`` 里：每区间取最强、跨区间至多 3 条）。
+#   实测 2026-12-09：57,026 行里采纳 11,634 条（20.4%）；
+#   12-14：27,670 行里采纳 5,237 条（18.9%）。
+#   它表示「进入了证据集合、会被决策消费」，**不等于**「最终下单了」。
+
+_RET_COLS = ("sym", "iv_code", "rule_id", "rule_name", "evidence_level",
+             "strength", "direction", "basis")
+_EVIDENCE_CACHE: dict[tuple[str, float], dict[str, dict]] = {}
+_EVIDENCE_LOCK = threading.RLock()
+
+
+def _code6(code: str) -> str:
+    digits = "".join(ch for ch in str(code) if ch.isdigit())
+    return digits[-6:].zfill(6) if digits else ""
+
+
+def _read_hits(hday: str) -> list[dict]:
+    """只读汇总需要的列（整行读 27k 行要 0.7s+，列裁剪后快很多）。"""
+    from kagent.ivchannel import store
+
+    p = store.iv_dir() / f"{hday}.parquet"
+    if not p.exists():
+        return []
+    try:
+        import pyarrow.parquet as pq
+
+        tbl = pq.read_table(p)
+        names = set(tbl.column_names)
+        cols = [c for c in _RET_COLS if c in names]
+        return tbl.select(cols).to_pylist()
+    except Exception:  # noqa: BLE001 - 回退到完整读取
+        return store.read_day(hday)
+
+
+def _day_evidence(hday: str) -> dict[str, dict]:
+    """某日全部标的的区间证据（只含 ``entered`` 的）。按 (day, mtime) 缓存。"""
+    from kagent.ivchannel import store
+
+    p = store.iv_dir() / f"{hday}.parquet"
+    if not p.exists():
+        return {}
+    key = (hday, p.stat().st_mtime)
+    with _EVIDENCE_LOCK:
+        if key in _EVIDENCE_CACHE:
+            return _EVIDENCE_CACHE[key]
+    rows = _read_hits(hday)
+    per: dict[str, list[dict]] = {}
+    for r in rows:
+        sym = _code6(str(r.get("sym") or ""))
+        if sym:
+            per.setdefault(sym, []).append(r)
+    out: dict[str, dict] = {}
+    for sym, hits in per.items():
+        ev = summarize_hits(sym, hits)
+        if ev.entered:
+            out[sym] = ev.to_dict()
+    with _EVIDENCE_LOCK:
+        _EVIDENCE_CACHE.clear()          # 只留最近一天，防内存增长
+        _EVIDENCE_CACHE[key] = out
+    return out
+
+
+def evidence_for_codes(codes, hday: str) -> dict[str, dict]:
+    """给一批候选代码取当日区间证据。
+
+    :returns: ``{6位代码: IvEvidence.to_dict()}``，**只含 entered 的**。
+    读不到（当天没扫/无数据）返回空 dict —— 调用方按「无证据」处理，
+    **不是**按「负面证据」处理。
+    """
+    if not hday:
+        return {}
+    want = {_code6(c) for c in codes if c}
+    if not want:
+        return {}
+    return {c: ev for c, ev in _day_evidence(str(hday)).items() if c in want}
+
+
+def refresh_entered_kagent(hday: str) -> dict:
+    """把某日落盘的 ``entered_kagent`` 按当日证据重算并写回。
+
+    口径：只有**被证据汇总采纳**的命中（``ev.hits`` 里的
+    ``(code, iv_code, rule_id)``）才标 True；其余 False。
+    幂等；返回 ``{"total", "entered", "codes"}``。读不到/写失败不抛
+    （调用方按可选增强处理）。
+    """
+    from kagent.ivchannel import store
+
+    rows = store.read_day(hday)
+    if not rows:
+        return {"total": 0, "entered": 0, "codes": 0}
+    ev_map = _day_evidence(hday)
+    kept = set()
+    for sym, ev in ev_map.items():
+        for h in ev.get("hits") or []:
+            kept.add((sym, str(h.get("iv_code") or ""), str(h.get("rule_id") or "")))
+    marked = []
+    for r in rows:
+        sym = _code6(str(r.get("sym") or ""))
+        key = (sym, str(r.get("iv_code") or ""), str(r.get("rule_id") or ""))
+        marked.append({**r, "entered_kagent": bool(r.get("rule_id")) and key in kept})
+    store.write_day(hday, marked)
+    n_entered = sum(1 for r in marked if r.get("entered_kagent"))
+    return {"total": len(marked), "entered": n_entered, "codes": len(ev_map)}
+
+
+def clear_cache() -> None:
+    with _EVIDENCE_LOCK:
+        _EVIDENCE_CACHE.clear()
+
+
+__all__ = ["IvEvidence", "DECISION_RULES", "admitted", "summarize_hits", "mark_entered",
+           "evidence_for_codes", "refresh_entered_kagent", "clear_cache"]

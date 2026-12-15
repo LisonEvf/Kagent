@@ -206,6 +206,14 @@ class IvScanner:
             )
             rows = self._flatten(hday, ref, features)
             store.write_day(hday, rows)
+            # P2-1（D15-14）：把当日已落盘命中的 ``entered_kagent`` 按证据重算。
+            # 以前这个字段在整条链路上恒为 False —— "写出来了但没人用"。
+            try:
+                from kagent.live import iv_evidence as _iv_ev
+
+                _iv_ev.refresh_entered_kagent(hday)
+            except Exception as exc:  # noqa: BLE001 - 回写失败不影响扫描落盘
+                log.warning("[iv] entered_kagent 回写失败：%s", exc)
 
             # 「没跑」「没数据」「真零命中」必须是三种状态，不能都写成 ok。
             status = "ok"

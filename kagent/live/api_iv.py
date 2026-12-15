@@ -76,11 +76,22 @@ def iv_day(
         rows = [r for r in rows if r.get("iv_code") == iv_code.upper()]
     if rule_id:
         rows = [r for r in rows if str(r.get("rule_id")) == rule_id]
+    # P2-1（D15-14）：区间命中到底有多少进了决策链 —— 以前只能看到
+    # 197,253 条命中、entered_kagent 100% False，却没有任何聚合。
+    entered_n = sum(1 for r in rows if r.get("entered_kagent"))
+    kagent_usage = {
+        "total": len(rows),
+        "entered": entered_n,
+        "ratio": round(entered_n / len(rows), 4) if rows else None,
+    }
     return {
         "hday": hday,
         "available": True,
         "n_hits": len(rows),
         "hits": rows,
+        "kagent_usage": kagent_usage,
+        "entered_n": entered_n,
+        "entered_ratio": kagent_usage["ratio"],
         # 明确告诉前端「这里没有做任何筛选」
         "filtered": bool(iv_code or rule_id),
     }
