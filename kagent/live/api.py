@@ -661,11 +661,11 @@ def _timeline(snap: dict) -> list[dict]:
         {"id": "open30", "time": "09:30", "label": "开盘 30 分钟",
          "focus": "看主线能不能延续、炸板率高不高；只确认不追高"},
         {"id": "intraday", "time": "10:00", "label": "盘中监控",
-         "focus": "看资金往哪条线切、持仓是否触及止损；不加仓，只做处置"},
-        {"id": "t_window", "time": "14:00", "label": "做 T 窗口",
-         "focus": "看持仓分时位置，决定是否高抛低吸；只动已有仓位，不开新仓"},
+         "focus": "看资金往哪条线切、持仓是否触及止损；做 T 全天盘中（09:30–15:00）都可做，只动已有仓位"},
+        {"id": "t_window", "time": "14:00", "label": "尾盘",
+         "focus": "尾盘收尾：决定留不留过夜。做 T 不是 14:00 才开始——全天盘中都可做，14:00 后重点是把未了结的 T 仓平掉"},
         {"id": "close", "time": "15:00", "label": "收盘复盘",
-         "focus": "核对执行与计划偏差、更新观察池、给判断打徽章"},
+         "focus": "看复盘报告：今日结构/宽度/成交 + 昨日判断的次日结算；判断卡已并入复盘报告"},
         {"id": "plan", "time": "16:30", "label": "三档预案",
          "focus": "出明天的超预期/符合/低于预期三档，附证伪条件"},
     ]
@@ -2691,6 +2691,59 @@ def messages(since: int = 0) -> dict:
     with _msg_lock:
         items = list(_messages)
     return {"items": items, "n": len(items)}
+
+
+_INDEX_TICK_CACHE: dict = {"at": 0.0, "payload": None}
+_INDEX_TICK_SPECS = [
+    ("SH", "000001", "上证指数"), ("SZ", "399001", "深证成指"),
+    ("SZ", "399006", "创业板指"), ("SH", "000688", "科创50"),
+    ("SH", "000852", "中证1000"), ("SH", "000016", "上证50"),
+]
+
+
+@router.get("/index-tick")
+def index_tick(refresh: bool = False) -> dict:
+    """大盘指数**当日分时**（缩略图用）：6 个指数 × 1 分钟线，30s 缓存。
+
+    为什么单独一个端点：快照里的 ``indexes[].spark`` 是近 20 日**日线**
+    （spark 长度 20），不是分时。分时要走 opentdx 的 ``stock_tick_chart``
+    （注意 market 必须是 ``MARKET`` 枚举，传字符串会返回空）。
+    """
+    import time as _time
+
+    now = _time.time()
+    cached = _INDEX_TICK_CACHE.get("payload")
+    if not refresh and cached and now - float(_INDEX_TICK_CACHE.get("at") or 0) < 30:
+        return cached
+
+    from opentdx.const import MARKET
+
+    mk_map = {"SH": MARKET.SH, "SZ": MARKET.SZ}
+    try:
+        client = get_service().client()
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=503, detail=f"行情源不可用：{exc}") from exc
+
+    items: dict = {}
+    for mk, code, name in _INDEX_TICK_SPECS:
+        pts: list[dict] = []
+        try:
+            rows = client.stock_tick_chart(mk_map[mk], code) or []
+            for r in rows:
+                tt = r.get("time")
+                ts = tt.strftime("%H:%M") if hasattr(tt, "strftime") else str(tt)[:5]
+                p = float(r.get("price") or 0)
+                if p > 0:
+                    pts.append({"t": ts, "p": round(p, 3), "avg": round(float(r.get("avg") or 0), 3)})
+        except Exception:  # noqa: BLE001 - 单指数失败不影响其余
+            pts = []
+        items[code] = {"code": code, "name": name, "points": pts}
+
+    payload = {"ok": True, "as_of": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+               "items": items}
+    _INDEX_TICK_CACHE["at"] = now
+    _INDEX_TICK_CACHE["payload"] = payload
+    return payload
 
 
 @router.get("/tick")

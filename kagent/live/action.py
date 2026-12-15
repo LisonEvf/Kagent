@@ -130,8 +130,8 @@ def build_windows(snap: dict, cards: list[dict]) -> list[dict]:
             "gaps": ["需要盘中触板样本才能算真实炸板率（当前派生口径）"],
         },
         {
-            "id": "intraday", "label": "盘中", "time": "10:00–14:00", "state": states[2],
-            "goal": "盯风格切换与诱多诱空，决定要不要减",
+            "id": "intraday", "label": "盘中", "time": "09:30–15:00（含做 T）", "state": states[2],
+            "goal": "盯风格切换与诱多诱空；做 T 全天盘中可做（09:30–15:00）",
             "look": [
                 {"k": "中证1000 − 上证50", "v": f"今日 {spread:+.2f}pct", "target": "≥1pct 持续 30 分钟=风格未变", "state": "baseline"},
                 {"k": "两市成交同比", "v": f"今日 {liq['ratio']:.2f}x", "target": "10:30 ≥0.9x", "state": "baseline"},
@@ -141,13 +141,14 @@ def build_windows(snap: dict, cards: list[dict]) -> list[dict]:
                 "结构维度 + 资金维度同时恶化 → 才承认风格切换（单一维度记待定）",
                 "跌破关键位但缩量、龙头弱而中军稳 → 诱空，不砍在坑里",
                 "突破关键位但 5 分钟量能萎缩 → 诱多，不加仓",
+                "做 T 全天可做（09:30–15:00）：按分时均线偏离高抛低吸，仓位 ≤1/3、当日了结；加速市不做反 T，退潮市不做正 T",
             ],
-            "avoid": ["不因为单条消息面加减仓（公告只进 LLM 归类，不进规则引擎）"],
+            "avoid": ["不因为单条消息面加减仓（公告只进 LLM 归类，不进规则引擎）", "做 T 不等于可以开新仓——只动已有持仓"],
             "gaps": ["需要 30 分钟级异动计数（Sentinel 实时流），当前为收盘快照"],
         },
         {
-            "id": "tail", "label": "尾盘", "time": "14:00–14:57", "state": states[3],
-            "goal": "做 T 了结、决定留不留过夜",
+            "id": "tail", "label": "尾盘", "time": "14:00–15:00", "state": states[3],
+            "goal": "尾盘收尾：决定留不留过夜（做 T 全天可做；未了结的 T 仓必须平掉）",
             "look": [
                 {"k": "持仓浮盈 / 止损距离", "v": "见下方持仓卡", "target": "跌破止损无条件走", "state": "live"},
                 {"k": "涨停家数变化", "v": f"今日 {b['limit_up']} 家", "target": "尾盘不炸=拥挤", "state": "baseline"},

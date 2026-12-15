@@ -1822,7 +1822,7 @@ def session_phase(now: datetime | None = None) -> tuple[str, str]:
     if 600 <= hm < 840:
         return "INTRADAY_MONITOR", "盘中监控"
     if 840 <= hm < 900:
-        return "T_WINDOW", "做 T 窗口"
+        return "T_WINDOW", "尾盘 · 做 T 全天盘中可做（14:00 后收尾）"
     if 900 <= hm < 1020:
         return "CLOSE_JOURNAL", "收盘日志"
     return "IDLE", "盘后空闲 · 复盘判断挂起"

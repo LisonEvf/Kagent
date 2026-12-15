@@ -29,7 +29,7 @@ PHASES = {
     "AUCTION": "竞价",
     "OPEN_VERIFY": "开盘验证",
     "INTRADAY": "盘中监控",
-    "T_WINDOW": "做 T 窗口",
+    "T_WINDOW": "尾盘",
     "CLOSE": "收盘",
     "RISK_HALT": "风控冻结",
 }
