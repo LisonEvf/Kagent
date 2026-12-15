@@ -680,6 +680,55 @@ def summarize(per_day: list[DayResult]) -> dict:
         nr = [float(x) for x in nr if x is not None]
         net_raw = round(sum(nr) / len(nr), 4) if nr else None
 
+    # ------------------------------------------------------------ D15-16 统计闸门
+    # 前沿的硬约束：均值要带**按日聚类**的 CI（同日 3 笔同涨同跌，逐笔 IID 会
+    # 低估方差）；并给成本×1.5 / 只留 solid / 去掉最好 5% 的敏感性——
+    # 这些是「这个数字有多可靠」的最低配置。
+    from kagent.strategy import backtest_stats as _bstats
+
+    by_day_net: dict[str, list[float]] = {}
+    by_day_gross: dict[str, list[float]] = {}
+    for i, d in enumerate(per_day):
+        vn = [s["r_multiple_net"] for s in d.signals
+              if s.get("status") == "filled" and s.get("r_multiple_net") is not None]
+        vg = [s["r_multiple"] for s in d.signals
+              if s.get("status") == "filled" and s.get("r_multiple") is not None]
+        key = str(getattr(d, "date", "") or i)
+        if vn:
+            by_day_net[key] = vn
+        if vg:
+            by_day_gross[key] = vg
+    ci_net = _bstats.cluster_bootstrap_ci(by_day_net)
+    ci_gross = _bstats.cluster_bootstrap_ci(by_day_gross)
+    mt = _bstats.mean_and_t(net_multiples)
+    gross_mean = (sum(r_multiples) / len(r_multiples)) if r_multiples else None
+    cost_r = (gross_mean - net_expectancy) if (gross_mean is not None
+                                                and net_expectancy is not None) else None
+    s_net = sorted(net_multiples)
+    k5 = int(len(s_net) * 0.05)
+    solid_net = [s["r_multiple_net"] for s in filled
+                 if s.get("fill_quality") == "solid"
+                 and s.get("r_multiple_net") is not None]
+
+    def _mean_or_none(vals: list[float]):
+        return round(sum(vals) / len(vals), 4) if vals else None
+
+    robustness = {
+        "ci_level": 0.95,
+        "ci_net_r": [ci_net.get("lo"), ci_net.get("hi")],
+        "ci_gross_r": [ci_gross.get("lo"), ci_gross.get("hi")],
+        "clusters": ci_net.get("clusters", 0),
+        "n": ci_net.get("n", 0),
+        "t_net": mt.get("t"),
+        "sd_net": mt.get("sd"),
+        "cost_r_per_trade": round(cost_r, 4) if cost_r is not None else None,
+        "solid_only_net_r": _mean_or_none(solid_net),
+        "cost_x1_5_net_r": (round(gross_mean - 1.5 * cost_r, 4)
+                            if cost_r is not None else None),
+        "drop_top5_net_r": _mean_or_none(s_net[:len(s_net) - k5]) if k5 else None,
+        "drop_worst5_net_r": _mean_or_none(s_net[k5:]) if k5 else None,
+    }
+
     return {
         "days_total": len(per_day),
         "days_skipped": len(skipped),
@@ -710,6 +759,7 @@ def summarize(per_day: list[DayResult]) -> dict:
         "by_setup_kind": by_kind,
         "by_regime": by_regime,
         "fill_quality": quality,
+        "robustness": robustness,
         "sufficient": len(per_day) >= MIN_DAYS,
         "min_days": MIN_DAYS,
         "caveats": [

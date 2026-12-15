@@ -31,6 +31,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -57,6 +58,8 @@ class Dataset:
     _index: dict[str, dict[str, tuple[float, float]]] | None = None
     # code -> [date, ...]（与 klines[code] 一一对应，供二分查找）
     _dates: dict[str, list[str]] | None = None
+    #: D15-16：数据集指纹（全部输入文件的 sha256 前 16 位）。见 :func:`fingerprint`。
+    fingerprint: str = ""
 
     def dates_of(self, code: str) -> list[str]:
         """该股的日期数组（惰性缓存，避免在循环里反复重建）。"""
@@ -216,7 +219,30 @@ def load(data_dir: Path | str | None = None) -> Dataset:
     if shares:
         meta = {**meta, "shares_n": len(shares)}
 
-    return Dataset(klines=klines, boards=boards, names=names, meta=meta, shares=shares)
+    return Dataset(klines=klines, boards=boards, names=names, meta=meta,
+                   shares=shares, fingerprint=fingerprint(base))
+
+
+def fingerprint(data_dir: Path | str | None = None) -> str:
+    """数据集的 sha256 指纹（前 16 位）。
+
+    D15-16：此前 ``meta.json`` 写 ``trading_days=290`` 而实际 K 线里是 325 天 ——
+    连「这份数字是哪份数据算的」都说不清。任何回测报告必须带这个指纹：
+    同一份数据 → 同一个指纹；换一天数据 → 指纹变。
+
+    覆盖：``kline/*.jsonl``（按文件名排序）+ boards/names/shares/meta。
+    """
+    base = Path(data_dir) if data_dir else DEFAULT_DIR
+    h = hashlib.sha256()
+    for name in ("boards.json", "names.json", "shares.json", "meta.json"):
+        p = base / name
+        if p.exists():
+            h.update(name.encode("utf-8"))
+            h.update(p.read_bytes())
+    for p in sorted((base / "kline").glob("*.jsonl")):
+        h.update(p.name.encode("utf-8"))
+        h.update(p.read_bytes())
+    return h.hexdigest()[:16]
 
 
 # ---------------------------------------------------------------- 逐日重建
@@ -671,4 +697,5 @@ def describe(ds: Dataset) -> dict:
         "avg_bars": round(sum(len(v) for v in ds.klines.values()) / max(len(ds.klines), 1), 1),
         "with_boards": bool(ds.boards),
         "stocks_without_bars": 0,
+        "fingerprint": ds.fingerprint,
     }
