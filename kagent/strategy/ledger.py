@@ -40,7 +40,12 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-LEDGER_PATH = Path("data/memory/signal_ledger.jsonl")
+from kagent.paths import data_root
+
+# 绝对路径（P1-6）：原来的 ``Path("data/...")`` 是**相对 CWD** 的，
+# 打包成桌面应用后 CWD 变成任意目录，账本就会散落到各处。
+# 现在冻结态指向 ``%LOCALAPPDATA%/Kagent/data``（见 kagent.paths）。
+LEDGER_PATH = data_root() / "memory" / "signal_ledger.jsonl"
 OFFSETS = (1, 3, 5)
 _LOCK = threading.RLock()
 MAX_READ = 400

@@ -56,8 +56,26 @@ import { usePhaseRecipe } from './usePhaseRecipe'
 
 import { loadSeen, markPopped, pushHistory, type AlertHistoryItem } from '../alertStore'
 import { useStore } from '../store/useStore'
+import { whenDesktopReady } from '../desktop'
 
 export default function App() {
+  // 是否运行在桌面客户端（无边框窗口）：决定顶栏兼作标题栏并显示自绘按钮。
+  // 浏览器里 window.pywebview 不存在 → 恒为 false → 一个按钮都不渲染。
+  const [desktop, setDesktop] = useState(false)
+  // 顶栏 DOM 节点：拖动 / 双击最大化挂在它上面（见 useWindowDrag）。
+  // 用 useRef<HTMLHeadElement> 让 TS 推成 RefObject<HTMLHeadElement>，
+  // 直接匹配 <header ref> 的类型；传出去时向上兼容成 HTMLElement。
+  const barRef = useRef<HTMLHeadElement>(null)
+  useEffect(() => {
+    let alive = true
+    void whenDesktopReady().then((ready) => {
+      if (alive && ready) setDesktop(true)
+    })
+    return () => {
+      alive = false
+    }
+  }, [])
+
   const data = useStore((s) => s.data)
   const loading = useStore((s) => s.loading)
   const error = useStore((s) => s.error)
@@ -346,7 +364,7 @@ export default function App() {
   const holdings = action?.holdings ?? []
 
   return (
-    <div className="app3">
+    <div className={`app3${desktop ? ' app--desktop' : ''}`}>
       <TopBar
         data={data}
         onRefresh={() => void refresh()}
@@ -355,6 +373,8 @@ export default function App() {
         onOpenAlerts={() => setShowAlertHistory(true)}
         unseenAlerts={unseenAlerts}
         onOpenSearch={() => setShowSearch(true)}
+        desktop={desktop}
+        barRef={barRef}
         more={{
           history: () => setShowHistory(true),
           review: () => setShowReview(true),

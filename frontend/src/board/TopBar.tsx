@@ -22,6 +22,7 @@ import { BackfillChip } from './BackfillChip'
 import { StaleDataChip } from './StaleDataChip'
 import { ConceptWarmChip } from './ConceptWarmChip'
 import { MoreMenu, type MoreActions } from './MoreMenu'
+import { WindowControls } from '../components/WindowControls'
 
 const PHASE_LABEL: Record<string, string> = {
   IDLE: '空闲',
@@ -46,6 +47,8 @@ export function TopBar({
   unseenAlerts,
   onOpenSearch,
   more,
+  desktop = false,
+  barRef,
 }: {
   data: Bootstrap
   onRefresh: () => void
@@ -56,6 +59,13 @@ export function TopBar({
   onOpenSearch?: () => void
   /** 历史与工具菜单（复盘/扫描/档案/调权/顾问） */
   more?: MoreActions
+  /**
+   * 桌面客户端（无边框窗口）：顶栏兼作标题栏，右侧追加自绘窗口按钮。
+   * 浏览器里恒为 false → 一个按钮都不渲染，开发体验不变。
+   */
+  desktop?: boolean
+  /** 顶栏 DOM 节点：拖动 / 双击最大化逻辑挂在它上面（见 useWindowDrag） */
+  barRef?: React.RefObject<HTMLElement>
 }) {
   const pulse = useStore((s) => s.pulse)
   const tick = useStore((s) => s.tick)
@@ -76,7 +86,7 @@ export function TopBar({
   
 
   return (
-    <header className="topline">
+    <header className="topline" ref={barRef}>
       <span className="brand">KAGENT</span>
 
       <span className="chip3" title={`${phase.note} · 下一节点 ${phase.next_check}`}>
@@ -166,6 +176,9 @@ export function TopBar({
       <span className="chip3 k hide-narrow" title="挂起判断">
         挂起 <b>{judgements.filter((j) => j.status === 'SUSPENDED').length}</b>/{judgements.length}
       </span>
+
+      {/* 无边框窗口：最小化 / 最大化 / 关闭。浏览器里 desktop=false，不渲染。 */}
+      {desktop && <WindowControls barRef={barRef ?? { current: null }} />}
     </header>
   )
 }

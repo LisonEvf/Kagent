@@ -29,7 +29,10 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
-DIR = Path("data/memory/daily")
+from kagent.paths import data_root
+
+# 绝对路径（P1-6）：相对 CWD 的路径在打包后会让归档散落到任意目录。
+DIR = data_root() / "memory" / "daily"
 _LOCK = threading.RLock()
 
 

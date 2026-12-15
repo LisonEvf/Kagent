@@ -60,6 +60,22 @@ _UTIL_SPECS: dict[str, tuple[str, str]] = {
 }
 
 
+def modules() -> list[str]:
+    """注册表里引用到的全部模块名（去重、保序）。
+
+    用途：打包（PyInstaller）时静态分析看不到 ``importlib.import_module`` 的
+    字符串参数，必须由打包配置把这些模块显式列进 ``hiddenimports``；
+    与其在 ``.spec`` 里手抄一份、等着它和注册表漂移，不如让打包脚本
+    **从这里取** —— 注册表加一行，打包自动跟上。
+
+    （来自 ``feat/win-desktop-package`` 侧枝，随桌面版一起合入 main。）
+    """
+    seen: dict[str, None] = {}
+    for module_name, _attr in (*_SPECS.values(), *_UTIL_SPECS.values()):
+        seen.setdefault(module_name, None)
+    return list(seen)
+
+
 class AgentRegistry:
     """节点依赖的注册表：显式装配、可替换、惰性导入。
 

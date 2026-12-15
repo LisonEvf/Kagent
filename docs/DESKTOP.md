@@ -1,0 +1,152 @@
+# 桌面应用：把 Kagent 打包成 Windows 程序
+
+双击一个 `Kagent.exe` 就能用，不需要装 Python、Node，也不需要开浏览器点两个服务。
+
+## 形态
+
+```
+┌─ Kagent.exe（一个进程）─────────────────────────────┐
+│  pywebview 无边框窗口（Edge WebView2）              │
+│      │ 加载 http://127.0.0.1:<自动端口>/            │
+│  ┌───▼───────────────────────────────────────────┐  │
+│  │  uvicorn（守护线程，进程内）                   │  │
+│  │  后端 API + 托管前端静态产物                   │  │
+│  └───────────────────────────────────────────────┘  │
+└─────────────────────────────────────────────────────┘
+```
+
+几个刻意的取舍：
+
+| 决策 | 原因 |
+|---|---|
+| 后端跑在**进程内线程** | 双进程在 PyInstaller 下容易出现孤儿进程、`sys.executable` 指向 exe 自身；同进程后「关窗 = 退进程 = 后端停」 |
+| 端口**自动分配** | 不和已在跑的开发后端（8000）抢端口 |
+| **无边框**窗口 | 没有系统标题栏，状态条兼作标题栏（可拖动），右上角是自绘的最小化/最大化/关闭 |
+| **one-folder** 打包 | one-file 每次启动解压上百 MB（8~15 秒），而且 `__file__` 指向临时目录——写进去的数据下次启动就没了 |
+| 数据写 `%LOCALAPPDATA%\Kagent` | 安装目录只读也能用；升级换 exe 不丢历史 |
+
+## 构建
+
+```powershell
+# 一条命令：构建前端 → 生成图标 → PyInstaller → 冒烟检查
+.\scripts\build_win.ps1
+
+# 清干净重打 + 压成可分发 zip
+.\scripts\build_win.ps1 -Clean -Zip
+```
+
+产物在 `dist\Kagent\`：
+
+```
+Kagent.exe          双击启动
+_internal\          依赖（Python 运行时、opentdx、web/ 前端产物…）
+```
+
+首次构建会自动 `pip install pyinstaller pywebview`，并做一次 `npm run build`。
+
+> 需要：Python 3.11+、Node 18+（仅构建期）、Windows 10/11。
+> 运行期另外需要 **Edge WebView2 Runtime**——Win10/11 系统自带（随 Edge 下发）。
+> 万一没有，装一下微软的 Evergreen Runtime 即可。
+
+## 参数
+
+| 参数 | 作用 |
+|---|---|
+| `-SkipFrontend` | 跳过 `npm run build`（前端已构建时用） |
+| `-SkipInstall` | 不检查/安装 PyInstaller、pywebview |
+| `-Clean` | 先删 `build\` 与 `dist\Kagent` |
+| `-Zip` | 额外产出 `dist\Kagent-win64.zip` |
+
+> 脚本以 **UTF-8 with BOM** 保存。Windows PowerShell 5.1 会按系统 ANSI 码页读无 BOM
+> 脚本，中文注释会被解成乱码并破坏语法；BOM 是让它在 5.1 和 7 下都能跑的代价最小的做法。
+
+## 运行
+
+```powershell
+& ".\dist\Kagent\Kagent.exe"
+
+# 想看控制台输出 / 加 DevTools（调试用）
+& ".\dist\Kagent\Kagent.exe" --debug
+```
+
+日志在 `%LOCALAPPDATA%\Kagent\logs\desktop.log`。
+
+## 数据放在哪
+
+| 内容 | 位置 |
+|---|---|
+| 行情缓存、每日快照、判断历史、自选、持仓、回单、LLM 配置 | `%LOCALAPPDATA%\Kagent\data\` |
+| 程序本体（只读） | 安装目录 `_internal\` |
+| 日志 | `%LOCALAPPDATA%\Kagent\logs\` |
+
+想把数据放到别处（比如同步盘），设环境变量 `KAGENT_DATA_DIR` 即可：
+
+```powershell
+$env:KAGENT_DATA_DIR = "D:\KagentData"
+& ".\dist\Kagent\Kagent.exe"
+```
+
+源码运行时这些路径**不变**，仍是仓库下的 `data/`——桌面化改造没有改变开发体验
+（见 `kagent/paths.py`）。
+
+## 排查
+
+| 现象 | 看这里 |
+|---|---|
+| 窗口起不来 / 白屏 | `_internal\web\index.html` 是否存在；`%LOCALAPPDATA%\Kagent\logs\desktop.log` 里的 traceback |
+| 窗口不响应、关不掉 | 看日志有没有 `window attached hwnd=...`：**没有**说明 JS 桥接没注入完（`WindowApi` 上挂了对象引用会被 pywebview 无限递归，见下） |
+| 打不开页面但进程在 | 端口被挡（公司防火墙）、WebView2 Runtime 缺失 |
+| 打包报缺模块 | `build\Kagent\warn-Kagent.txt`：把缺的名字加进 `kagent.spec` 的 `hiddenimports` |
+| 按字符串加载的 agent 模块漏了 | 不用手改 spec——`kagent/agents/registry.py:modules()` 会自动被 spec 读取 |
+
+### 几个已经踩过并修掉的坑
+
+打包和桌面化过程中遇到的、值得记下来的问题（都已修复并有测试兜住）：
+
+| 坑 | 现象 | 修法 |
+|---|---|---|
+| `js_api` 对象里存了 `Window` 引用 | 窗口能开，但**不响应、关不掉**，进程残留。pywebview 会递归遍历 js_api 的属性生成 JS 桥接，`Window` 又指回 API 对象 → 无限递归 | `WindowApi` 保持空壳，句柄/关闭标记全放模块级；`tests/test_desktop_packaging.py::test_js_api_object_holds_no_object_refs` 钉死 |
+| 窗口**拖不动** | 状态条标了 `-webkit-app-region: drag` 却毫无反应 | 该属性只对 Chromium 自己的应用窗口生效，WinForms+WebView2 直接忽略；改为自绘拖动（见下） |
+| pywebview `easy_drag` 拖动乱飞 | 手指在标题栏中间按下，窗口左上角跳到指针处 | 它把指针的页面坐标当窗口绝对坐标；不用它 |
+| pywebview `draggable` 拖动不跟手 | 拖到一半就不动了 | 实测它给 Python 的 x/y **减掉了指针在元素内的偏移**（拖 80px 请求只走 64px），且把物理像素又乘了一次 DPI；不用它 |
+| 产物 5.5 GB | 开发机上的 torch / transformers / sklearn 等被 PyInstaller 钩子间接拖进来 | `kagent.spec` 里显式排除整条科学计算/AI 链路 → **85.9 MB** |
+| 关窗后进程残留 | 后端线程里的 APScheduler 拖住解释器退出 | `closed` 事件里 `os._exit(0)` |
+| 脚本在 Windows PowerShell 5.1 下乱码报错 | 无 BOM 的 UTF-8 被按 GBK 读，中文注释把语法吃掉 | `build_win.ps1` 存成 **UTF-8 with BOM** |
+
+### 拖动窗口是怎么做的
+
+标题栏（= 顶部状态条）拖动由自己实现，链路是：
+
+```
+pointerdown（指针在状态条矩形内）
+  → 监听 pointermove（捕获阶段，指针拖出窗口也不丢）
+  → rAF 合帧，把每帧增量 (dx, dy) 以 CSS 像素发给 Python
+  → kagent_drag → _move_window：GetWindowRect 取当前位置 + 增量 → SetWindowPos
+      （不改大小、不动 z 序、不抢焦点）
+```
+
+为什么要"量当前位置再加增量"而不是"直接设到某个坐标"：那样任何坐标系差异
+（标题栏偏移、DPI、拖动起点）都会被放大成"窗口跳到别处"。增量法只会让窗口
+走和手指一样的距离，不会错位。DPI 换算放在 Python 侧（`GetDpiForWindow`），
+因为那里拿得到窗口所在显示器的真实缩放。
+
+细节：双击状态条空白处 = 最大化/还原；最大化状态下开始拖动会先还原；
+`.win-ctl`（窗口按钮）与页面里的按钮/输入框不触发拖动。
+
+## 和技术细节相关的改动
+
+打包不只是加一个 spec 文件，因为源码里有几处默认假设「我在源码树里跑」：
+
+1. **数据路径统一走 `kagent/paths.py`**。原本 14 个模块各自用 `Path(__file__).parents[2] / "data"`，
+   冻结后这些路径会指到解包临时目录；另有 6 处写成 `Path("data/...")`（相对**工作目录**），
+   会按「从哪里启动」把数据散落到不同地方。现在统一成 `data_dir()`：源码态仍指仓库 `data/`，
+   冻结态指 `%LOCALAPPDATA%/Kagent/data`，且返回值保证是绝对路径。
+2. **后端学会托管前端**（`kagent/api/app.py` 的 `frontend_dist()` / `_mount_frontend()`）。
+   以前前端只能靠 Vite 提供；桌面版只有一个端口，必须由后端把 `web/` 发出去。
+   源码开发时**不启用**（避免读到陈旧的 `frontend/dist`）。
+3. **`kagent/desktop.py`**：进程内启动 uvicorn（自动选端口 + 轮询 `/health` 就绪）、
+   建无边框窗口、关窗兜底硬退出、拖动用的窗口平移。无边框窗口没有拖动区，
+   拖动由前端 JS 驱动（`frontend/src/useWindowDrag.ts`），后端只负责按增量平移；
+   最大化仍可用，缩放能力默认关闭（原因见上面的坑表）。
+4. **前端自绘窗口按钮**（`frontend/src/components/WindowControls.tsx`）：
+   只在 `window.pywebview` 存在时渲染，浏览器开发时完全不受影响。

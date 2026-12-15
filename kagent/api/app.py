@@ -14,11 +14,14 @@
 
 from __future__ import annotations
 
+import os
 import threading
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from kagent.api.event_bus import EventBus
@@ -27,6 +30,7 @@ from kagent.contracts.human_decision import HumanDecision
 from kagent.live.api import router as live_router
 from kagent.live.api import start_monitor, warm as warm_live
 from kagent.memory.store import MemoryStore
+from kagent.paths import bundle_dir
 
 
 class ThresholdDecision(BaseModel):
@@ -47,6 +51,62 @@ class Annotation(BaseModel):
 
 
 _scheduler_instance = None
+
+
+def frontend_dist() -> Path | None:
+    """前端构建产物目录（有 ``index.html`` 才算数），找不到返回 ``None``。
+
+    查找顺序：
+
+    1. 环境变量 ``KAGENT_WEB_DIST``（桌面外壳 / 自定义部署显式指定）；
+    2. 随包资源 ``<bundle>/web``——源码态 bundle 是仓库根，于是这条同时覆盖了
+       仓库里的 ``frontend/dist``：PyInstaller 打包时把 ``frontend/dist`` 整个
+       拷成 ``web/``（见 ``kagent.spec``），所以"源码/冻结"不需要两套相对路径。
+
+    源码开发时前端由 Vite 提供、dist 可能陈旧，所以**只有显式要求**才托管：
+    见 :func:`create_app` 的 ``serve_frontend`` 参数。
+    """
+    candidates = []
+    env = os.environ.get("KAGENT_WEB_DIST")
+    if env:
+        candidates.append(Path(env))
+    candidates.append(bundle_dir() / "web")
+    for c in candidates:
+        try:
+            if (c / "index.html").is_file():
+                return c
+        except OSError:
+            continue
+    return None
+
+
+def _mount_frontend(app: FastAPI, dist: Path) -> None:
+    """把前端产物挂到后端：``/assets`` 静态资源 + SPA 回退（未知路径回 index.html）。
+
+    API 路由先注册、静态挂载后注册，因此不会遮挡；SPA 回退只对 ``GET`` 且
+    **非 API 前缀**的路径生效，避免把接口 404 变成 HTML。
+    """
+    assets = dist / "assets"
+    if assets.is_dir():
+        app.mount("/assets", StaticFiles(directory=str(assets)), name="assets")
+
+    index = dist / "index.html"
+    dist_root = dist.resolve()
+    reserved = ("api/", "assets/", "sse", "health", "status", "docs", "redoc", "openapi.json")
+
+    # response_model=None：返回类型是 Response 的联合，FastAPI 不能拿它推导模型
+    @app.get("/{full_path:path}", include_in_schema=False, response_model=None)
+    async def spa_fallback(full_path: str) -> Response:
+        if full_path.startswith(reserved):
+            raise HTTPException(status_code=404, detail="Not Found")
+        target = (dist / full_path).resolve()
+        try:
+            target.relative_to(dist_root)      # 防路径穿越
+        except ValueError:
+            raise HTTPException(status_code=404, detail="Not Found") from None
+        if full_path and target.is_file():
+            return FileResponse(target)
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})
 
 
 @asynccontextmanager
@@ -182,10 +242,15 @@ def _iv_startup() -> None:
         logging.getLogger("kagent.iv").warning("[iv] 启动自检失败（不影响主链路）：%s", exc)
 
 
-def create_app(store: MemoryStore, event_bus: EventBus) -> FastAPI:
+def create_app(store: MemoryStore, event_bus: EventBus,
+               serve_frontend: bool | None = None) -> FastAPI:
     """装配 FastAPI 应用。
 
     参数 ``store`` / ``event_bus`` 由运行时注入（lifespan 启动时创建）。
+
+    参数 ``serve_frontend``：是否托管前端构建产物（桌面应用 / 单端口部署）。
+    ``None`` 表示自动判断——**只有冻结态（打包后的 exe）才托管**；源码开发时
+    前端仍由 Vite 提供，避免读到陈旧的 ``frontend/dist``。
     """
 
     @asynccontextmanager
@@ -321,5 +386,22 @@ def create_app(store: MemoryStore, event_bus: EventBus) -> FastAPI:
     async def create_annotation(body: Annotation) -> dict:
         await store.work_set("annotations", body.model_dump())
         return {"ok": True, "code": body.code}
+
+    # ---------- 前端托管（桌面应用单端口，P1-6 自侧枝合并）----------
+    # 必须**最后**注册：先让所有 API 路由占位，再做 SPA 回退，否则
+    # /{full_path:path} 会把 /api/v2/* 一并吃掉。
+    from kagent.paths import is_frozen
+
+    if serve_frontend is None:
+        serve_frontend = is_frozen()
+    if serve_frontend:
+        dist = frontend_dist()
+        if dist is not None:
+            _mount_frontend(app, dist)
+        elif is_frozen():
+            import logging
+
+            logging.getLogger("kagent.api").warning(
+                "未找到前端构建产物（<bundle>/web/index.html），桌面窗口将无界面可加载")
 
     return app

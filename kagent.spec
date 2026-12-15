@@ -1,0 +1,186 @@
+# -*- mode: python ; coding: utf-8 -*-
+"""PyInstaller 打包配置：Kagent 桌面版（Windows，one-folder）。
+
+构建入口是 ``kagent.desktop:main``（不是 run_backend.py）——桌面版把后端跑在
+进程内线程里，外壳是 pywebview 的无边框 WebView2 窗口。产物：
+
+    dist/Kagent/Kagent.exe          ← 双击启动
+    dist/Kagent/_internal/          ← 依赖（python 运行时、opentdx、前端产物…）
+
+为什么用 **one-folder 而不是 one-file**：
+
+1. one-file 每次启动都要把上百 MB 解压到临时目录（实测启动 8~15 秒），
+   而且 ``__file__`` 指向临时目录——数据一旦写到那里，下次启动就没了；
+2. one-folder 的 ``_MEIPASS`` 就是 exe 同级目录，排查问题（看日志、换前端产物）
+   都方便；分发给同事时压成一个 zip 即可。
+
+数据目录不与 exe 混放：可写状态在 ``%LOCALAPPDATA%/Kagent/data``（见 kagent/paths.py），
+安装目录只读也不影响使用。
+
+构建：``scripts/build_win.ps1``（会先构建前端、跑图标脚本，再执行本 spec）。
+"""
+
+from pathlib import Path
+
+from PyInstaller.utils.hooks import collect_all, collect_submodules
+
+ROOT = Path(SPECPATH).resolve()
+
+# ─────────────────────────────────────────── 需要 PyInstaller「看见」的模块
+# ① 注册表里按字符串 import 的 agent / 工具模块（静态分析看不到字符串参数）。
+#    直接从注册表取，避免在 spec 里手抄一份、然后跟源码漂移。
+import sys
+
+sys.path.insert(0, str(ROOT))
+try:
+    from kagent.agents.registry import modules as __registry_modules
+
+    agent_modules = __registry_modules()
+except Exception as exc:  # noqa: BLE001 - 打包配置不该因为导入副作用整体失败
+    print(f"[spec] 读取 agent 注册表失败，回退为空：{exc}")
+    agent_modules = []
+
+hiddenimports = [
+    *agent_modules,
+    # ② 延迟导入、但一定会在用到时用的
+    "kagent.live.openkph_source",
+    "kagent.strategy.history_dataset",
+    "kagent.live.session_archive",
+    "kagent.runtime.scheduler",
+    "kagent.runtime.driver",
+    "uvicorn.logging",
+    "uvicorn.loops",
+    "uvicorn.loops.auto",
+    "uvicorn.protocols",
+    "uvicorn.protocols.http",
+    "uvicorn.protocols.http.auto",
+    "uvicorn.protocols.websockets",
+    "uvicorn.protocols.websockets.auto",
+    "uvicorn.lifespan",
+    "uvicorn.lifespan.on",
+    # ③ webview 的 winforms 后端：pywebview 6 走动态加载，显式列出更稳
+    "webview",
+    "webview.platforms.winforms",
+    "webview.util",
+    # ④ pydantic-settings 的 dotenv 源（间接 import）
+    "pydantic_settings.sources.providers.dotenv",
+    "dotenv",
+]
+
+# opentdx 是 editable 安装（源码在仓库外），PyInstaller 只能靠模块扫描收全，
+# 这里显式收集子模块，防止某些 parser 在运行时才被点开。
+hiddenimports += collect_submodules("opentdx")
+
+# ─────────────────────────────────────────── 随包分发的数据
+datas = []
+
+# 前端构建产物：挂到 <bundle>/web（kagent/api/app.py:frontend_dist 第一个候选）
+dist_dir = ROOT / "frontend" / "dist"
+if not (dist_dir / "index.html").is_file():
+    raise SystemExit(
+        f"[spec] 缺少前端产物：{dist_dir}/index.html\n"
+        "       先执行  cd frontend && npm ci && npm run build，或用 scripts/build_win.ps1"
+    )
+datas.append((str(dist_dir), "web"))
+
+# 录制行情 fixture：桌面版的「离线数据/接线校验」要用（run_backend 的种子、
+# tests 以外暂无强依赖，但体量只有几百 KB，随包带上更完整）
+fixtures = ROOT / "data" / "fixtures"
+if fixtures.is_dir():
+    datas.append((str(fixtures), "data/fixtures"))
+
+# ─────────────────────────────────────────── 一次性收集（含子模块 + 数据 + 二进制）
+# pywebview：自带 Microsoft.Web.WebView2.Core.dll / WebView2Loader.dll，必须整包收
+pywebview_datas, pywebview_bins, pywebview_hidden = collect_all("webview")
+datas += pywebview_datas
+binaries = pywebview_bins
+hiddenimports += pywebview_hidden
+
+# opentdx 若附带数据文件（协议表/常量）一并带上
+opentdx_datas, opentdx_bins, opentdx_hidden = collect_all("opentdx")
+datas += opentdx_datas
+binaries += opentdx_bins
+hiddenimports += opentdx_hidden
+
+# ─────────────────────────────────────────── 明确排除
+# 这些是 pyproject 里声明但默认路径上**从不导入**的重依赖，以及测试/开发工具：
+# 不排除会让产物多出几十 MB，而且没有任何运行时代码会用到。
+excludes = [
+    "pytest",
+    "pytest_asyncio",
+    "respx",
+    "vcrpy",
+    "freezegun",
+    "ruff",
+    "IPython",
+    "tkinter",
+    "PIL",  # 只有 scripts/make_icon.py 用到，运行时不需要
+    "psycopg2",      # memory/postgres_store 里 try-import，默认用 InMemoryMemoryStore
+    "langgraph_checkpoint_postgres",  # 全仓 0 处 import
+    "asyncpg",       # 全仓 0 处 import
+]
+
+# 科学计算 / AI 全家桶：本机全局 Python 里装着 torch、transformers、scikit-learn、
+# sympy、pyarrow、llvmlite、numba…（供别的项目用），而 Kagent 的源码**一处都不导入**
+# （kagent/analysis/coupling.py 甚至明写「手动实现 Pearson，不依赖 numpy/scipy」）。
+#
+# 但它们的元数据/钩子会在包里被间接拉起：PyInstaller 的 numpy/scipy/pandas 钩子和
+# 若干第三方包的可选依赖探测，能顺着把 torch 整棵树拖进来——实测首次打包 5.5 GB，
+# 其中 torch 就占 4.6 GB。这类"装在本机 ≠ 本应用依赖"的包必须显式黑名单，
+# 否则产物体积完全取决于开发者机器的环境。
+_OPTIONAL_LIBS = [
+    "torch", "torchvision", "torchaudio", "tensorflow", "jax", "jaxlib",
+    "transformers", "diffusers", "accelerate", "peft", "sentencepiece", "tokenizers",
+    "sklearn", "scikit_learn", "sympy", "networkx", "numba", "llvmlite",
+    "pyarrow", "polars", "av", "tables", "h5py", "matplotlib", "seaborn",
+    "numpy", "pandas", "scipy", "statsmodels",
+    "notebook", "jupyter", "jupyter_core", "nbformat", "ipykernel",
+    "huggingface_hub", "safetensors", "datasets", "xgboost", "lightgbm", "catboost",
+]
+excludes += _OPTIONAL_LIBS
+
+a = Analysis(
+    [str(ROOT / "kagent" / "desktop.py")],
+    pathex=[str(ROOT)],
+    binaries=binaries,
+    datas=datas,
+    hiddenimports=sorted(set(hiddenimports)),
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=excludes,
+    noarchive=False,
+    optimize=0,
+    # 控制台窗口由 apps/ 决定；桌面应用不留黑框
+)
+
+pyz = PYZ(a.pure)
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="Kagent",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,             # UPX 压 Windows exe 容易被杀软误报，关掉
+    console=False,         # 无控制台窗口（日志写 %LOCALAPPDATA%/Kagent/logs）
+    disable_windowed_traceback=False,
+    argv_emulation=False,
+    target_arch=None,
+    codesign_identity=None,
+    entitlements_file=None,
+    icon=str(ROOT / "assets" / "kagent.ico"),
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=False,
+    upx_exclude=[],
+    name="Kagent",
+)

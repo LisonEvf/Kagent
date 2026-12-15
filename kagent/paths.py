@@ -41,10 +41,47 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 # 本模块位于 ``<repo>/kagent/paths.py``，所以 parents[1] 就是仓库根。
 REPO_ROOT = Path(__file__).resolve().parents[1]
+
+#: 桌面应用名（冻结态的 ``%LOCALAPPDATA%/<APP_NAME>``）
+APP_NAME = "Kagent"
+
+
+# ---------------------------------------------------------------- 冻结态（P1-6）
+#
+# 这一组来自 ``feat/win-desktop-package`` 侧枝。它解决的**不是**同一件事：
+# 上面那套回答「数仓在哪」，这组回答「跑到打包后的 exe 里时，可写的用户状态放哪」。
+# 两者必须**一起**工作，否则打包版会往 ``sys._MEIPASS``（onefile 的临时解包目录）
+# 里写数据 —— 重启即丢；写进安装目录则要管理员权限。
+
+
+def is_frozen() -> bool:
+    """是否运行在打包后的可执行文件里。"""
+    return bool(getattr(sys, "frozen", False))
+
+
+def bundle_dir() -> Path:
+    """随包分发的**只读**资源根（内含 ``data/fixtures`` 与前端产物）。
+
+    - 冻结态：PyInstaller 的 ``sys._MEIPASS``；
+    - 源码态：仓库根。
+    """
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        return Path(meipass)
+    return REPO_ROOT
+
+
+def app_root() -> Path:
+    """应用数据根（冻结态 ``%LOCALAPPDATA%/Kagent``；源码态仓库根）。"""
+    if is_frozen():
+        base = os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")
+        return Path(base) / APP_NAME
+    return REPO_ROOT
 
 
 def _env_path(*names: str) -> Path | None:
@@ -61,8 +98,18 @@ def repo_root() -> Path:
 
 
 def data_root() -> Path:
-    """数仓根目录。默认 ``<repo>/data``（本仓库内），可用 ``KAGENT_DATA_ROOT`` 覆盖。"""
-    return _env_path("KAGENT_DATA_ROOT", "OPENTDX_DATA") or (REPO_ROOT / "data")
+    """数仓根目录。默认 ``<repo>/data``（本仓库内），可用 ``KAGENT_DATA_ROOT`` 覆盖。
+
+    冻结态（桌面版）默认落到 :func:`app_root` 的 ``data/`` ——
+    写进 ``_MEIPASS`` 会「每次重启都丢」，写进安装目录在 Program Files 下还要管理员权限。
+    ``KAGENT_DATA_DIR`` 作为桌面分支引入的别名一并识别。
+    """
+    override = _env_path("KAGENT_DATA_ROOT", "OPENTDX_DATA", "KAGENT_DATA_DIR")
+    if override:
+        return override
+    if is_frozen():
+        return app_root() / "data"
+    return REPO_ROOT / "data"
 
 
 def intraday_dir() -> Path:
@@ -76,8 +123,8 @@ def kline_dir() -> Path:
 
 
 def var_dir() -> Path:
-    """本仓库的运行时状态目录（gitignore 内，不属数仓）。"""
-    return REPO_ROOT / "var"
+    """运行时状态目录（gitignore 内，不属数仓）。冻结态落到可写根下。"""
+    return (app_root() if is_frozen() else REPO_ROOT) / "var"
 
 
 def snapshot_dir() -> Path:
@@ -97,6 +144,10 @@ def iv_dir() -> Path:
 
 __all__ = [
     "REPO_ROOT",
+    "APP_NAME",
+    "is_frozen",
+    "bundle_dir",
+    "app_root",
     "repo_root",
     "data_root",
     "intraday_dir",

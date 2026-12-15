@@ -1153,3 +1153,58 @@
 .board3.stockmode { --w-judge: 0px; --w-feed: 0px; }
 .board3.stockmode > .rail-feed,
 .board3.stockmode > .rail-judge { display: none; }
+
+/* ───────────── 桌面客户端：无边框窗口的标题栏（P1-6 自侧枝合并） ─────────────
+   打包后的窗口没有系统标题栏（frameless），顶栏兼作标题栏：
+   空白处按下拖动 = 移动窗口，双击空白处 = 最大化/还原，右侧是最小化/最大化/关闭。
+
+   ⚠️ 刻意**不用** `-webkit-app-region: drag`：那个属性只对 Chromium 自己的
+   应用窗口（Electron 等）生效，WinForms + WebView2 会直接忽略 —— 写了也拖不动。
+   拖动由 JS 驱动（frontend/src/useWindowDrag.ts + kagent/desktop.py 的
+   `_move_window`），所以这里只需要把"可拖"的视觉线索和手势约束做对。
+
+   ⚠️ 与侧枝原版的差异：原版挂在 `.statusbar`（v3 UI），现 UI 是 `.topline`（V4），
+   且高度只有 26px —— 作为拖动条太矮，桌面态提到 30px。 */
+
+.app--desktop .topline {
+  height: 30px;
+  padding-right: 0;
+  /* 拖动时指针停在标题栏上，别让它变成"选中文字"的光标 */
+  cursor: default;
+  touch-action: none;
+}
+/* 交互控件保持手型光标，与拖动区区分开（纯视觉，不改布局） */
+.app--desktop .topline .btn,
+.app--desktop .topline .clickable,
+.app--desktop .topline .win-ctl { cursor: pointer; }
+/* 拖动中全局禁止选中，否则整页会被蓝色高亮 */
+html.is-dragging,
+html.is-dragging * { user-select: none !important; }
+
+.win-ctl {
+  display: flex;
+  align-items: stretch;
+  align-self: stretch;
+  margin-left: 8px;
+  flex: 0 0 auto;
+  user-select: none;
+}
+.win-btn {
+  width: 46px;
+  border: 0;
+  background: transparent;
+  color: var(--dim);
+  display: grid;
+  place-items: center;
+  transition: background .12s, color .12s;
+}
+.win-btn svg {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.1;
+  stroke-linecap: round;
+}
+.win-btn:hover { background: rgba(255, 255, 255, .07); color: var(--text); }
+.win-btn.close:hover { background: #c42b1c; color: #fff; }

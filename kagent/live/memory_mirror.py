@@ -22,7 +22,11 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-HISTORY_PATH = Path("data/memory/judgement_history.jsonl")
+from kagent.paths import data_root
+
+# 绝对路径（P1-6）：原来相对 CWD，打包成桌面应用后判例历史会散落。
+# 冻结态指向 ``%LOCALAPPDATA%/Kagent/data``（见 kagent.paths）。
+HISTORY_PATH = data_root() / "memory" / "judgement_history.jsonl"
 MAX_READ = 400          # 最多回看多少条记录
 MIN_SAMPLES = 5         # 统计准确率所需的最少样本
 TRAIL_MIN_DELTA = 0.05  # 盘中轨迹写入门槛：置信度变化 ≥ 该值才落一行（D12-04）
