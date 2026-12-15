@@ -14,7 +14,6 @@ import pytest
 
 from kagent.metrics.calibration import (
     MIN_SAMPLES,
-    BinStat,
     Calibrator,
     bin_confidences,
     calibration_status,
@@ -257,7 +256,7 @@ def test_snapshot_reports_n_and_sufficient():
 def _make_day(raw_conf: float, struct_label: str, trap_labels: list | None = None):
     """构造一个 LiveDayResult（含结构/诱多标签），供记录循环使用。"""
     from kagent.metrics.calibration import CalibrationStore
-    from shadow_run.labeler import DayLabels, StructureLabel, TrapLabel
+    from shadow_run.labeler import DayLabels, StructureLabel
     from shadow_run.live_runner import LiveDayResult
 
     store = CalibrationStore()
@@ -275,7 +274,6 @@ def _make_day(raw_conf: float, struct_label: str, trap_labels: list | None = Non
 
 def test_record_structure_match_and_mismatch():
     """结构判定：match→正确(True)、mismatch→错误(False)、unknown→不记录。"""
-    from shadow_run.labeler import TrapLabel
     from shadow_run.live_runner import _record_calibration_samples
 
     # match → (raw, True)

@@ -480,7 +480,6 @@ def test_card_confirmation_anchors_on_conclusion_not_delta():
     """D12-02：确认点不能要求「比现在更糟」——盘面已经崩了就该确认。"""
     from kagent.live.judgements import build_judgements
     from kagent.live.verify import evaluate_check
-    from tests.test_strategy import BREADTH_1202
     from tests.test_live_v2 import make_snapshot
 
     snap = make_snapshot()

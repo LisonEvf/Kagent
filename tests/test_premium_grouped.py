@@ -1,10 +1,8 @@
 """Area 9 §9.3.1：涨停溢价分组统计测试（≥5项）。"""
 from __future__ import annotations
 
-import pytest
 
 from kagent.analysis.premium_grouped import (
-    PremiumGroup,
     PremiumGroupedResult,
     compute_premium_grouped,
 )

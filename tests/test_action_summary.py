@@ -10,7 +10,6 @@
 
 from __future__ import annotations
 
-import pytest
 
 
 # ───────────── 7.3.1 置信度三档翻译器 ─────────────

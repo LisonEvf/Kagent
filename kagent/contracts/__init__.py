@@ -33,7 +33,10 @@ from .divergence import DivergenceFlag
 from .human_decision import HumanDecision
 from .journal import DeviationRecord, JournalEntry
 from .llm import LLMCallRecord, LLMValidation
-from .market import (
+# noqa: F401 —— 这些是 ``kagent.contracts`` 的**公开导出**（``from kagent.contracts
+# import MarketSnapshot`` 等），不是「未使用的 import」。ruff 只看本文件内是否用到，
+# 看不到包级 API 的语义。**不要**用 ``ruff --fix`` 删它们。
+from .market import (  # noqa: F401
     AuctionPoint,
     BelongBoard,
     CapitalFlow,

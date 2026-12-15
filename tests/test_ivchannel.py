@@ -12,7 +12,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -20,10 +20,9 @@ from kagent.contracts.iv import (
     CoverageReport,
     IntervalFeature,
     IntervalRef,
-    IvBatch,
     RuleHit,
 )
-from kagent.ivchannel.clock import IvClock, default_clock
+from kagent.ivchannel.clock import default_clock
 
 
 # ───────────────────────── A1 区间时钟 ─────────────────────────
@@ -392,7 +391,7 @@ def test_B2_worker_idempotent_when_coverage_ok(tmp_path, monkeypatch):
 
 def test_B2_no_backfill_during_trading_hours(tmp_path):
     """盘中不发起回补（把连接让给主链路）。"""
-    from datetime import date, datetime
+    from datetime import datetime
 
     from kagent.ivchannel import backfill as bf
     from kagent.ivchannel.coverage import check_coverage
@@ -1016,9 +1015,8 @@ def test_chart_auction_uses_0930_bar():
 
 def test_chart_marks_map_every_hit(iv_out):
     """规则标注必须把**每一条**命中都映射出来，同区间多条规则也不合并丢弃。"""
-    from datetime import time
 
-    from kagent.ivchannel import scan, store
+    from kagent.ivchannel import store
     from kagent.live.api_iv_chart import _iv_marks
 
     rows = []

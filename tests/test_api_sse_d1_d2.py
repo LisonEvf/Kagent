@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 
 from kagent.api.app import create_app
 from kagent.api.event_bus import EventBus
-from kagent.api.sse import format_sse_event, sse_stream
+from kagent.api.sse import sse_stream
 from kagent.contracts.human_decision import HumanDecision
 from kagent.contracts.plan import ScenarioPlan, Scenario
 from kagent.contracts.review import ReviewCard, StructureHypothesis

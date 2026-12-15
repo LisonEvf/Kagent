@@ -11,7 +11,7 @@ import json
 
 import pytest
 
-from kagent.contracts.analysis_trace import AnalysisTrace, ToolCallRecord
+from kagent.contracts.analysis_trace import AnalysisTrace
 from kagent.live import trace_memory
 from kagent.live.stock_analyst import StockAnalyst, _classify_failure
 from kagent.llm.providers import ProviderResult

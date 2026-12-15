@@ -541,7 +541,6 @@ def _load_snapshot_file(path):
 
 
 def _stub_service():
-    import json
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]

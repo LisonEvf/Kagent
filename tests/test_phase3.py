@@ -13,14 +13,12 @@ from __future__ import annotations
 from kagent.agents import (
     AuctionAgent, BadgeMachine, BadgeProjection, EventDedup, Open30Agent, RiskAgent,
 )
-from kagent.contracts.base import STATUS_BADGE
 from kagent.contracts.market import MarketState
 from kagent.contracts.plan import ScenarioPlan
 from kagent.contracts.review import StructureHypothesis
 from kagent.contracts.risk import RiskVerdict, TradeIntent
 from kagent.contracts.signal import SignalEvent
 from kagent.contracts.verification import VerificationResult, VerificationVerdict
-from kagent.runtime.ids import reset_counters
 
 
 def _auction_hyp(date: str = "2026-11-25") -> StructureHypothesis:

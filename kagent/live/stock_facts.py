@@ -387,7 +387,6 @@ def _add_ma(sheet: FactSheet, stock: dict[str, Any], quality: str) -> None:
 def _add_flow_position(sheet: FactSheet, stock: dict[str, Any], quality: str,
                        with_layers: bool = True) -> None:
     """资金意图模式 + 涨幅位置（EVF 四层漏斗 + deep-order 三层翻译）。"""
-    from kagent.live.openkph_source import FLOW_PATTERN_LABEL
     from kagent.live.stock_flow import analyze_flow
 
     r = analyze_flow(stock, with_layers=with_layers)

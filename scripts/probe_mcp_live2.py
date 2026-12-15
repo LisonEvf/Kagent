@@ -5,11 +5,9 @@
 from __future__ import annotations
 
 import json
-import statistics
-from datetime import datetime, date
+from datetime import datetime
 from pathlib import Path
 
-import opentdx
 from opentdx import BOARD_TYPE, MARKET, PERIOD, ADJUST
 from opentdx.tdxClient import TdxClient
 

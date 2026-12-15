@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from kagent.live.judgements_parts.scoring import (
-    SUSPENDED, _blend, _card_confidence, _clamp, _pct, _signed, _stance_of,
+    SUSPENDED, _blend, _card_confidence, _signed, _stance_of,
 )
 
 # ----------------------------------------------------------------- A3 轮动卡

@@ -270,7 +270,6 @@ def test_after_filter_excludes_predate_bars_for_labels():
 def test_live_day_with_simulated_trap_no_lookahead_error():
     """回归：run_live_day 在有 simulated trap 时不抛穿越异常。"""
     from kagent.data.adapter import DataAdapter
-    from shadow_run.labeler import _parse_ts
     from shadow_run.live_runner import run_live_day
 
     adapter = DataAdapter(fixture_dir=os.path.join(os.path.dirname(__file__), "..", "data", "fixtures"))

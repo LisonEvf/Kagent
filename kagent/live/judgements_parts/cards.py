@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 
 from kagent.live.judgements_parts.counterparts import (
     _apply_narrative, _attach_counterparts, _build_checks,
 )
 from kagent.live.judgements_parts.scoring import (
-    STATUS_LABEL, SUSPENDED, _blend, _card_confidence, _clamp, _history, _n, _pct,
+    STATUS_LABEL, SUSPENDED, _blend, _card_confidence, _history, _pct,
     _calibrated_confidence, _fmt_signed, _num, _signed, _stance_of, _tone, _yi,
 )
 from kagent.live.judgements_parts.rotation_card import build_rotation_card

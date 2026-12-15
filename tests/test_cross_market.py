@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from kagent.analysis.cross_market import CrossMarketSignal, analyze_cross_market
+from kagent.analysis.cross_market import analyze_cross_market
 
 
 class TestAnalyzeCrossMarket:

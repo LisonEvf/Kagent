@@ -10,7 +10,6 @@
 
 from __future__ import annotations
 
-from typing import Any
 
 from kagent.contracts.divergence import DivergenceFlag
 from kagent.contracts.market import MarketSnapshot

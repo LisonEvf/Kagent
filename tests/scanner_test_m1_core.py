@@ -22,12 +22,11 @@ from kagent.scanner_core.bars import (
     minute_index,
 )
 from kagent.scanner_core.baseline import (
-    Baseline,
     build_baseline,
     pctl_rank,
     sigma_from_minute_sigmas,
 )
-from kagent.scanner_core.config import load_interval_table, load_sub_segments
+from kagent.scanner_core.config import load_interval_table
 from kagent.scanner_core.features import (
     ContextState,
     compute_context,
@@ -36,7 +35,7 @@ from kagent.scanner_core.features import (
     price_state,
     volume_state,
 )
-from kagent.scanner_core.rules import Fired, evaluate, gate_chain, load_thresholds
+from kagent.scanner_core.rules import evaluate, gate_chain, load_thresholds
 
 
 # ───────────────────────── 夹具 ─────────────────────────
@@ -434,7 +433,6 @@ def test_backfilled_and_live_days_can_mix_in_baseline():
     （实时 11.483 vs 回补 11.491，``vol`` 相同），但**区间累计量同量级**，
     混算不会让 μ/σ 失真。这条测试防止有人据此把回补数据整体剔除。
     """
-    import numpy as np
 
     # 用两套来源各自的「每分钟量」构造同一区间
     # M1 = 第 30–89 分钟（10:00–11:00），所以有量的分钟必须铺满这一整段

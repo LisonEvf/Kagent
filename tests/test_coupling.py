@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from kagent.analysis.coupling import CouplingScore, compute_coupling
+from kagent.analysis.coupling import compute_coupling
 
 
 # ── tests ────────────────────────────────────────────────────────

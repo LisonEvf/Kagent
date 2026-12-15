@@ -5,9 +5,7 @@
 
 from __future__ import annotations
 
-import time
 
-import pytest
 
 from kagent.live.t1 import (
     EARLIER,

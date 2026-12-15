@@ -18,7 +18,6 @@ from kagent.data.adapter import DataAdapter
 from kagent.data.health import DataSourceHealth, health_check
 from kagent.data.limit_up_pool import InMemoryLimitUpStore
 from kagent.data.jobs.limit_up_pool import daily_pipeline
-from kagent.contracts.market import LimitUpStock
 
 FIXTURE_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -86,7 +85,6 @@ def test_derive_fail_limit_ratio(adapter):
     assert derive_fail_limit_ratio(snap) == 0.0
 
     from kagent.contracts.market import MarketSnapshot
-    from datetime import datetime
     snap2 = MarketSnapshot(
         as_of="2026-11-25 15:00:00", limit_up=60, fail_limit=15,
         advance_count=3000, decline_count=1500,
@@ -183,7 +181,7 @@ def test_adapter_envelope_reflects_health():
 async def test_memory_store_replay():
     """情景记忆只追加 + 可回放（InMemoryMemoryStore）。"""
     from kagent.memory.store import InMemoryMemoryStore
-    from kagent.contracts import ReviewCard, StructureHypothesis, ScenarioPlan
+    from kagent.contracts import ReviewCard, StructureHypothesis
 
     store = InMemoryMemoryStore()
     from kagent.contracts.verification import VerifyPoint

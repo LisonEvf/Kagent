@@ -14,7 +14,6 @@ import types
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
-from types import SimpleNamespace
 from typing import Callable
 
 from fastapi import APIRouter, HTTPException, Query
@@ -22,17 +21,14 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from kagent.data.limit_rules import chase_open_max, t_dev_pct
-from kagent.llm import settings_store
 from kagent.live import archive, decisions_store, fills_store, holdings_store, pool_store
-from kagent.live.deviation import analyze as analyze_fills
 from kagent.live.fast import FastTicker
-from kagent.live.fills import parse_fills
 from kagent.live.monitor import AlertHub, alert_to_message, evaluate
 from kagent.live.verify import VerificationEngine
 from kagent.live.action import build_action
 from kagent.live.auction import auction_verdict, intraday_t, summarize_auction, summarize_board_open
 from kagent.config import settings
-from kagent.runtime import faults, trigger_owners
+from kagent.runtime import faults
 from kagent.live.analyst import PROFILES, PhaseAnalyst, analysis_to_message
 from kagent.live.discussion import build_discussion
 from kagent.live.judgements import (
@@ -46,7 +42,12 @@ from kagent.live.narrator import get_narrator
 from kagent.live.pulse import TRADING_PHASES, llm_allowed, poll_interval
 from kagent.live.service import (
     LiveMarketService,
-    candidate_rows,
+    # ⚠️ 本模块里**没有直接调用** candidate_rows，但它是 ``kagent.live.api``
+    # 对外暴露的一部分（测试与调用方写 ``api.candidate_rows``）。
+    # ruff 的 F401 只看语法，看不到这种模块属性式的再导出 ——
+    # 自动修复删掉它会让 ``api.candidate_rows`` 变成 AttributeError。
+    # （本文件末尾还有 _LiveApiModule.__getattr__ 的转发机制，很容易误判。）
+    candidate_rows,  # noqa: F401 - 模块级再导出（见上方说明），不要删
     is_lunch_break,
     market_open_now,
     next_trading_day,

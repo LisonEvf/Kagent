@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 
-from kagent.live.judgements_parts.scoring import _clamp, _pct, _stance_of
 from kagent.live.service import next_trading_day
 
 # ----------------------------------------------------------------- 观察池 / 告警 / 验证清单

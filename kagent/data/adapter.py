@@ -16,7 +16,7 @@ import os
 from dataclasses import dataclass
 from datetime import datetime
 
-from opentdx import ADJUST, MARKET, PERIOD
+from opentdx import MARKET, PERIOD
 from opentdx.tdxClient import TdxClient
 
 from kagent.contracts.market import (
@@ -43,7 +43,6 @@ from kagent.data.enums import (
     KLINE_ADJUST,
 )
 from kagent.data.normalize import (
-    SchemaMismatchError,
     bare,
     market_of,
     norm_auction,

@@ -49,7 +49,6 @@ from __future__ import annotations
 import hashlib
 import json
 from typing import Any
-from typing import Callable
 
 # 一次交易日最多重入多少次。240 = 2 小时 × 120 次/小时（30s 脉冲），
 # 覆盖 A 股一天 4 小时交易时间的一半还能再富余，主要作用是防「状态机打转」。

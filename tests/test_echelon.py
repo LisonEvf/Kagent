@@ -1,9 +1,8 @@
 """Area 8 §8.3.1：板块梯队排序引擎测试（≥8项）。"""
 from __future__ import annotations
 
-import pytest
 
-from kagent.analysis.echelon import EchelonRank, rank_sector_echelon
+from kagent.analysis.echelon import rank_sector_echelon
 
 
 # ── helpers ──────────────────────────────────────────────────────

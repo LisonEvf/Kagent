@@ -11,7 +11,6 @@
 """
 from __future__ import annotations
 
-import pytest
 
 from kagent.live import roles as roles_mod
 from kagent.live.judgements_parts.watchlist import _leader_of, build_alerts, build_watchlist

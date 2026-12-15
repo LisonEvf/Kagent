@@ -32,7 +32,7 @@ from __future__ import annotations
 from typing import Any
 
 from kagent.data.limit_rules import board_label, cost_stop_pct, trail_profit_pct
-from kagent.live.t1 import NONE, TODAY, position_state
+from kagent.live.t1 import TODAY, position_state
 
 # 建议档（stance）——描述「这笔仓位现在该怎么处理」，不是买卖指令
 STANCE_NONE = "none"          # 未持仓：观察/开仓视角

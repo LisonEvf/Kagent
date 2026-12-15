@@ -4,7 +4,6 @@
 """
 from __future__ import annotations
 
-import pytest
 
 from kagent.analysis.position_sizing import (
     PositionSizingInput,

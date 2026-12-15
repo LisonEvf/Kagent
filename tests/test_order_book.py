@@ -1,7 +1,6 @@
 """Area 10 §10.3.4：盘口语言分析预留接口测试（≥3项）。"""
 from __future__ import annotations
 
-import pytest
 
 from kagent.analysis.order_book import (
     OrderBookAnalysis,

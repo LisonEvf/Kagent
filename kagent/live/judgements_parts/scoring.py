@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
-from typing import Any, Callable
+from typing import Callable
 
-from kagent.live.service import next_trading_day
 
 
 SUSPENDED = "SUSPENDED"

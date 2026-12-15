@@ -348,7 +348,7 @@ class TradeScheduler:
         只补跑幂等 job（周期触发如 sentinel_tick 不需要追赶）。
         返回实际补跑的 job 名列表。
         """
-        from kagent.live.service import market_open_now, session_phase
+        from kagent.live.service import session_phase
 
         now = Clock.now()
         today = Clock.today()

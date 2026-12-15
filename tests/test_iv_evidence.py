@@ -15,11 +15,9 @@ README 把区间扫描当「判断力」卖，它对判断的贡献恒为零。
 
 from __future__ import annotations
 
-import pytest
 
 from kagent.live.iv_evidence import (
     DECISION_RULES,
-    IvEvidence,
     admitted,
     mark_entered,
     summarize_hits,

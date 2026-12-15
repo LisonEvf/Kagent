@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from kagent.analysis.sector_rotation import RotationSignal, track_sector_rotation
+from kagent.analysis.sector_rotation import track_sector_rotation
 
 
 # ── helpers ──────────────────────────────────────────────────────

@@ -31,7 +31,6 @@ def main() -> None:
     ap.add_argument("--data", default=str(ROOT / "data" / "history"))
     args = ap.parse_args()
 
-    import opentdx
     from opentdx import CATEGORY, MARKET, TdxClient
 
     base = Path(args.data)

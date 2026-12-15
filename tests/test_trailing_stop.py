@@ -1,7 +1,6 @@
 """Area 8 §8.3.2：动态移动止损测试（≥6项）。"""
 from __future__ import annotations
 
-import pytest
 
 from kagent.analysis.trailing_stop import (
     TrailingStopAlert,

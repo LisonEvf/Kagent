@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 from kagent.contracts.action import ActionItem, ActionSummary
-from kagent.metrics.confidence_translate import translate_confidence
 
 
 def build_action_summary(

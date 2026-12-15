@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
-from pathlib import Path
 
 from kagent.paths import data_root
 
@@ -171,7 +170,6 @@ def record(cards: list[dict], as_of: str, at: str | None = None,
             # 一张卡一天翻 52 次），拿它当「今天的答案」既不可信也无意义。
             if eod and str(c.get("status") or "") in ("CONFIRMED", "FALSIFIED"):
                 try:
-                    from kagent.live import verdict_ledger
 
                     # 「是否翻转过」必须用**写这一行之前**的历史判断：
                     # 此刻本行已经落盘，若在里面现读，读到的是刚写进去的自己，

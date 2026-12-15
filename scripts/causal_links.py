@@ -42,10 +42,9 @@
 
 from __future__ import annotations
 
-import json
 import subprocess
 import sys
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -353,8 +352,11 @@ def _main() -> None:
             print("  全部断点健在")
     else:
         res = verify(links, run=False)
+        # 单引号里放转义符会让 3.11 报 invalid-syntax（f-string 内反斜杠 3.12 才合法），
+        # 这里把符号提到变量里，也不依赖版本。
+        _ok, _bad = "\u2705", "\u26d4"
         for r in res["results"]:
-            print(f"  {'\u2705' if r['exists'] else '\u26d4'} {r['id']:<6} {r['nodeid']}")
+            print(f"  {_ok if r['exists'] else _bad} {r['id']:<6} {r['nodeid']}")
         n_ok = sum(1 for r in res["results"] if r["exists"])
         print(f"\n  {n_ok}/{res['n']} 条断言存在（用 --check 验证是否通过）")
         if res["broken"]:

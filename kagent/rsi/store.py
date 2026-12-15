@@ -19,12 +19,11 @@ import threading
 import uuid
 from abc import ABC, abstractmethod
 from datetime import datetime
-from typing import Any, Iterable
+from typing import Any
 
 from .contracts import (
     ANALYSIS_TYPE,
     AnalysisRecord,
-    AnalysisOutcome,
     TargetPrediction,
 )
 

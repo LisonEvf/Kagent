@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from kagent.live.judgements_parts.scoring import _clamp, _stance_of
 
 # ----------------------------------------------------------------- A5 反向卡
 

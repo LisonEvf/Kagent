@@ -18,9 +18,7 @@ SUSPENDED、14:48:13 又是 CONFIRMED —— 那不是判定在抖，是状态�
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
-import pytest
 
 from kagent.live import verify
 from kagent.live.verify import VerificationEngine

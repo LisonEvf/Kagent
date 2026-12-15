@@ -1,7 +1,6 @@
 """Area 10 §10.3.1：情绪周期精细指标测试。"""
 from __future__ import annotations
 
-import pytest
 
 from kagent.analysis.sentiment_cycle import SentimentMetrics, compute_sentiment_cycle
 

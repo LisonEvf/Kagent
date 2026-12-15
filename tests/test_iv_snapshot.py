@@ -51,7 +51,6 @@ def snap_dir(tmp_path, monkeypatch):
 
 
 def test_snapshot_build_and_load(snap_dir, monkeypatch):
-    import pyarrow.parquet as pq
 
     from kagent.ivchannel import snapshot
 
@@ -74,7 +73,6 @@ def test_snapshot_build_and_load(snap_dir, monkeypatch):
 
 def test_snapshot_excludes_future_days(snap_dir):
     """快照只能用 hday 之前的数据（铁律 B2）。"""
-    from datetime import time
 
     from kagent.ivchannel import snapshot
 
@@ -89,7 +87,6 @@ def test_snapshot_excludes_future_days(snap_dir):
 
 def test_snapshot_baseline_matches_raw_baseline(snap_dir):
     """从快照算的 μ/σ/n_valid 必须与从原始明细算的一致（同口径）。"""
-    from datetime import time
 
     from kagent.ivchannel import snapshot
 

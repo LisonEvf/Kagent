@@ -39,7 +39,7 @@ def __getattr__(name: str):
 # 因此被端点直接使用的共享对象必须在这里显式绑定。它们是同一个 dict / 同一个 list
 # 的**引用**（不是副本），所以 ``_cache.pop(...)`` 对 ``live/api.py`` 同样生效。
 from kagent.live.api_state import _cache, _narrative, _narrative_fail  # noqa: E402
-from kagent.live.api_state import get_analyst, set_analyst  # noqa: E402
+from kagent.live.api_state import get_analyst  # noqa: E402
 from kagent.live.api import get_service  # noqa: E402
 from kagent.live.api import _bootstrap, _schedule_enrich  # noqa: E402
 

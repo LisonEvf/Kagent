@@ -1,7 +1,6 @@
 """Area 9 §9.3.2：逐笔大单检测测试（≥5项）。"""
 from __future__ import annotations
 
-import pytest
 
 from kagent.analysis.large_order import LargeOrderSignal, detect_large_orders
 

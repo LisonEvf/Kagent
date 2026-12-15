@@ -13,7 +13,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from kagent.config import settings
 from kagent.contracts.plan import Scenario, ScenarioPlan, ScenarioPlanThreeGears
 from kagent.contracts.review import StructureHypothesis
 from kagent.llm.client import LLMClient

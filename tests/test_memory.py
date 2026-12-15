@@ -11,7 +11,7 @@ import pytest
 from kagent.memory import InMemoryMemoryStore
 from kagent.contracts import (
     ReviewCard, StructureHypothesis, ScenarioPlan, Scenario,
-    ScenarioPlanThreeGears, VerificationResult, RiskVerdict, DeviationRecord,
+    ScenarioPlanThreeGears, RiskVerdict, DeviationRecord,
     SignalEvent, DivergenceFlag, JournalEntry, LLMCallRecord, LLMValidation,
 )
 

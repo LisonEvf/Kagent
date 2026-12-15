@@ -21,10 +21,10 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import date, datetime
+from datetime import datetime
 from typing import Protocol
 
-from kagent.contracts.iv import IntervalFeature, IntervalRef, IvBatch
+from kagent.contracts.iv import IntervalFeature, IntervalRef
 from kagent.ivchannel.clock import IvClock
 
 log = logging.getLogger(__name__)

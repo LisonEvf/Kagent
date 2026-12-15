@@ -235,7 +235,6 @@ class JudgementSource:
                  limit_up_pool: list[dict] | None = None,
                  breadth: dict | None = None) -> list[dict]:
         from kagent.strategy import entry_setups, gating, regime
-        from kagent.strategy.actionability import classify_execution
         from kagent.strategy.history_dataset import day_stats
 
         self.stats["days"] += 1

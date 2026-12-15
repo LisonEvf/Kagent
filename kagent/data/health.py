@@ -34,7 +34,6 @@ def health_check(fixture_dir: str | None = None) -> DataSourceHealth:
 
     探活只做一次轻量的 server_info() 调用（避免触发窗口限流）。
     """
-    from opentdx import MARKET
 
     health = DataSourceHealth()
     if fixture_dir:
