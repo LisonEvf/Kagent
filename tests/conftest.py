@@ -130,8 +130,18 @@ def _isolate_all_data_writes(tmp_path_factory):
     old_cal = review_mod._calibrators
     review_mod._calibrators = CalibrationStore(cal_path)
 
+    # 验证引擎的状态文件（D15-09 起落盘）：走环境变量，因为它在实例构造时读。
+    # 不隔离的话，跑测试会往 data/memory/ 写 verify_state.json，
+    # 而且**会把真实盘面的卡片状态带进测试** —— 比污染文件更糟。
+    _old_vs = os.environ.get("KAGENT_VERIFY_STATE")
+    os.environ["KAGENT_VERIFY_STATE"] = str(tmp / "memory" / "verify_state.json")
+
     yield
 
+    if _old_vs is None:
+        os.environ.pop("KAGENT_VERIFY_STATE", None)
+    else:
+        os.environ["KAGENT_VERIFY_STATE"] = _old_vs
     for mod, name, value in originals:
         setattr(mod, name, value)
     review_mod._calibrators = old_cal

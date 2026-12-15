@@ -26,8 +26,11 @@
 
 from __future__ import annotations
 
+import json
+import os
 import re
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 # 徽章状态
@@ -292,13 +295,93 @@ def verdict_of(points: list[dict]) -> str:
 class VerificationEngine:
     """盘中验证引擎：对判断卡逐条求值，维护徽章状态与时间线。
 
-    纯内存状态（进程级单例）；**不写库、不调 LLM**，只做规则判定。
+    进程级单例；**不写业务库、不调 LLM**，只做规则判定。
     状态变更通过回调交给上层（api）决定如何广播。
+
+    ## 状态持久化（D15-09，2026-12-15 补）
+
+    以前 ``_state`` 是**纯内存**的，这跟「基线规则」撞在一起产生了一个静默缺陷：
+
+    - 基线规则要求「某张卡第一次求值只建基线（SUSPENDED），第二次起才判定」；
+    - 进程一重启 ``_state`` 就空了 → 所有卡又都是"第一次求值" → 又写 SUSPENDED；
+    - 日终快照恰好抓到这一态，``judgement_history`` 里就多一条 SUSPENDED。
+
+    结果是 **51 条结案里 44 条是 SUSPENDED，真正有结论的只有 7 条**，
+    校准样本因此永远到不了门槛 30。实测证据：2026-12-07 同一张卡在
+    14:46:52 是 CONFIRMED、14:47:42 回到 SUSPENDED、14:48:13 又是 CONFIRMED
+    —— 那不是判定在抖，是**状态没活过重启**。
+
+    所以现在把 ``_state`` 落盘（默认 ``data/memory/verify_state.json``，
+    可用 ``KAGENT_VERIFY_STATE`` 覆盖），构造时自动恢复。
+    **"卡是不是首次求值"从此跨重启成立**，基线规则才真正生效。
     """
 
-    def __init__(self) -> None:
+    #: 最多保留多少个卡的状态（防止无限增长；卡 id 带日期，旧卡自然会过期）
+    MAX_STATES = 500
+
+    def __init__(self, state_path: Path | str | None = None) -> None:
         # card_id -> {"status", "since", "timeline": [...], "points": [...]}
         self._state: dict[str, dict] = {}
+        self._path: Path | None = None
+        self._load_error: str = ""
+        if state_path is not None:
+            # 显式指定优先（测试用 tmp 路径）
+            self._path = Path(state_path)
+        else:
+            # 环境变量 → data_root()/memory/verify_state.json
+            try:
+                from kagent.paths import data_root
+
+                env = os.environ.get("KAGENT_VERIFY_STATE")
+                self._path = (Path(env) if env
+                              else (data_root() / "memory" / "verify_state.json"))
+            except Exception:  # noqa: BLE001 - 路径解析失败就不持久化，不影响判定
+                self._path = None
+        self._restore()
+
+    # ---------------------------------------------------------- 持久化
+
+    def _restore(self) -> None:
+        """从磁盘恢复状态。读失败**不抛**：验证层失败绝不影响判断卡。"""
+        if self._path is None or not self._path.exists():
+            return
+        try:
+            doc = json.loads(self._path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            self._load_error = f"{type(exc).__name__}: {exc}"
+            from kagent.runtime import faults
+
+            faults.record("live.verify.restore", exc, kind="degraded")
+            return
+        states = doc.get("states") if isinstance(doc, dict) else None
+        if not isinstance(states, dict):
+            return
+        for cid, st in states.items():
+            if isinstance(st, dict) and "status" in st:
+                self._state[str(cid)] = st
+
+    def _save(self) -> None:
+        """整份回写。失败只记账，不影响判定。"""
+        if self._path is None:
+            return
+        try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self._path.with_suffix(self._path.suffix + ".tmp")
+            tmp.write_text(json.dumps({"states": self._state}, ensure_ascii=False),
+                           encoding="utf-8")
+            tmp.replace(self._path)          # 原子替换：避免半截文件
+        except OSError as exc:
+            from kagent.runtime import faults
+
+            faults.record("live.verify.save", exc, kind="degraded")
+
+    def _trim(self) -> None:
+        """超过上限时按 ``since`` 丢最旧的（卡 id 带日期，等价于丢最老的一天）。"""
+        if len(self._state) <= self.MAX_STATES:
+            return
+        ordered = sorted(self._state.items(), key=lambda kv: str(kv[1].get("since") or ""))
+        for cid, _ in ordered[: len(self._state) - self.MAX_STATES]:
+            self._state.pop(cid, None)
 
     def state_of(self, card_id: str) -> dict | None:
         return self._state.get(card_id)
@@ -308,6 +391,7 @@ class VerificationEngine:
 
     def reset(self) -> None:
         self._state.clear()
+        self._save()
 
     def run(self, snap: dict, cards: list[dict], now: datetime | str | None = None) -> dict:
         """对全部卡求值一次；返回 ``{card_id: 状态变化详情}``（只含**有变化**的）。
@@ -420,6 +504,9 @@ class VerificationEngine:
                         from kagent.runtime import faults
 
                         faults.record("live.verify.flip", _exc, kind="degraded")
+        # 落盘：把「这张卡已经求过值」这件事带过重启（D15-09）
+        self._trim()
+        self._save()
         return changed
 
     def apply(self, cards: list[dict]) -> list[dict]:
