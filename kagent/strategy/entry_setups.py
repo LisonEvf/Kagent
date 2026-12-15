@@ -190,14 +190,48 @@ def _rr(close: float, stop: float, target: float) -> float:
     return round(reward / risk, 2)
 
 
+def _with_iv_evidence(base_score: float, ev: dict | None,
+                      max_delta: float = 15.0) -> tuple[float, str]:
+    """把区间证据叠到得分上，返回 ``(score, 理由文案)``。
+
+    ## 为什么是「叠分」而不是「改闸门」
+
+    plan §0 硬边界：**资金流与衍生信号只做交叉验证，不进入触发条件**。
+    区间命中属于衍生信号，所以它只能影响「同批候选里谁排前面」，
+    不能让一只 RR 不够、买不到的票变成可选——那些是准入条件。
+
+    所以这里只动 ``score``（0~100，用于 ``rank`` 排序），
+    上下限 ``max_delta=15`` 分：证据再强也翻不了盘，最多把同分档的往前挪。
+
+    :param ev: ``IvEvidence.to_dict()``；``None`` / 未进入决策 → 原样返回。
+    """
+    if not ev or not ev.get("entered"):
+        return round(base_score, 1), ""
+    try:
+        s = float(ev.get("score") or 0.0)
+    except (TypeError, ValueError):
+        return round(base_score, 1), ""
+    delta = max(-max_delta, min(max_delta, s * 10.0))     # score 量级约 ±1.5
+    score = max(0.0, min(100.0, base_score + delta))
+    names = "、".join(str(h.get("rule_name") or h.get("rule_id") or "?")
+                     for h in (ev.get("hits") or []))
+    sign = "+" if delta >= 0 else ""
+    return round(score, 1), f"区间证据 {ev.get('verdict')}：{names}（得分 {sign}{delta:.1f}）"
+
+
 def evaluate_setup(row: dict, *, sector_limit_ups: int = 0,
-                   allow_missing_mv: bool = False) -> tuple[Setup | None, str]:
+                   allow_missing_mv: bool = False,
+                   iv_evidence: dict | None = None) -> tuple[Setup | None, str]:
     """对一只票尝试匹配入场模板。返回 ``(Setup, "")`` 或 ``(None, 淘汰理由)``。
 
     :param allow_missing_mv: ``True`` 时，**市值缺失**不再淘汰中军模板
         （其它闸门照旧）。**只给回测的「候选通道」用**，实盘必须保持 ``False``：
         「不知道市值」与「市值够大」是两件事，实盘不能拿未知当选。
         受影响的 Setup 会带 ``mv_missing=True``，让报告能把这一臂单独标出来。
+    :param iv_evidence: 区间证据（``live.iv_evidence.IvEvidence.to_dict()``）。
+        ⚠️ **只影响得分与排序，不改变任何准入条件**——这是 plan §0
+        「衍生信号只交叉验证、不进入触发条件」的落实。
+        一只不合格的票，不会因为区间命中就变成合格。
     """
     code = str(row.get("code") or "")
     name = str(row.get("name") or "")
@@ -304,7 +338,8 @@ def evaluate_setup(row: dict, *, sector_limit_ups: int = 0,
                 fund_s = max(0.0, min(1.0, (net_pct + 8) / 16))
             vol_s = max(0.0, min(1.0, 1 - abs(vol_ratio - 1.8) / 1.2))
             mv_s = max(0.0, min(1.0, (mv_yi or 0.0) / 300.0))
-            score = round((0.40 * fund_s + 0.35 * vol_s + 0.25 * mv_s) * 100, 1)
+            base_score = (0.40 * fund_s + 0.35 * vol_s + 0.25 * mv_s) * 100
+            score, iv_txt = _with_iv_evidence(base_score, iv_evidence)
             is_hi = _f(row.get("high_20d")) == target and target > 0
             fund_txt = ("主力资金缺数据（不参与打分）" if main_net_yi is None
                         else f"主力净流入 {main_net_yi:+.2f} 亿")
@@ -317,7 +352,8 @@ def evaluate_setup(row: dict, *, sector_limit_ups: int = 0,
                     stop=stop, target=target, risk_reward=rr, score=score,
                     parts={"fund": round(fund_s, 3), "volume": round(vol_s, 3),
                            "mv": round(mv_s, 3),
-                           "fund_missing": main_net_yi is None},
+                           "fund_missing": main_net_yi is None,
+                           "iv_score": (iv_evidence or {}).get("score")},
                     mv_missing=(mv_yi is None),
                     reasons=[
                         (f"主线中军：市值 {mv_yi:.0f} 亿、当日 {chg:+.2f}% 未涨停"
@@ -327,7 +363,7 @@ def evaluate_setup(row: dict, *, sector_limit_ups: int = 0,
                         f"止损 {stop:.2f}（{STOP_PCT:g}% 或当日最低）、"
                         f"目标 {target:.2f}（{'前高' if is_hi else '涨停价'}）",
                         f"盈亏比 {rr:.2f} ≥ {MIN_RR:g}",
-                    ],
+                    ] + ([iv_txt] if iv_txt else []),
                 ), rr,
             ))
         else:
@@ -366,7 +402,8 @@ def evaluate_setup(row: dict, *, sector_limit_ups: int = 0,
             if rr >= MIN_RR:
                 shrink = max(0.0, min(1.0, (PB_MAX_VOL_RATIO - vol_ratio) / PB_MAX_VOL_RATIO))
                 dd_s = max(0.0, min(1.0, 1 - abs(dd - 6.0) / 6.0))
-                score = round((0.55 * shrink + 0.45 * dd_s) * 100, 1)
+                score, iv_txt = _with_iv_evidence(
+                    (0.55 * shrink + 0.45 * dd_s) * 100, iv_evidence)
                 setups.append((
                     Setup(
                         code=code, name=name, kind=PULLBACK, chg=chg, close=round(close, 2),
@@ -375,13 +412,14 @@ def evaluate_setup(row: dict, *, sector_limit_ups: int = 0,
                                      else round(main_net_yi, 2)),
                         entry=round(close, 2),
                         stop=stop, target=round(target, 2), risk_reward=rr, score=score,
-                        parts={"shrink": round(shrink, 3), "dd": round(dd_s, 3)},
+                        parts={"shrink": round(shrink, 3), "dd": round(dd_s, 3),
+                               "iv_score": (iv_evidence or {}).get("score")},
                         reasons=[
                             f"回踩确认：距 20 日高点回撤 {dd:.1f}%",
                             f"缩量：量比 {vol_ratio:.2f} ≤ {PB_MAX_VOL_RATIO:g}",
                             f"止损 {stop:.2f}（当日最低）、目标 {target:.2f}（20 日高点）",
                             f"盈亏比 {rr:.2f} ≥ {MIN_RR:g}",
-                        ],
+                        ] + ([iv_txt] if iv_txt else []),
                     ), rr,
                 ))
             else:

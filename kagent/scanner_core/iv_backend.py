@@ -453,11 +453,22 @@ def _flatten_intraday(intraday: dict[str, list[dict]]) -> list[dict]:
     return rows
 
 
-def _to_contract(f: Fired) -> ContractHit:
+def _to_contract(f: Fired, *, entered_kagent: bool = False) -> ContractHit:
+    """把扫描层的 ``Fired`` 转成契约层的 ``ContractHit``。
+
+    :param entered_kagent: 这条命中是否被 Kagent 决策链采用。
+
+    ⚠️ 这个字段以前**硬编码为 False**，注释写着「只记录是否被采用」，
+    但没有任何地方会把它改成 True —— 于是四个交易日 197,253 条命中里
+    ``entered_kagent`` **100% 为 False**。结果区间扫描对「判断力」的贡献
+    永远是零，它只是一份行情存档（复盘 §五 🔴 第一条）。
+
+    现在由调用方决定（见 ``ivchannel/scan.py`` 与 ``live/iv_evidence.py``）。
+    """
     return ContractHit(
         rule_id=f.rule_id, rule_name=f.rule_name, direction=f.direction,
         strength=float(f.strength), evidence_level=f.evidence_level,
-        entered_kagent=False, basis=f.basis,
+        entered_kagent=bool(entered_kagent), basis=f.basis,
         confirm=list(f.confirm or []), falsify=list(f.falsify or []),
     )
 
