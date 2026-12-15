@@ -1015,3 +1015,17 @@ Hou-Xue-Zhang 2020（452 异象，65% 5% 不显著 / t>3 后 85%）；McLean-Pon
 发表后 −58%）；Bailey 等 PBO/CSCV；Arnott-Harvey-Markowitz 2019 回测协议；
 Liu-Stambaugh-Yuan 2019（A 股最小 30% 壳价值）；AlphaAgent KDD 2025（LLM alpha 的 alpha decay）。
 
+## D15-17 H-007（Setup.score 排序）→ rejected；首个按预注册执行的 DEV 实验
+
+- 把 `Setup.score` 挂进 `backtest` 的 signal（此前 plan 有、signal 没存）；重跑 judgement
+  回测（346s）拿带 score 的产物（505/505 有 score，含 robustness + fingerprint）。
+- `scripts/diag_score_ic.py`（新）：日度横截面 Spearman IC + **日内**置换检验 +
+  "score 最高的一只 vs 当日其余"的按日聚类 CI。测试 4 条。
+- **结果（DEV ≤2026-06-30，90 个 ≥3 笔成交日 / 280 笔）**：
+  - mean IC **−0.2322**，t **−3.08**；正向置换 p = 0.9995（即观察值远在负尾）
+  - top1 vs 其余：**−0.1835R**，聚类 CI [−0.3728, 0.0123]（含 0）
+  - 预注册判据（IC>0 且 p<0.05 且 CI 不含 0）**未通过**
+- **H-007 → rejected**。注意：IC 为负**不等于**可以「反向用 score」——
+  那是事后翻转的另一个假设，要重新预注册；且 top vs rest 的 CI 含 0。
+- 账本 K：12（K0=10 + H-006 + H-007）。
+

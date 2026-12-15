@@ -10,7 +10,7 @@
 
 ## 概览
 
-9 条假设：5 条负期望（已证伪 5）、1 条正期望、1 条待验证
+9 条假设：6 条负期望（已证伪 6）、1 条正期望、1 条待验证
 
 ### H-003 · 回踩确认：缩量回踩 20 日高点附近
 
@@ -33,6 +33,16 @@
 - **成本口径**：{'slippage_bps': 15, 'commission_bps': 3, 'stamp_bps': 5}
 - **复现**：`python -m scripts.run_backtest --plan-source proxy --entry-style open --cost-bps 15 --commission-bps 3 --stamp-bps 5 --benchmark`
 - **备注**：**本库最重要的条目。** 2026-12-15 重跑（D15-14）：计划 762 / 成交 421 / 未成交 157；逐笔 R 毛 −0.2149、净 −0.2687（加权净 −0.0155，回撤 39.28%）。追涨停方向的任何变体在拿到新证据前都应先读这一条。它用 proxy 口径（与 Kagent 判断无关）→ 证明的是「这个形态本身不赚钱」，与选股能力无关。
+
+### H-007 · Setup.score 的排序能力
+
+- **结论**：负期望（已证伪）
+- **假设**：同一天命中的候选里，Setup.score 越高的票，次日净 R 越高（秩相关 > 0）
+- **证伪条件**：DEV 上 score 与 r_multiple_net 的 Spearman IC ≤ 0；top 分位净 R 与其余之差 CI 含 0
+- **窗口**：DEV ≤2026-06-30（90 个 ≥3 笔成交日 / 280 笔）　**样本**：280
+- **指标**：n_days=90　mean_ic=-0.2322　t_ic=-3.08　p_perm_positive=0.9995　top_vs_rest_r=-0.1835　top_vs_rest_ci=[-0.3728, 0.0123]
+- **复现**：`python -m scripts.diag_score_ic --report var/backtest_judgement.json --end 2026-06-30（D15-16 / D15-17）`
+- **备注**：D15-17：DEV 90 天/280 笔，**IC 为负**（mean −0.2322，t −3.08）——score 越高净 R 反而越低；top1 vs 其余 −0.1835R，CI [−0.3728, 0.0123] 含 0。未通过预注册判据 → rejected。**不能事后翻成「反向用」**：那是另一个假设，得重新预注册（且 top CI 含 0）。
 
 ### H-006 · 只在 TREND 状态开仓能把期望翻正
 
@@ -65,15 +75,6 @@
 - **指标**：rules_checked=10　rules_contradicted=6　rules_all_days_contradicted=4
 - **复现**：`python -m scripts.calibrate_iv_rules --limit-days 4`
 - **备注**：6/10 条规则方向与实测相反，其中 4 条三天全一致（1★ / 19 / 26 / 16）。**教训：语义直觉不能代替数据定标。** 见 DECISIONS D15-10。
-
-### H-007 · Setup.score 的排序能力
-
-- **结论**：混合（未测）
-- **假设**：同一天命中的候选里，Setup.score 越高的票，次日净 R 越高（秩相关 > 0）
-- **证伪条件**：DEV 上 score 与 r_multiple_net 的 Spearman IC ≤ 0；top 分位净 R 与其余之差 CI 含 0
-- **窗口**：DEV（已看过的 325 日数据集）→ 通过后需新数据 OOS　**样本**：0
-- **复现**：`—`
-- **备注**：预注册（D15-16）。诊断步骤：回测 signal 里加 score（entry_setups.Setup.score 已有只是没存）→ DEV n=280 上算 IC + 置换检验；IC>0 且 p<0.05 才进排序规则。
 
 ### H-008 · 持有期 T+3 / T+5 比 T+1 好
 

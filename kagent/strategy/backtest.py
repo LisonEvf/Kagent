@@ -146,6 +146,9 @@ def _signal_outcome(plan: dict, bars: list[dict], date: str,
             "status": out.status, "note": out.note,
             # 模板类型透传：没有它，回测报告无法回答「这些成交是哪个模板给的」
             "setup_kind": plan.get("kind") or "",
+            # D15-16：把模板分（Setup.score，0~100）也带进信号 —— H-007 要验
+            # 「score 高的票是不是净 R 更高」。此前 plan 里有，signal 里没存。
+            "score": plan.get("score"),
             "fill_quality": out.fill_quality,
             "assumption_gap": out.assumption_gap,
             "returns": {str(k): v for k, v in out.returns.items()},

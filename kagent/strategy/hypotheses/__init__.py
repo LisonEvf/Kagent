@@ -242,15 +242,20 @@ def _builtin() -> list[Hypothesis]:
             claim="同一天命中的候选里，Setup.score 越高的票，次日净 R 越高（秩相关 > 0）",
             falsify=["DEV 上 score 与 r_multiple_net 的 Spearman IC ≤ 0",
                      "top 分位净 R 与其余之差 CI 含 0"],
-            window="DEV（已看过的 325 日数据集）→ 通过后需新数据 OOS",
-            conclusion=MIXED,
-            samples=0,
-            metrics={},
+            window="DEV ≤2026-06-30（90 个 ≥3 笔成交日 / 280 笔）",
+            conclusion=NEGATIVE,
+            samples=280,
+            metrics={"n_days": 90, "mean_ic": -0.2322, "t_ic": -3.08,
+                     "p_perm_positive": 0.9995, "top_vs_rest_r": -0.1835,
+                     "top_vs_rest_ci": [-0.3728, 0.0123]},
             cost={},
-            source="",
-            status="idea",
-            notes=("预注册（D15-16）。诊断步骤：回测 signal 里加 score（entry_setups.Setup.score 已有"
-                   "只是没存）→ DEV n=280 上算 IC + 置换检验；IC>0 且 p<0.05 才进排序规则。"),
+            source=("python -m scripts.diag_score_ic --report var/backtest_judgement.json "
+                    "--end 2026-06-30（D15-16 / D15-17）"),
+            status="rejected",
+            notes=("D15-17：DEV 90 天/280 笔，**IC 为负**（mean −0.2322，t −3.08）——"
+                   "score 越高净 R 反而越低；top1 vs 其余 −0.1835R，CI [−0.3728, 0.0123] 含 0。"
+                   "未通过预注册判据 → rejected。**不能事后翻成「反向用」**："
+                   "那是另一个假设，得重新预注册（且 top CI 含 0）。"),
         ),
         Hypothesis(
             id="H-008",
