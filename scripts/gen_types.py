@@ -126,6 +126,22 @@ def _ref_name(ref: str) -> str:
     return ref.rsplit("/", 1)[-1]
 
 
+def _rename_refs(node, renames: dict[str, str]):
+    """把 ``$ref`` 里指向被改名定义的名字一并改掉（深拷贝，不改原 schema）。"""
+    if isinstance(node, dict):
+        out = {}
+        for k, v in node.items():
+            if k == "$ref" and isinstance(v, str) and v.startswith("#/$defs/"):
+                old = v.rsplit("/", 1)[-1]
+                out[k] = f"#/$defs/{renames.get(old, old)}"
+            else:
+                out[k] = _rename_refs(v, renames)
+        return out
+    if isinstance(node, list):
+        return [_rename_refs(x, renames) for x in node]
+    return node
+
+
 def _collect() -> tuple[dict, list[str]]:
     """汇总所有 schema 文件里的 ``$defs``，返回 (定义表, 退化项清单)。"""
     defs: dict[str, dict] = {}
@@ -136,18 +152,42 @@ def _collect() -> tuple[dict, list[str]]:
         except (OSError, json.JSONDecodeError) as exc:
             degraded.append(f"{f.name}: 读取失败（{exc}）")
             continue
+        # D15-14：同名**不同义**的模型必须改名而不是丢弃。
+        # 此前 ``RuleHit`` 在 base（rule_id/result/detail/evidence）与 iv
+        # （rule_id/rule_name/direction/strength/evidence_level/entered_kagent/
+        # basis/confirm/falsify）各有一份；后者被静默跳过 → 生成出来的
+        # ``Contract.RuleHit`` 只有 base 版，``IntervalFeature.hits`` 被推断成
+        # 错误形状。现在给冲突方加模块前缀（iv → ``IvRuleHit``）并重写其文件内
+        # 的 ``$ref``。
+        renames: dict[str, str] = {}
+        for model_name, schema in doc.items():
+            if model_name not in defs:
+                continue
+            cur = dict(schema)
+            cur.pop("title", None)
+            cur.setdefault("type", "object")
+            if json.dumps(cur, sort_keys=True) != json.dumps(
+                    defs[model_name]["schema"], sort_keys=True):
+                renames[model_name] = f.stem.title().replace("_", "") + model_name
+        if renames:
+            degraded.append(
+                f"{f.stem}: 同名不同义 {sorted(renames)} → {sorted(renames.values())}"
+                "（加模块前缀，引用已重写）")
         for model_name, schema in doc.items():
             body = dict(schema)
             body.pop("title", None)
             body.setdefault("type", "object")
-            # 若同名的模型出现在多个文件里，后者覆盖前者：pydantic 导出的是同一份定义
-            if model_name in defs:
+            out_name = renames.get(model_name, model_name)
+            if renames:
+                body = _rename_refs(body, renames)
+            # 同名且同义（pydantic 导出的同一份定义）→ 保留先见者即可
+            if out_name in defs:
                 continue
-            defs[model_name] = {"schema": body, "src": f.stem}
+            defs[out_name] = {"schema": body, "src": f.stem}
             if "oneOf" in schema:
-                degraded.append(f"{model_name}: 含 oneOf，已按联合类型展开")
+                degraded.append(f"{out_name}: 含 oneOf，已按联合类型展开")
             if schema.get("additionalProperties"):
-                degraded.append(f"{model_name}: 含 additionalProperties，额外字段为 unknown")
+                degraded.append(f"{out_name}: 含 additionalProperties，额外字段为 unknown")
     return defs, degraded
 
 
@@ -217,5 +257,11 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    try:
+        from scripts._console import force_utf8
+    except ImportError:  # 直接 python scripts/x.py 运行时
+        from _console import force_utf8
+
+    force_utf8()
     main()
     sys.exit(0)

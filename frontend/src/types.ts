@@ -1829,3 +1829,13 @@ export interface IvChartResponse {
   quality: 'ok' | 'degraded' | 'missing'
   source?: string
 }
+
+
+/**
+ * 契约自动生成的类型（`types.gen.ts`，由 `python -m scripts.gen_types` 生成、门禁校验）。
+ *
+ * 手写 UI 类型仍留在本文件；与契约同名但不同义的名字用 `Contract.*` 访问，
+ * 避免静默覆盖（见 types.gen.ts 文件头）。页面正逐步迁移到 `Contract.*`，
+ * 尚未全量切换——这一点在 README「已知限制」里如实写明。
+ */
+export type { Contract } from './types.gen'

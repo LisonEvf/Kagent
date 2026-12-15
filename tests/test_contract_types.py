@@ -104,3 +104,41 @@ def test_schema_files_are_valid_json():
         except json.JSONDecodeError as exc:
             pytest.fail(f"{f.name} 不是合法 JSON：{exc}")
         assert isinstance(doc, dict) and doc, f"{f.name} 是空文件"
+
+
+# ---------------------------------------------------------------- D15-14：同名冲突与真正被消费
+
+def test_rulehit_collision_is_disambiguated_not_dropped():
+    """``RuleHit`` 在 base 与 iv 同名不同义：后者不能被静默丢掉。
+
+    此前 ``_collect`` 遇到同名就 ``continue`` → 生成出的 ``Contract.RuleHit``
+    只有 base 版（rule_id/result/detail/evidence），``IntervalFeature.hits``
+    被推断成错误形状、iv 字段（entered_kagent/evidence_level/…）全部丢失。
+    """
+    text = GEN_TS.read_text("utf-8")
+    assert "export interface IvRuleHit {" in text, "iv 的 RuleHit 被静默丢了"
+    assert "export interface RuleHit {" in text, "base 的 RuleHit 必须保留"
+    # IntervalFeature.hits 必须指向 IvRuleHit
+    idx = text.find("export interface IntervalFeature {")
+    assert idx > 0
+    body = text[idx:idx + 1500]
+    assert "Array<IvRuleHit>" in body, "IntervalFeature.hits 仍指向 base 版 RuleHit"
+    # iv 版特有字段要在 IvRuleHit 里
+    vidx = text.find("export interface IvRuleHit {")
+    vbody = text[vidx:vidx + 1200]
+    for field in ("entered_kagent", "evidence_level", "confirm", "falsify"):
+        assert field in vbody, f"IvRuleHit 缺 {field}"
+
+
+def test_types_ts_consumer_path_is_wired():
+    """``types.ts`` 必须真正 re-export 生成的 ``Contract`` 命名空间。"""
+    manual = (ROOT / "frontend" / "src" / "types.ts").read_text("utf-8")
+    assert "from './types.gen'" in manual, "types.ts 没有引用 types.gen.ts"
+    assert "Contract" in manual
+
+
+def test_gen_types_script_is_wired_in_package_json():
+    import json
+
+    pkg = json.loads((ROOT / "frontend" / "package.json").read_text("utf-8"))
+    assert "gen:types" in pkg.get("scripts", {}), "package.json 缺 gen:types 脚本"

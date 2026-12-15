@@ -29,6 +29,11 @@
 
 /* eslint-disable */
 
+/*
+ * 生成时记录的退化项（这些位置是 unknown，不是精确类型）：
+ *   - iv: 同名不同义 ['RuleHit'] → ['IvRuleHit']（加模块前缀，引用已重写）
+ */
+
 export namespace Contract {
   /** 来自 contracts/action.json */
   export interface ActionItem {
@@ -444,7 +449,7 @@ export namespace Contract {
     /** [Illiquid] */
     illiquid?: boolean
     /** [Hits] */
-    hits?: Array<RuleHit>
+    hits?: Array<IvRuleHit>
   }
 
   /** 来自 contracts/iv.json */
@@ -528,6 +533,28 @@ export namespace Contract {
     n_hits?: number
     /** [Features] */
     features?: Array<IntervalFeature>
+  }
+
+  /** 来自 contracts/iv.json */
+  export interface IvRuleHit {
+    /** [Rule Id] */
+    rule_id: string
+    /** [Rule Name] */
+    rule_name: string
+    /** [Direction] */
+    direction: "bullish" | "bearish" | "neutral" | "faking"
+    /** [Strength] */
+    strength: number
+    /** [Evidence Level] */
+    evidence_level: "O" | "O1" | "M1" | "M2"
+    /** [Entered Kagent] */
+    entered_kagent?: boolean
+    /** [Basis] */
+    basis?: string
+    /** [Confirm] */
+    confirm?: Array<string>
+    /** [Falsify] */
+    falsify?: Array<string>
   }
 
   /** 来自 contracts/journal.json */

@@ -13,7 +13,8 @@
     "smoke": "node smoke-test.mjs",
     "perf": "node perf-test.mjs",
     "perf:firstscreen": "node perf-firstscreen.mjs",
-    "shots:readme": "node scripts/readme-shots.mjs ../docs/ui-shots"
+    "shots:readme": "node scripts/readme-shots.mjs ../docs/ui-shots",
+    "gen:types": "python ../scripts/gen_types.py"
   },
   "dependencies": {
     "lightweight-charts": "^4.1.5",
