@@ -1148,3 +1148,33 @@ H-006..H-009 / 把本轮 DEV 的「改善」当正证据 / 降门槛。
 - 重启后端（PID 17540）加载新代码；`/api/v2/context/brief?code=300666` 200。
 - 已知缺口未变：probability 未校准；scanner 仍卡 `no_baseline`（见 D15-20）。
 
+## D15-22 第三方实测（MCP）+ 修回补「假完成」；评估文档
+
+### 1）重启与依赖
+- `stop.ps1` → `start.ps1 -NoBrowser` 试跑：失败于 `ModuleNotFoundError: opentdx_protocol`
+  （opentdx 的 editable finder 是旧包清单，只映射 opentdx）。
+  修：`pip install -e ../opentdx --no-deps`（仓库 pyproject 已 include opentdx_protocol*）。
+  重装后 start.ps1 正常起：后端 8000 / 前端 5173。
+
+### 2）修 `BackfillWorker` 假完成
+- 现象（16:34 启动自检）：`backfill running=false finished_at 只差 1 秒`、
+  `done_hdays=20 天`、`done_symbols=0 total_symbols=0`；`data/intraday` 仍 0 文件。
+- 根因：`_symbols()` 只从 `data/intraday` 已有文件 ∪ `dim_symbol.parquet` 取清单；
+  两者都空 → [] → `_backfill_one` 的 `missing==[]` → 把每天标 done。
+- 修：`_symbols()` 第 3 个来源读 `data/cache/live/market_snapshot.json` 的 `_rows`
+  （5581 个 code）；`_run` 在 symbols 为空时记 `last_error` 并 return（不写 done）。
+- 修后实测：coverage 0/20 → `backfilling`，total_symbols 5581，done_symbols 在涨
+  （20s 166 → 约 6–8 只/秒；20 天预计 3–5 小时，后台线程）。
+- 测试：`tests/test_backfill_symbols.py` 2 条（`_symbols` 回退 + 空清单不标 done）。
+
+### 3）第三方视角实测与评估
+- 文档：`docs/CAPABILITY_ASSESSMENT_20261215.md`。
+- MCP `stock_*`：status/review/plan/risk/verify/quote/kline/tick/evidence/journal/badge
+  均按设计工作；`stock_risk` 真的拦截（观察池空 → R1/R2）；`stock_evidence` 能抓错。
+- `mcp__local__*`：行情/资金/竞价/逐笔/板块 OK；**hist_concept_* as_of 2026-09-14
+  （旧快照，snapshot_ready=false）→ 今天不可用（未修）**。
+- 自持：context brief 缺 probability（scanner 0/20 → no_data）；7/302 条今日
+  stock_analysis 的 facts_text 含自持上下文（接入生效）。
+- 结论：能辅助「复盘 / 纪律 / 风控 / 证据审计 / 上下文」；**不能**选股择时
+  （回测净 R −0.1024、K=14 全灭）；没有规则概率直到回补完成。
+

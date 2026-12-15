@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import threading
@@ -205,6 +206,13 @@ class BackfillWorker:
             symbols = self._symbols()
             with self._lock:
                 self._status.total_symbols = len(symbols)
+            if not symbols:
+                # 没有标的清单 → 一天也补不了。**不能**让 ``_backfill_one`` 的
+                # ``missing == []`` 把 20 天全部标成 done（2026-12-15 假完成）。
+                with self._lock:
+                    self._status.last_error = "标的清单为空：无法回补（未抓取任何分时）"
+                log.warning("[iv] 回补跳过：标的清单为空（不写 done_hdays）")
+                return
             for hday in hdays:
                 if self._stop.is_set():
                     break
@@ -269,6 +277,27 @@ class BackfillWorker:
         except Exception as exc:  # noqa: BLE001
             from kagent.runtime import faults as _faults
             _faults.record('silent.ivchannel.backfill:269', exc, kind="degraded")
+        # 3) 行情快照缓存的全量行（``market_snapshot._rows``）。
+        #    2026-12-15 实测：data/intraday 为空、dim_symbol 不存在 → 前两条都拿不到；
+        #    旧代码直接 return [] → 20 个 hday 全被标 done（done_symbols=0）→ **假完成**。
+        try:
+            from kagent.live import service as _svc
+
+            snap_file = _svc.CACHE_DIR / "market_snapshot.json"
+            if snap_file.exists():
+                doc = json.loads(snap_file.read_text(encoding="utf-8"))
+                snap = doc.get("value") or doc
+                rows = (snap.get("_rows") or snap.get("stocks")
+                        or snap.get("items") or [])
+                syms = sorted({str(r.get("code")) for r in rows
+                               if isinstance(r, dict) and r.get("code")})
+                if len(syms) > 100:
+                    return syms
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults as _faults
+
+            _faults.record('silent.ivchannel.backfill:_symbols_snapshot', exc,
+                           kind="degraded")
         return []
 
     def _backfill_one(self, hday: str, symbols: list[str], base: Path) -> None:
