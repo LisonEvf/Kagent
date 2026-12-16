@@ -69,10 +69,15 @@ export function IvIntradayChart({
     if (n < 2) return null
     const prices = bars.flatMap((b) => [b.h, b.l].filter((x): x is number => x != null))
     const avgLine = bars.map((b) => b.avg).filter((x): x is number => x != null)
-    const lo = Math.min(...prices, ...avgLine)
-    const hi = Math.max(...prices, ...avgLine)
+    // 不用 Math.min(...arr)/Math.max(...arr)：参数展开有调用栈上限，异常数据
+    // （比如历史过滤失手返回全市场 1.3M 行）会抛 RangeError: Maximum call stack size exceeded。
+    let lo = Infinity
+    let hi = -Infinity
+    for (const p of prices) { if (p < lo) lo = p; if (p > hi) hi = p }
+    for (const p of avgLine) { if (p < lo) lo = p; if (p > hi) hi = p }
+    if (!Number.isFinite(lo) || !Number.isFinite(hi)) { lo = 0; hi = 1 }
     const span = hi - lo || 1
-    const maxVol = Math.max(...bars.map((b) => b.v), 1)
+    const maxVol = bars.reduce((m, b) => Math.max(m, b.v || 0), 1)
     const bw = plotW / n
     const yOf = (p: number) => padT + ((hi - p) / span) * priceH
     const vOf = (v: number) => (v / maxVol) * volH

@@ -19,13 +19,22 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { clock, md, num, pct, pctRaw, sign, toneOf, yi } from '../src/format.ts'
+import { clock, isStockCode, md, num, pct, pctRaw, sign, toneOf, yi } from '../src/format.ts'
 
 // ---------------------------------------------------------------- pct
 
 test('pct：正数带显式 +，负数带 -', () => {
   assert.equal(pct(1.234), '+1.23%')
   assert.equal(pct(-1.234), '-1.23%')
+})
+
+test('isStockCode：只接受 6 位数字，挡住输入中间态（崩溃回归）', () => {
+  for (const s of ['000001', '600000', '920992', 'SH600000', 'sz.000001', ' SH.600519 ']) {
+    assert.equal(isStockCode(s), true, s)
+  }
+  for (const s of ['', '6', '60', '60000', 'sh', 'SZ', 'abc', '6000000', '60000a']) {
+    assert.equal(isStockCode(s), false, s)
+  }
 })
 
 test('pct：0 也要带 +（避免"没涨"和"没数据"混淆）', () => {

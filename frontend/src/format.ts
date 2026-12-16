@@ -23,6 +23,18 @@ export const pct = (v: number | null | undefined, digits = 2): string => {
 export const pctRaw = (v: number, digits = 2): string =>
   `${(v * 100).toFixed(digits)}%`
 
+/**
+ * 是否是**可查询的 A 股代码**：6 位数字，允许 SH/SZ/BJ 前缀（可带点）。
+ *
+ * 为什么需要它：分时输入框是受控的 `code` state，每敲一个键都会触发 effect。
+ * 敲到 "6" 就去请求历史 → 后端 `endswith("6")` 匹配了成千上万行 → 前端
+ * `Math.min(...bars)` 栈溢出崩溃（已复现）。输入中间态必须停在客户端。
+ */
+export const isStockCode = (v: string): boolean => {
+  const s = (v || '').trim().toUpperCase().replace(/^(SH|SZ|BJ)\.?/, '')
+  return /^\d{6}$/.test(s)
+}
+
 /** 金额（亿）：< 1 亿保留两位小数，≥ 1 亿按 `digits` 千分位。
  *
  * 修正记录：旧实现 `< 1` 用 `toFixed(2)`、`≥ 1` 用千分位，

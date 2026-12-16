@@ -72,6 +72,19 @@ def _market_key(code: str) -> str:
     return _warehouse_key(code)
 
 
+def _valid_code6(code: str) -> str | None:
+    """只接受 6 位数字代码；``sh`` / ``0`` / 空串都不是代码。
+
+    这是 ``_load_history`` 后缀回退的前置门：修前 ``endswith(_bare('sh'))``
+    等于 ``endswith('')`` → 匹配全市场 1,339,440 行 → 前端 1.3M 根 bar
+    在 ``Math.min(...prices)`` 上 RangeError 栈溢出，整页崩溃。
+    """
+    bare = _bare(code)
+    if len(bare) == 6 and bare.isascii() and bare.isdigit():
+        return bare
+    return None
+
+
 @router.get("/chart/{code}")
 def iv_chart(
     code: str,
@@ -107,6 +120,13 @@ def iv_chart(
         "iv_marks": [],
         "quality": "ok",
     }
+
+    if _valid_code6(code) is None:
+        # 早退：无效代码不进入实时取数 / 历史后缀回退（修前 'sh' 会拿到全市场 1.3M 行，
+        # 前端 Math.min(...bars) 栈溢出崩溃）。
+        payload["quality"] = "missing"
+        payload["source"] = "local:invalid-code"
+        return payload
 
     if is_today:
         rows, quality, src = _load_today(code)
@@ -232,6 +252,11 @@ def _auction_ticks(code: str, day: str | None = None) -> tuple[list[dict], str]:
         return [], "none"
 
 def _load_history(code: str, day: str) -> tuple[list[dict], str, str]:
+    bare = _valid_code6(code)
+    if bare is None:
+        # 不是 6 位代码就不读全市场文件。否则 'sh' / '0' 的 suffix 回退会把
+        # 1.3M 行全喂给 _aggregate → 前端 Math.min(...bars) 栈溢出（已复现）。
+        return [], "missing", "local:invalid-code"
     p = _data_root() / "intraday" / f"{day}.parquet"
     if not p.exists():
         return [], "missing", f"local:{p.name}"
@@ -243,8 +268,10 @@ def _load_history(code: str, day: str) -> tuple[list[dict], str, str]:
         df = t.to_pandas()
         sub = df[df["symbol_key"].astype(str) == key]
         if sub.empty:
-            # 兼容裸代码写法
-            sub = df[df["symbol_key"].astype(str).str.endswith(_bare(code))]
+            # 兼容裸代码写法/前缀没排对时：只接**唯一**匹配，绝不把多只票拼在一起。
+            matched = df[df["symbol_key"].astype(str).str.endswith("." + bare)]
+            if matched["symbol_key"].astype(str).nunique() == 1:
+                sub = matched
     except Exception as exc:  # noqa: BLE001
         log.warning("[iv] 读历史分时失败 %s %s：%s", code, day, exc)
         return [], "degraded", "local:error"
@@ -290,6 +317,9 @@ def _load_today(code: str) -> tuple[list[dict], str, str]:
     ``source``：``live`` / ``prev:YYYY-MM-DD`` / ``fallback:...``，
     前端据此提示"当前显示的是前一个交易日"。
     """
+    if _valid_code6(code) is None:
+        # 与 _load_history 同一道门：无效代码不进入实时取数。
+        return [], "missing", "local:invalid-code"
     today = date.today().strftime("%Y-%m-%d")
     try:
         rows = _fetch_live_intraday(code)

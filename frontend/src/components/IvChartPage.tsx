@@ -20,6 +20,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useDismiss } from '../useDismiss'
 import { api } from '../api'
+import { isStockCode } from '../format'
 import type { IvChartMark, IvChartResponse } from '../types'
 import { IvIntradayChart, auctionSummary } from './IvIntradayChart'
 
@@ -52,11 +53,20 @@ export function IvChartPage({
   useDismiss(overlayRef, onClose)
 
   const load = useCallback(async () => {
-    if (!code.trim()) return
+    const c = code.trim()
+    if (!c) return
+    if (!isStockCode(c)) {
+      // 输入中间态（"6" / "sh"）不要发请求：后端历史后缀回退曾把它匹配成
+      // 全市场 1.3M 行，IvIntradayChart 的 Math.min(...bars) 栈溢出整页崩溃。
+      setData(null)
+      setErr('')
+      setLoading(false)
+      return
+    }
     setLoading(true)
     setErr('')
     try {
-      const r = await api.ivChart(code.trim(), day, period)
+      const r = await api.ivChart(c, day, period)
       setData(r)
       if (r.quality === 'missing') setErr('该标的在这一天没有分时数据（可能停牌或数据未回补）')
     } catch (e) {
@@ -71,9 +81,10 @@ export function IvChartPage({
 
   // 日期列表（有本地分时的交易日）
   useEffect(() => {
-    if (!code.trim()) return
+    const c = code.trim()
+    if (!isStockCode(c)) return
     let alive = true
-    api.ivChartDays(code.trim(), 40)
+    api.ivChartDays(c, 40)
       .then((r) => { if (alive) setDays(r.days || []) })
       .catch(() => { if (alive) setDays([]) })
     return () => { alive = false }
