@@ -264,15 +264,18 @@ await run('A06', '关注弹窗', '「存疑」写入人工决定并关闭弹窗'
   return { status: r.status() }
 })
 
-await run('A07', '关注弹窗', '关闭按钮/Esc 与历史面板入口', async () => {
+await run('A07', '关注弹窗', '关闭按钮 / 点击空白 / Esc 与历史面板入口', async () => {
   await openAlertFromHistory()
   await page.locator('.modal .dr-close').first().click()
+  await page.waitForSelector('.modal', { state: 'detached' })
+  await openAlertFromHistory()
+  await page.mouse.click(8, 8)
   await page.waitForSelector('.modal', { state: 'detached' })
   await page.locator('button[aria-label^="实时告警"]').click()
   await visible(page.locator('.vl-overlay .ah-panel'))
   await page.keyboard.press('Escape')
   await page.waitForSelector('.vl-overlay', { state: 'detached' })
-  return { closeX: true, closeEsc: true }
+  return { closeX: true, closeOutside: true, closeEsc: true }
 })
 
 await run('A08', '告警历史', '全部/未读/危险筛选与未读行', async () => {
@@ -409,14 +412,25 @@ await run('S06', '搜索', '全市场搜索「中际」出结果、键盘选择�
   return { hits: hits.length, opened: nm }
 })
 
-await run('S07', '搜索', '无结果空态与 Esc 关闭', async () => {
+await run('S07', '搜索', 'ETF 可检索、无结果空态与点空白 / Esc 关闭', async () => {
   await page.locator('button[aria-label="搜索标的"]').click()
+  await visible(page.locator('.searchwrap'))
   const input = page.locator('.searchbar input')
-  await input.fill('没有这个标的名XYZ')
-  await page.waitForFunction(() => /没有匹配/.test(document.querySelector('.searchwrap')?.innerText ?? ''), null, { timeout: 10000 })
-  await input.press('Escape')
+  await input.fill('ETF')
+  await page.waitForSelector('.searchwrap .hit', { timeout: 15000 })
+  const etfHits = await page.locator('.searchwrap .hit').allInnerTexts()
+  const etfBadges = await page.locator('.searchwrap .hit .lu.etf').count()
+  expect(etfHits.length > 0 && etfBadges > 0, '搜索 ETF 无结果或没有 ETF 标记')
+  await page.mouse.click(8, 8)
   await page.waitForSelector('.searchwrap', { state: 'detached' })
-  return { emptyState: true, escClosed: true }
+  await page.locator('button[aria-label="搜索标的"]').click()
+  await page.waitForSelector('.searchwrap')
+  const input2 = page.locator('.searchbar input')
+  await input2.fill('没有这个标的名XYZ')
+  await page.waitForFunction(() => /没有匹配/.test(document.querySelector('.searchwrap')?.innerText ?? ''), null, { timeout: 10000 })
+  await input2.press('Escape')
+  await page.waitForSelector('.searchwrap', { state: 'detached' })
+  return { etfHits: etfHits.length, etfBadges, outsideClosed: true, emptyState: true, escClosed: true }
 })
 
 await run('S08', '更多菜单', '打开菜单、7 个入口完整显示，Esc 与点外部可关闭', async () => {
@@ -951,14 +965,17 @@ await run('V06', '个股', '个股内搜索切到 300308，页头代码更新', 
 
 await run('V07', '个股', '专注模式进入/退出', async () => {
   await openStockBySearch('601127')
+  const widthBefore = Math.round(await page.locator('.stage3').evaluate((el) => el.getBoundingClientRect().width))
   await page.locator('.stock-head button').filter({ hasText: '专注' }).first().click()
   await page.waitForTimeout(150)
   expect(await page.locator('.board3.zen').count() === 1, '未进入 zen 模式')
   expect(await page.locator('.stock-head button', { hasText: '退出专注' }).count() === 1, '按钮未变为退出专注')
+  const widthZen = Math.round(await page.locator('.stage3').evaluate((el) => el.getBoundingClientRect().width))
+  expect(widthZen > widthBefore, `专注后主区被挤窄：${widthBefore} → ${widthZen}px`)
   await page.locator('.stock-head button').filter({ hasText: '退出专注' }).click()
   await page.waitForTimeout(150)
   expect(await page.locator('.board3.zen').count() === 0, '未退出 zen 模式')
-  return { zen: true }
+  return { zen: true, widthBefore, widthZen }
 })
 
 await run('V08', '个股分析', '分析页：轨迹、历史存档、多日推演、自持上下文模块加载', async () => {
