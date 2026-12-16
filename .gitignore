@@ -33,6 +33,10 @@ _inspect.ps1
 .commit_msg.txt
 **/.commit_msg.txt
 
+# 本地安装的设计技能 / 工具状态（不属于产品文档）
+.dsh/
+.impeccable/
+
 data/cache/
 
 data/settings/
