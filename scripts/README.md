@@ -9,8 +9,9 @@
 |---|---|---|
 | `test_gate.py` | **测试门禁**：全绿 + 无污染 + 耗时未劣化，退出码非 0 即失败 | `python scripts/test_gate.py` |
 | `verify_e2e.py` | **端到端验收**：起后端后跑，检查新能力是否贯通到 API 输出（14 项） | `python scripts/verify_e2e.py` |
-| `_check_mermaid.py` | Mermaid 语法自检（离线，无需渲染依赖） | `python scripts/_check_mermaid.py docs/ARCH_MERMAID.md` |
+| `_check_mermaid.py` | Mermaid 语法自检（离线，无需渲染依赖） | `python scripts/_check_mermaid.py <file.md>` |
 | `check_mermaid.mjs` / `render_mermaid.mjs` | Mermaid 渲染校验（需 node） | `node scripts/render_mermaid.mjs <file>` |
+| `minute_review.py` | 分钟复盘中间件：回补 / 生成 / 摘要 | `python -m scripts.minute_review --date YYYY-MM-DD [--backfill] [--force]` |
 | `shot_ui.py` | 采集 UI 截图 | 需前端已启动 |
 
 ## 离线分析 / 回测（可反复跑，产出写 `var/`）
@@ -18,7 +19,7 @@
 | 脚本 | 用途 |
 |---|---|
 | `build_history_dataset.py` | 构建全 A 历史数据集（257 交易日） |
-| `run_backtest.py` | 策略回测（`--plan-source proxy\|judgement`，见 [REMEDIATION_PLAN P0-1](../docs/REMEDIATION_PLAN.md)） |
+| `run_backtest.py` | 策略回测（`--plan-source proxy\|judgement`） |
 | `calibrate_regime.py` | 四因子 regime 阈值标定 |
 | `diagnose_regime_stability.py` | regime 标签稳定性诊断（对应 `@slow` 用例） |
 | `bench_graph_vs_live.py` | LangGraph 状态机 vs 在线链路性能对照 |

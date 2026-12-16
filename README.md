@@ -83,15 +83,14 @@ cd frontend && npm install && npm run dev
 - **纸面账户只在当前进程里。** 重启后端会清空模拟持仓与成交。
 - **数据不全会直说。** 宁可显示不可用，也不用过期数据硬撑。
 
-完整、未美化的限制与复盘见 [`docs/RETROSPECTIVE.md`](docs/RETROSPECTIVE.md) 和 [`docs/REMEDIATION_PLAN.md`](docs/REMEDIATION_PLAN.md)。
-
 ## 继续读
 
+- 文档地图（先看这里）：[`docs/INDEX.md`](docs/INDEX.md)
 - 前端与启动：[`frontend/README.md`](frontend/README.md)
 - 设计与产品边界：[`DESIGN.md`](DESIGN.md) · [`PRODUCT.md`](PRODUCT.md)
-- 近期验收：[`docs/frontend-test-20261216/README.md`](docs/frontend-test-20261216/README.md)
-- Agent 开发取舍：[`docs/Agent开发规范.md`](docs/Agent开发规范.md)
-- 历史复盘：[`docs/RETROSPECTIVE.md`](docs/RETROSPECTIVE.md) · [`docs/REMEDIATION_PLAN.md`](docs/REMEDIATION_PLAN.md)
+- 分钟复盘中间件：[`docs/MINUTE_REVIEW.md`](docs/MINUTE_REVIEW.md)
+- 测试规程：[`docs/TESTING.md`](docs/TESTING.md)
+- 桌面应用：[`docs/DESKTOP.md`](docs/DESKTOP.md)
 
 > ## ⚠️ 重要声明
 >

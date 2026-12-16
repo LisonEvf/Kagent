@@ -1,7 +1,6 @@
 # Kagent Frontend v2 — 判断挂起台 / 盯盘作战室
 
 截图见 [`../docs/ui-shots/`](../docs/ui-shots/)。
-2026-12-16 的验收范围、截图与数据基线说明见 [`../docs/frontend-test-20261216/README.md`](../docs/frontend-test-20261216/README.md)。
 
 > ⚠️ 仅学习用途。不接券商下单 API；UI 唯一的写操作是「人工二次确认留痕」，不产生交易指令。
 
