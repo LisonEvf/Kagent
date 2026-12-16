@@ -4,7 +4,7 @@
  * 用户可一键跳去完整 K 线 / 分时 / 筹码分布，再决定采纳 / 存疑 / 忽略（留痕，不产生交易指令）。
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useDismiss } from '../useDismiss'
 import type { Alert, DecisionAction, Judgement, StockDetail } from '../types'
 import { pct, toneOf } from '../format'
@@ -27,15 +27,11 @@ export function AttentionModal({
   onDecide: (target: string, action: DecisionAction, code: string, reason: string) => void
 }) {
   const [reason, setReason] = useState('')
-  const backdropRef = useRef<HTMLDivElement>(null)
+  const overlayRef = useRef<HTMLDivElement>(null)
   // 统一走 useDismiss：Esc 关闭 + 点空白关闭（含"拖选文字不误关"）
-  useDismiss(backdropRef, onClose)
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [onClose])
+  // 必须挂在 `.modal-wrap`（全屏、位于 backdrop 之上）：挂到 backdrop 时
+  // 空白点击的 target 其实是盖在它上面的 modal-wrap，永远不会触发。
+  useDismiss(overlayRef, onClose)
 
   const chip = stock?.chip
   const q = stock?.quote
@@ -56,8 +52,8 @@ export function AttentionModal({
     <>
       {/* 点击遮罩 / 按 Esc 关闭；ref 挂在遮罩层上，
           这样"在弹窗内按下、拖到外面松手（选文字）"不会误关 */}
-      <div ref={backdropRef} className="backdrop" onClick={onClose} />
-      <div className="modal-wrap" role="dialog" aria-modal="true" aria-label="关注标的">
+      <div className="backdrop" aria-hidden="true" />
+      <div ref={overlayRef} className="modal-wrap" role="dialog" aria-modal="true" aria-label="关注标的">
         <div className="modal">
           <div className="m-head">
             <span className="bd">{level}</span>

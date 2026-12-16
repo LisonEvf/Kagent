@@ -259,7 +259,14 @@ button, input, select, textarea { font-family: inherit; }
 }
 .board3.left-collapsed { --w-left: 52px; }
 .board3.judge-collapsed { --w-judge: 52px; }
-.board3.zen { --w-left: 0px; --w-judge: 0px; }
+.board3.zen {
+  --w-left: 0px;
+  --w-judge: 0px;
+  /* 观察池 / 洞察栏 display:none 后只剩 StageArea 一个网格项。
+     若仍保留三个轨道，它会被自动放进宽 0 的第一轨（--w-left:0），
+     整块主区被压成 1px。专注时只留一个 1fr 轨。 */
+  grid-template-columns: minmax(0, 1fr);
+}
 .board3.zen > .rail-insight { display: none; }
 .bcol { border-right: 1px solid var(--line-soft); background: var(--bg); }
 .board3 > .bcol:last-child { border-right: 0; }
@@ -855,6 +862,7 @@ button, input, select, textarea { font-family: inherit; }
 .searchbar input { height: 38px; border-radius: 9px; }
 .searchwrap .hitlist { width: min(720px, 92vw); border-color: var(--line-soft); border-radius: 14px; background: var(--panel); box-shadow: 0 24px 60px rgba(0, 0, 0, .48); }
 .searchwrap .hit { height: 34px; border-radius: 7px; }
+.searchwrap .hit .lu.etf { color: var(--accent); border-color: rgba(122, 185, 255, .45); }
 
 /* ─────────── 响应式：优先保住桌面三栏的报告宽度 ─────────── */
 @media (min-width: 1800px) {
