@@ -45,12 +45,15 @@ export function PositionStrip({
   activeCode,
   onOpen,
   onOverlay,
+  onManage,
 }: {
   holdings: HoldingPlan[]
   /** 正在主舞台显示的标的（高亮对应持仓片） */
   activeCode?: string
   onOpen: (code: string, name: string) => void
   onOverlay?: (code: string, name: string) => void
+  /** 打开持仓管理（录入 / 删除；管理入口必须在空仓时也能到达，由「更多」菜单兜底） */
+  onManage?: () => void
 }) {
   if (!holdings || holdings.length === 0) return null
   const noQuote = holdings.every((h) => !(h.close > 0))
@@ -62,6 +65,12 @@ export function PositionStrip({
       <span className="chip3 k" title="持仓合计浮动盈亏">
         合计 <b className={noQuote ? 'faint' : toneOf(totalPnl)}>{noQuote ? '待开盘' : `${totalPnl >= 0 ? '+' : ''}${totalPnl.toFixed(2)}`}</b>
       </span>
+      {onManage && (
+        <button type="button" className="chip3 btn pos-manage" onClick={onManage}
+          title="管理本地持仓：录入 / 删除（已录错的持仓可在这里删掉）">
+          管理
+        </button>
+      )}
       {holdings.map((h) => {
         const zone = zoneOf(h)
         return (

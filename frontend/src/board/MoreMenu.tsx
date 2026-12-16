@@ -23,6 +23,7 @@ export interface MoreActions {
   ledger: () => void
   weights: () => void
   advisors: () => void
+  holdings: () => void
 }
 
 export function MoreMenu({ actions }: { actions: MoreActions }) {
@@ -138,6 +139,8 @@ export function MoreMenu({ actions }: { actions: MoreActions }) {
           <div className="mm-group" role="group" aria-label="调参">调参</div>
           {item('复盘调权', '复盘归因 → 因子权重建议（需人工确认）', actions.weights)}
           {item('顾问', '按市场风格挂载预置顾问（留痕可回滚）', actions.advisors)}
+          <div className="mm-group" role="group" aria-label="持仓">持仓</div>
+          {item('持仓管理', '查看 / 删除 / 录入本地持仓（不是纸面账户成交）', actions.holdings)}
         </div>
       )}
     </span>
