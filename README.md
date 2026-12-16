@@ -93,4 +93,13 @@ cd frontend && npm install && npm run dev
 - Agent 开发取舍：[`docs/Agent开发规范.md`](docs/Agent开发规范.md)
 - 历史复盘：[`docs/RETROSPECTIVE.md`](docs/RETROSPECTIVE.md) · [`docs/REMEDIATION_PLAN.md`](docs/REMEDIATION_PLAN.md)
 
-> **本项目仅供学习与研究用途，不构成任何投资建议。** 不接任何券商下单 API；市场有风险，决策需独立判断。
+> ## ⚠️ 重要声明
+>
+> **本项目仅供学习与研究用途。**
+>
+> - **不接任何券商下单 API**，只输出 `TradeIntent` 供人工确认后自行执行
+> - 不构成任何投资建议
+> - 历史回测表现不代表未来收益，市场有风险，决策需独立判断
+> - 文中数据均为开发期实测记录，用于说明工程方法，**不构成收益承诺**
+
+[![Star History Chart](https://api.star-history.com/chart?repos=lisonevf/kagent&type=date&legend=top-left)](https://www.star-history.com/?repos=lisonevf%2Fkagent&type=date&legend=top-left)
