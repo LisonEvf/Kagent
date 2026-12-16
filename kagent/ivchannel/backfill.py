@@ -241,6 +241,20 @@ class BackfillWorker:
                              len(info["iv_codes"]))
                 except Exception as exc:  # noqa: BLE001 - 快照失败不影响回补结果
                     log.info("[iv] 基线快照生成失败（不影响扫描）：%s", exc)
+                # 回补完成 → 顺手把最近一个已收盘交易日的分钟复盘中间件建出来。
+                # 只建「已经走完的那一天」；当天盘中不碰（分时还在变化）。
+                try:
+                    from datetime import date as _date
+
+                    from kagent.data.calendar import prev_trading_day
+                    from kagent.live import minute_review
+
+                    target = str(prev_trading_day(_date.today().isoformat()))
+                    doc = minute_review.build_day(target)
+                    log.info("[iv] 分钟复盘 %s：%s", target,
+                             "ok" if doc.get("available") else str(doc.get("reason") or "unavailable"))
+                except Exception as exc:  # noqa: BLE001 - 中间件失败不影响回补
+                    log.info("[iv] 分钟复盘生成失败（不影响回补）：%s", exc)
 
     def _symbols(self) -> list[str]:
         """全 A 标的列表。

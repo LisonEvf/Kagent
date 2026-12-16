@@ -1240,6 +1240,17 @@ class LiveMarketService:
             from kagent.runtime import faults
 
             faults.record("live.archive.save", exc, kind="persist_failed")
+        # 分钟复盘中间件：把当日的昨收 / 涨跌停价留一份（只是一天一份，很小）。
+        # 否则次日想回补「昨天的分钟事件」时，昨天的快照已经被今天的覆盖，
+        # 连「昨天的涨停价是多少」都推不出来（12-15 就踩了这一次）。
+        try:
+            from kagent.live import minute_review
+
+            minute_review.capture_snapshot_state(snap)
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults
+
+            faults.record("live.minute_review.capture_state", exc, kind="degraded")
         return snap
 
     # ---- 个股

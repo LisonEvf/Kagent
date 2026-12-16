@@ -41,6 +41,9 @@ from typing import Any
 
 LOGGER = logging.getLogger("kagent.jobs.phases")
 
+# 15:05 的分钟线回补线程：同一天只拉一次（scheduler catch-up 可能重入）。
+_MINUTE_EOD: dict[str, Any] = {"date": "", "thread": None}
+
 
 def _today(date: str) -> str:
     return str(date or datetime.now().strftime("%Y-%m-%d"))
@@ -259,6 +262,38 @@ def close_pipeline(date: str) -> dict:
         except Exception as exc:  # noqa: BLE001
             from kagent.runtime import faults as _faults
             _faults.record('silent.runtime.job_handlers:258', exc, kind="degraded")
+        # 15:05 收盘后：后台补当日全市场分钟线 → 自动建分钟复盘。
+        # 这是「每天都能有」的入口；不阻塞调度器，失败记 fault 不抛。
+        try:
+            import os
+            import threading
+
+            if os.environ.get("KAGENT_API_TEST_MODE") != "1":
+                old = _MINUTE_EOD.get("thread")
+                if _MINUTE_EOD.get("date") != d or not (old and old.is_alive()):
+                    def _minute_eod() -> None:
+                        from kagent.runtime import faults
+                        try:
+                            from kagent.ivchannel.backfill import backfill_date
+                            from kagent.live import minute_review
+
+                            res = backfill_date(d)
+                            LOGGER.info("[minute-eod] %s 分钟线：%s", d, res)
+                            if res.get("status") == "ok":
+                                doc = minute_review.build_day(d, force=True)
+                                LOGGER.info("[minute-eod] %s 分钟复盘：%s", d,
+                                            "ok" if doc.get("available") else doc.get("reason"))
+                        except Exception as exc:  # noqa: BLE001
+                            faults.record("jobs.minute_eod", exc, kind="degraded")
+
+                    th = threading.Thread(target=_minute_eod, name="minute-eod",
+                                          daemon=True)
+                    _MINUTE_EOD["date"] = d
+                    _MINUTE_EOD["thread"] = th
+                    th.start()
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults as _faults
+            _faults.record("jobs.minute_eod.start", exc, kind="degraded")
         return rows
 
     return _safe("close_pipeline", run, _today(date))
