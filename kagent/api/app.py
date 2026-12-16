@@ -297,6 +297,10 @@ def create_app(store: MemoryStore, event_bus: EventBus,
     app.include_router(advisors_router)
     # 历史复盘：复核旧档案 → 与今日对比 → 变化与结论
     app.include_router(review_router)
+    # 分钟复盘中间件：分钟事件 → 题材强度时序 → 可溯源时间线
+    from kagent.live.api_minute_review import router as minute_review_router
+
+    app.include_router(minute_review_router)
     # 区间扫描（融合方案 C3）：scanner 的判断，只读、不过滤、可回顾
     from kagent.live.api_iv import router as iv_router
 
