@@ -544,3 +544,140 @@ def test_history_archive_exposes_trail():
     assert d["trail"] and d["trail"][0]["card_id"] == "J-1"
     assert d["trail"][0]["conf_swing"] == pytest.approx(0.27)
     assert d["trail"][0]["points"][-1]["at"] == "14:09"
+
+
+# ---------------------------------------------------------------- 7. 2026-12-16 纸面买卖实测回归
+
+def test_partial_closes_aggregate_into_one_winning_trade():
+    """一部分止盈 + 一部分止损后清仓：一条 ClosedTrade 必须按整轮持仓聚合。
+
+    旧实现只看最后一次卖出的那一段：realized 是正 +466，但 closed.pnl=-506、
+    win=False、win_rate=0 —— 纸面教训会拿错误样本去改参数。
+    """
+    acc = paper.PaperAccount(1_000_000)
+    acc.buy(code="300001", name="A", price=10.0, shares=2000, date="d1")
+    s1 = acc.sell(code="300001", price=11.0, shares=1000, date="d2")
+    s2 = acc.sell(code="300001", price=9.5, date="d3")
+    assert s1 is not None and s2 is not None
+    t = acc.closed[0]
+    assert t.shares == 2000
+    assert t.pnl == pytest.approx(acc.realized_pnl)
+    assert t.pnl == pytest.approx(acc.cash - acc.initial_cash)
+    assert t.pnl > 0 and t.win is True and t.ret_pct > 0
+    assert t.close_price == pytest.approx((s1.price * s1.shares + s2.price * s2.shares) / t.shares)
+    st = acc.stats()
+    assert st["win_rate"] == 1.0
+    assert st["avg_loss_pct"] is None
+
+
+def test_t1_partial_fires_once_not_every_run_or_day():
+    """T1 减半是一次性档位：同一天重跑、后续交易日仍 ≥T1 都不能再减半。"""
+    eng = _engine()
+    eng.run_day(as_of="2026-12-02", prices={"300001": 10.0},
+                plans=[_plan(t1=11.0, t2=12.0)], playbook=_pb("OPEN"), bars_fn=lambda c: [])
+    assert eng.account.positions["300001"].shares == 10000
+    first = eng.run_day(as_of="2026-12-03", prices={"300001": 11.2}, plans=[],
+                        playbook=_pb("OPEN"), bars_fn=lambda c: [])
+    assert len(first["sells"]) == 1 and first["sells"][0]["shares"] == 5000
+    assert eng.account.positions["300001"].shares == 5000
+    again = eng.run_day(as_of="2026-12-03", prices={"300001": 11.2}, plans=[],
+                        playbook=_pb("OPEN"), bars_fn=lambda c: [])
+    assert again["sells"] == []
+    assert eng.account.positions["300001"].shares == 5000
+    next_day = eng.run_day(as_of="2026-12-04", prices={"300001": 11.2}, plans=[],
+                           playbook=_pb("OPEN"), bars_fn=lambda c: [])
+    assert next_day["sells"] == []
+    assert eng.account.positions["300001"].shares == 5000
+    t2 = eng.run_day(as_of="2026-12-05", prices={"300001": 12.2}, plans=[],
+                     playbook=_pb("OPEN"), bars_fn=lambda c: [])
+    assert len(t2["sells"]) == 1 and "300001" not in eng.account.positions
+
+
+def test_ma5_partial_fires_once_not_every_run():
+    """破 MA5 减半也只能确认一次；不能同一天点两次或隔日仍破线就反复减半。"""
+    eng = _engine()
+    eng.run_day(as_of="2026-12-02", prices={"300001": 10.0},
+                plans=[_plan(t1=20.0, t2=21.0, stop=5.0)], playbook=_pb("OPEN"),
+                bars_fn=lambda c: [])
+    bars = [{"c": 11.0}] * 5                  # MA5=11 > 10.8，且 10.8 > cost
+    first = eng.run_day(as_of="2026-12-03", prices={"300001": 10.8}, plans=[],
+                        playbook=_pb("OPEN"), bars_fn=lambda c: bars)
+    assert len(first["sells"]) == 1 and "MA5" in first["sells"][0]["reason"]
+    assert eng.account.positions["300001"].shares == 5000
+    again = eng.run_day(as_of="2026-12-03", prices={"300001": 10.8}, plans=[],
+                        playbook=_pb("OPEN"), bars_fn=lambda c: bars)
+    assert again["sells"] == []
+    next_day = eng.run_day(as_of="2026-12-04", prices={"300001": 10.8}, plans=[],
+                           playbook=_pb("OPEN"), bars_fn=lambda c: bars)
+    assert next_day["sells"] == []
+    assert eng.account.positions["300001"].shares == 5000
+
+
+def test_stop_day_does_not_rebuy_same_symbol_same_day():
+    """止损清仓后，同一轮 / 同日下一次执行都不能用低价反手买回同一只票。"""
+    eng = _engine()
+    eng.run_day(as_of="2026-12-02", prices={"300001": 10.0},
+                plans=[_plan()], playbook=_pb("OPEN"), bars_fn=lambda c: [])
+    stop_day = eng.run_day(as_of="2026-12-03", prices={"300001": 8.5},
+                           plans=[_plan()], playbook=_pb("OPEN"), bars_fn=lambda c: [])
+    assert len(stop_day["sells"]) == 1
+    assert stop_day["buys"] == []
+    assert "300001" not in eng.account.positions
+    assert len(eng.account.fills) == 2
+    assert eng.last_why["code"] == "SOLD_TODAY" and eng.last_why["blocked"] is True
+    again = eng.run_day(as_of="2026-12-03", prices={"300001": 8.5},
+                        plans=[_plan()], playbook=_pb("OPEN"), bars_fn=lambda c: [])
+    assert again["buys"] == [] and again["sells"] == []
+    assert "300001" not in eng.account.positions
+
+
+def test_reentry_closed_trade_uses_latest_buy_context():
+    """清仓后再次建仓，新一轮的归因必须看最近一笔买入而不是第一笔。"""
+    eng = _engine()
+    eng.run_day(as_of="2026-12-02", prices={"300001": 10.0},
+                plans=[_plan()], playbook=_pb("OPEN"), bars_fn=lambda c: [])
+    eng.run_day(as_of="2026-12-03", prices={"300001": 8.5}, plans=[],
+                playbook=_pb("OPEN"), bars_fn=lambda c: [])
+    assert eng.account.closed[0].playbook_action == "OPEN"
+    second = eng.run_day(as_of="2026-12-04", prices={"300001": 10.0},
+                         plans=[_plan()], playbook=_pb("SMALL"), bars_fn=lambda c: [])
+    assert len(second["buys"]) == 1
+    eng.run_day(as_of="2026-12-05", prices={"300001": 8.5}, plans=[],
+                playbook=_pb("SMALL"), bars_fn=lambda c: [])
+    t = eng.account.closed[-1]
+    assert t.playbook_action == "SMALL"
+    assert "SMALL" in t.reason_open
+
+
+def test_single_lot_t1_clears_without_same_day_rebuy():
+    """一手仓的 T1 无法拆半：应当清仓并明确写清仓，且同日不能反手再买。"""
+    eng = _engine(cash=100_000)
+    plan = _plan(kelly=0.01, t1=11.0, t2=12.0)
+    eng.run_day(as_of="2026-12-02", prices={"300001": 10.0},
+                plans=[plan], playbook=_pb("OPEN"), bars_fn=lambda c: [])
+    assert eng.account.positions["300001"].shares == 100
+    res = eng.run_day(as_of="2026-12-03", prices={"300001": 11.2},
+                      plans=[plan], playbook=_pb("OPEN"), bars_fn=lambda c: [])
+    assert len(res["sells"]) == 1 and res["sells"][0]["shares"] == 100
+    assert "清仓" in res["sells"][0]["reason"]
+    assert res["buys"] == [] and "300001" not in eng.account.positions
+    assert eng.account.closed[0].shares == 100
+
+
+def test_sell_priority_stop_before_target2_and_target2_before_ma5():
+    """多条件同时触发：stop > T2 > T1 > MA5 的优先级要确定且可回归。"""
+    eng = _engine()
+    eng.run_day(as_of="2026-12-02", prices={"300001": 10.0},
+                plans=[_plan(stop=14.0, t1=11.0, t2=12.0)], playbook=_pb("OPEN"),
+                bars_fn=lambda c: [])
+    r = eng.run_day(as_of="2026-12-03", prices={"300001": 13.0}, plans=[],
+                    playbook=_pb("OPEN"), bars_fn=lambda c: [])
+    assert len(r["sells"]) == 1 and "止损" in r["sells"][0]["reason"]
+
+    eng = _engine()
+    eng.run_day(as_of="2026-12-02", prices={"300001": 10.0},
+                plans=[_plan(stop=9.0, t1=11.0, t2=12.0)], playbook=_pb("OPEN"),
+                bars_fn=lambda c: [])
+    r = eng.run_day(as_of="2026-12-03", prices={"300001": 13.0}, plans=[],
+                    playbook=_pb("OPEN"), bars_fn=lambda c: [{"c": 20.0}] * 5)
+    assert len(r["sells"]) == 1 and "T2" in r["sells"][0]["reason"]

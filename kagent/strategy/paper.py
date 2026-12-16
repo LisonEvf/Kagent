@@ -75,6 +75,14 @@ class Position:
     cost: float = 0.0            # 摊薄成本价（含买入费用）
     opened_at: str = ""          # 建仓日期（T+1 门控用）
     last_price: float = 0.0
+    # 本轮持仓的累计卖出：部分止盈仍留在持仓里，清仓时聚合成一条 ClosedTrade。
+    sold_shares: int = 0
+    sold_cost: float = 0.0
+    sold_pnl: float = 0.0
+    sold_amount: float = 0.0
+    # 一次性止盈档：T1 减半 / 破 MA5 减半确认过就不再重复卖出。
+    t1_done: bool = False
+    ma5_done: bool = False
 
     def market_value(self) -> float:
         return round(self.shares * (self.last_price or self.cost), 2)
@@ -277,6 +285,10 @@ class PaperAccount:
         pnl = round(proceeds - cost_basis, 2)
         self.cash = round(self.cash + proceeds, 2)
         self.realized_pnl = round(self.realized_pnl + pnl, 2)
+        pos.sold_shares += n
+        pos.sold_cost = round(pos.sold_cost + cost_basis, 2)
+        pos.sold_pnl = round(pos.sold_pnl + pnl, 2)
+        pos.sold_amount = round(pos.sold_amount + amount, 2)
 
         f = Fill(id=self._next_id(), date=date, ts=datetime.now().isoformat(timespec="seconds"),
                  code=code, name=pos.name, side=SELL, price=exec_price, shares=n,
@@ -287,11 +299,16 @@ class PaperAccount:
 
         remaining = pos.shares - n
         if remaining <= 0:
-            ret = (proceeds / cost_basis - 1) * 100 if cost_basis else 0.0
+            # 部分止盈后清仓：用整轮持仓的累计成本 / 盈亏出一条 ClosedTrade，
+            # 否则胜率、盈亏比和归因都只看最后一次卖出的那一小段。
+            total_cost = pos.sold_cost
+            total_pnl = pos.sold_pnl
+            ret = (total_pnl / total_cost * 100) if total_cost else 0.0
+            avg_close = round(pos.sold_amount / pos.sold_shares, 3) if pos.sold_shares else exec_price
             self.closed.append(ClosedTrade(
                 code=code, name=pos.name, open_date=pos.opened_at, close_date=date,
-                open_price=round(pos.cost, 3), close_price=exec_price, shares=n,
-                pnl=pnl, ret_pct=round(ret, 3), win=pnl > 0,
+                open_price=round(pos.cost, 3), close_price=avg_close, shares=pos.sold_shares,
+                pnl=total_pnl, ret_pct=round(ret, 3), win=total_pnl > 0,
                 reason_open=self._open_reason(code),
                 reason_close=reason,
                 plan_ref=f"{code}:{pos.opened_at}",
@@ -308,31 +325,36 @@ class PaperAccount:
         return f
 
     # ---- 开仓时的上下文（从买入成交里取，供归因使用） ----
-    def _first_buy(self, code: str) -> Fill | None:
-        for f in self.fills:
+    def _entry_buy(self, code: str) -> Fill | None:
+        """当前这轮持仓的开仓成交（最近一笔买入）。
+
+        一只票清仓后可能再次建仓；旧实现固定取第一笔买入，导致第二轮亏损
+        却被归到第一轮的剧本 / 凯利 / 仓位。当前持仓永远由最近一笔买入建立。
+        """
+        for f in reversed(self.fills):
             if f.code == code and f.side == BUY:
                 return f
         return None
 
     def _open_reason(self, code: str) -> str:
-        f = self._first_buy(code)
+        f = self._entry_buy(code)
         return f.reason if f else ""
 
     def _open_action(self, code: str) -> str:
-        f = self._first_buy(code)
+        f = self._entry_buy(code)
         return f.playbook_action if f else ""
 
     def _open_regime(self, code: str) -> str:
-        f = self._first_buy(code)
+        f = self._entry_buy(code)
         return f.regime if f else ""
 
     def _open_kelly(self, code: str) -> float:
-        f = self._first_buy(code)
+        f = self._entry_buy(code)
         return f.kelly_pct if f else 0.0
 
     def _open_position_pct(self, code: str) -> float | None:
         """首次买入时记录的持仓占比（D11-03）。"""
-        f = self._first_buy(code)
+        f = self._entry_buy(code)
         return f.position_pct if f else None
 
     # ---------------------------------------------------------------- 盯市

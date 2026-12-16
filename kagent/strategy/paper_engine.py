@@ -99,6 +99,11 @@ class Engine:
         if all(str(p.get("code")) in self.account.positions for p in tradable):
             return {"code": "ALREADY_HELD", "blocked": True,
                     "text": "可执行标的都已持有 → 不重复建仓"}
+        sold_today = set(self._day.get("sold_codes") or [])
+        if all(str(p.get("code")) in sold_today for p in tradable):
+            names = "、".join(str(p.get("name")) for p in tradable[:2])
+            return {"code": "SOLD_TODAY", "blocked": True,
+                    "text": f"今天已卖出 {names} → 同日不反手买回，等下一交易日再判断"}
         budget = dict(pb.get("new_positions") or {})
         remaining = int(budget.get("count") or 0) - int(self._day.get("buys") or 0)
         if remaining <= 0:
@@ -136,7 +141,7 @@ class Engine:
         """
         with _LOCK:
             if self._day.get("as_of") != as_of:
-                self._day = {"as_of": as_of, "buys": 0, "sells": 0}
+                self._day = {"as_of": as_of, "buys": 0, "sells": 0, "sold_codes": []}
             action = str((playbook or {}).get("action") or "")
             sells = self._sell_pass(as_of=as_of, prices=prices, plans=plans, bars_fn=bars_fn,
                                     action=action)
@@ -192,27 +197,50 @@ class Engine:
             t2 = (plan.get("target") or {}).get("t2") or meta.get("t2")
             reason = ""
             shares = None
+            rule = ""
             if stop and price <= float(stop):
                 reason = f"跌破计划止损 {float(stop):.2f}"
+                rule = "stop"
             elif t2 and price >= float(t2):
                 reason = f"触及 T2 目标 {float(t2):.2f}，清仓"
-            elif t1 and price >= float(t1):
-                reason = f"触及 T1 目标 {float(t1):.2f}，减半"
-                shares = max(paper_mod.LOT, paper_mod.lots_of(pos.shares / 2))
+                rule = "t2"
+            elif t1 and price >= float(t1) and not pos.t1_done:
+                rule = "t1"
+                half = max(paper_mod.LOT, paper_mod.lots_of(pos.shares / 2))
+                if half >= pos.shares:
+                    reason = f"触及 T1 目标 {float(t1):.2f}，清仓（一手无法再拆半）"
+                else:
+                    reason = f"触及 T1 目标 {float(t1):.2f}，减半"
+                    shares = half
             elif action == "HOLD_ONLY":
                 reason = "剧本转为「只处理持仓」，不留新仓"
+                rule = "hold_only"
             else:
                 bars = bars_fn(code) or []
                 ma5 = _ma5(bars)
-                if ma5 and price < ma5 and price > pos.cost:
-                    reason = f"收盘跌破 MA5 {ma5:.2f} 且仍有浮盈，减半"
-                    shares = max(paper_mod.LOT, paper_mod.lots_of(pos.shares / 2))
+                if ma5 and price < ma5 and price > pos.cost and not pos.ma5_done:
+                    rule = "ma5"
+                    half = max(paper_mod.LOT, paper_mod.lots_of(pos.shares / 2))
+                    if half >= pos.shares:
+                        reason = f"收盘跌破 MA5 {ma5:.2f} 且仍有浮盈，清仓（一手无法再拆半）"
+                    else:
+                        reason = f"收盘跌破 MA5 {ma5:.2f} 且仍有浮盈，减半"
+                        shares = half
             if not reason:
                 continue
             f = self.account.sell(code=code, price=price, shares=shares, date=as_of,
                                   reason=reason, signal_kind="rule_exit")
             if f:
                 out.append(f)
+                # 同一档位只确认一次：同一天多轮执行、以及后续交易日都不因
+                # 「价格仍 ≥ T1 / 仍 < MA5」反复减半直至清仓。
+                if rule == "t1":
+                    pos.t1_done = True
+                elif rule == "ma5":
+                    pos.ma5_done = True
+                sold_codes = self._day.setdefault("sold_codes", [])
+                if code not in sold_codes:
+                    sold_codes.append(code)
         return out
 
     # ---------------------------------------------------------------- 买
@@ -231,12 +259,13 @@ class Engine:
         if max_n <= 0:
             return []
         equity = self.account.equity()
+        sold_today = set(self._day.get("sold_codes") or [])
         out = []
         for p in plans or []:
             if len(out) >= max_n:
                 break
             code = str(p.get("code") or "")
-            if not code or code in self.account.positions:
+            if not code or code in self.account.positions or code in sold_today:
                 continue
             ex = p.get("actionability") or {}
             if not ex.get("tradable") or ex.get("entry_unreachable"):
