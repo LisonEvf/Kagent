@@ -140,6 +140,12 @@ def _isolate_all_data_writes(tmp_path_factory):
     _old_pm = os.environ.get("KAGENT_PHASE_MARKS")
     os.environ["KAGENT_PHASE_MARKS"] = str(tmp / "memory" / "phase_marks.json")
 
+    # 分钟复盘中间件：service._build_snapshot 会 capture_snapshot_state，
+    # 必须把它写到的 var/minute_review 也隔离到 tmp，否则快照测试会往
+    # 生产目录写当天的 state.json。读的是环境变量，所以这里设置即可。
+    _old_md = os.environ.get("KAGENT_MINUTE_DIR")
+    os.environ["KAGENT_MINUTE_DIR"] = str(tmp / "minute_review")
+
     # D15-25：从 history kline 重建的收盘 actual（review_source.settle_all 会读）。
     # 不隔离的话测试会读到生产的 data/memory/review_actuals_rebuilt.json。
     _old_ra = os.environ.get("KAGENT_REBUILT_ACTUALS_PATH")
@@ -151,6 +157,10 @@ def _isolate_all_data_writes(tmp_path_factory):
         os.environ.pop("KAGENT_REBUILT_ACTUALS_PATH", None)
     else:
         os.environ["KAGENT_REBUILT_ACTUALS_PATH"] = _old_ra
+    if _old_md is None:
+        os.environ.pop("KAGENT_MINUTE_DIR", None)
+    else:
+        os.environ["KAGENT_MINUTE_DIR"] = _old_md
     if _old_pm is None:
         os.environ.pop("KAGENT_PHASE_MARKS", None)
     else:

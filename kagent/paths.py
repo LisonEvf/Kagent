@@ -32,6 +32,7 @@
 区间基线快照   ``IV_SNAPSHOT_DIR``             ``<repo>/var/iv_snapshot``
 日线语境缓存   ``SCANNER_CTX_DIR``             ``<repo>/var/context``
 区间扫描落库   ``IV_OUT_DIR``                  ``<repo>/var/iv``
+分钟复盘产物   ``KAGENT_MINUTE_DIR``            ``<repo>/var/minute_review``
 ============== ============================== ==========================
 
 ``OPENTDX_DATA`` 作为 ``KAGENT_DATA_ROOT`` 的**历史别名**继续识别（兼容既有的
@@ -142,6 +143,11 @@ def iv_dir() -> Path:
     return _env_path("IV_OUT_DIR") or (var_dir() / "iv")
 
 
+def minute_dir() -> Path:
+    """分钟复盘中间件目录（事件 / 题材强度 / 时间线，``{date}/review.json``）。"""
+    return _env_path("KAGENT_MINUTE_DIR") or (var_dir() / "minute_review")
+
+
 __all__ = [
     "REPO_ROOT",
     "APP_NAME",
@@ -156,4 +162,5 @@ __all__ = [
     "snapshot_dir",
     "context_dir",
     "iv_dir",
+    "minute_dir",
 ]
