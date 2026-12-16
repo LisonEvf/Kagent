@@ -137,3 +137,11 @@ axe-core（WCAG 2 A/AA + 2.1 A/AA，1440 主界面与模型弹窗）0 violations
 - 纸面 UX 明细：[paper-ux-desktop.json](results/paper-ux-desktop.json) · [paper-ux-responsive.json](results/paper-ux-responsive.json)
 
 **相关规范**：[DESIGN.md](../../DESIGN.md) · [PRODUCT.md](../../PRODUCT.md) · [前端 README](../../frontend/README.md)。
+
+## 7. 用户复核追加修复（11:10）
+
+- **专注模式主区塌成 1px**：`.board3.zen` 隐藏观察池 / 洞察栏后，剩余 `.stage3` 仍按三个网格轨自动落进宽 0 的 `--w-left` 第一轨。给 zen 只保留单条 `minmax(0,1fr)` 轨后，1600 下主界面主区 `992 → 1600px`，个股模式 `1336 → 1600px`；退出专注恢复原三栏。
+- **搜索点空白不关闭**：`.searchwrap` 自身是全屏 fixed 层并 `stopPropagation`，点空白目标永远在它内部。去掉 `modal-backdrop` 包裹与冒泡阻断，改由顶层 `.searchwrap` 使用 `useDismiss`（target / mousedown 必须在空白本身，内部输入/结果不误关）。
+- **搜索不到 ETF**：`/api/v2/search` 现在合并独立的 `LiveMarketService.etf_rows()`（`CATEGORY.ETF`，1,737 条有效、`kind="etf"`、缓存 120s；取数失败只降级为 A 股搜索）。实测 `ETF` 20 条带 ETF 徽标、`沪深300ETF` 25 条、`510300` 命中 1 条；点击 ETF 可打开个股页并完成加载。
+- **关注弹窗点空白不关闭**：`useDismiss` 原来挂在 `.backdrop`（z-index 90），但全屏 `.modal-wrap`（z-index 110）盖在它之上，空白点击的 target 是 modal-wrap。改挂 `.modal-wrap`，点击弹窗外的空白 / Esc / 关闭按钮均可关闭，弹窗内输入区不误关。
+- 回归：`tests/test_live_v2.py` **44 passed**（含 ETF 合并与 ETF 源失败降级 2 条）；`npm run typecheck` 通过；`npm run build` 通过（CSS 228.65 kB / JS 395.46 kB）；上述三项均用 1600×1000 真实页面复测，`pageerror=0`。全量 70 条 smoke 的 S07 / A07 / V07 已补强断言（ETF、空白关闭、专注主区宽度），但当前 12-16 盘中基线未复跑完整 70 条。

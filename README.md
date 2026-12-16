@@ -60,8 +60,8 @@
 
 | 数字 | 值 | 来源 |
 |---|---|---|
-| 自动化测试 | **2215 项收集**（`pytest --collect-only`） | 本次生成时实测 |
-| 区间扫描落盘 | **198,683 行 / 5 个交易日** | `var/iv/*.parquet` 实读 |
+| 自动化测试 | **2217 项收集**（`pytest --collect-only`） | 本次生成时实测 |
+| 区间扫描落盘 | **201,268 行 / 5 个交易日** | `var/iv/*.parquet` 实读 |
 | 决策口径回测 | 505 笔（计划 519）· 毛胜率 43.6% / 净胜率 37.0% · **逐笔 R** 毛 +0.0248 / 净 -0.1024（组合贡献净 -0.0057） | `var/backtest_judgement.json`（slippage 15bps/side + commission 3bps/side + stamp 5bps = 0.4100%/round-trip） |
 | 代理口径回测（**不能用于评价系统**） | 421 笔，毛胜率 34.4%，逐笔 R 净 -0.2687 | `var/backtest_proxy_open_cost.json` |
 | 日终判断行 | **61 条**（其中 **SUSPENDED 54** / 有结论 7；盘中轨迹不计入） | `data/memory/judgement_history.jsonl` |
@@ -418,6 +418,7 @@ python run_backend.py 8000
 | `GET /api/v2/iv/chart/{code}` | 分时分析（周期 / 历史日 / 筹码 / 竞价 / 规则标注） |
 | `GET /api/v2/iv/status` | 区间通道数据覆盖与回补进度 |
 | `GET /api/v2/paper` | 纸面账户权益曲线 + 归因 |
+| `GET /api/v2/search` | 全市场搜索（A 股 + ETF，代码 / 名称） |
 | `POST /api/v2/paper/run` | 纸面账户立即执行一次（只做模拟，不接券商） |
 | `POST /api/v2/paper/reset` | 重置纸面账户（清空模拟成交） |
 | `GET /api/v2/stream` | SSE 实时推送（告警 / 脉冲） |
@@ -440,6 +441,7 @@ python run_backend.py 8000
 - 70 条功能冒烟从 62 / 70 修到 **70 / 70**（6 个独立缺陷 + 5 项 a11y），并补了更多菜单定位与模型接入弹窗；纸面买卖修掉 T1 重复减半、止损日反手、部分平仓统计只算末段、重建仓引用首笔买入，新增 7 条单测（`tests/test_paper.py` **48 passed**）。
 - 完整测试范围、已验证指标、代表截图与 JSON 见 **[前端与纸面账户测试档案](docs/frontend-test-20261216/README.md)**。
 - ⚠️ 70 / 70 对应 `trade_date=2026-12-15` 盘后基线；09:45 后数据切到 12-16 盘中，旧 70 条脚本复跑 53 / 70，失败集中在旧数据基线，需按盘中数据重写。最终纸面 UX 改动以定向纸面流程、typecheck、前端单测（26 / 26）与构建为准。
+- 11:10 复核追加：修复专注模式主区塌陷（主区 `992 → 1600px`）、搜索 / 关注弹窗点空白关闭；全市场搜索现在合并 A 股 + ETF（`kind="etf"`，实测 1,737 条 ETF）。详见档案第 7 节。
 
 ---
 
