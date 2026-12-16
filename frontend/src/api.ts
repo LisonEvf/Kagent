@@ -502,7 +502,7 @@ export const api = {
   paper(): Promise<PaperAccount> {
     return request('/api/v2/paper')
   },
-  paperRun(): Promise<{ ok: boolean; buys?: unknown[]; sells?: unknown[] }> {
+  paperRun(): Promise<{ ok: boolean; reason?: string; buys?: unknown[]; sells?: unknown[] }> {
     return request('/api/v2/paper/run', { method: 'POST' })
   },
   paperReset(initialCash?: number): Promise<{ ok: boolean }> {

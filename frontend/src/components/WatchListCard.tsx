@@ -43,7 +43,7 @@ export function WatchListCard({
       <section className="wp-section watch-card">
         <div className="wp-section-head">
           <b>★ 自选观察</b><span className="ln" />
-          <span style={{ fontSize: 10, color: 'var(--faint)' }}>0 / {limit}</span>
+          <span style={{ fontSize: 12, color: 'var(--faint)' }}>0 / {limit}</span>
         </div>
         <div className="wp-empty">
           还没有自选。<br />
@@ -58,7 +58,7 @@ export function WatchListCard({
     <section className="wp-section watch-card">
       <div className="wp-section-head">
         <b>★ 自选观察</b><span className="ln" />
-        <span style={{ fontSize: 10, color: 'var(--faint)' }}>{items.length} / {limit}</span>
+        <span style={{ fontSize: 12, color: 'var(--faint)' }}>{items.length} / {limit}</span>
       </div>
       {items.map((it) => {
         const meta = ACTION_META[it.last_action] ?? null
@@ -66,34 +66,41 @@ export function WatchListCard({
           <div
             key={it.code}
             className="wp-item watch-item"
-            onClick={() => onOpenStock(it.code, it.name)}
           >
-            <div className="nm">
-              {it.name || it.code}
-              {meta && (
-                <span className="role" style={{ color: meta.color, borderColor: meta.color }}>
-                  {meta.label}
-                </span>
-              )}
-            </div>
-            <div className="val num" style={{ fontSize: 11 }}>
-              {it.has_analysis && it.last_confidence
-                ? it.last_confidence.toFixed(2)
-                : '—'}
-            </div>
-            <div className="sub">
-              <span className="cd">{it.code}</span>
-              <span className="num">{it.has_analysis && it.last_confidence ? `置信` : '未分析'}</span>
-              <span>{dueText(it.next_due_ms)}</span>
-              {it.last_source === 'rules' && <span className="bad">规则版</span>}
-              <button
-                className="watch-x"
-                title="移出自选"
-                onClick={(e) => { e.stopPropagation(); onRemove(it.code) }}
-              >
-                ×
-              </button>
-            </div>
+            <button
+              type="button"
+              className="watch-open"
+              aria-label={`查看 ${it.name || it.code}${meta ? `（${meta.label}）` : ''}，代码 ${it.code}`}
+              onClick={() => onOpenStock(it.code, it.name)}
+            >
+              <span className="nm">
+                {it.name || it.code}
+                {meta && (
+                  <span className="role" style={{ color: meta.color, borderColor: meta.color }}>
+                    {meta.label}
+                  </span>
+                )}
+              </span>
+              <span className="val num" style={{ fontSize: 12.5 }}>
+                {it.has_analysis && it.last_confidence
+                  ? it.last_confidence.toFixed(2)
+                  : '—'}
+              </span>
+              <span className="sub">
+                <span className="cd">{it.code}</span>
+                <span className="num">{it.has_analysis && it.last_confidence ? `置信` : '未分析'}</span>
+                <span>{dueText(it.next_due_ms)}</span>
+                {it.last_source === 'rules' && <span className="bad">规则版</span>}
+              </span>
+            </button>
+            <button
+              className="watch-x"
+              title="移出自选"
+              aria-label={`移出自选 ${it.name || it.code}`}
+              onClick={() => onRemove(it.code)}
+            >
+              ×
+            </button>
           </div>
         )
       })}

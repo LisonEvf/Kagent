@@ -74,7 +74,7 @@ export function TracePanel({ trace }: { trace: AnalysisTrace | null }) {
         {trace.reasoning_chars > 0 && (
           <span className="num faint">思考 {trace.reasoning_chars} 字符</span>
         )}
-        <span className="faint" style={{ marginLeft: 'auto', fontSize: 10 }}>
+        <span className="faint" style={{ marginLeft: 'auto', fontSize: 12 }}>
           {String(trace.at).replace('T', ' ').slice(5, 19)}
         </span>
       </div>

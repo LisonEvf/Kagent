@@ -3,7 +3,8 @@
  * 只影响判断卡的叙述文本；结构、置信度、规则命中、风控不经过 LLM。
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { IconSliders } from '../board/Icons'
 import { useStore } from '../store/useStore'
 import type { LlmConfigPayload, LlmPreset } from '../api'
 
@@ -45,6 +46,8 @@ export function LlmSettings() {
   const [form, setForm] = useState<Form>(EMPTY)
   const [showKey, setShowKey] = useState(false)
   const [advanced, setAdvanced] = useState(false)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const outsideDownRef = useRef(false)
 
   useEffect(() => {
     if (!cfg) return
@@ -73,6 +76,42 @@ export function LlmSettings() {
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [settingsOpen, close])
+
+  // 打开时把焦点领进弹窗，Tab / Shift+Tab 不逃到背景；关闭后回到「模型」触发按钮。
+  useEffect(() => {
+    if (!settingsOpen) return
+    const el = panelRef.current
+    if (!el) return
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    el.focus({ preventScroll: true })
+    const focusables = () => Array.from(el.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    )).filter((node) => node.getClientRects().length > 0)
+    const onTab = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab') return
+      const items = focusables()
+      if (items.length === 0) { e.preventDefault(); return }
+      const first = items[0]
+      const last = items[items.length - 1]
+      const activeEl = document.activeElement
+      const idx = activeEl instanceof HTMLElement ? items.indexOf(activeEl) : -1
+      if (idx === -1) {
+        e.preventDefault()
+        ;(e.shiftKey ? last : first).focus()
+      } else if (e.shiftKey && idx === 0) {
+        e.preventDefault()
+        last.focus()
+      } else if (!e.shiftKey && idx === items.length - 1) {
+        e.preventDefault()
+        first.focus()
+      }
+    }
+    el.addEventListener('keydown', onTab)
+    return () => {
+      el.removeEventListener('keydown', onTab)
+      if (previous?.isConnected) previous.focus({ preventScroll: true })
+    }
+  }, [settingsOpen])
 
   const preset = useMemo(() => presets.find((p) => p.id === form.preset), [presets, form.preset])
   const isGateway = form.provider === 'gateway'
@@ -111,27 +150,50 @@ export function LlmSettings() {
 
   return (
     <>
-      <div className="backdrop" onClick={close} />
-      <div className="settings-wrap" role="dialog" aria-modal="true" aria-label="模型接入">
-        <div className="settings">
+      <div
+        className="settings-wrap"
+        role="dialog"
+        aria-modal="true"
+        aria-label="模型接入"
+        aria-labelledby="llm-settings-title"
+        aria-describedby="llm-settings-scope"
+        onPointerDown={(e) => { outsideDownRef.current = e.target === e.currentTarget }}
+        onClick={(e) => {
+          if (outsideDownRef.current && e.target === e.currentTarget) close()
+          outsideDownRef.current = false
+        }}
+      >
+        <div className="settings" ref={panelRef} tabIndex={-1}>
           <div className="s-head">
-            <div>
-              <h3>模型接入</h3>
-              <div className="sub">
-                当前：<b>{statusLabel}</b>
-                <span className={`src ${cfg?.source ?? ''}`}>
-                  {cfg?.source === 'runtime' ? '运行时配置' : cfg?.source === 'env' ? '环境变量' : '默认'}
-                </span>
+            <div className="s-head-ident">
+              <span className="s-mark" aria-hidden="true"><IconSliders size={18} /></span>
+              <div className="s-title">
+                <h3 id="llm-settings-title">模型接入</h3>
+                <div className="sub">
+                  当前：<b>{statusLabel}</b>
+                  <span className={`src ${cfg?.source ?? ''}`}>
+                    {cfg?.source === 'runtime' ? '运行时配置' : cfg?.source === 'env' ? '环境变量' : '默认'}
+                  </span>
+                </div>
               </div>
             </div>
-            <button className="dr-close" onClick={close} aria-label="关闭">×</button>
+            <button type="button" className="dr-close" onClick={close} aria-label="关闭">×</button>
+          </div>
+
+          <div className="s-scope" id="llm-settings-scope">
+            <span className="s-scope-k">改动范围</span>
+            <span>只改判断卡 5 个文本字段（标题 / 结论 / 何时 / 为何 / 如何）</span>
+            <span className="s-scope-dot" aria-hidden="true">·</span>
+            <span>结构、置信度、规则命中、风控不经过 LLM</span>
+            <span className="s-scope-dot" aria-hidden="true">·</span>
+            <span>失败自动回退规则模板</span>
           </div>
 
           <div className="s-body">
             <aside className="s-presets">
               <div className="s-label">服务商</div>
               {presets.map((p) => (
-                <button key={p.id}
+                <button key={p.id} type="button"
                   className={`s-preset ${form.preset === p.id ? 'on' : ''}`}
                   onClick={() => applyPreset(p)}>
                   <span>{p.name}</span>
@@ -172,12 +234,12 @@ export function LlmSettings() {
                     type={showKey ? 'text' : 'password'}
                     placeholder={cfg?.has_api_key ? `已保存 ${cfg.api_key_masked}，留空保持不变` : 'sk-...'}
                     onChange={(e) => setForm({ ...form, api_key: e.target.value })} />
-                  <button className="ghost" onClick={() => setShowKey((v) => !v)} disabled={isOffline}>
+                  <button type="button" className="ghost" onClick={() => setShowKey((v) => !v)} disabled={isOffline}>
                     {showKey ? '隐藏' : '显示'}
                   </button>
                 </div>
                 {cfg?.has_api_key && !form.clearKey && (
-                  <button className="link" onClick={() => setForm({ ...form, clearKey: true, api_key: '' })}>
+                  <button type="button" className="link" onClick={() => setForm({ ...form, clearKey: true, api_key: '' })}>
                     清除已保存的 key
                   </button>
                 )}
@@ -190,7 +252,7 @@ export function LlmSettings() {
                   <input className="inp" value={form.model} disabled={isOffline}
                     list="llm-models" placeholder={preset?.model || 'deepseek-chat'}
                     onChange={(e) => setForm({ ...form, model: e.target.value })} />
-                  <button className="ghost" disabled={isOffline || busy || modelsBusy}
+                  <button type="button" className="ghost" disabled={isOffline || busy || modelsBusy}
                     onClick={() => void fetchModels(payload())}
                     title="调用 /models 拉取服务端可用模型">
                     {modelsBusy ? '获取中…' : '获取可用模型'}
@@ -204,7 +266,7 @@ export function LlmSettings() {
                     <div className="mp-hint">共 {models.length} 个可用模型（点击填入）</div>
                     <div className="mp-list">
                       {models.map((m) => (
-                        <button key={m.id}
+                        <button key={m.id} type="button"
                           className={`mp-chip ${form.model === m.id ? 'on' : ''}`}
                           onClick={() => setForm({ ...form, model: m.id, preset: 'custom' })}>
                           {m.id}
@@ -216,7 +278,7 @@ export function LlmSettings() {
                 {modelsError && <div className="warnline">获取失败：{modelsError}</div>}
               </div>
 
-              <button className="link" onClick={() => setAdvanced((v) => !v)}>
+              <button type="button" className="link" onClick={() => setAdvanced((v) => !v)}>
                 {advanced ? '收起高级参数' : '高级参数（温度 / 超时 / 输出上限）'}
               </button>
               {advanced && (
@@ -258,15 +320,11 @@ export function LlmSettings() {
           </div>
 
           <div className="s-foot">
-            <span className="tip">
-              只改判断卡 5 个文本字段（标题/结论/何时/为何/如何），
-              结构、置信度、规则命中、风控不经过 LLM；失败自动回退规则模板。
-            </span>
-            <button className="sb-btn" onClick={() => void reset()} disabled={busy}>恢复默认</button>
-            <button className="sb-btn" onClick={() => void testConn(payload())} disabled={busy || isOffline}>
+            <button type="button" className="sb-btn" onClick={() => void reset()} disabled={busy}>恢复默认</button>
+            <button type="button" className="sb-btn" onClick={() => void testConn(payload())} disabled={busy || isOffline}>
               {busy ? '处理中…' : '测试连接'}
             </button>
-            <button className="sb-btn primary" disabled={busy || isOffline}
+            <button type="button" className="sb-btn primary" disabled={busy || isOffline}
               onClick={async () => { if (await save(payload())) close() }}>
               保存并应用
             </button>

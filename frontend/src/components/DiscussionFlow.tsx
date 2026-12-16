@@ -143,10 +143,10 @@ function Message({ m, onEvidence }: { m: DiscussionMessage; onEvidence: (id: str
         {m.refs.length > 0 && (
           <div className="msg-refs">
             {m.refs.map((r) => (
-              <span className="ref" key={r.field + r.label} title={r.field}
+              <button type="button" className="ref" key={r.field + r.label} title={r.field}
                 onClick={() => onEvidence(m.card_id)}>
                 {r.label} <b>{r.value}</b>
-              </span>
+              </button>
             ))}
           </div>
         )}

@@ -3,7 +3,7 @@
  * 白盒要求：每个输入带采集时间、数据源、quality、derived；LLM 每步可追到字段名。
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import type { EvidenceTab, IvHit, Judgement, VerificationPlan } from '../types'
 
@@ -35,6 +35,8 @@ export function EvidenceDrawer({
 }) {
   const [showRaw, setShowRaw] = useState(false)
   const [copied, setCopied] = useState(false)
+  const panelRef = useRef<HTMLElement>(null)
+  const returnFocusRef = useRef<HTMLElement | null>(null)
   const raw = useMemo(() => JSON.stringify(judgement, null, 2), [judgement])
 
   useEffect(() => {
@@ -42,6 +44,46 @@ export function EvidenceDrawer({
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [onClose])
+
+  // 无障碍焦点：打开时把焦点移进抽屉，Tab / Shift+Tab 在抽屉内循环，关闭后回到触发按钮。
+  useEffect(() => {
+    const el = panelRef.current
+    if (!el) return
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    if (previous) returnFocusRef.current = previous
+    el.focus({ preventScroll: true })
+
+    const focusables = () => Array.from(el.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    )).filter((node) => node.getClientRects().length > 0)
+
+    const onTab = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab') return
+      const items = focusables()
+      if (items.length === 0) { e.preventDefault(); return }
+      const first = items[0]
+      const last = items[items.length - 1]
+      const activeEl = document.activeElement
+      const idx = activeEl instanceof HTMLElement ? items.indexOf(activeEl) : -1
+      if (idx === -1) {
+        e.preventDefault()
+        ;(e.shiftKey ? last : first).focus()
+      } else if (e.shiftKey && idx === 0) {
+        e.preventDefault()
+        last.focus()
+      } else if (!e.shiftKey && idx === items.length - 1) {
+        e.preventDefault()
+        first.focus()
+      }
+    }
+
+    el.addEventListener('keydown', onTab)
+    return () => {
+      el.removeEventListener('keydown', onTab)
+      const previousEl = returnFocusRef.current
+      if (previousEl?.isConnected) previousEl.focus({ preventScroll: true })
+    }
+  }, [])
 
   const copy = async () => {
     try {
@@ -65,7 +107,14 @@ export function EvidenceDrawer({
   return (
     <>
       <div className="backdrop" onClick={onClose} />
-      <aside className="drawer" role="dialog" aria-label="证据链">
+      <aside
+        ref={panelRef}
+        className="drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-label="证据链"
+        tabIndex={-1}
+      >
         <div className="dr-head">
           <div className="ttl">
             <h3>{judgement.title}</h3>
@@ -98,7 +147,7 @@ export function EvidenceDrawer({
 
           {showRaw && (
             <div style={{ marginTop: 12 }}>
-              <div className="faint" style={{ fontSize: 10, marginBottom: 4 }}>
+              <div className="faint" style={{ fontSize: 12, marginBottom: 4 }}>
                 原始 JSON · {judgement.id}
               </div>
               <pre className="rawjson">{raw}</pre>
@@ -127,9 +176,9 @@ function InputTab({ j }: { j: Judgement }) {
       <table className="ev-table">
         <thead>
           <tr>
-            <th style={{ width: '30%' }}>字段</th>
-            <th style={{ width: '36%' }}>值</th>
-            <th style={{ width: '13%' }}>采集</th>
+            <th style={{ width: '26%' }}>字段</th>
+            <th style={{ width: '31%' }}>值</th>
+            <th style={{ width: '21%' }}>采集</th>
             <th>数据源 / 质量</th>
           </tr>
         </thead>
@@ -141,11 +190,11 @@ function InputTab({ j }: { j: Judgement }) {
                 {e.value}
                 <div className="ev-why">{e.why}</div>
               </td>
-              <td className="mono" style={{ fontSize: 10, color: 'var(--faint)', whiteSpace: 'nowrap' }}>
+              <td className="mono" style={{ fontSize: 12, color: 'var(--faint)', whiteSpace: 'normal' }}>
                 {e.when}
               </td>
               <td>
-                <div style={{ fontSize: 10, color: 'var(--dim)' }}>{e.source}</div>
+                <div style={{ fontSize: 12, color: 'var(--dim)' }}>{e.source}</div>
                 <div style={{ display: 'flex', gap: 4, marginTop: 3 }}>
                   <span className={`q-badge ${e.quality}`}>quality:{e.quality}</span>
                   {e.derived && <span className="q-badge derived">derived</span>}
@@ -240,7 +289,7 @@ function RulesTab({ j }: { j: Judgement }) {
 function VerifyTab({ plan }: { plan: VerificationPlan }) {
   return (
     <>
-      <div className="faint" style={{ fontSize: 10.5, marginBottom: 8 }}>
+      <div className="faint" style={{ fontSize: 12, marginBottom: 8 }}>
         假设 {plan.hypothesis_id} · 下一节点 {plan.next_check} · {plan.note}
       </div>
       {plan.stages.map((st) => (
@@ -300,7 +349,7 @@ function IvTab({ code, onOpenChart }: { code: string; onOpenChart?: (c: string) 
   }
   return (
     <>
-      <div className="faint" style={{ fontSize: 10.5, marginBottom: 8 }}>
+      <div className="faint" style={{ fontSize: 12, marginBottom: 8 }}>
         {code} · 近 20 个交易日 · {rows.length} 条 · 含未进入本卡决策的命中
         {onOpenChart && (
           <button

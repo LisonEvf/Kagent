@@ -31,6 +31,14 @@ const VERDICT_TONE: Record<string, string> = {
   hit: 'up', miss: 'down', changed: 'cyan', partly: 'amber', unknown: 'flat',
 }
 
+const WEEKDAY = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+
+function weekdayOf(date: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date)
+  if (!m) return ''
+  return WEEKDAY[new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))).getUTCDay()] ?? ''
+}
+
 export function ReviewReport({
   data, phase, onEvidence,
 }: {
@@ -41,6 +49,10 @@ export function ReviewReport({
   const [review, setReview] = useState<ReviewResult | null>(null)
   const [err, setErr] = useState('')
   const [loading, setLoading] = useState(true)
+  // 默认只展开第一条（当前主结论），其余先收成一行，避免 5 张判断卡把首屏撑满。
+  // undefined = 还没手动点过（跟随数据第一条）；null = 用户把第一条也收起了。
+  const [openId, setOpenId] = useState<string | null | undefined>(undefined)
+  const [showAllSettles, setShowAllSettles] = useState(false)
 
   useEffect(() => {
     let alive = true
@@ -59,24 +71,33 @@ export function ReviewReport({
   const changes = review?.comparison?.changes ?? []
   const avgConf = typeof review?.today?.avg_confidence === 'number' ? review.today.avg_confidence : null
   const js = [...data.judgements].sort((x, y) => x.seq - y.seq)
+  const activeId = openId === undefined ? (js[0]?.id ?? null) : openId
+  const visibleSettles = settles.slice(0, showAllSettles ? 6 : 3)
+  const weekday = weekdayOf(data.meta.trade_date)
 
   return (
     <div className="rvrep">
       {/* ① 头部 + 今日快照 */}
       <div className="rv-head">
-        <span className="rv-tag">复盘报告</span>
-        <b className="rv-date">{data.meta.trade_date}</b>
-        <span className="rv-struct">结构 · <b>{m.structure?.type || '—'}</b></span>
-        {m.structure?.reasons?.slice(0, 3).map((r) => <span className="rv-reason" key={r}>{r}</span>)}
+        <div className="rv-date-wrap">
+          <b className="rv-date">{data.meta.trade_date}</b>
+          {weekday && <span className="rv-weekday">{weekday}</span>}
+        </div>
+        <span className="rv-struct">结构 <b>{m.structure?.type || '—'}</b></span>
         <span className="grow" />
         {review?.audit?.summary && <span className="faint rv-audit">{review.audit.summary}</span>}
+        {m.structure?.reasons?.length ? (
+          <div className="rv-reasons">
+            {m.structure.reasons.slice(0, 3).map((r) => <span className="rv-reason" key={r}>{r}</span>)}
+          </div>
+        ) : null}
       </div>
 
       <div className="rv-tiles">
         <div className="rv-tile"><span className="k">涨停 / 跌停</span><b><span className="up">{b.limit_up}</span> / <span className="down">{b.limit_down}</span></b></div>
         <div className="rv-tile"><span className="k">上涨占比</span><b>{Math.round((b.up_ratio ?? 0) * 100)}% <span className="faint">({b.up}/{b.n})</span></b></div>
         <div className="rv-tile"><span className="k">中位涨跌</span><b className={b.median > 0 ? 'up' : b.median < 0 ? 'down' : ''}>{pct(b.median)}</b></div>
-        <div className="rv-tile"><span className="k">两市成交</span><b>{yi(b.amount_yi ?? m.liquidity?.amount_yi)} <span className="faint">· {m.liquidity?.ratio?.toFixed(2)}x</span></b></div>
+        <div className="rv-tile"><span className="k">两市成交</span><b>{yi(b.amount_yi ?? m.liquidity?.amount_yi)}<span className="faint rv-tile-sub">{m.liquidity?.ratio?.toFixed(2)}x</span></b></div>
         <div className="rv-tile"><span className="k">炸板率</span><b>{b.fail_rate != null ? `${Math.round(b.fail_rate * 100)}%` : '—'} <span className="faint">{b.fail_limit ?? '—'}/{b.touched_limit ?? '—'}</span></b></div>
         <div className="rv-tile"><span className="k">平均置信</span><b>{avgConf != null ? avgConf.toFixed(2) : '—'}</b></div>
       </div>
@@ -85,26 +106,38 @@ export function ReviewReport({
       <div className="rv-block">
         <div className="rv-bh">
           <b>今日复盘结论</b>
-          <span className="faint">原判断卡已并入报告 · {js.length} 条 · 点条目看证据 / 证伪</span>
+          <span className="faint">原判断卡已并入报告 · {js.length} 条 · 点条目展开/收起</span>
         </div>
         <div className="rv-claims">
           {js.map((j) => {
             const w = actionWord(j)
+            const isOpen = activeId === j.id
             return (
-              <div className={`rv-claim ${w.tone}`} key={j.id}>
-                <button className="rv-claim-main" onClick={() => onEvidence(j, 'input')} title="打开证据链">
+              <div className={`rv-claim ${w.tone}${isOpen ? ' open' : ''}`} key={j.id}>
+                <button
+                  className="rv-claim-main"
+                  onClick={() => setOpenId(isOpen ? null : j.id)}
+                  title={isOpen ? '收起这条判断' : '展开这条判断'}
+                  aria-expanded={isOpen}
+                >
                   <span className={`rv-st ${w.tone}`}>{STATUS_LABEL[j.status] ?? j.status}</span>
                   <span className={`rv-act ${w.tone}`}>{w.text}</span>
                   <span className="rv-conf">{j.confidence.toFixed(2)}</span>
                   <span className="rv-title">{j.title}</span>
                   <span className="rv-next">下一验证 {j.next_check?.slice(5, 16) ?? '—'}</span>
+                  <span className="rv-chev" aria-hidden="true">{isOpen ? '▴' : '▾'}</span>
                 </button>
-                <div className="rv-claim-body">
-                  <p className="rv-claim-text">{j.claim}</p>
-                  {j.falsify.length > 0 && (
-                    <div className="rv-fal"><span className="k">证伪</span>{j.falsify.slice(0, 3).map((f) => <span className="rv-fi" key={f}>{f}</span>)}</div>
-                  )}
-                </div>
+                {isOpen && (
+                  <div className="rv-claim-body">
+                    <p className="rv-claim-text">{j.claim}</p>
+                    {j.falsify.length > 0 && (
+                      <div className="rv-fal"><span className="k">证伪</span>{j.falsify.slice(0, 3).map((f) => <span className="rv-fi" key={f}>{f}</span>)}</div>
+                    )}
+                    <div className="rv-claim-foot">
+                      <button className="rv-evlink" onClick={() => onEvidence(j, 'input')}>查看证据链 →</button>
+                    </div>
+                  </div>
+                )}
               </div>
             )
           })}
@@ -126,7 +159,7 @@ export function ReviewReport({
           {err && <span className="down">加载失败：{err}</span>}
         </div>
         <div className="rv-settles">
-          {settles.slice(0, 6).map((s: ReviewSettlement) => (
+          {visibleSettles.map((s: ReviewSettlement) => (
             <div className="rv-settle" key={`${s.as_of}-${s.next_day}`}>
               <div className="rv-settle-head">
                 <span className="rv-sd">{s.as_of?.slice(5)} → {s.next_day?.slice(5)}</span>
@@ -138,7 +171,7 @@ export function ReviewReport({
                   <span className={`rv-dim ${d.verdict}`} key={d.dim} title={d.note}>
                     <i>{d.label ?? d.dim}</i>
                     <b>{String(d.expected ?? '—')} → {String(d.actual ?? '—')}</b>
-                    <em>{d.verdict}</em>
+                    <em>{VERDICT_LABEL[d.verdict] ?? d.verdict}</em>
                   </span>
                 ))}
               </div>
@@ -146,6 +179,16 @@ export function ReviewReport({
           ))}
           {settles.length === 0 && <div className="cmp-empty">{loading ? '加载中…' : '暂无历史结算'}</div>}
         </div>
+        {settles.length > 3 && (
+          <button
+            type="button"
+            className="rv-more"
+            aria-expanded={showAllSettles}
+            onClick={() => setShowAllSettles((v) => !v)}
+          >
+            {showAllSettles ? '收起较早记录' : `展开全部 ${Math.min(settles.length, 6)} 条`}
+          </button>
+        )}
       </div>
 
       {/* ④ 对比上一有效复盘 */}

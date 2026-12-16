@@ -72,7 +72,7 @@ export function AttentionModal({
                   <div className={`c ${toneOf(chg)}`}>{pct(chg)}</div>
                 </>
               ) : (
-                <div className="faint" style={{ fontSize: 11 }}>
+                <div className="faint" style={{ fontSize: 12.5 }}>
                   {alert.code ? '加载行情…' : '大盘级信号'}
                 </div>
               )}
@@ -88,7 +88,7 @@ export function AttentionModal({
                   <h5>动作建议</h5>
                   <div className="m-act-line">{alert.actions[0]}</div>
                   {alert.actions.length > 1 && (
-                    <div className="faint" style={{ fontSize: 10.5 }}>
+                    <div className="faint" style={{ fontSize: 12 }}>
                       另有 {alert.actions.length - 1} 条：{alert.actions.slice(1, 3).join('；')}
                     </div>
                   )}
@@ -119,7 +119,7 @@ export function AttentionModal({
                   <ul className="m-why">
                     {alert.t1.advice.map((a) => <li key={a}>{a}</li>)}
                   </ul>
-                  {alert.t1.note && <div className="faint" style={{ fontSize: 10 }}>{alert.t1.note}</div>}
+                  {alert.t1.note && <div className="faint" style={{ fontSize: 12 }}>{alert.t1.note}</div>}
                 </div>
               )}
 
@@ -127,11 +127,11 @@ export function AttentionModal({
                 <div className="agent-think">
                   <div className="row">
                     <span className="who">{judgement.agent} 的判断</span>
-                    <span className="faint" style={{ fontSize: 10 }}>⏳ 挂起</span>
+                    <span className="faint" style={{ fontSize: 12 }}>⏳ 挂起</span>
                     <span className="cf">置信度 {judgement.confidence.toFixed(2)}</span>
                   </div>
                   <div className="tx">{judgement.title}：{judgement.claim}</div>
-                  <div className="tx" style={{ color: 'var(--faint)', marginTop: 4, fontSize: 11 }}>
+                  <div className="tx" style={{ color: 'var(--faint)', marginTop: 4, fontSize: 12.5 }}>
                     证伪条件：{judgement.falsify[0]}
                   </div>
                 </div>
@@ -187,7 +187,7 @@ export function AttentionModal({
                 </div>
               )}
               {alert.code && !stock && (
-                <div className="faint" style={{ fontSize: 11 }}>行情加载中…</div>
+                <div className="faint" style={{ fontSize: 12.5 }}>行情加载中…</div>
               )}
               {stock && (
                 <>

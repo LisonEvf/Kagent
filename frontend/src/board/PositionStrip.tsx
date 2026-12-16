@@ -65,7 +65,8 @@ export function PositionStrip({
       {holdings.map((h) => {
         const zone = zoneOf(h)
         return (
-          <div
+          <button
+            type="button"
             key={h.code}
             role="listitem"
             className={`poscard zone-${zone}${activeCode === h.code ? ' on' : ''}`}
@@ -85,16 +86,16 @@ export function PositionStrip({
               <span className="sep"> · </span>止 {h.stop?.toFixed(2) ?? '—'}
             </span>
             {onOverlay && (
-              <span
-                className="chip3 btn"
-                style={{ height: 15, padding: '0 4px', fontSize: 9.5 }}
+              <button
+                type="button"
+                className="poscard-overlay"
                 onClick={(e) => { e.stopPropagation(); onOverlay(h.code, h.name) }}
                 title="叠加到主图对比（不切换对象）"
               >
                 ⧉
-              </span>
+              </button>
             )}
-          </div>
+          </button>
         )
       })}
     </div>

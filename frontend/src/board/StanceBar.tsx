@@ -25,7 +25,6 @@
  */
 
 import type { ActionPayload, Bootstrap } from '../types'
-import { pct } from '../format'
 
 export type Stance = {
   text: '积极建仓' | '持股观望' | '持币观望' | '尽快退出'
@@ -98,14 +97,6 @@ export function StanceBar({
       </span>
       <span className="stkv">单票 ≤{Math.round(single * 100)}%</span>
       <span className="stkv">{pb?.can_open_new ? `最多开 ${pb.new_positions.count} 只` : '不新开'}</span>
-      {action?.holdings && action.holdings.length > 0 && (
-        <span className="stkv">
-          持仓 {action.holdings.length} · 浮盈
-          <b className={action.holdings.reduce((a, h) => a + (h.pnl_pct ?? 0), 0) >= 0 ? 'up' : 'down'}>
-            {' '}{pct(action.holdings.reduce((a, h) => a + (h.pnl_pct ?? 0), 0) / action.holdings.length)}
-          </b>
-        </span>
-      )}
     </div>
   )
 }

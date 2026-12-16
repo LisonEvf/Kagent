@@ -85,7 +85,7 @@ export function WatchPool({
         <section className="wp-section">
           <div className="wp-section-head">
             <b>L2 题材线</b><span className="ln" />
-            <span style={{ fontSize: 10, color: 'var(--faint)' }}>每条线各有龙头</span>
+            <span style={{ fontSize: 12, color: 'var(--faint)' }}>每条线各有龙头</span>
           </div>
 
           {/* 风格切换提示：一旦判定切换，顶部立刻挂一条带确认时间的横幅 */}

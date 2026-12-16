@@ -28,7 +28,7 @@
  *  - 人工决策留痕（采纳 / 存疑）不变——UI 不产生任何交易指令。
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { TopBar } from './TopBar'
 import { PositionStrip } from './PositionStrip'
 import { StanceBar } from './StanceBar'
@@ -51,7 +51,7 @@ import { ReviewPanel } from '../components/ReviewPanel'
 import { IvScanPage } from '../components/IvScanPage'
 import { IvChartPage } from '../components/IvChartPage'
 import { useCollapse } from '../useCollapse'
-import { useFocus } from './useFocus'
+import { useFocus, type StockTab } from './useFocus'
 import { usePhaseRecipe } from './usePhaseRecipe'
 
 import { loadSeen, markPopped, pushHistory, type AlertHistoryItem } from '../alertStore'
@@ -95,6 +95,7 @@ export default function App() {
   const refreshTick = useStore((s) => s.refreshTick)
   const refreshAnalysis = useStore((s) => s.refreshAnalysis)
   const runAnalysis = useStore((s) => s.runAnalysis)
+  const runStockAnalysis = useStore((s) => s.runStockAnalysis)
   const setAnalysis = useStore((s) => s.setAnalysis)
   const appendLiveMessage = useStore((s) => s.appendLiveMessage)
   const pushLiveAlert = useStore((s) => s.pushLiveAlert)
@@ -136,7 +137,7 @@ export default function App() {
    * 旧流程是弹「核验面板」抽屉（840px 浮层 + backdrop 模糊整屏），
    * 现在改成原位切换：观察池/判断条/时间轴全都还在，Esc 或「← 返回看板」回来。
    */
-  const openInStage = (code: string, name: string) => {
+  const openInStage = (code: string, name: string, tab?: StockTab) => {
     if (!code) return
     // 搜索用裸代码命中时 name 就是代码：先在本页快照里把名称补回来
     let resolved = name
@@ -150,7 +151,7 @@ export default function App() {
       ] as Array<{ code: string; name?: string }>
       resolved = rows.find((r) => r.code === code)?.name ?? name
     }
-    openStockFocus(code, resolved && resolved !== code ? resolved : '')
+    openStockFocus(code, resolved && resolved !== code ? resolved : '', tab)
     void loadStock(code)
   }
   const [showAlertHistory, setShowAlertHistory] = useState(false)
@@ -168,7 +169,31 @@ export default function App() {
   const { isCollapsed, toggle } = useCollapse('rail')
   const leftCollapsed = isCollapsed('left')
   const judgeCollapsed = isCollapsed('judge')
-  const feedCollapsed = isCollapsed('feed')
+  /**
+   * 右侧洞察栏只占一列：整体判断与团队讨论共用它，用标签切换。
+   * 之前是两列并排，1366 下主报告只剩 596px，四列都在抢同一屏的阅读带宽。
+   */
+  const [insightTab, setInsightTab] = useState<'judge' | 'feed'>('judge')
+  const insightJudgeTab = useRef<HTMLButtonElement>(null)
+  const insightFeedTab = useRef<HTMLButtonElement>(null)
+  const chooseInsightTab = (next: 'judge' | 'feed', focus = false) => {
+    setInsightTab(next)
+    if (focus) {
+      window.requestAnimationFrame(() => {
+        (next === 'judge' ? insightJudgeTab : insightFeedTab).current?.focus()
+      })
+    }
+  }
+  const onInsightTabKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return
+    e.preventDefault()
+    const next = e.key === 'Home'
+      ? 'judge'
+      : e.key === 'End'
+        ? 'feed'
+        : insightTab === 'judge' ? 'feed' : 'judge'
+    chooseInsightTab(next, true)
+  }
 
   // ─────────── 数据加载（与旧 App 完全一致） ───────────
   useEffect(() => { void loadBootstrap() }, [loadBootstrap])
@@ -386,14 +411,16 @@ export default function App() {
         }}
       />
 
-      <PositionStrip
-        holdings={holdings}
-        activeCode={focusCode}
-        onOpen={openInStage}
-        onOverlay={() => { /* PR2：叠加到主图 */ }}
-      />
-
-      <StanceBar data={data} action={action} hasHoldings={(action?.holdings?.length ?? 0) > 0} />
+      {/* 建议 + 仓位纪律 + 持仓合成一条 40px 的「决策带」：
+          原来 stancebar(30) + posstrip(28) 两条灰带权重一样，现在留给建议最大的字。 */}
+      <div className="decisionbar">
+        <StanceBar data={data} action={action} hasHoldings={(action?.holdings?.length ?? 0) > 0} />
+        <PositionStrip
+          holdings={holdings}
+          activeCode={focusCode}
+          onOpen={openInStage}
+        />
+      </div>
 
       <TimelineBar
         nodes={data.timeline}
@@ -423,7 +450,6 @@ export default function App() {
           zen ? 'zen' : '',
         // 个股模式：判断条折到 44px、讨论栏隐藏，把宽度让给主图
         focusMode === 'stock' && !zen ? 'stockmode' : '',
-          feedCollapsed ? 'feed-collapsed' : '',
         ].join(' ')}
       >
         {/* 观察池（常驻，可收起 48px） */}
@@ -435,9 +461,12 @@ export default function App() {
               {` · ${data.watchlist.L3.length} 持仓`}
             </span>
             <button
+              type="button"
               className="icobtn"
               onClick={() => toggle('left')}
               title={leftCollapsed ? '展开观察池' : '收起观察池'}
+              aria-label={leftCollapsed ? '展开观察池' : '收起观察池'}
+              aria-expanded={!leftCollapsed}
             >
               {leftCollapsed ? '»' : '«'}
             </button>
@@ -459,48 +488,71 @@ export default function App() {
 
         <StageArea data={data} decisions={decisions} onDecide={(j, a) => void decide(j.id, a)} onEvidence={(j, tab) => openEvidence(j, tab ?? 'input')} />
 
-        {/* 整体判断（整天层面，常驻右栏；时段具体判断在主图下方 PhaseJudgement） */}
-        <aside className="bcol rail-judge sw">
-          <div className="bcol-head">
-            <b>整体判断</b>
-            <span className="n">整天 · {data.judgements.length} 条</span>
+        {/* 右侧洞察栏：整体判断 / 团队讨论共用一列，主报告因此从 596px 回到 800px 左右 */}
+        <aside className={`bcol rail-insight rail-judge sw${insightTab === 'feed' ? ' rail-feed' : ''}`}>
+          <div className="bcol-head insight-head">
+            <div className="insight-tabs" role="tablist" aria-label="右侧洞察">
+              <button
+                ref={insightJudgeTab}
+                type="button"
+                role="tab"
+                id="insight-tab-judge"
+                aria-selected={insightTab === 'judge'}
+                aria-controls="insight-panel"
+                tabIndex={insightTab === 'judge' ? 0 : -1}
+                className={`insight-tab${insightTab === 'judge' ? ' on' : ''}`}
+                onClick={() => chooseInsightTab('judge')}
+                onKeyDown={onInsightTabKeyDown}
+              >
+                整体判断<span className="n">{data.judgements.length}</span>
+              </button>
+              <button
+                ref={insightFeedTab}
+                type="button"
+                role="tab"
+                id="insight-tab-feed"
+                aria-selected={insightTab === 'feed'}
+                aria-controls="insight-panel"
+                tabIndex={insightTab === 'feed' ? 0 : -1}
+                className={`insight-tab${insightTab === 'feed' ? ' on' : ''}`}
+                onClick={() => chooseInsightTab('feed')}
+                onKeyDown={onInsightTabKeyDown}
+              >
+                团队讨论<span className="n">{data.discussion.length}</span>
+              </button>
+            </div>
             <button
+              type="button"
               className="icobtn"
               onClick={() => toggle('judge')}
-              title={judgeCollapsed ? '展开判断条' : '收起判断条'}
+              title={judgeCollapsed ? '展开洞察栏' : '收起洞察栏'}
+              aria-label={judgeCollapsed ? '展开洞察栏' : '收起洞察栏'}
+              aria-expanded={!judgeCollapsed}
             >
               {judgeCollapsed ? '»' : '«'}
             </button>
           </div>
-          <div className="bcol-body">
-            <JudgeRail data={data} onOpen={(j) => openEvidence(j, 'input')} />
-          </div>
-        </aside>
-
-        {/* 团队讨论（窄屏自动隐藏，1366 下见 nav 的「团队讨论」页） */}
-        <aside className="bcol rail-feed sw">
-          <div className="bcol-head">
-            <b>团队讨论</b>
-            <span className="n">{data.discussion.length} 条</span>
-            <button
-              className="icobtn"
-              onClick={() => toggle('feed')}
-              title={feedCollapsed ? '展开讨论' : '收起讨论'}
-            >
-              {feedCollapsed ? '»' : '«'}
-            </button>
-          </div>
-          <div className="bcol-body" style={{ padding: 0 }}>
-            <DiscussionFlow
-              data={data}
-              analysis={analysis}
-              onRunAnalysis={() => void runAnalysis()}
-              onEvidence={(cardId) => {
-                const j = cardId ? data.judgements.find((x) => x.id === cardId) : undefined
-                if (j) openEvidence(j, 'input')
-              }}
-              hideHead
-            />
+          <div
+            className="bcol-body"
+            id="insight-panel"
+            role="tabpanel"
+            aria-labelledby={insightTab === 'judge' ? 'insight-tab-judge' : 'insight-tab-feed'}
+            style={insightTab === 'feed' ? { padding: 0 } : undefined}
+          >
+            {insightTab === 'judge' ? (
+              <JudgeRail data={data} onOpen={(j) => openEvidence(j, 'input')} />
+            ) : (
+              <DiscussionFlow
+                data={data}
+                analysis={analysis}
+                onRunAnalysis={() => void runAnalysis()}
+                onEvidence={(cardId) => {
+                  const j = cardId ? data.judgements.find((x) => x.id === cardId) : undefined
+                  if (j) openEvidence(j, 'input')
+                }}
+                hideHead
+              />
+            )}
           </div>
         </aside>
       </div>
@@ -557,9 +609,9 @@ export default function App() {
           stock={alertStock}
           decision={decisions[alert.id]}
           onClose={closeAlert}
-          onOpenChart={(_code, name) => {
+          onOpenChart={(_code, name, tab) => {
             closeAlert()
-            openInStage(_code, name)
+            openInStage(_code, name, tab === 'chip' ? 'daily' : tab)
           }}
           onDecide={(target, a, code, reason) => {
             void decide(target, a, code, reason)
@@ -573,9 +625,10 @@ export default function App() {
       {showHistory && (
         <HistoryPage
           onClose={() => setShowHistory(false)}
-          onOpenStock={(code, name) => {
+          onOpenStock={(code, name, tab) => {
             setShowHistory(false)
-            openInStage(code, name)
+            openInStage(code, name, tab)
+            if (tab === 'analysis') void runStockAnalysis(code)
           }}
         />
       )}

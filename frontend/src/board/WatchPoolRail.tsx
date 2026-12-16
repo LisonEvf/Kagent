@@ -21,11 +21,13 @@ import { WatchListCard } from '../components/WatchListCard'
 import { prefetchStocks } from './useStockCache'
 
 function Row({
-  code, name, chg, sub, role, roleTone, active, onClick, title,
+  code, name, chg, chgLabel, sub, role, roleTone, active, onClick, title,
 }: {
   code: string
   name: string
   chg?: number
+  /** 行情字段缺失时的真实状态标签（例如涨停），不伪造 0.00% */
+  chgLabel?: string
   sub?: React.ReactNode
   role?: string
   roleTone?: 'lu' | 'warn'
@@ -33,20 +35,22 @@ function Row({
   onClick?: () => void
   title?: string
 }) {
+  const shownChg = chgLabel ?? (chg === undefined || chg === null ? '' : pct(chg))
+  const chgTone = chgLabel === '涨停' ? 'up' : chg === undefined || chg === null || chgLabel ? '' : toneOf(chg)
   return (
-    <div className={`wrow${active ? ' on' : ''}`} onClick={onClick} title={title}>
+    <button type="button" className={`wrow${active ? ' on' : ''}`} onClick={onClick} title={title}>
       <span className="l1">
         <span className="nm">{name}</span>
         {role && <span className={`role ${roleTone ?? ''}`}>{role}</span>}
       </span>
-      <span className={`px ${chg === undefined || chg === null ? '' : toneOf(chg)}`}>
-        {chg === undefined || chg === null ? '' : pct(chg)}
+      <span className={`px ${chgTone}`}>
+        {shownChg}
       </span>
       <span className="l2">
         <span>{code}</span>
         {sub}
       </span>
-    </div>
+    </button>
   )
 }
 
@@ -55,7 +59,7 @@ function GroupHead({ label, extra }: { label: string; extra?: string }) {
     <div className="grp-h">
       <b>{label}</b>
       <span className="ln" />
-      {extra && <span style={{ fontSize: 9.5 }}>{extra}</span>}
+      {extra && <span className="grp-extra">{extra}</span>}
     </div>
   )
 }
@@ -88,6 +92,19 @@ export function WatchPoolRail({
     if (sortBy === 'stable') return b.stability - a.stability
     return b.limit_up_n - a.limit_up_n || b.chg - a.chg
   })
+  /**
+   * theme_lines.roles 的龙头行情在当前快照里可能是 0/0（与 members 里的真实涨幅矛盾）。
+   * 同一份 bootstrap 的 members / market.leaders / watchlist.L2 带真实报价，按代码补全；
+   * 补不到时显示「涨停」或「—」，绝不把缺失报价伪装成 +0.00%。
+   */
+  const quoteByCode = new Map<string, { chg: number; amount_yi?: number }>()
+  const remember = (code: string, chg: number | null | undefined, amount?: number | null) => {
+    if (!code || typeof chg !== 'number' || !Number.isFinite(chg) || chg === 0) return
+    quoteByCode.set(code, { chg, amount_yi: typeof amount === 'number' ? amount : undefined })
+  }
+  for (const x of data.market.leaders ?? []) remember(x.code, x.chg, x.amount_yi)
+  for (const l of lines) for (const x of l.members ?? []) remember(x.code, x.chg, x.amount_yi)
+  for (const x of watchlist.L2 ?? []) remember(x.code, x.chg, x.amount_yi)
   const [collapsedLines, setCollapsedLines] = useState<Record<string, boolean>>({})
   const toggleLine = (id: string) =>
     setCollapsedLines((prev) => ({ ...prev, [id]: !prev[id] }))
@@ -96,8 +113,8 @@ export function WatchPoolRail({
   useEffect(() => { prefetchStocks(codes.split(',').filter(Boolean)) }, [codes])
 
   return (
-    <div className="grp" style={{ paddingTop: 0 }}>
-      <div className="grp" style={{ padding: '4px 0 2px' }}>
+    <div className="grp watchpool-groups">
+      <div className="grp watchpool-group">
         <GroupHead label="L1 大盘" />
         {watchlist.L1.map((it) =>
           it.kind === 'index' ? (
@@ -123,6 +140,7 @@ export function WatchPoolRail({
           value={sortBy}
           onChange={(e) => setSortBy(e.target.value as 'hot' | 'chg' | 'stable')}
           title="题材线排序"
+          aria-label="题材线排序"
         >
           <option value="hot">按涨停</option>
           <option value="chg">按涨幅</option>
@@ -134,8 +152,12 @@ export function WatchPoolRail({
           const lead = ln.roles.filter((r) => r.role === '龙头' || r.role === '中军')
           const rest = ln.roles.length - lead.length
           return (
-            <div className="grp" key={ln.line_id} style={{ padding: '2px 0' }}>
-              <div className="grp-h grp-h-clickable" title={`凝聚 ${ln.cohesion.toFixed(2)} · ${ln.stability_note}（点击折叠/展开）`}
+            <div className="grp watchpool-line" key={ln.line_id}>
+              <button
+                type="button"
+                className="grp-h grp-h-clickable"
+                title={`${ln.name} · 凝聚 ${ln.cohesion.toFixed(2)} · ${ln.stability_note}（点击折叠/展开）`}
+                aria-expanded={!collapsedLines[ln.line_id]}
                 onClick={() => toggleLine(ln.line_id)}
               >
                 <span className="fold">{collapsedLines[ln.line_id] ? '▸' : '▾'}</span>
@@ -147,38 +169,46 @@ export function WatchPoolRail({
                 />
                 <b>{ln.name}</b>
                 <span className="ln" />
-                <span className={`mono ${toneOf(ln.chg)}`} style={{ fontSize: 10 }}>{pct(ln.chg)}</span>
+                <span className={`mono ${toneOf(ln.chg)}`}>{pct(ln.chg)}</span>
                 {ln.limit_up_n > 0 && <span className="tline-lu">涨停{ln.limit_up_n}</span>}
-                {ln.max_boards >= 2 && <span style={{ fontSize: 9.5, color: 'var(--up)' }}>{ln.max_boards}板</span>}
+                {ln.max_boards >= 2 && <span className="tline-boards">{ln.max_boards}板</span>}
                 {ln.stability < 0.5 && <span className="role warn">待确认</span>}
-              </div>
-              {(collapsedLines[ln.line_id] ? [] : (onlyLeaders ? lead.filter((r) => r.role === '龙头') : lead)).map((r) => (
-                <Row
-                  key={`${ln.line_id}-${r.code}`}
-                  code={r.code}
-                  name={r.name}
-                  chg={r.chg}
-                  role={r.role}
-                  roleTone={r.is_limit_up ? 'lu' : undefined}
-                  active={activeCode === r.code}
-                  onClick={() => onOpenStock(r.code, r.name)}
-                  title={`${r.reason}\n${alertCodes.has(r.code) ? '有告警 · ' : ''}点击看分时/日K`}
-                  sub={
-                    <>
-                      <span>额 {r.amount_yi?.toFixed(1)}亿</span>
-                      {r.boards >= 2 && <span>{r.boards}板</span>}
-                    </>
-                  }
-                />
-              ))}
+              </button>
+              {(collapsedLines[ln.line_id] ? [] : (onlyLeaders ? lead.filter((r) => r.role === '龙头') : lead)).map((r) => {
+                const missingQuote = r.chg === 0 && (!r.amount_yi || r.amount_yi === 0)
+                const quote = quoteByCode.get(r.code)
+                const chg = missingQuote ? quote?.chg : r.chg
+                const amount = missingQuote ? quote?.amount_yi : r.amount_yi
+                const chgLabel = chg == null ? (r.is_limit_up ? '涨停' : '—') : undefined
+                return (
+                  <Row
+                    key={`${ln.line_id}-${r.code}`}
+                    code={r.code}
+                    name={r.name}
+                    chg={chg}
+                    chgLabel={chgLabel}
+                    role={r.role}
+                    roleTone={r.is_limit_up ? 'lu' : undefined}
+                    active={activeCode === r.code}
+                    onClick={() => onOpenStock(r.code, r.name)}
+                    title={`${r.reason}\n${alertCodes.has(r.code) ? '有告警 · ' : ''}点击看分时/日K`}
+                    sub={
+                      <>
+                        <span>额 {typeof amount === 'number' && amount > 0 ? `${amount.toFixed(1)}亿` : '—'}</span>
+                        {r.boards >= 2 && <span>{r.boards}板</span>}
+                      </>
+                    }
+                  />
+                )
+              })}
               {rest > 0 && (
-                <div
-                  className="wrow"
-                  style={{ gridTemplateRows: '14px', padding: '0 4px', color: 'var(--faint)', fontSize: 10 }}
+                <button
+                  type="button"
+                  className="wrow wrow-more"
                   onClick={() => onOpenStock(ln.leader?.code ?? '', ln.leader?.name ?? '')}
                 >
-                  <span className="l1" style={{ fontSize: 10 }}>+{rest} 只同线（点看龙头）</span>
-                </div>
+                  <span className="l1">+{rest} 只同线（点看龙头）</span>
+                </button>
               )}
             </div>
           )

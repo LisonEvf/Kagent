@@ -78,7 +78,7 @@ export function AuctionAside({
       return (
         <div className="auaside" ref={ref}>
           <div className="aa-head">竞价</div>
-          <div className="cmp-empty" style={{ fontSize: 10.5 }}>{detail?.available === false ? '竞价时段尚无撮合' : '无竞价记录'}</div>
+          <div className="cmp-empty" style={{ fontSize: 12 }}>{detail?.available === false ? '竞价时段尚无撮合' : '无竞价记录'}</div>
         </div>
       )
     }

@@ -1300,3 +1300,60 @@ append-only、changed≠wrong_judgement、不在 325 日上反复调参。
 验证：tsc 通过、npm test 26/26、vite build 通过、契约 gen_types --check 通过、后端 action/live/trading 测试 93 passed。
 备注：盘后重启后端后快照重建，concept 线 `board_members` 盘后报价为 0（数据源现象，与本轮 UI 无关）。
 
+## D15-27 前端视觉 v5（P0–P2「都做了先看效果」）
+
+方向：**冷静的量化终端**——降噪、提层级、统一节奏；只动视觉/展示层，不改数据语义。
+
+- **P0 令牌 / 字阶**：新增 `frontend/src/theme-v5.css`（最后加载，只覆盖视觉；`theme.ts` 图表色同步）。
+  表面 `#0b0f14 / #11161d / #161d26 / #1c2531`，文字 `#e6edf3 / #a7b4c4 / #8090a4`，
+  涨 `#f0646f` 跌 `#2cbf91` 挂起 `#d9a441` 采信 `#35c9aa` 证伪 `#f87171` 修正 `#b18cff`；
+  `--faint` 对 panel 的对比度 3.44 → 5.57:1。三份 CSS 的 `font-size` 22 种 → 7 档
+  （11 / 12.5 / 13 / 14 / 16 / 20 / 28），CSS 内联 fontSize 41 处同步；静态 hex 115 → 83，近义色并入 token。
+  运行时 1920 下 <11px 文本 372/776 → 0/767。
+- **P1 壳层 / 主区**：topline 26→40px；`StanceBar` + `PositionStrip` 合并成 40px `.decisionbar`
+  （建议 20px 大字 + 仓位纪律 + 持仓）；时间轴保留 32px。四条带 116px → 三条 112px。
+  顶栏去重（「下一验证」只在时间轴、「挂起」只在判断栏），emoji 图标 → 统一线性 SVG（`Icons.tsx`），
+  顶栏可点项改 `<button>`（可聚焦）。焦点栏长提示 → 「时段 / 复盘报告」；`AutoHint` 不再说已不存在的「默认板块对比」。
+  复盘报告：区块标题 16 / 数字瓷砖 16，`今日复盘结论` 默认只展开第一条、点条目展开/收起 +
+  「查看证据链 →」；「两市成交」瓦片取消 nowrap 溢出；证据表列宽与换行修复；搜索弹层 720px 单列。
+- **P2 细节**：`:focus-visible` 2px 蓝环、140ms hover 过渡、`prefers-reduced-motion`、6px 滚动条、
+  `color-scheme: dark`、空态/弹窗/抽屉/表格统一；`Icons.tsx` / `scripts/ui-review.mjs` 新增。
+- **验收**：`tsc -b --noEmit` ✓、`npm test` 26/26 ✓、`npm run build` ✓；`scripts/ui-review.mjs`
+  在 1920/1440/1366 下 barOverflow=0、docOverflowX=0、small<11=0；复测判断条目展开/收起、
+  搜索（输入「中际」2 条）、告警历史、证据抽屉、个股模式通过。
+- 对照图（未跟踪）：`var/ui-review/compare-1920-top.png`、`compare-1440-top.png`、`after-*.png`。
+
+## D15-28 前端视觉 v6（Night Ledger）+ 设计技能接入
+
+- **技能**：项目级安装 `.dsh/skills/design-taste-frontend`（tasteskill 2.5.1，来源 commit `952435f`）与
+  `.dsh/skills/impeccable`（Impeccable 4.13.16，`npx impeccable install --providers=dsh --scope=project --yes`）。
+  DSH 的 skill-filesystem 已能直接发现两者；Impeccable `hooks on` 已写入项目 config（DSH 无落盘 hook 清单，按引擎提示走手动 detector）。
+  用户确认产品为「个人 A 股复盘与验证工作台」并允许重构主界面与视觉语言；写入 `PRODUCT.md`、`DESIGN.md`、
+  `.impeccable/design.json` 与 surface brief。遥测按用户选择开启；视觉方向 `concept-seed --scope direction --mode operate`。
+- **方向 Night Ledger / 夜航复盘账簿**：从「一墙等权终端卡片」改为一张连续的收盘研究手账。墨蓝底 `#071118`、
+  纸面 `#0d1a22` / `#12222b`、骨白 `#edf3ef`、铜色 `#dfae5c`、A 股涨红跌绿 `#f26d78` / `#36c7a0`。
+  `Noto Serif SC` 记日期/小节标题，`Noto Sans SC` 记界面，`Bahnschrift` 记数字；去掉卡片左缘彩条、渐变标题、发光与嵌套卡片。
+- **布局**：四栏收成三栏——观察池 / 主舞台 / 洞察栏；整体判断与团队讨论共用右栏标签切换。1366 下
+  244 / 802 / 320（1440 下 252 / 856 / 332，1800+ 288 / 1fr / 372），主报告宽度从 596px 回到 800px 左右。
+  壳层 48 + 44 + 36 = 128px；≤1180 纵向堆叠，≤760 两列 KPI；页面级横向溢出始终为 0。
+- **信息层级**：复盘报告改成一张连续纸面（日期 → 结构 → 六个指标横带 → 判断账本 → 结算账本）；
+  `今日复盘结论` 行用状态胶囊 + 动作 + 置信 + 标题 + 下一验证六列对齐，首条展开，其余可逐条收起；
+  历史结算默认三条，可展开到六条；判断账本 Tab 化后，键盘 ←/→ 与 Home/End 可切标签，右栏判断项支持键盘聚焦与悬浮详情；
+  观察池行改真 `<button>`，移除无动作的叠加图标与死控件，`PositionStrip` 持仓卡改按钮。
+- **字体与细节**：主看板可见文字 <12px 的叶子节点 421 → 0（`ui-review` 仍报 small<11=0）；12px 302 个、
+  14px 90 个；证据抽屉 940px 并增加表格内边距；新增内联 SVG favicon，控制台 404 清零。
+- **Impeccable detector**：清理旧样式 25 条警告（22 条 side-tab + 3 条 gradient-text）到 0，新增/改动文件单独扫 0 条；
+  `impeccable doctor` 仅剩既有建议：`buildPath` 未记录（本轮 Operate 界面按规范走 code-led）、`DESIGN.md` 内容较长可按需 compact。
+- **验收**：`tsc -b --noEmit` ✓；`npm run build` ✓（CSS 219.90 kB / JS 387.85 kB）；`npm test` 26/26 ✓；
+  更新后的 `npm run smoke`（构建产物 + 真实后端）✓ — 7 节点时间轴、5 条复盘判断、5 条证据行/5 TAB、
+  8 条讨论、仅风控 2 条、搜索 2 条、告警历史 3 条、11 个模型预设、0 控制台错误；
+  Playwright 交互回归过关注弹窗、判断展开/收起、证据抽屉、洞察标签、整体判断悬浮、搜索、告警历史、个股模式、左栏折叠、时段报告与返回复盘；0 页面/控制台错误。
+- **文件**：`frontend/src/theme-v6.css`（新增，最后由 `main.tsx` 加载）、`theme.ts`、`BoardApp.tsx`、`ReviewReport.tsx`、
+  `JudgeRail.tsx`、`WatchPoolRail.tsx`、`StageArea.tsx`、`TopBar.tsx`、`PositionStrip.tsx`、`index.html`、
+  相关 TSX 的 11px 内联文字→12px、旧样式去彩条/渐变、`frontend/smoke-test.mjs` 重写、`frontend/README.md`。
+  截图：`var/ui-review/final2-{1440,1366,1920}.png`、`check-*.png`（`var/` 为本地忽略产物）。
+- **独立 finish review：fix → ship**：首轮发现并修掉三处真实问题——390px 下 `.pjudge` 行把关键价位截断（≤760 断点
+  让 `.pj-row` / `.pj-levels` / `.pj-note` 换行）、观察池龙头行情读到 0/0 时显示 +0.00% 假报价
+  （`WatchPoolRail` 用同一份 bootstrap 的 `theme_lines.members` / `market.leaders` / `watchlist.L2` 按代码补全，
+  补不到则显示「涨停」或「—」）、结算维度直接渲染英文 verdict（改用 `VERDICT_LABEL`）。复核 390/414/360 下
+  `.pj-row` 无水平/垂直截断、无 +0.00% 假报价、无 raw verdict；独立审阅者终判 **ship**。

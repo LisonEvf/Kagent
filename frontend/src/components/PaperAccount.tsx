@@ -28,17 +28,24 @@ export function PaperAccount({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
 
-  const load = () => {
-    api.paper().then(setAcct).catch((e: unknown) =>
-      setErr(String(e instanceof Error ? e.message : e)))
+  const load = async () => {
+    try {
+      const next = await api.paper()
+      setAcct(next)
+      setErr('')
+    } catch (e: unknown) {
+      setErr(String(e instanceof Error ? e.message : e))
+    }
   }
-  useEffect(() => { load() }, [])
+  useEffect(() => { void load() }, [])
 
   const runNow = async () => {
     setBusy(true)
+    setErr('')
     try {
-      await api.paperRun()
-      load()
+      const res = await api.paperRun()
+      if (!res.ok) throw new Error(res.reason || '纸面执行失败')
+      await load()
     } catch (e: unknown) {
       setErr(String(e instanceof Error ? e.message : e))
     } finally {
@@ -49,9 +56,12 @@ export function PaperAccount({ onClose }: { onClose: () => void }) {
   const reset = async () => {
     if (!window.confirm('重置纸面账户？会清空全部模拟成交与已平仓记录（不影响真实数据）。')) return
     setBusy(true)
+    setErr('')
     try {
       await api.paperReset()
-      load()
+      await load()
+    } catch (e: unknown) {
+      setErr(String(e instanceof Error ? e.message : e))
     } finally {
       setBusy(false)
     }
@@ -63,7 +73,7 @@ export function PaperAccount({ onClose }: { onClose: () => void }) {
   const lessons = review?.lessons.lessons ?? []
 
   return (
-    <div className="pa-wrap">
+    <div className="pa-wrap" aria-busy={busy}>
       <div className="pa-head">
         <div>
           <h4>纸面账户</h4>
@@ -77,15 +87,15 @@ export function PaperAccount({ onClose }: { onClose: () => void }) {
               最近执行 {acct.last_run} · {acct.log[acct.log.length - 1]?.action ?? '—'}
             </span>
           )}
-          <button className="sb-btn" disabled={busy} onClick={() => void runNow()}>
+          <button type="button" className="sb-btn" disabled={busy} onClick={() => void runNow()}>
             {busy ? '执行中…' : '立即执行一次'}
           </button>
-          <button className="sb-btn" disabled={busy} onClick={() => void reset()}>重置</button>
-          <button className="sb-btn primary" onClick={onClose}>关闭</button>
+          <button type="button" className="sb-btn" disabled={busy} onClick={() => void reset()}>重置</button>
+          <button type="button" className="sb-btn primary" onClick={onClose}>返回历史</button>
         </div>
       </div>
 
-      {err && <div className="hist-err">{err}</div>}
+      {err && <div className="hist-err" role="alert">{err}</div>}
 
       {/* 一句话解释：为什么（没）买——不让用户自己从规则里反推 */}
       {acct?.why_idle?.text && (
@@ -124,6 +134,41 @@ export function PaperAccount({ onClose }: { onClose: () => void }) {
             <span className="k">最大回撤</span>
             <b className="mono down">{pctRaw(st.max_drawdown, 1)}</b>
             <span className="s">{st.open_positions.length} 只持仓</span>
+          </div>
+        </div>
+      )}
+
+      {st && st.open_positions.length > 0 && (
+        <div className="pa-sec">
+          <div className="pa-sec-t">
+            当前持仓 <span className="faint">{st.open_positions.length} 只 · 现价盯市，未实现盈亏计入权益</span>
+          </div>
+          <div className="pa-table-wrap">
+          <table className="dd-table pa-positions">
+            <thead>
+              <tr><th>标的</th><th>建仓</th><th>股数</th><th>成本</th><th>现价</th><th>市值</th><th>浮动盈亏</th></tr>
+            </thead>
+            <tbody>
+              {st.open_positions.map((p) => {
+                const costValue = p.cost * p.shares
+                const ret = costValue > 0 ? (p.unrealized_pnl / costValue) * 100 : null
+                return (
+                  <tr key={p.code}>
+                    <td>{p.name}<span className="faint mono"> {p.code}</span></td>
+                    <td className="mono">{p.opened_at.slice(5)}</td>
+                    <td className="mono">{p.shares}</td>
+                    <td className="mono">{p.cost.toFixed(2)}</td>
+                    <td className="mono">{p.last_price.toFixed(2)}</td>
+                    <td className="mono">{p.market_value.toFixed(0)}</td>
+                    <td className={`mono ${toneOf(p.unrealized_pnl)}`}>
+                      {p.unrealized_pnl.toFixed(0)}
+                      {ret !== null && <span className="faint">（{pct(ret)}）</span>}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
           </div>
         </div>
       )}
@@ -184,6 +229,7 @@ export function PaperAccount({ onClose }: { onClose: () => void }) {
       {/* 成交与平仓 */}
       <div className="pa-sec">
         <div className="pa-sec-t">成交记录（每笔都带「为什么买」）</div>
+        <div className="pa-table-wrap">
         <table className="dd-table">
           <thead>
             <tr><th>日期</th><th>标的</th><th>方向</th><th>价格</th><th>股数</th><th>费用</th><th>剧本</th><th>依据</th></tr>
@@ -203,6 +249,7 @@ export function PaperAccount({ onClose }: { onClose: () => void }) {
             ))}
           </tbody>
         </table>
+        </div>
         {(acct?.fills?.length ?? 0) === 0 && (
           <div className="dd-empty">
             还没有成交。系统只在剧本允许、且标的确可买入时才会模拟买入——
@@ -214,6 +261,7 @@ export function PaperAccount({ onClose }: { onClose: () => void }) {
       {(acct?.closed?.length ?? 0) > 0 && (
         <div className="pa-sec">
           <div className="pa-sec-t">已平仓</div>
+          <div className="pa-table-wrap">
           <table className="dd-table">
             <thead>
               <tr><th>标的</th><th>买入</th><th>卖出</th><th>收益</th><th>盈亏</th><th>卖出原因</th></tr>
@@ -231,6 +279,7 @@ export function PaperAccount({ onClose }: { onClose: () => void }) {
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
 

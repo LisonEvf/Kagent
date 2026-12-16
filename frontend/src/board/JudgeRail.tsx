@@ -43,34 +43,56 @@ export function JudgeRail({
   return (
     <>
       <div className="jr-bar">
-        <span className="jr-sub">整天整体判断</span>
-        {(['conf', 'time'] as const).map((k) => (
-          <button
-            key={k}
-            className={`navtab ${sort === k ? 'on' : 'dim'}`}
-            style={{ height: 18, padding: '0 6px', fontSize: 10, pointerEvents: 'auto', cursor: 'pointer' }}
-            onClick={() => setSort(k)}
-          >
-            {k === 'conf' ? '按置信' : '按时间'}
-          </button>
-        ))}
-        <span className="grow" style={{ flex: 1 }} />
-        <span className="faint" style={{ fontFamily: 'var(--mono)' }}>
-          挂起 {data.judgements.filter((j) => j.status === 'SUSPENDED').length}
+        <div className="jr-sortgroup" role="group" aria-label="整体判断排序">
+          {(['conf', 'time'] as const).map((k) => (
+            <button
+              key={k}
+              type="button"
+              className={`jr-sort ${sort === k ? 'on' : ''}`}
+              aria-pressed={sort === k}
+              onClick={() => setSort(k)}
+            >
+              {k === 'conf' ? '按置信' : '按时间'}
+            </button>
+          ))}
+        </div>
+        <span className="grow" />
+        <span className="jr-count">
+          挂起 <b>{data.judgements.filter((j) => j.status === 'SUSPENDED').length}</b>
         </span>
       </div>
 
       {list.map((j) => {
         const w = actionWord(j)
         const delta = j.confidence_delta
+        const isPop = pop?.id === j.id
+        const openPop = (el: HTMLElement) => {
+          const r = el.getBoundingClientRect()
+          setPop({ id: j.id, top: Math.max(12, Math.min(window.innerHeight - 400, r.top - 8)) })
+        }
         return (
           <div
             key={j.id}
             className={`jr-item ${w.tone}`}
+            role="button"
+            tabIndex={0}
+            aria-expanded={isPop}
+            aria-label={`${SEQ_LABEL[j.seq] ?? `判断 ${j.seq}`}，${w.text}，置信度 ${j.confidence.toFixed(2)}，${j.title}，${j.claim}，下一验证 ${j.next_check?.slice(5, 16) ?? '—'}`}
             onClick={() => onOpen(j)}
-            onMouseEnter={(e) => {
-              const r = e.currentTarget.getBoundingClientRect()
-              setPop({ id: j.id, top: Math.max(6, Math.min(window.innerHeight - 380, r.top - 8)) })
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                onOpen(j)
+              } else if (e.key === 'Escape') {
+                setPop(null)
+              }
+            }}
+            onMouseEnter={(e) => openPop(e.currentTarget)}
+            onFocus={(e) => openPop(e.currentTarget)}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setPop((p) => (p?.id === j.id ? null : p))
+              }
             }}
             onMouseLeave={() => setPop((p) => (p?.id === j.id ? null : p))}
           >
@@ -94,7 +116,7 @@ export function JudgeRail({
               <span className="jr-hint">悬停看全文 ↗</span>
             </div>
 
-            {pop?.id === j.id && (
+            {isPop && (
               <div
                 className="jr-pop"
                 style={{ top: pop.top }}
@@ -135,7 +157,7 @@ export function JudgeRail({
         )
       })}
       {data.judgements.length === 0 && (
-        <div style={{ padding: 12, fontSize: 11, color: 'var(--faint)' }}>暂无判断</div>
+        <div style={{ padding: 12, fontSize: 12.5, color: 'var(--faint)' }}>暂无判断</div>
       )}
     </>
   )

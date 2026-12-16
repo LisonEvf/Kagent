@@ -104,10 +104,18 @@ function TargetCard({ code, kind, plan, hold }: {
         <div className="tc-levels">
           {kind === 'plan' && plan && (
             <>
-              <span className="lv"><i className="k">买点</i><b>{plan.entry.zone[0]}–{plan.entry.zone[1]}</b></span>
-              <span className="lv"><i className="k">止损</i><b className="down">{plan.stop.price}</b></span>
-              <span className="lv"><i className="k">目标</i><b>{plan.target.t1} / {plan.target.t2}</b></span>
-              <span className="lv"><i className="k">盈亏比</i><b>{plan.rr?.toFixed(1)}</b></span>
+              {plan.entry?.zone && (
+                <span className="lv"><i className="k">买点</i><b>{plan.entry.zone[0]}–{plan.entry.zone[1]}</b></span>
+              )}
+              {plan.stop?.price != null && (
+                <span className="lv"><i className="k">止损</i><b className="down">{plan.stop.price}</b></span>
+              )}
+              {plan.target?.t1 != null && (
+                <span className="lv"><i className="k">目标</i><b>{plan.target.t1} / {plan.target.t2 ?? '—'}</b></span>
+              )}
+              {plan.rr != null && (
+                <span className="lv"><i className="k">盈亏比</i><b>{plan.rr.toFixed(1)}</b></span>
+              )}
             </>
           )}
           {kind === 'hold' && hold && (
@@ -124,9 +132,9 @@ function TargetCard({ code, kind, plan, hold }: {
       <div className="tc-note">
         {kind === 'plan' && plan && (
           <>
-            <span>{plan.stance} · {plan.stance_reason}</span>
+            <span>{plan.stance}{plan.stance_reason ? ` · ${plan.stance_reason}` : ''}</span>
             {plan.actionability && !plan.actionability.tradable && (
-              <span className="warn"> · {plan.actionability.next_day_note}</span>
+              <span className="warn"> · {plan.actionability.next_day_note ?? ''}</span>
             )}
           </>
         )}

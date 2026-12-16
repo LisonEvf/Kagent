@@ -9,13 +9,20 @@
 import { useFocus } from './useFocus'
 import { usePhaseRecipe, RECIPES } from './usePhaseRecipe'
 
+/** 时间轴节点 id 与时段引擎键不完全同名：三处别名要显示成人话。 */
+const REVIEW_KEY_LABEL: Record<string, string> = {
+  premarket: '盘前归因',
+  t_window: '尾盘',
+  plan: '三档预案',
+}
+
 export function ReviewBar() {
   const key = useFocus((s) => s.reviewKey)
   const day = useFocus((s) => s.reviewDay)
   const stop = useFocus((s) => s.stopReview)
   const setReviewDay = useFocus((s) => s.setReviewDay)
   if (!key) return null
-  const label = RECIPES[key as keyof typeof RECIPES]?.label ?? key
+  const label = REVIEW_KEY_LABEL[key] ?? RECIPES[key as keyof typeof RECIPES]?.label ?? key
   return (
     <div className="reviewbar">
       <span className="dot" />

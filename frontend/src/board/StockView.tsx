@@ -227,9 +227,9 @@ export function StockView({ focusCode, focusName }: { focusCode: string; focusNa
           reviewDay && <span className="tag3 warn">回看 {reviewDay}</span>
         )}
         {tab === 'daily' && covDays.length > 0 && !covMsg && (
-          <span className="faint" style={{ fontSize: 10.5 }}>点某根K线看该日分时（本地 {covDays.length} 天有分钟数据）</span>
+          <span className="faint" style={{ fontSize: 12 }}>点某根K线看该日分时（本地 {covDays.length} 天有分钟数据）</span>
         )}
-        {iv.loading && <span className="faint" style={{ fontSize: 11 }}>取数中…</span>}
+        {iv.loading && <span className="faint" style={{ fontSize: 12.5 }}>取数中…</span>}
       </div>
 
       <div className="stock-body">
@@ -506,7 +506,7 @@ function M5Pager({ code, reviewDay }: { code: string; reviewDay: string }) {
                 {backfillBusy ? '回补中…' : '⟲ 回补分钟数据'}
               </button>
             )}
-            {backfillMsg && <span className="faint" style={{ fontSize: 10.5 }}>{backfillMsg}</span>}
+            {backfillMsg && <span className="faint" style={{ fontSize: 12 }}>{backfillMsg}</span>}
           </div>
         )}
     </div>

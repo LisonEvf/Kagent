@@ -48,8 +48,8 @@ export function IvChartPage({
   const [data, setData] = useState<IvChartResponse | null>(null)
   const [loading, setLoading] = useState(false)
   const [err, setErr] = useState('')
-  const panelRef = useRef<HTMLDivElement>(null)
-  useDismiss(panelRef, onClose)
+  const overlayRef = useRef<HTMLDivElement>(null)
+  useDismiss(overlayRef, onClose)
 
   const load = useCallback(async () => {
     if (!code.trim()) return
@@ -97,9 +97,8 @@ export function IvChartPage({
   const bars = data?.bars || []
 
   return (
-    <div className="vl-overlay" role="dialog" aria-label="分时分析">
-      <div className="backdrop" onClick={onClose} />
-      <div ref={panelRef} className="vl-panel ivc-panel">
+    <div ref={overlayRef} className="vl-overlay" role="dialog" aria-label="分时分析">
+      <div className="vl-panel ivc-panel">
         <header className="vl-head">
           <div>
             <h3>分时分析</h3>

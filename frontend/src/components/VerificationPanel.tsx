@@ -96,7 +96,7 @@ export function VerificationPanel({
             </button>
           ))}
           {stock && tab !== 'analysis' && tab !== 'trace' && (
-            <span className="faint" style={{ marginLeft: 'auto', fontSize: 10, alignSelf: 'center' }}>
+            <span className="faint" style={{ marginLeft: 'auto', fontSize: 12, alignSelf: 'center' }}>
               关键位 {stock.key_levels.length} · 验证标记 0（待下一交易日）
             </span>
           )}
@@ -169,7 +169,7 @@ export function VerificationPanel({
                 }}
               />
               <div id="sa-archive" />
-              <div className="faint" style={{ fontSize: 10, margin: '14px 0 6px' }}>
+              <div className="faint" style={{ fontSize: 12, margin: '14px 0 6px' }}>
                 分析存档（{stockAnalysisHistory.length} 条，点击展开完整报告）
               </div>
               <AnalysisTimeline
@@ -238,7 +238,7 @@ export function VerificationPanel({
                 </div>
                 <div className="vp-stat"><div className="k">获利盘</div><div className="v">{(stock.chip.profit_ratio * 100).toFixed(0)}%</div></div>
                 <div className="vp-stat"><div className="k">筹码平均成本</div><div className="v">{stock.chip.avg_cost.toFixed(2)}</div></div>
-                <div className="vp-stat"><div className="k">90% 成本区间</div><div className="v" style={{ fontSize: 11 }}>{stock.chip.range90[0].toFixed(1)}–{stock.chip.range90[1].toFixed(1)}</div></div>
+                <div className="vp-stat"><div className="k">90% 成本区间</div><div className="v" style={{ fontSize: 12.5 }}>{stock.chip.range90[0].toFixed(1)}–{stock.chip.range90[1].toFixed(1)}</div></div>
                 <div className="vp-stat"><div className="k">板块涨停数</div><div className="v">{stock.sector.sector_limit_ups}</div></div>
               </div>
 
@@ -259,7 +259,7 @@ export function VerificationPanel({
 
               {related.length > 0 && (
                 <div style={{ marginTop: 14 }}>
-                  <div className="faint" style={{ fontSize: 10, marginBottom: 6 }}>相关挂起判断（点开看证据）</div>
+                  <div className="faint" style={{ fontSize: 12, marginBottom: 6 }}>相关挂起判断（点开看证据）</div>
                   {related.map((j) => (
                     <div key={j.id} className="rule-strip" style={{ cursor: 'pointer', marginBottom: 6 }}
                       onClick={() => onEvidence(j)}>
@@ -322,7 +322,7 @@ function ChartBox({ tab, stock }: { tab: 'intraday' | 'daily'; stock: StockDetai
       layout: {
         background: { type: ColorType.Solid as const, color: chartTheme.bg },
         textColor: chartTheme.text,
-        fontSize: 10,
+        fontSize: 12,
         attributionLogo: false,
       },
       grid: { vertLines: { color: chartTheme.grid }, horzLines: { color: chartTheme.grid } },

@@ -73,9 +73,14 @@ export function BackfillChip() {
   const doneDays = st.done_hdays.length
   const pct = Math.min(100, Math.round((doneDays / totalDays) * 100))
   const sym = st.total_symbols ? `${st.done_symbols}/${st.total_symbols} 只` : ''
+  const fullText = st.running
+    ? `回补中 ${doneDays}/${totalDays} 天${st.current ? ` · 当前 ${st.current}` : ''}${sym ? ` · ${sym}` : ''}`
+    : st.last_error
+      ? `回补失败：${st.last_error}`
+      : `回补完成 ${doneDays} 天${st.failed_symbols ? ` · 失败 ${st.failed_symbols} 只` : ''}`
 
   return (
-    <div className={`bfchip${st.running ? ' running' : st.last_error ? ' err' : ' done'}`}>
+    <div className={`bfchip${st.running ? ' running' : st.last_error ? ' err' : ' done'}`} title={fullText}>
       <span className="dot" />
       {st.running ? (
         <>

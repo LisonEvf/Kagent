@@ -16,6 +16,7 @@ import type { HistoryDayDetail, HistoryStats, HistoryTimeline } from '../types'
 import { pct, pctRaw, toneOf, yi } from '../format'
 import { PaperAccount } from './PaperAccount'
 import { StockSearch } from './StockSearch'
+import type { StockTab } from '../board/useFocus'
 
 const STATUS_ICON: Record<string, string> = {
   CONFIRMED: '✅',
@@ -54,20 +55,69 @@ export function HistoryPage({
 }: {
   onClose: () => void
   /** 从搜索/存档打开某只票的核验面板（回顾历史分析） */
-  onOpenStock?: (code: string, name: string) => void
+  onOpenStock?: (code: string, name: string, tab?: StockTab) => void
 }) {
   const [timeline, setTimeline] = useState<HistoryTimeline | null>(null)
-  // 点击遮罩空白处 / 按 Esc 关闭（点面板内部不关）
+  const [showPaper, setShowPaper] = useState(false)
+  // 点击遮罩空白处 / 按 Esc 先退出纸面子视图，再关闭整个历史记忆。
   const overlayRef = useRef<HTMLDivElement>(null)
-  useDismiss(overlayRef, onClose)
+  const panelRef = useRef<HTMLDivElement>(null)
+  useDismiss(overlayRef, () => {
+    if (showPaper) setShowPaper(false)
+    else onClose()
+  })
+  // BoardApp 也有全局 Escape（无条件关历史层）。纸面账户打开时，
+  // 在捕获阶段先吞掉 Escape，让返回历史发生一次，而不是直接丢掉整层。
+  useEffect(() => {
+    if (!showPaper) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      setShowPaper(false)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [showPaper])
+  // 打开历史层时把焦点领进面板并在内部循环；关闭时回到打开前的控件。
+  useEffect(() => {
+    const el = panelRef.current
+    if (!el) return
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    el.focus({ preventScroll: true })
+    const focusables = () => Array.from(el.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    )).filter((node) => node.getClientRects().length > 0)
+    const onTab = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab') return
+      const items = focusables()
+      if (items.length === 0) { e.preventDefault(); return }
+      const first = items[0]
+      const last = items[items.length - 1]
+      const active = document.activeElement
+      const idx = active instanceof HTMLElement ? items.indexOf(active) : -1
+      if (idx === -1) {
+        e.preventDefault()
+        ;(e.shiftKey ? last : first).focus()
+      } else if (e.shiftKey && idx === 0) {
+        e.preventDefault()
+        last.focus()
+      } else if (!e.shiftKey && idx === items.length - 1) {
+        e.preventDefault()
+        first.focus()
+      }
+    }
+    el.addEventListener('keydown', onTab)
+    return () => {
+      el.removeEventListener('keydown', onTab)
+      if (previous?.isConnected) previous.focus({ preventScroll: true })
+    }
+  }, [])
   const [stats, setStats] = useState<HistoryStats | null>(null)
   const [detail, setDetail] = useState<HistoryDayDetail | null>(null)
   const [date, setDate] = useState<string>('')
   const [err, setErr] = useState('')
   const [loading, setLoading] = useState(false)
-  // 「再分析」目标：先打开核验面板，由面板负责发起新的分析
-  const [, setRerunTarget] = useState<{ code: string; name: string } | null>(null)
-
   useEffect(() => {
     let alive = true
     setLoading(true)
@@ -98,30 +148,32 @@ export function HistoryPage({
     api.historyStats().then(setStats).catch(() => undefined)
   }
 
-  const [showPaper, setShowPaper] = useState(false)
-
   return (
-    <div ref={overlayRef} className="hist-overlay" role="dialog" aria-label="历史记忆">
-      <div className="hist-panel">
+    <div ref={overlayRef} className="hist-overlay" role="dialog" aria-modal="true" aria-label="历史记忆">
+      <div ref={panelRef} className={`hist-panel${showPaper ? ' show-paper' : ''}`} tabIndex={-1}>
         <header className="hist-head">
           <div>
             <h3>历史记忆</h3>
             <span className="hint">
-              每个交易日的市场 / 判断 / 计划 / 兑现都在这里；点击左侧日期查看当天档案
+              {showPaper
+                ? '正在查看纸面账户：系统按剧本自动模拟，不接券商；再点一次「纸面账户与教训」返回历史档案'
+                : '每个交易日的市场 / 判断 / 计划 / 兑现都在这里；点击左侧日期查看当天档案'}
             </span>
           </div>
           <div className="hist-head-right">
             <button className={`sb-btn ${showPaper ? 'primary' : ''}`}
-              onClick={() => setShowPaper((v) => !v)}>
+              onClick={() => setShowPaper((v) => !v)}
+              aria-expanded={showPaper}
+              aria-controls={showPaper ? 'history-paper-panel' : undefined}>
               纸面账户与教训
             </button>
-            <button className="sb-btn" onClick={reloadStats}>刷新统计</button>
+            {!showPaper && <button className="sb-btn" onClick={reloadStats}>刷新统计</button>}
             <button className="sb-btn primary" onClick={onClose}>关闭 (Esc)</button>
           </div>
         </header>
 
         {showPaper && (
-          <div className="hist-paper">
+          <div className="hist-paper" id="history-paper-panel">
             <PaperAccount onClose={() => setShowPaper(false)} />
           </div>
         )}
@@ -134,8 +186,7 @@ export function HistoryPage({
         <StockSearch
           onOpenStock={(code, name) => { onOpenStock?.(code, name) }}
           onRerun={(code, name) => {
-            setRerunTarget({ code, name })
-            onOpenStock?.(code, name)
+            onOpenStock?.(code, name, 'analysis')
           }}
         />
 

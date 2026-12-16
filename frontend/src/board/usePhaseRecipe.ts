@@ -159,10 +159,6 @@ export function usePhaseRecipe(data?: Bootstrap | null) {
     locked,
     lock: noteUserPick,
     unlock: unlocked,
-    autoHint: reviewKey ? '回看中（自动跳已暂停）' : `${RECIPES[phase].label} · 默认${labelOf(RECIPES[phase].comparison)}`,
+    autoHint: reviewKey ? '回看中（自动跳已暂停）' : `${RECIPES[phase].label} · 随当前时段`,
   }
-}
-
-function labelOf(c: BoardComparison): string {
-  return c === 'deck' ? '判断卡' : c === 'sector' ? '板块对比' : c === 'index' ? '大盘' : '资金流'
 }

@@ -94,7 +94,7 @@ export function MemberList({
           </button>
         ))}
         {shown.length === 0 && (
-          <span className="faint" style={{ fontSize: 10.5, padding: 4 }}>
+          <span className="faint" style={{ fontSize: 12, padding: 4 }}>
             {q.trim() ? `没有匹配「${q}」的成员` : '该条件下没有成员'}
           </span>
         )}

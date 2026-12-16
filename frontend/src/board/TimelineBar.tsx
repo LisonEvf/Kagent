@@ -43,13 +43,13 @@ export function TimelineBar({
   }, [])
 
   return (
-    <div className="timeline3" role="list" aria-label="当日时间轴">
+    <div className="timeline3" role="group" aria-label="当日时间轴">
       {nodes.map((n) => (
         <button
           key={n.id}
-          role="listitem"
           className={`tl3 ${n.state}${reviewId === n.id ? ' review' : ''}`}
           onClick={() => onPick?.(n)}
+          aria-current={reviewId === n.id ? 'true' : undefined}
           title={`${n.time} ${n.label}${n.focus ? ` — ${n.focus}` : ''}`}
         >
           <span className="t">{n.time}</span>

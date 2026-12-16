@@ -20,7 +20,7 @@ export function MiniKline({
   maxBars?: number
 }) {
   const data = bars.slice(-maxBars)
-  if (data.length < 2) return <div className="faint" style={{ fontSize: 11 }}>无K线数据</div>
+  if (data.length < 2) return <div className="faint" style={{ fontSize: 12.5 }}>无K线数据</div>
 
   const volH = 26
   const priceH = height - volH - PAD_T - PAD_B
@@ -84,7 +84,7 @@ export function MiniIntraday({
   preClose?: number
 }) {
   const data = points.filter((p) => p.p > 0)
-  if (data.length < 2) return <div className="faint" style={{ fontSize: 11 }}>无分时数据</div>
+  if (data.length < 2) return <div className="faint" style={{ fontSize: 12.5 }}>无分时数据</div>
 
   const volH = 22
   const priceH = height - volH - PAD_T - PAD_B

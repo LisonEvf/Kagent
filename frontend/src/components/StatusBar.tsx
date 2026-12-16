@@ -207,7 +207,7 @@ export function StatusBar({
             : undefined}
         >
           叙述 <b>{meta.narrative.source === 'llm' ? (meta.narrative.model || 'LLM') : '模板'}</b>
-          <span className="faint" style={{ fontSize: 10 }}>⚙</span>
+          <span className="faint" style={{ fontSize: 12 }}>⚙</span>
         </span>
       )}
 

@@ -23,6 +23,7 @@ import { StaleDataChip } from './StaleDataChip'
 import { ConceptWarmChip } from './ConceptWarmChip'
 import { MoreMenu, type MoreActions } from './MoreMenu'
 import { WindowControls } from '../components/WindowControls'
+import { IconBell, IconRefresh, IconSearch, IconSliders } from './Icons'
 
 const PHASE_LABEL: Record<string, string> = {
   IDLE: '空闲',
@@ -75,7 +76,7 @@ export function TopBar({
     return () => window.clearInterval(t)
   }, [])
 
-  const { market, meta, phase, risk, judgements } = data
+  const { market, meta, phase, risk } = data
   const b = market.breadth
   const weekend = [0, 6].includes(now.getDay())
   const phaseLabel = phase.note.includes('午间休市')
@@ -83,11 +84,14 @@ export function TopBar({
     : phase.name === 'IDLE'
       ? (weekend ? '周末' : '盘后')
       : PHASE_LABEL[phase.name] ?? phase.name
+  const sourceLabel = meta.quality === 'degraded' ? '降级缓存' : meta.source
+  // 宽屏显示完整来源；中等宽度只显示产品名 + 版本，完整来源留在 title 里。
+  const sourceShort = meta.quality === 'degraded' ? '降级缓存' : meta.source.split(/[（(]/)[0].trim()
   
 
   return (
     <header className="topline" ref={barRef}>
-      <span className="brand">KAGENT</span>
+      <h1 className="brand" aria-label="Kagent 复盘与验证工作台">KAGENT</h1>
 
       <span className="chip3" title={`${phase.note} · 下一节点 ${phase.next_check}`}>
         {phaseLabel} <b>{meta.trade_date.slice(5)}</b>
@@ -119,10 +123,10 @@ export function TopBar({
       </span>
 
       <span
-        className={`chip3 ${meta.quality === 'degraded' ? 'warn' : ''}`}
+        className={`chip3 srcchip ${meta.quality === 'degraded' ? 'warn' : ''}`}
         title={`来源 ${meta.source} · 采集 ${meta.collected_at} · 每 ${meta.ttl_s}s 刷新`}
       >
-        ● {meta.quality === 'degraded' ? '降级缓存' : meta.source}
+        ● <span className="src-full">{sourceLabel}</span><span className="src-short">{sourceShort}</span>
         {pulse?.lunch_break ? '（午休）' : ''}
       </span>
 
@@ -141,41 +145,41 @@ export function TopBar({
 
       <span className="grow" />
 
-      <span className="chip3" title={`下一验证节点 ${phase.next_check}`}>
-        下一验证 <b>{phase.next_check.slice(5, 16)}</b>
-      </span>
-
-      <span
-        className={`chip3 btn ${unseenAlerts > 0 ? 'hot' : ''}`}
+      {/* 「下一验证」「挂起」只在各自的主位（时间轴 / 整体判断栏）出现一次，
+          顶栏不再重复，给控制按钮留出呼吸感。 */}
+      <button
+        type="button"
+        className={`chip3 btn bell ${unseenAlerts > 0 ? 'hot' : ''}`}
         onClick={onOpenAlerts}
         title="实时告警（点击查看历史）"
+        aria-label={`实时告警 ${unseenAlerts} 条`}
       >
-        🔔 <b>{unseenAlerts}</b>
-      </span>
+        <IconBell />
+        {unseenAlerts > 0 && <span className="bell-n">{unseenAlerts}</span>}
+      </button>
 
       <span className="chip3 k hide-narrow" title={`逐笔 ${tick?.trading ? '1s' : '5s'}${tick?.t ? ` · ${tick.t}` : ''}`}>
         {now.toTimeString().slice(0, 8)}
       </span>
 
       {onOpenSearch && (
-        <span className="chip3 btn" onClick={onOpenSearch} title="搜索标的（Ctrl+K）">
-          🔍<span className="hide-narrow-txt"> 搜索</span>
-        </span>
+        <button type="button" className="chip3 btn" onClick={onOpenSearch} title="搜索标的（全市场）" aria-label="搜索标的">
+          <IconSearch /><span className="hide-narrow-txt">搜索</span>
+        </button>
       )}
       {more && <MoreMenu actions={more} />}
-      <span className="chip3 btn hide-narrow" onClick={onOpenSettings} title="模型接入（Ctrl+,）">⚙ 模型</span>
+      <button type="button" className="chip3 btn hide-narrow" onClick={onOpenSettings} title="模型接入（Ctrl+,）">
+        <IconSliders /><span>模型</span>
+      </button>
 
-      <span
+      <button
+        type="button"
         className={`chip3 btn ${refreshing ? 'busy' : ''}`}
         onClick={() => { if (!refreshing) onRefresh() }}
         title="立即取数"
       >
-        <span className={refreshing ? 'spin' : ''}>↻</span> 取数
-      </span>
-
-      <span className="chip3 k hide-narrow" title="挂起判断">
-        挂起 <b>{judgements.filter((j) => j.status === 'SUSPENDED').length}</b>/{judgements.length}
-      </span>
+        <span className={refreshing ? 'spin' : ''}><IconRefresh size={14} /></span>取数
+      </button>
 
       {/* 无边框窗口：最小化 / 最大化 / 关闭。浏览器里 desktop=false，不渲染。 */}
       {desktop && <WindowControls barRef={barRef ?? { current: null }} />}

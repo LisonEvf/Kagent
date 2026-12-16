@@ -80,7 +80,7 @@ export function IvIntradayChart({
     return { n, lo, hi, span, maxVol, bw, yOf, vOf, xOf }
   }, [bars, plotW, priceH, volH])
 
-  if (!geo) return <div className="faint" style={{ fontSize: 11 }}>无分时数据</div>
+  if (!geo) return <div className="faint" style={{ fontSize: 12.5 }}>无分时数据</div>
 
   const { n, yOf, vOf, xOf, bw } = geo
   const volTop = padT + priceH + 6

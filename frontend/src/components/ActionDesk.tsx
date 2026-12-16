@@ -217,13 +217,13 @@ export function ActionDesk({
               onChange={(e) => setForm({ ...form, cost: e.target.value })} />
             <input className="inp" placeholder="股数" type="number" value={form.shares}
               onChange={(e) => setForm({ ...form, shares: e.target.value })} />
-            <label className="faint" style={{ fontSize: 10, display: 'flex', alignItems: 'center', gap: 4 }}>
+            <label className="faint" style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 4 }}>
               建仓日
               <input className="inp" type="date" value={form.bought_at}
                 onChange={(e) => setForm({ ...form, bought_at: e.target.value })} />
             </label>
             <button className="sb-btn primary" onClick={() => void submitHolding()}>保存</button>
-            <span className="faint" style={{ fontSize: 10 }}>
+            <span className="faint" style={{ fontSize: 12 }}>
               仅本地（data/settings/holdings.json），不同步券商；建仓日用于 T+1 门控（当日建仓今日不可卖）
             </span>
           </div>

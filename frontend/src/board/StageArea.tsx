@@ -22,7 +22,7 @@ import type { Bootstrap } from '../types'
 import { useFocus } from './useFocus'
 import { ReviewBar, AutoHint } from './PhaseBar'
 import { PhaseWorkspace } from './PhaseWorkspace'
-import { usePhaseRecipe, type PhaseKey } from './usePhaseRecipe'
+import { RECIPES, usePhaseRecipe, type PhaseKey } from './usePhaseRecipe'
 import { StockView } from './StockView'
 
 export function StageArea({ data, onDecide, onEvidence, decisions }: {
@@ -74,8 +74,17 @@ export function StageArea({ data, onDecide, onEvidence, decisions }: {
       <ReviewBar />
       <div className="focusbar3">
         {/* 不再有「判断卡 / 板块对比 / 大盘 / 资金流」手动页签：
-            内容随时段走，点时间轴即切换。仅在临时进入判断卡时给一个返回。 */}
-        <span className="focus-hint">内容随时段切换：盘后 = 复盘报告；盘中 = 时段报告（做什么/不做什么 + 分时缩略图 + 关键点位）</span>
+            内容随时段走，点时间轴即切换。这里只留一个短的「时段 / 报告」定位。 */}
+        <span
+          className="focus-hint"
+          title="内容随时段自动切换：盘后 = 复盘报告；盘中 = 时段报告"
+        >
+          <span className="focus-phase">{RECIPES[contentPhase]?.label ?? ''}</span>
+          <span className="focus-slash">/</span>
+          <h2 className="focus-title">
+            {contentPhase === 'close' || contentPhase === 'offhours' ? '复盘报告' : '时段报告'}
+          </h2>
+        </span>
         <span className="grow" />
         <AutoHint />
         <button className={`icobtn wide ${zen ? 'on' : ''}`} onClick={() => setZen(!zen)} title="专注">

@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import { pct, toneOf } from '../format'
+import { IconSearch } from './Icons'
 
 interface Hit {
   code: string
@@ -70,7 +71,7 @@ export function StockSearch({ onPick, onClose }: {
     <div className="modal-backdrop" onClick={onClose}>
       <div className="searchwrap" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="搜索标的">
         <div className="searchbar">
-          <span className="mag">🔍</span>
+          <span className="mag"><IconSearch size={16} /></span>
           <input
             ref={inputRef}
             value={q}
