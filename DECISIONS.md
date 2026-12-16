@@ -1357,3 +1357,64 @@ append-only、changed≠wrong_judgement、不在 325 日上反复调参。
   （`WatchPoolRail` 用同一份 bootstrap 的 `theme_lines.members` / `market.leaders` / `watchlist.L2` 按代码补全，
   补不到则显示「涨停」或「—」）、结算维度直接渲染英文 verdict（改用 `VERDICT_LABEL`）。复核 390/414/360 下
   `.pj-row` 无水平/垂直截断、无 +0.00% 假报价、无 raw verdict；独立审阅者终判 **ship**。
+
+## D15-29 分钟复盘中间件：分钟事件 → 题材强度时序 → 可溯源时间线
+
+用户要求按 2026-12-16 能力评估的缺口「开始补充上述中间件」。四层：
+
+1. `kagent/live/minute_events.py`：分钟末价状态机 → `first_limit_up` /
+   `limit_up_break` / `limit_up_reseal` / `first_limit_down` / `limit_down_open` /
+   `limit_down_reseal` / `turn_red` / `fade_from_high`。纯函数，不读盘。
+   已知边界（写进 docstring）：分钟线看不到分钟内的开合。
+2. `kagent/live/minute_review.py`：读 `data/intraday/{date}.parquet` →
+   逐票抽事件 → 六条热概念的 240 分钟强度序列（avg_chg / up_ratio / sealed /
+   new_limit_up / break / reseal / limit_down）→ 规则叙事（带 EVT 事件 id）→
+   `var/minute_review/{date}/review.json`（12-15：4428 事件，289 关键）。
+3. `kagent/live/api_minute_review.py`：`/api/v2/minute-review` GET / latest /
+   `{date}` / `{date}/events` / POST `{date}/build`。
+4. `frontend/src/board/MinuteReview.tsx` + `minute-review.css`：复盘报告快照下方
+   加「盘中时间线」段：题材 chip 可过滤、关键事件、叙事句、质量告警。
+
+数据/口径：
+
+- 先补了 **12-15 的全市场分钟线**：`data/intraday` 20/20、`coverage.status=ok`
+  （之前 19/20、缺 12-15）；该文件 1,339,440 行 / 5581 只 / 240 分钟。
+- **北交所 359 只一直没进分钟文件**：`ivchannel.datasource._market_of` 先按
+  `startswith("9") → SH` 判，把 `920xxx` 判成 SH → 逐只回补静默空返回。
+  改成先判 `92/8/4 → BJ`；补回 359 只后 12-15 从 5222 → 5581 只全到齐
+  （12-15 的 review 也重建：4428 事件 / state 5580 / matched 5580）。
+- 15:05 的 `close_pipeline` 自动起 `minute-eod` 线程：12-16 盘后 ~15:06 起开始
+  回补 → 15:13:58 自动生成 12-16 的 review（events 4496 / key 264 / 六题材），
+  端到端自动路径当天实测跑通。随后修涨停价的「先规整到分再乘」舍入
+  （7.85×0.9=7.065→7.07 而非 7.06；12-16 曾漏 3 只跌停）；重建后 12-16 为
+  4578 事件 / key 276 / quality=ok / 涨停 35/35、跌停 37/37。
+- `state.json`（昨收 / 涨跌停价）由 `service._build_snapshot` 每次快照后
+  `capture_snapshot_state` 落一份（as_of==今天才写，同日不重复）。12-15 的
+  state 由 12-16 快照的 pre_close 回推前收 + `limit_pct` 推涨跌停价；并用
+  12-15 涨停池 close/chg 校正。12-16 ST 名单与 12-15 不同 → 若分钟价超过
+  按 5% 算的涨停价，按板块标准 10% 回退（修 24 只，如 ST 信通）。
+- 12-15 质量：涨停封住 42/42、跌停封住 42/42；炸板 30/24、触板 72/66，
+  差 6 是分钟末价看不见分钟内回封 → `quality=warn` 如实保留，不假装 0。
+- 题材成员用 `hot_concepts` + 概念成分（2000 档）。500 档会漏快克智能
+  （芯片 949 只成分）→ 已改 2000 档。排序用 `peak_sealed`（最高同时封板数）。
+- 叙事不调 LLM：按「高板 + 最早首封 + 它们的开合 + 昨日身位票的跌停」选，
+  每条含 `event_ids`（前端 title 可看）。全量事件仍在 `events`。
+
+验收（12-15）：
+
+- 浙江荣泰 09:42 首封二板；华昌达 09:43 首封 → 10:01 炸 → 10:07 回封；
+  兆威机电 09:44 首封；新筑 09:44 → 09:47 炸 → 09:49 回封；巨轮 09:45 →
+  10:15 炸 → 10:20 回封；华新精科 10:47 五板 → 多次开合 → 14:39 回封；
+  快克智能 11:22、中恒电气 11:19 二板；贝岭 10:09、中旗 10:13、大港 10:27、
+  电科芯片 09:31。与用户给的样例一致（普遍早 1 分钟，原文字为分钟结束读数）。
+- 六题材峰值封板：机器人概念 18 / 新能源车 16 / 人形机器人 10 / 锂电 10 /
+  芯片 10 / 汽车电子 8（详见 `docs/MINUTE_REVIEW.md`）。
+- 新测试 `tests/test_minute_events.py`（7 条）· `tests/test_minute_review.py`（4 条），
+  `test_ivchannel.py` 补一条 920xxx→BJ 回归。最终全量 pytest：**2228 passed,
+  2 deselected**（407.96s）；前端 tsc + build 通过、npm test 26/26。
+
+自动化：`close_pipeline`（15:05）会起 `minute-eod` 后台线程 → `backfill_date(today)`
+→ `minute_review.build_day(today)`；失败只记 fault，不阻塞调度器。手工入口
+`python -m scripts.minute_review --date ... [--backfill|--force]`。
+新环境变量 `KAGENT_MINUTE_DIR`（默认 `var/minute_review`）；测试 conftest 已隔离。
+详见 `docs/MINUTE_REVIEW.md`。
