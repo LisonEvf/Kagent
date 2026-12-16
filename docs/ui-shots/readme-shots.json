@@ -1,0 +1,54 @@
+{
+  "viewport": [
+    1920,
+    1080
+  ],
+  "day": "2026-12-11",
+  "steps": [
+    {
+      "name": "board",
+      "ok": true,
+      "detail": {
+        "stage": "report",
+        "judgments": 5
+      }
+    },
+    {
+      "name": "judge",
+      "ok": true,
+      "detail": {
+        "popped": true
+      }
+    },
+    {
+      "name": "evidence",
+      "ok": true,
+      "detail": {
+        "tabs": 5
+      }
+    },
+    {
+      "name": "ivscan",
+      "ok": true,
+      "detail": {
+        "day": "2026-12-11"
+      }
+    },
+    {
+      "name": "ivchart",
+      "ok": true,
+      "detail": {
+        "code": "300766",
+        "drawn": 1
+      }
+    },
+    {
+      "name": "stock",
+      "ok": true,
+      "detail": {
+        "code": "300308"
+      }
+    }
+  ],
+  "pageErrors": []
+}

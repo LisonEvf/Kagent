@@ -145,3 +145,4 @@ axe-core（WCAG 2 A/AA + 2.1 A/AA，1440 主界面与模型弹窗）0 violations
 - **搜索不到 ETF**：`/api/v2/search` 现在合并独立的 `LiveMarketService.etf_rows()`（`CATEGORY.ETF`，1,737 条有效、`kind="etf"`、缓存 120s；取数失败只降级为 A 股搜索）。实测 `ETF` 20 条带 ETF 徽标、`沪深300ETF` 25 条、`510300` 命中 1 条；点击 ETF 可打开个股页并完成加载。
 - **关注弹窗点空白不关闭**：`useDismiss` 原来挂在 `.backdrop`（z-index 90），但全屏 `.modal-wrap`（z-index 110）盖在它之上，空白点击的 target 是 modal-wrap。改挂 `.modal-wrap`，点击弹窗外的空白 / Esc / 关闭按钮均可关闭，弹窗内输入区不误关。
 - 回归：`tests/test_live_v2.py` **44 passed**（含 ETF 合并与 ETF 源失败降级 2 条）；`npm run typecheck` 通过；`npm run build` 通过（CSS 228.65 kB / JS 395.46 kB）；上述三项均用 1600×1000 真实页面复测，`pageerror=0`。全量 70 条 smoke 的 S07 / A07 / V07 已补强断言（ETF、空白关闭、专注主区宽度），但当前 12-16 盘中基线未复跑完整 70 条。
+- **README 截图**：`frontend/scripts/readme-shots.mjs` 改为 Playwright 并适配 Night Ledger：`readme-shots.mjs ../docs/ui-shots` 六步全部通过，生成 1920×1080 新图；区间扫描取 2026-12-11「按规则看」全量数据（12-16 盘中只有 2 个降级区间），其余按当前真实盘中。清单见 `docs/ui-shots/readme-shots.json`。

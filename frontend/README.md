@@ -32,6 +32,7 @@ npm run dev        # http://localhost:5173（/api 已代理到 127.0.0.1:8000）
 | `node scripts/frontend-smoke-all.mjs` | 70 条功能冒烟（需隔离后端 / 预览服务） |
 | `node scripts/frontend-smoke-responsive.mjs` | 8 视口响应式 + axe / 焦点回归 |
 | `node scripts/shots.mjs` | 抓 8 张关键视图到 `docs/ui-shots/` |
+| `npm run shots:readme` | 用 Playwright 重拍 README 的 6 张主图（需 vite 5173 + 后端 8000） |
 | `node scripts/ui-review.mjs final` | 抓 1920/1440/1366 截图 + 量字号/溢出/壳层高度（写 `var/ui-review/`） |
 
 ---

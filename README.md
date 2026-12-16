@@ -61,7 +61,7 @@
 | 数字 | 值 | 来源 |
 |---|---|---|
 | 自动化测试 | **2217 项收集**（`pytest --collect-only`） | 本次生成时实测 |
-| 区间扫描落盘 | **201,268 行 / 5 个交易日** | `var/iv/*.parquet` 实读 |
+| 区间扫描落盘 | **206,245 行 / 5 个交易日** | `var/iv/*.parquet` 实读 |
 | 决策口径回测 | 505 笔（计划 519）· 毛胜率 43.6% / 净胜率 37.0% · **逐笔 R** 毛 +0.0248 / 净 -0.1024（组合贡献净 -0.0057） | `var/backtest_judgement.json`（slippage 15bps/side + commission 3bps/side + stamp 5bps = 0.4100%/round-trip） |
 | 代理口径回测（**不能用于评价系统**） | 421 笔，毛胜率 34.4%，逐笔 R 净 -0.2687 | `var/backtest_proxy_open_cost.json` |
 | 日终判断行 | **61 条**（其中 **SUSPENDED 54** / 有结论 7；盘中轨迹不计入） | `data/memory/judgement_history.jsonl` |
@@ -381,23 +381,23 @@ python run_backend.py 8000
 ## 六、界面一览
 
 > 界面本身就是「阶段驱动」的证据：**同一天不同时刻打开，看到的东西不一样。**
-> 以下截图均取自真实运行（真实行情 + 1920×1080），由 [`frontend/scripts/readme-shots.mjs`](frontend/scripts/readme-shots.mjs) 自动采集。
+> 以下截图均取自真实运行（真实行情 + 1920×1080），由 [`frontend/scripts/readme-shots.mjs`](frontend/scripts/readme-shots.mjs) 自动采集；主图取自 2026-12-16 盘中，区间扫描取自 2026-12-11 全量数据。
 > 当前视觉语言为 **Night Ledger / 夜航复盘账簿**（见 [`DESIGN.md`](DESIGN.md)）；最新验收截图与测试记录见 [`docs/frontend-test-20261216/`](docs/frontend-test-20261216/README.md)。
 
-| 阶段工作台：时间轴 + L1/L2 题材线 + 判断挂起台 + 团队讨论 | 判断卡展开：5 张卡同屏（挂起 / 已采信 / 已证伪） |
+| 阶段工作台：时段报告 + L1/L2 观察池 + 整体判断 | 整体判断悬停：完整 claim / 指标 / 证伪 / 下一验证 |
 |---|---|
-| ![工作台](docs/ui-shots/readme-board.png) | ![判断卡](docs/ui-shots/readme-judge.png) |
+| ![工作台](docs/ui-shots/readme-board.png) | ![整体判断悬停](docs/ui-shots/readme-judge.png) |
 | **证据抽屉：5 个 TAB，每个数字可回溯到字段路径** | **个股：周期切换 + 常驻筹码 / 竞价逐笔** |
 | ![证据抽屉](docs/ui-shots/readme-evidence.png) | ![个股](docs/ui-shots/readme-stock.png) |
-| **区间扫描：O1 开盘探路 6,472 条命中（不过滤）** | **分时分析：多周期 / 历史日 / 筹码 / 规则标注** |
+| **区间扫描：按规则看 · 12-11 全量规则分布（不过滤）** | **分时分析：多周期 / 历史日 / 筹码 / 规则标注** |
 | ![区间扫描](docs/ui-shots/readme-ivscan.png) | ![分时分析](docs/ui-shots/readme-ivchart.png) |
 
 右侧「团队讨论」里，**ReviewAgent / FlowAgent / IntradaySentinel / RiskAgent** 各自发言，每条都带 `已采信` / `仅推测` / `仅注` 的置信标记，底部写着 **「无聊天输入 · 判断只通过卡片按钮确认」**——**主动不等于独断**。
 
-> 截图随代码走：界面改动后在 `frontend/` 下执行 `npm run shots:readme`（需 Chrome CDP + 后端 8000）重新采集。
-> 脚本每一步都断言「真的点进去了」——判断卡必须出现「← 返回对比」、分时分析必须真的画出图、
+> 截图随代码走：界面改动后在 `frontend/` 下执行 `npm run shots:readme`（Playwright；需 vite 5173 + 后端 8000）重新采集。
+> 脚本每一步都断言「真的点进去了」——判断悬停卡必须展开完整 claim、分时分析必须真的画出图、
 > 区间扫描必须有命中条目而不是空态；断言不过直接退出，**不产出假图**。
-> 区间扫描页默认停在「今天」，周末没有当日数据，用 `SHOT_DAY=2026-12-11` 指定有真实产线数据的交易日。
+> 区间扫描有真实产线数据的交易日由 `SHOT_DAY` 指定（默认 `2026-12-11`，按规则看）；主图按当前真实时段采集。
 
 ---
 
