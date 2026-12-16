@@ -23,7 +23,7 @@ import { create } from 'zustand'
 
 export type BoardComparison = 'sector' | 'index' | 'flow' | 'deck'
 export type CompareRange = 'day' | 'week' | 'month'
-export type StockTab = 'intraday' | 'm5' | 'm15' | 'm30' | 'm60' | 'daily' | 'analysis'
+export type StockTab = 'intraday' | 'm5' | 'volume' | 'm15' | 'm30' | 'm60' | 'daily' | 'analysis'
 
 /**
  * 个股页的"周期切换"（仿 Binance 交易页）。
@@ -35,6 +35,7 @@ export type StockTab = 'intraday' | 'm5' | 'm15' | 'm30' | 'm60' | 'daily' | 'an
 export const STOCK_TABS: Array<{ id: StockTab; label: string }> = [
   { id: 'intraday', label: '分时' },
   { id: 'm5', label: '5分' },
+  { id: 'volume', label: '量能结构' },
   { id: 'm15', label: '15分' },
   { id: 'm30', label: '30分' },
   { id: 'm60', label: '60分' },

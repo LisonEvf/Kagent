@@ -1859,6 +1859,117 @@ export interface IvChartResponse {
   source?: string
 }
 
+// ───────── 5 分钟量能结构（/api/v2/iv/vol-structure/{code}）─────────
+export type VolStructureTone = 'positive' | 'negative' | 'neutral' | 'unknown'
+export type VolStructureDir = 'up' | 'down' | 'flat'
+
+export interface VolStructureBaselineMeta {
+  available: boolean
+  lookback_days: number
+  min_valid: number
+  n_days: number
+  from: string | null
+  to: string | null
+  source: string
+}
+
+export interface VolStructurePosition {
+  available: boolean
+  label: 'low' | 'mid' | 'high' | 'unknown' | string
+  pos120: number | null
+  pos250: number | null
+  trend?: string | null
+  phase?: string | null
+  as_of?: string | null
+  n_days?: number
+  prev_close?: number | null
+}
+
+export interface VolStructureSideStats {
+  bars: number
+  minutes: number
+  vol: number | null
+  vol_per_min: number | null
+  z: number | null
+  rel: number | null
+  avg_ret_pct?: number | null
+}
+
+export interface VolStructureSummary {
+  up: VolStructureSideStats
+  down: VolStructureSideStats
+  flat: VolStructureSideStats
+  up_down_volume_ratio: number | null
+  up_volume_share: number | null
+  close: number | null
+  high: number | null
+  low: number | null
+  vwap: number | null
+  close_pos: number | null
+  close_vs_vwap_pct: number | null
+  drawdown_from_high_pct: number | null
+  window_ret_pct: number | null
+  chg_pct: number | null
+  bars: number
+  minutes: number
+}
+
+export interface VolStructureLeg {
+  seq: number
+  dir: VolStructureDir
+  start: string
+  end: string
+  bars: number
+  minutes: number
+  ret_pct: number | null
+  vol: number | null
+  vol_per_min: number | null
+  z: number | null
+  rel: number | null
+  efficiency: number | null
+}
+
+export interface VolStructureBar {
+  t: string
+  c: number | null
+  ret_pct: number | null
+  dir: VolStructureDir
+  vol: number | null
+  z: number | null
+  rel: number | null
+}
+
+export interface VolStructureHypothesis {
+  key: string
+  label: string
+  tone: VolStructureTone
+  evidence: string[]
+  falsify: string[]
+  note: string
+}
+
+export interface VolStructureResponse {
+  code: string
+  day: string
+  window: number
+  available: boolean
+  quality: 'ok' | 'degraded' | 'missing' | string
+  quality_notes?: string[]
+  reason?: string | null
+  bars_used: number
+  excluded: Array<{ t: string; why: string }>
+  baseline: VolStructureBaselineMeta
+  position: VolStructurePosition
+  summary: VolStructureSummary | null
+  legs: VolStructureLeg[]
+  bars: VolStructureBar[]
+  hypothesis: VolStructureHypothesis
+  caveats: string[]
+  disclaimer: string
+  rule_version: string
+  source?: string
+}
+
 
 /**
  * 契约自动生成的类型（`types.gen.ts`，由 `python -m scripts.gen_types` 生成、门禁校验）。

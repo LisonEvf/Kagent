@@ -1,6 +1,6 @@
 /** 后端 API 客户端（/api/v2，经 Vite proxy 到 FastAPI）。 */
 
-import type { ActionPayload, AnalysisState, AuctionPayload, Bootstrap, DecisionAction, FillsResponse, HistoryDayDetail, HistoryStats, HistoryTimeline, Judgement, MarketSlice, PaperAccount, AnalysisSummary, AnalysisTrace, StockAnalysis, StockAnalysisJob, StockAnalysisLatest, StockDetail, TickPayload, IndexTickResponse, TradeTypesPayload, WatchList, IvDayResponse, IvStockResponse, IvStatusResponse, IvScanMetaResponse, IvChartResponse, IvInferResponse } from './types'
+import type { ActionPayload, AnalysisState, AuctionPayload, Bootstrap, DecisionAction, FillsResponse, HistoryDayDetail, HistoryStats, HistoryTimeline, Judgement, MarketSlice, PaperAccount, AnalysisSummary, AnalysisTrace, StockAnalysis, StockAnalysisJob, StockAnalysisLatest, StockDetail, TickPayload, IndexTickResponse, TradeTypesPayload, WatchList, IvDayResponse, IvStockResponse, IvStatusResponse, IvScanMetaResponse, IvChartResponse, IvInferResponse, VolStructureResponse } from './types'
 
 const TIMEOUT_MS = 20000
 // 个股分析相关请求走更长的超时：它们是**轮询**而不是长调用，
@@ -882,6 +882,12 @@ export const api = {
     const q = new URLSearchParams({ period: String(period) })
     if (day) q.set('day', day)
     return request(`/api/v2/iv/chart/${encodeURIComponent(code)}?${q.toString()}`)
+  },
+  /** 5 分钟量能结构 v0（盘后复盘）：行为假设，不是资金意图定论 */
+  ivVolumeStructure(code: string, day?: string): Promise<VolStructureResponse> {
+    const q = new URLSearchParams({ window: '5' })
+    if (day) q.set('day', day)
+    return request(`/api/v2/iv/vol-structure/${encodeURIComponent(code)}?${q.toString()}`)
   },
   /** 多日推演：连续多日规则变化 + 位置 → 资金意图与博弈点（只读，不出买卖） */
   ivInfer(code: string, days = 10, end?: string): Promise<IvInferResponse> {

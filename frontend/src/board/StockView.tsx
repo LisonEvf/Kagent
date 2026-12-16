@@ -33,8 +33,9 @@ import { useSize } from './useSize'
 import { useStore } from '../store/useStore'
 import { QuickFillEntry } from '../components/QuickFillEntry'
 import { StockSearch } from './StockSearch'
+import { VolumeStructurePanel } from '../components/VolumeStructurePanel'
 
-const PERIOD_OF: Record<string, number> = { intraday: 1, m5: 5, m15: 15, m30: 30, m60: 60 }
+const PERIOD_OF: Record<string, number> = { intraday: 1, m5: 5, volume: 1, m15: 15, m30: 30, m60: 60 }
 
 /** 筹码窗口跟随周期：日K 看 60 日筹码，5分看 10 日，15分看 20 日 */
 /** 页签 → 筹码窗口（日线根数）。分时看当日成本，5 分看 5 日，日K 看 60 日 */
@@ -47,6 +48,7 @@ const PERIOD_OF: Record<string, number> = { intraday: 1, m5: 5, m15: 15, m30: 30
 const CHIP_WINDOW_BARS: Record<string, number> = {
   intraday: 0,
   m5: -5,
+  volume: 0,
   daily: 60,
   chip: 120,
   auction: 60,
@@ -263,6 +265,11 @@ export function StockView({ focusCode, focusName }: { focusCode: string; focusNa
               levels={stock?.key_levels} />
           )}
           {tab === 'm5' && <M5Pager code={code} reviewDay={reviewDay} />}
+          {tab === 'volume' && (
+            <div className="pane-grow volume-pane">
+              <VolumeStructurePanel code={code} day={reviewDay || undefined} />
+            </div>
+          )}
           {(tab === 'm15' || tab === 'm30' || tab === 'm60') && (
             <CandlePane
               bars={(iv.data?.bars ?? [])

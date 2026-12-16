@@ -552,6 +552,61 @@ def iv_chart_days(code: str, limit: int = Query(default=30, ge=1, le=250)) -> di
     }
 
 
+# ───────────────────────── 5 分钟量能结构（盘后复盘参考） ─────────────────────────
+@router.get("/vol-structure/{code}")
+def iv_vol_structure(
+    code: str,
+    day: str | None = Query(default=None, description="交易日 YYYY-MM-DD；缺省=本地最新有数据的交易日"),
+    window: int = Query(default=5, description="v0 只支持 5 分钟桶"),
+) -> dict:
+    """5 分钟涨跌桶的量能对比 + 位置 + 同时点基线 → **行为假设**（不是资金意图定论）。
+
+    只用已落盘的本地 1 分钟线（盘后复盘）。返回里的 ``disclaimer`` /
+    ``caveats`` / ``hypothesis.falsify`` 必须随结论一起展示，不能只截「label」。
+    """
+    from kagent.live import volume_structure as vs
+
+    if int(window) != vs.WINDOW_MINUTES:
+        raise HTTPException(status_code=400, detail="v0 只支持 5 分钟桶（window=5）")
+
+    target = day
+    if not target:
+        root = _data_root() / "intraday"
+        days = sorted(p.stem for p in root.glob("*.parquet"))
+        if not days:
+            return vs.build_volume_structure(
+                code, date.today().strftime("%Y-%m-%d"), [],
+                baseline=None,
+                position={"available": False, "label": "unknown"},
+            )
+        target = days[-1]
+
+    rows, _quality, src = _load_history(code, target)
+    if not rows:
+        out = vs.build_volume_structure(
+            code, target, [], baseline=None,
+            position={"available": False, "label": "unknown"},
+        )
+        out["source"] = src
+        return out
+
+    try:
+        baseline = vs.load_same_time_baseline(code, target)
+        position = vs.daily_position(code, target)
+        out = vs.build_volume_structure(
+            code, target, rows, baseline=baseline, position=position,
+        )
+    except Exception as exc:  # noqa: BLE001 - 复盘辅助层失败不拖垮分时图
+        log.exception("[iv] 量能结构计算失败 %s %s", code, target)
+        out = vs.build_volume_structure(
+            code, target, [], baseline=None,
+            position={"available": False, "label": "unknown"},
+        )
+        out["reason"] = f"量能结构计算失败：{exc}"
+    out["source"] = src
+    return out
+
+
 # ───────────────────────── 分时筹码 + K 线翻页 ─────────────────────────
 @router.get("/chip/{code}")
 def iv_chip_intraday(

@@ -4,6 +4,7 @@
 
 - 产品：[`README.md`](../README.md) · [`PRODUCT.md`](../PRODUCT.md) · [`DESIGN.md`](../DESIGN.md)
 - 分钟复盘：`MINUTE_REVIEW.md`
+- 5 分钟量能结构（v0，盘后参考假设；入口：个股页「量能结构」页签）：`VOLUME_STRUCTURE.md`
 - 测试：`TESTING.md`
 - 桌面打包：`DESKTOP.md`
 - 前端：`../frontend/README.md`

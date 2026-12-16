@@ -23,6 +23,7 @@ import { api } from '../api'
 import { isStockCode } from '../format'
 import type { IvChartMark, IvChartResponse } from '../types'
 import { IvIntradayChart, auctionSummary } from './IvIntradayChart'
+import { VolumeStructurePanel } from './VolumeStructurePanel'
 
 const PERIODS = [1, 5, 15, 30, 60] as const
 const DIR_LABEL: Record<string, string> = {
@@ -175,6 +176,13 @@ export function IvChartPage({
               )}
               <span>规则命中 <b>{stats.n}</b> 条</span>
             </div>
+
+            {/* 今天没有实时分时的时候，图表可能回退到上一交易日（source=prev:…）；
+                量能结构是本地盘后层，必须用图上实际的交易日。 */}
+            <VolumeStructurePanel
+              code={code.trim()}
+              day={data.source?.startsWith('prev:') ? data.source.slice(5) : (data.day || day)}
+            />
 
             <div className="ivc-hitlist">
               <div className="iv-sec-head"><b>当日命中明细</b><span className="iv-dim">全部列出，不做有效性过滤</span></div>
