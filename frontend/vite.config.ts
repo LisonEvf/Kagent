@@ -5,6 +5,10 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   plugins: [react()],
   server: {
+    // Windows 上 localhost 可能先解析成 127.0.0.1，也可能解析成 ::1。
+    // 默认只监听 ::1 时，Chrome 偶尔会落到 ERR_CONNECTION_REFUSED（本机实测）；
+    // 监听全部地址后 http://localhost:5173 与 http://127.0.0.1:5173 都能进。
+    host: true,
     port: 5173,
     strictPort: false,
     // Windows：编辑器原子写会生成 .xxx.tmpdir 临时目录，Vite 的 fs watcher 会 EBUSY 崩掉
