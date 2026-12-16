@@ -456,6 +456,9 @@ def test_B2_datasource_time_and_key_format_match_warehouse():
     assert _warehouse_key("SH600000") == "SH.600000"
     assert _warehouse_key("600519") == "SH.600519"
     assert _market_of("430047") == "BJ"
+    # 920xxx 也是北交所：以前被 startswith("9") 先判成 SH，359 只分钟线全缺
+    assert _market_of("920023") == "BJ"
+    assert _warehouse_key("920023") == "BJ.920023"
     assert _to_time("09:30") == time(9, 30)
     assert _to_time("09:30:00") == time(9, 30)
     assert _to_time(time(14, 59)) == time(14, 59)

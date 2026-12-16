@@ -39,10 +39,13 @@ def _market_of(sym: str) -> str:
     if m:
         return m
     digits = "".join(ch for ch in str(sym) if ch.isdigit())
-    if digits.startswith(("6", "5", "9")):
-        return "SH"
+    # 北交所 920xxx 也以 9 开头：必须先判 92/8/4，再判沪市 6/5/9。
+    # 旧顺序把 920023 判成 SH，于是 12-15/12-16 的 359 只北交所票
+    # 在回补里全部静默漏掉（data/intraday 只有 SH/SZ，无 BJ）。
     if digits.startswith(("4", "8", "92")):
         return "BJ"
+    if digits.startswith(("6", "5", "9")):
+        return "SH"
     return "SZ"
 
 
