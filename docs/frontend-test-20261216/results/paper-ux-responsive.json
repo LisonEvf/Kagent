@@ -1,0 +1,42 @@
+{
+  "390": {
+    "docSW": 390,
+    "hpCW": 352,
+    "hpSW": 352,
+    "hpCH": 670,
+    "hpSH": 1110,
+    "statsCols": "156px 156px",
+    "headH": 136,
+    "tables": [
+      {
+        "cw": 320,
+        "sw": 760
+      },
+      {
+        "cw": 320,
+        "sw": 760
+      }
+    ],
+    "fillRows": 4
+  },
+  "1366": {
+    "docSW": 1366,
+    "hpCW": 1328,
+    "hpSW": 1328,
+    "hpCH": 655,
+    "hpSH": 835,
+    "statsCols": "318px 318px 318px 318px",
+    "headH": 75,
+    "tables": [
+      {
+        "cw": 1296,
+        "sw": 1296
+      },
+      {
+        "cw": 1296,
+        "sw": 1296
+      }
+    ],
+    "fillRows": 4
+  }
+}

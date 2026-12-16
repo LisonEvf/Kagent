@@ -60,11 +60,11 @@
 
 | 数字 | 值 | 来源 |
 |---|---|---|
-| 自动化测试 | **2208 项收集**（`pytest --collect-only`） | 本次生成时实测 |
-| 区间扫描落盘 | **197,253 行 / 4 个交易日** | `var/iv/*.parquet` 实读 |
+| 自动化测试 | **2215 项收集**（`pytest --collect-only`） | 本次生成时实测 |
+| 区间扫描落盘 | **198,683 行 / 5 个交易日** | `var/iv/*.parquet` 实读 |
 | 决策口径回测 | 505 笔（计划 519）· 毛胜率 43.6% / 净胜率 37.0% · **逐笔 R** 毛 +0.0248 / 净 -0.1024（组合贡献净 -0.0057） | `var/backtest_judgement.json`（slippage 15bps/side + commission 3bps/side + stamp 5bps = 0.4100%/round-trip） |
 | 代理口径回测（**不能用于评价系统**） | 421 笔，毛胜率 34.4%，逐笔 R 净 -0.2687 | `var/backtest_proxy_open_cost.json` |
-| 日终判断行 | **56 条**（其中 **SUSPENDED 49** / 有结论 7；盘中轨迹不计入） | `data/memory/judgement_history.jsonl` |
+| 日终判断行 | **61 条**（其中 **SUSPENDED 54** / 有结论 7；盘中轨迹不计入） | `data/memory/judgement_history.jsonl` |
 | 置信度校准样本 | 12 条（**低于 30，不足以校准**） | `data/calibration.json` |
 <!--METRICS:END-->
 
@@ -382,6 +382,7 @@ python run_backend.py 8000
 
 > 界面本身就是「阶段驱动」的证据：**同一天不同时刻打开，看到的东西不一样。**
 > 以下截图均取自真实运行（真实行情 + 1920×1080），由 [`frontend/scripts/readme-shots.mjs`](frontend/scripts/readme-shots.mjs) 自动采集。
+> 当前视觉语言为 **Night Ledger / 夜航复盘账簿**（见 [`DESIGN.md`](DESIGN.md)）；最新验收截图与测试记录见 [`docs/frontend-test-20261216/`](docs/frontend-test-20261216/README.md)。
 
 | 阶段工作台：时间轴 + L1/L2 题材线 + 判断挂起台 + 团队讨论 | 判断卡展开：5 张卡同屏（挂起 / 已采信 / 已证伪） |
 |---|---|
@@ -417,6 +418,8 @@ python run_backend.py 8000
 | `GET /api/v2/iv/chart/{code}` | 分时分析（周期 / 历史日 / 筹码 / 竞价 / 规则标注） |
 | `GET /api/v2/iv/status` | 区间通道数据覆盖与回补进度 |
 | `GET /api/v2/paper` | 纸面账户权益曲线 + 归因 |
+| `POST /api/v2/paper/run` | 纸面账户立即执行一次（只做模拟，不接券商） |
+| `POST /api/v2/paper/reset` | 重置纸面账户（清空模拟成交） |
 | `GET /api/v2/stream` | SSE 实时推送（告警 / 脉冲） |
 | `POST /api/v2/decision` | 人工二次确认留痕 |
 
@@ -430,6 +433,13 @@ python run_backend.py 8000
 - **成本模型**：`--cost-bps` / `--commission-bps` / `--stamp-bps`，毛/净两个口径并列给出
 - **决策全程留痕**：每张卡、每个阈值、每次人工确认都可回溯到具体字段
 - **矛盾不回避**：仓位达到上限时，界面直接写 `BLOCK 不可被 Agent 覆盖；人工复核可覆盖但需留理由`——**主动的 Agent 必须明说自己的边界**
+
+### 前端测试与设计档案（2026-12-16）
+
+- 当前视觉：**Night Ledger / 夜航复盘账簿**（[`DESIGN.md`](DESIGN.md)、[`PRODUCT.md`](PRODUCT.md)）；主题令牌与布局说明见 [`frontend/README.md`](frontend/README.md)。
+- 70 条功能冒烟从 62 / 70 修到 **70 / 70**（6 个独立缺陷 + 5 项 a11y），并补了更多菜单定位与模型接入弹窗；纸面买卖修掉 T1 重复减半、止损日反手、部分平仓统计只算末段、重建仓引用首笔买入，新增 7 条单测（`tests/test_paper.py` **48 passed**）。
+- 完整测试范围、已验证指标、代表截图与 JSON 见 **[前端与纸面账户测试档案](docs/frontend-test-20261216/README.md)**。
+- ⚠️ 70 / 70 对应 `trade_date=2026-12-15` 盘后基线；09:45 后数据切到 12-16 盘中，旧 70 条脚本复跑 53 / 70，失败集中在旧数据基线，需按盘中数据重写。最终纸面 UX 改动以定向纸面流程、typecheck、前端单测（26 / 26）与构建为准。
 
 ---
 
@@ -452,6 +462,7 @@ python run_backend.py 8000
 | **区间证据只进 live 入场模板** | `entered_kagent=True` 39,612/197,253（20.1%，= 被证据汇总采纳的命中）；**回测侧不加分**（`plan_source` 禁 import live）；`IV_CONFLICT` 未做 |
 | **回测没有样本外** | 决策口径回测是同一份历史数据上做的（模板排序等调整也在同一份数据上看过）→ 数字只说明「这套规则在这 325 天里怎样」，不是样本外验证 |
 | **契约同源只到生成层** | `docs/contracts/json/*` 由生成器导出 + 门禁校验；`types.gen.ts` 已生成并被 `types.ts` re-export（`Contract` 命名空间）。**页面尚未全量迁移到 `Contract.*`**，UI 手写类型仍在 |
+| **纸面账户只活在当前进程** | 纸面买卖逻辑与统计已修（48 条单测），但引擎仍是进程内单例，后端重启会丢纸面持仓 / 成交；只做模拟，不接券商 |
 
 ---
 

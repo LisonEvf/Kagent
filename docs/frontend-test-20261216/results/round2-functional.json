@@ -1,0 +1,2790 @@
+{
+  "base": "http://127.0.0.1:5174/",
+  "startedAt": "2026-12-16T00:34:26.802Z",
+  "viewport": {
+    "width": 1600,
+    "height": 1000
+  },
+  "results": [
+    {
+      "id": "A01",
+      "area": "关注弹窗",
+      "name": "新会话自动弹出关注告警，支持展开理由",
+      "status": "PASS",
+      "detail": "{\"visible\":true,\"whyExpanded\":true}",
+      "ms": 3183
+    },
+    {
+      "id": "A02",
+      "area": "关注弹窗",
+      "name": "关闭后刷新不重复自动弹同一条告警",
+      "status": "PASS",
+      "detail": "{\"autoShown\":[\"中恒电气 涨停（主线强度证据），不是买入信号\",\"涨停 42 家、上涨占比 38%：宽度进入极端区\"]}",
+      "ms": 12135
+    },
+    {
+      "id": "A03",
+      "area": "关注弹窗",
+      "name": "告警快速入口「打开 K 线」应落到日K页",
+      "status": "PASS",
+      "detail": "{\"activeTab\":\"日K\"}",
+      "ms": 1089
+    },
+    {
+      "id": "A04",
+      "area": "关注弹窗",
+      "name": "告警快速入口「打开分时」应落到分时页",
+      "status": "PASS",
+      "detail": "{\"activeTab\":\"分时\"}",
+      "ms": 952
+    },
+    {
+      "id": "A05",
+      "area": "关注弹窗",
+      "name": "「筹码分布」入口打开个股页且筹码侧栏可见",
+      "status": "PASS",
+      "detail": "{\"activeTab\":\"日K\",\"side\":\"筹码分布\"}",
+      "ms": 4572
+    },
+    {
+      "id": "A06",
+      "area": "关注弹窗",
+      "name": "「存疑」写入人工决定并关闭弹窗",
+      "status": "PASS",
+      "detail": "{\"status\":200}",
+      "ms": 455
+    },
+    {
+      "id": "A07",
+      "area": "关注弹窗",
+      "name": "关闭按钮/Esc 与历史面板入口",
+      "status": "PASS",
+      "detail": "{\"closeX\":true,\"closeEsc\":true}",
+      "ms": 478
+    },
+    {
+      "id": "A08",
+      "area": "告警历史",
+      "name": "全部/未读/危险筛选与未读行",
+      "status": "PASS",
+      "detail": "[{\"label\":\"全部\",\"rows\":3},{\"label\":\"未读\",\"rows\":0},{\"label\":\"危险\",\"rows\":0}]",
+      "ms": 544
+    },
+    {
+      "id": "A09",
+      "area": "告警历史",
+      "name": "打开告警行进入关注详情弹窗",
+      "status": "PASS",
+      "detail": "{\"modal\":\"\"}",
+      "ms": 109
+    },
+    {
+      "id": "A10",
+      "area": "告警历史",
+      "name": "清空本地告警历史后显示空态",
+      "status": "PASS",
+      "detail": "{\"rowsAfterClear\":0}",
+      "ms": 6994
+    },
+    {
+      "id": "S01",
+      "area": "壳层/首屏",
+      "name": "首屏主看板、7 个时间轴节点、主要栏位均渲染",
+      "status": "PASS",
+      "detail": "{\"timelineNodes\":7,\"title\":\"2026-12-15\"}",
+      "ms": 12
+    },
+    {
+      "id": "S02",
+      "area": "壳层/首屏",
+      "name": "「取数」触发强制 bootstrap 并恢复按钮",
+      "status": "PASS",
+      "detail": "{\"status\":200}",
+      "ms": 4027
+    },
+    {
+      "id": "S03",
+      "area": "壳层/首屏",
+      "name": "bootstrap 失败显示错误态，「重试」可恢复",
+      "status": "PASS",
+      "detail": "{\"errorShow\":true,\"retry\":true}",
+      "ms": 485
+    },
+    {
+      "id": "S04",
+      "area": "快捷键",
+      "name": "Ctrl+K/Ctrl+H/Ctrl+, 打开对应面板且 Esc 可关",
+      "status": "PASS",
+      "detail": "{\"ctrlK\":\"分时分析\",\"ctrlH\":\"历史记忆\",\"ctrlComma\":\"模型接入\"}",
+      "ms": 94
+    },
+    {
+      "id": "S05",
+      "area": "快捷键",
+      "name": "搜索按钮不再提示未绑定的 Ctrl+K，Ctrl+K 仍打开分时分析",
+      "status": "PASS",
+      "detail": "{\"title\":\"搜索标的（全市场）\",\"got\":\"分时分析\"}",
+      "ms": 318
+    },
+    {
+      "id": "S06",
+      "area": "搜索",
+      "name": "全市场搜索「中际」出结果、键盘选择并打开个股",
+      "status": "PASS",
+      "detail": "{\"hits\":2,\"opened\":\"中际联合\"}",
+      "ms": 383
+    },
+    {
+      "id": "S07",
+      "area": "搜索",
+      "name": "无结果空态与 Esc 关闭",
+      "status": "PASS",
+      "detail": "{\"emptyState\":true,\"escClosed\":true}",
+      "ms": 272
+    },
+    {
+      "id": "S08",
+      "area": "更多菜单",
+      "name": "打开菜单、7 个入口完整显示，Esc 与点外部可关闭",
+      "status": "PASS",
+      "detail": "{\"items\":7,\"closeEsc\":true,\"closeOutside\":true,\"menuInViewport\":true}",
+      "ms": 110
+    },
+    {
+      "id": "S09",
+      "area": "模型接入",
+      "name": "预设 11 个、选择预设/高级参数/显隐密钥可交互后不保存退出",
+      "status": "PASS",
+      "detail": "{\"presets\":11,\"initialPreset\":\"关闭 LLM 不调用\",\"offlineDisabled\":true,\"dialogFocusInside\":true,\"outsideClickCloses\":true}",
+      "ms": 764
+    },
+    {
+      "id": "B01",
+      "area": "决策带",
+      "name": "持仓卡点击进入个股页，返回回到看板",
+      "status": "PASS",
+      "detail": "{\"card\":\"大普微-UW 盈亏 -4.74% · 止 283.39\"}",
+      "ms": 105
+    },
+    {
+      "id": "B02",
+      "area": "观察池",
+      "name": "收起/展开左栏并更新按钮语义",
+      "status": "PASS",
+      "detail": "{\"width\":[264,52,264]}",
+      "ms": 607
+    },
+    {
+      "id": "B03",
+      "area": "观察池",
+      "name": "「只看龙头」切换成员数量",
+      "status": "PASS",
+      "detail": "{\"onlyLeaders\":21,\"all\":34}",
+      "ms": 487
+    },
+    {
+      "id": "B04",
+      "area": "观察池",
+      "name": "题材线按涨停/涨幅/稳定性排序",
+      "status": "PASS",
+      "detail": "{\"lines\":21,\"hot\":[\"机器人概念 · 赛力斯·广宇集团\",\"工商银行·赛力斯·海马汽车等\",\"人形机器人 · 赛力斯·华昌达\"],\"chg\":[\"机器人概念 · 万向钱潮·兆威机电 ·子群2\",\"锂电池概念 · 上海洗霸·紫竹高科\",\"芯片 · 快克智能·诚邦股份\"],\"stable\":[\"机器人概念 · 赛力斯·广宇集团\",\"人形机器人 · 赛力斯·华昌达\",\"新能源车 · 万向钱潮·兆威机电\"]}",
+      "ms": 585
+    },
+    {
+      "id": "B05",
+      "area": "观察池",
+      "name": "单条题材线折叠/展开",
+      "status": "PASS",
+      "detail": "{\"before\":21,\"after\":20}",
+      "ms": 381
+    },
+    {
+      "id": "B06",
+      "area": "观察池",
+      "name": "点击题材线成员进入对应个股",
+      "status": "PASS",
+      "detail": "{\"code\":\"601127\"}",
+      "ms": 81
+    },
+    {
+      "id": "B07",
+      "area": "观察池",
+      "name": "「+n 只同线」打开龙头个股",
+      "status": "PASS",
+      "detail": "{\"code\":\"opened\"}",
+      "ms": 243
+    },
+    {
+      "id": "B08",
+      "area": "观察池",
+      "name": "自选观察行点击进入对应个股",
+      "status": "PASS",
+      "detail": "{\"code\":\"300475\"}",
+      "ms": 911
+    },
+    {
+      "id": "T01",
+      "area": "时间轴回看",
+      "name": "08:30 节点回看显示复盘报告与可读的阶段名",
+      "status": "PASS",
+      "detail": "{\"title\":\"复盘报告\",\"bar\":\"正在回看 2026-12-15 · 盘前归因 自动跳已暂停，数据为该时段的历史快照 改为当日 返回实时\"}",
+      "ms": 395
+    },
+    {
+      "id": "T02",
+      "area": "时间轴回看",
+      "name": "09:15 节点回看显示时段报告与可读的阶段名",
+      "status": "PASS",
+      "detail": "{\"title\":\"时段报告\",\"bar\":\"正在回看 2026-12-15 · 竞价 自动跳已暂停，数据为该时段的历史快照 改为当日 返回实时\"}",
+      "ms": 442
+    },
+    {
+      "id": "T03",
+      "area": "时间轴回看",
+      "name": "09:30 节点回看显示时段报告与可读的阶段名",
+      "status": "PASS",
+      "detail": "{\"title\":\"时段报告\",\"bar\":\"正在回看 2026-12-15 · 开盘 30 分 自动跳已暂停，数据为该时段的历史快照 改为当日 返回实时\"}",
+      "ms": 429
+    },
+    {
+      "id": "T04",
+      "area": "时间轴回看",
+      "name": "10:00 节点回看显示时段报告与可读的阶段名",
+      "status": "PASS",
+      "detail": "{\"title\":\"时段报告\",\"bar\":\"正在回看 2026-12-15 · 盘中 自动跳已暂停，数据为该时段的历史快照 改为当日 返回实时\"}",
+      "ms": 443
+    },
+    {
+      "id": "T05",
+      "area": "时间轴回看",
+      "name": "14:00 节点回看显示时段报告与可读的阶段名",
+      "status": "PASS",
+      "detail": "{\"title\":\"时段报告\",\"bar\":\"正在回看 2026-12-15 · 尾盘 自动跳已暂停，数据为该时段的历史快照 改为当日 返回实时\"}",
+      "ms": 428
+    },
+    {
+      "id": "T06",
+      "area": "时间轴回看",
+      "name": "15:00 节点回看显示复盘报告与可读的阶段名",
+      "status": "PASS",
+      "detail": "{\"title\":\"复盘报告\",\"bar\":\"正在回看 2026-12-15 · 收盘 自动跳已暂停，数据为该时段的历史快照 改为当日 返回实时\"}",
+      "ms": 412
+    },
+    {
+      "id": "T07",
+      "area": "时间轴回看",
+      "name": "16:30 节点回看显示复盘报告与可读的阶段名",
+      "status": "PASS",
+      "detail": "{\"title\":\"复盘报告\",\"bar\":\"正在回看 2026-12-15 · 三档预案 自动跳已暂停，数据为该时段的历史快照 改为当日 返回实时\"}",
+      "ms": 380
+    },
+    {
+      "id": "T08",
+      "area": "时间轴回看",
+      "name": "「返回实时」退出回看并恢复当前报告",
+      "status": "PASS",
+      "detail": "{\"reviewBarGone\":true}",
+      "ms": 85
+    },
+    {
+      "id": "T09",
+      "area": "时间轴回看",
+      "name": "「不再自动跳」可切换为已锁定并再解除",
+      "status": "PASS",
+      "detail": "{\"toggled\":true}",
+      "ms": 263
+    },
+    {
+      "id": "R01",
+      "area": "右侧洞察",
+      "name": "整体判断/团队讨论切换与 Tab 键盘",
+      "status": "PASS",
+      "detail": "{\"judge\":5,\"feedMsgs\":8}",
+      "ms": 676
+    },
+    {
+      "id": "R02",
+      "area": "右侧洞察",
+      "name": "整体判断按置信/按时间排序与 aria-pressed",
+      "status": "PASS",
+      "detail": "{\"changed\":true}",
+      "ms": 447
+    },
+    {
+      "id": "R03",
+      "area": "右侧洞察",
+      "name": "整体判断悬停/聚焦浮层、Esc 收起、Enter 打开证据",
+      "status": "PASS",
+      "detail": "{\"hover\":true,\"focus\":true,\"enterOpened\":true}",
+      "ms": 368
+    },
+    {
+      "id": "R04",
+      "area": "右侧洞察",
+      "name": "团队讨论 4 个筛选按钮与结果为空时的提示",
+      "status": "PASS",
+      "detail": "{\"all\":8,\"仅风控\":2,\"仅分歧\":4,\"带证据\":8,\"全部\":8}",
+      "ms": 757
+    },
+    {
+      "id": "R05",
+      "area": "右侧洞察",
+      "name": "讨论消息的引用证据可点开证据链",
+      "status": "PASS",
+      "detail": "{\"drawerTabs\":5,\"refA11y\":{\"tag\":\"BUTTON\",\"role\":null,\"tabIndex\":0}}",
+      "ms": 349
+    },
+    {
+      "id": "E01",
+      "area": "复盘报告",
+      "name": "5 条复盘结论逐条展开/收起，始终只展开一条",
+      "status": "PASS",
+      "detail": "{\"claims\":5,\"singleOpen\":true}",
+      "ms": 491
+    },
+    {
+      "id": "E02",
+      "area": "复盘报告",
+      "name": "历史复盘结算「展开全部/收起较早记录」",
+      "status": "PASS",
+      "detail": "{\"before\":3,\"after\":6,\"labels\":[\"展开全部 6 条\",\"收起较早记录\"]}",
+      "ms": 425
+    },
+    {
+      "id": "E03",
+      "area": "证据抽屉",
+      "name": "五类证据 TAB 均可切换且有内容",
+      "status": "PASS",
+      "detail": "{\"labels\":[\"自动输入5\",\"推理链4\",\"规则命中4\",\"验证记录6\",\"区间扫描0\"],\"seen\":[{\"tab\":\"自动输入5\",\"rows\":5},{\"tab\":\"推理链4\",\"steps\":4},{\"tab\":\"规则命中4\",\"rules\":4},{\"tab\":\"验证记录6\",\"stages\":3},{\"tab\":\"区间扫描0\",\"text\":\"601127 近 20 个交易日没有区间命中记录。 也可能是这段时间区间扫描没跑（计算层未就绪），两者在「区间扫描 → \"}]}",
+      "ms": 2354
+    },
+    {
+      "id": "E04",
+      "area": "证据抽屉",
+      "name": "原始 JSON、复制（已复制反馈）、Esc/关闭",
+      "status": "PASS",
+      "detail": "{\"rawChars\":16778,\"copied\":true,\"escClosed\":true}",
+      "ms": 454
+    },
+    {
+      "id": "V01",
+      "area": "个股",
+      "name": "从全市场搜索进入 601127，页头/分时/筹码/竞价侧栏渲染",
+      "status": "PASS",
+      "detail": "{\"name\":\"赛力斯\",\"tab\":\"分时\",\"aside\":\"筹码分布 当日分时 45.38 均 44.44 获利盘 100% 筹码峰 45.38 90% 区间 \"}",
+      "ms": 963
+    },
+    {
+      "id": "V02",
+      "area": "个股",
+      "name": "7 个周期页签逐个切换并加载对应图表/分析",
+      "status": "PASS",
+      "detail": "[{\"label\":\"5分\",\"bars\":true},{\"label\":\"15分\",\"bars\":true},{\"label\":\"30分\",\"bars\":true},{\"label\":\"60分\",\"bars\":true},{\"label\":\"日K\",\"daily\":true},{\"label\":\"分析\",\"analysis\":true},{\"label\":\"分时\",\"bars\":true}]",
+      "ms": 9231
+    },
+    {
+      "id": "V03",
+      "area": "个股",
+      "name": "5分页签的加载更早/缩小/放大/回补按钮存在且可点",
+      "status": "PASS",
+      "detail": "{\"buttons\":[\"加载中…\",\"⟲ 回补更早\",\"缩小\",\"放大\"]}",
+      "ms": 1222
+    },
+    {
+      "id": "V04",
+      "area": "个股",
+      "name": "加自选→已自选→移出，PUT/DELETE 均 200",
+      "status": "PASS",
+      "detail": "{\"put\":true,\"delete\":true}",
+      "ms": 2324
+    },
+    {
+      "id": "V05",
+      "area": "个股",
+      "name": "记录买卖表单校验、+100、现在与成功记账",
+      "status": "PASS",
+      "detail": "{\"saved\":true,\"shares\":\"200\",\"duplicate\":false}",
+      "ms": 1769
+    },
+    {
+      "id": "V06",
+      "area": "个股",
+      "name": "个股内搜索切到 300308，页头代码更新",
+      "status": "PASS",
+      "detail": "{\"code\":\"300308\"}",
+      "ms": 1811
+    },
+    {
+      "id": "V07",
+      "area": "个股",
+      "name": "专注模式进入/退出",
+      "status": "PASS",
+      "detail": "{\"zen\":true}",
+      "ms": 1823
+    },
+    {
+      "id": "V08",
+      "area": "个股分析",
+      "name": "分析页：轨迹、历史存档、多日推演、自持上下文模块加载",
+      "status": "PASS",
+      "detail": "{\"modules\":4,\"trace\":true}",
+      "ms": 3625
+    },
+    {
+      "id": "V09",
+      "area": "个股分析",
+      "name": "一键分析在离线沙箱里完成并产出规则版卡片",
+      "status": "PASS",
+      "detail": "{\"finished\":true,\"chars\":809}",
+      "ms": 2838
+    },
+    {
+      "id": "V10",
+      "area": "个股分析",
+      "name": "300475 历史存档可打开、可关闭",
+      "status": "PASS",
+      "detail": "{\"clickedArchive\":true}",
+      "ms": 1880
+    },
+    {
+      "id": "H01",
+      "area": "历史记忆",
+      "name": "时间线、统计卡、单日档案与切换日期",
+      "status": "PASS",
+      "detail": "{\"rows\":25,\"dates\":[\"12-16\",\"12-15\"]}",
+      "ms": 1558
+    },
+    {
+      "id": "H02",
+      "area": "历史记忆",
+      "name": "分析存档搜索、按票/按记录切换、动作筛选",
+      "status": "PASS",
+      "detail": "{\"codeRows\":17,\"recordRows\":200,\"hitRows\":17,\"tabs\":[\"按票 17\",\"按记录 314\"]}",
+      "ms": 2954
+    },
+    {
+      "id": "H03",
+      "area": "历史记忆",
+      "name": "存档行「回顾」打开个股页",
+      "status": "PASS",
+      "detail": "{\"opened\":true}",
+      "ms": 643
+    },
+    {
+      "id": "H04",
+      "area": "历史记忆",
+      "name": "存档行「再分析」应立即重新分析并进入分析页",
+      "status": "PASS",
+      "detail": "{\"tab\":\"分析\",\"posts\":1}",
+      "ms": 2006
+    },
+    {
+      "id": "H05",
+      "area": "历史记忆",
+      "name": "纸面账户展开、立即执行一次、重置（确认框）",
+      "status": "PASS",
+      "detail": "{\"statsVisible\":true,\"run\":true,\"reset\":true}",
+      "ms": 2450
+    },
+    {
+      "id": "H06",
+      "area": "历史记忆",
+      "name": "「关闭 (Esc)」与 Esc 均可关闭",
+      "status": "PASS",
+      "detail": "{\"button\":true,\"esc\":true}",
+      "ms": 1198
+    },
+    {
+      "id": "P01",
+      "area": "历史复盘",
+      "name": "三个复核 TAB 切换且内容均加载",
+      "status": "PASS",
+      "detail": "{\"tabs\":[{\"tab\":\"今日 vs 历史\",\"chars\":478},{\"tab\":\"复盘对错结算\",\"chars\":2220},{\"tab\":\"档案完好度\",\"chars\":1522}]}",
+      "ms": 2761
+    },
+    {
+      "id": "P02",
+      "area": "历史复盘",
+      "name": "「立即结算」写入结算并刷新",
+      "status": "PASS",
+      "detail": "{\"status\":200}",
+      "ms": 2193
+    },
+    {
+      "id": "W01",
+      "area": "复盘调权",
+      "name": "权重、建议与样本门槛展示，应用按钮正确禁用",
+      "status": "PASS",
+      "detail": "{\"samples\":9,\"minSamples\":20,\"canApply\":false}",
+      "ms": 1644
+    },
+    {
+      "id": "W02",
+      "area": "复盘调权",
+      "name": "「重置」回到基线并写入历史，随后「回到此版」可用",
+      "status": "PASS",
+      "detail": "{\"history\":6,\"reset\":true,\"rollback\":true}",
+      "ms": 2706
+    },
+    {
+      "id": "AD01",
+      "area": "顾问",
+      "name": "预置顾问加载，无原因挂载被拦截，填写后可挂载/卸载",
+      "status": "PASS",
+      "detail": "{\"cards\":4,\"validation\":true,\"mount\":true,\"unmount\":true}",
+      "ms": 3132
+    },
+    {
+      "id": "VD01",
+      "area": "证伪档案",
+      "name": "5 条待补录，选择归因/备注后可结案并减少待补录",
+      "status": "PASS",
+      "detail": "{\"before\":5,\"after\":4}",
+      "ms": 633
+    },
+    {
+      "id": "M01",
+      "area": "区间扫描",
+      "name": "默认日期空态与四个 TAB、按标的查询、数据覆盖",
+      "status": "PASS",
+      "detail": "{\"initialDate\":\"2026-12-16\",\"initial\":\"区间扫描 scanner 的区间判断 · 只读 · 不做有效性过滤 · 不管 Kagent 用不用都展示 今日命中 按规则看 按标的看 数据\",\"afterDate\":\"区间扫描 scanner 的区间判断 · 只读 · 不做有效性过滤 · 不管 Kagent 用不用都展示 今日命中 按规则看 按标的看 数据\",\"hits\":0,\"note\":\"当期无扫描命中，行展开/规则chip不可覆盖\"}",
+      "ms": 4224
+    },
+    {
+      "id": "M02",
+      "area": "分时分析",
+      "name": "输入代码、选择历史日、五周期切换均加载",
+      "status": "PASS",
+      "detail": "{\"periods\":[1,5,15,30,60],\"date\":\"2026-12-15\"}",
+      "ms": 3314
+    },
+    {
+      "id": "L01",
+      "area": "模型接入",
+      "name": "切到本地 Ollama 预设，测试连接、保存并应用后恢复默认",
+      "status": "PASS",
+      "detail": "{\"tested\":true,\"saved\":true,\"resetDefault\":true,\"cfg\":{\"provider\":\"openai\",\"base_url\":\"http://127.0.0.1:11434/v1\",\"has_key\":false}}",
+      "ms": 4372
+    }
+  ],
+  "skipped": [],
+  "events": {
+    "console": [],
+    "pageerror": [],
+    "http": [],
+    "requestfailed": [
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/action",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/auction",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/fills",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/000559?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/603200?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/603203?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/300903?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/605488?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/301377?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/300660?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/688577?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/301345?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/301366?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/300007?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/301413?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/300258?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/301487?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/688499?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/603683?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/688585?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/002364?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/600641?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/002371?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/002281?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/603061?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/300458?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/603893?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/000572?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/601398?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/688017?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/review",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/tick",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/analysis",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/action",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/auction",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/fills",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/stock/601127?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/stock/603200?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/stock/603203?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/stock/300903?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/stock/605488?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/stock/301377?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/stock/300660?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/stock/688577?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/stock/301345?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/stock/301366?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/stock/300007?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/stock/301413?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/stock/300258?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/stock/301487?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/stock/688499?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/stock/603683?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/stock/688585?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/stock/002364?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/stock/600641?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/stock/002371?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/stock/002281?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/stock/603061?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/stock/300458?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/stock/603893?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/stock/000572?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/stock/601398?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/stock/688017?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/review",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/tick",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A01",
+        "url": "http://127.0.0.1:5174/api/v2/analysis",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/action",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/fills",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/301366?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/300007?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/301413?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/300258?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/301487?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/688499?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/603683?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/688585?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/002364?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/600641?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/002371?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/002281?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/603061?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/300458?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/603893?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/000572?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/601398?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/688017?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/review",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/tick",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/analysis",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/002364",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/002364",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/action",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/fills",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/301366?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/300007?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/301413?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/300258?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/301487?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/688499?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/603683?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/688585?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/002364?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/600641?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/002371?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/002281?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/603061?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/300458?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/603893?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/000572?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/601398?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/688017?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/review",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/tick",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/analysis",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/action",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/fills",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/300258?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/301487?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/688499?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/603683?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/688585?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/002364?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/600641?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/002371?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/002281?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/603061?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/300458?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/603893?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/000572?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/601398?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/688017?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/review",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/tick",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/analysis",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/002364",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/002364",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/tick",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/action",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/fills",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/002371?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/002281?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/603061?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/300458?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/603893?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/000572?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/601398?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/stock/688017?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/review",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/tick",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A02",
+        "url": "http://127.0.0.1:5174/api/v2/analysis",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/action",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/fills",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/603893?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/000572?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/601398?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/688017?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/review",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/tick",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/analysis",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/action",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/fills",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/000572?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/688017?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/review",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/tick",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/analysis",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/300258",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/300258",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/300258",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/auction/300258",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/300258?chip_window=60",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/watch",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/chart/300258/days?limit=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/chart/300258?period=1",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/action",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/fills",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/688017?chip_window=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/300258",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/300258",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/300258",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/auction/300258",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/300258?chip_window=60",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/chip/300258?days=1",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/watch",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/chart/300258/days?limit=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/chart/300258?period=1",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/tick",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/action",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/fills",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/watch",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A10",
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A10",
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A10",
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": "A10",
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/watch",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/watch",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/history?limit=60",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/watch",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/watch",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/605305",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/605305?chip_window=60",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/chip/605305?days=1",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/watch",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/chart/605305/days?limit=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/chart/605305?period=1",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/watch",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/watch",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/301666?chip_window=60",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/chip/301666?days=1",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/watch",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/chart/301666?period=1",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/review",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/watch",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/601127?chip_window=60",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/watch",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/chart/601127?period=1",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/review",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/watch",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/watch",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/chart/601127?period=1",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/review",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/300475",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/300475?chip_window=60",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/watch",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/chart/300475/days?limit=120",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/chart/300475?period=1",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/review",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/watch",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/chart/601127?period=1",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/chart/601127?period=60",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/chip/601127?days=5",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/watch",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/chart/601127?period=1",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/chart/300308?period=1",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/watch",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/chip/601127?days=1",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/watch",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/chart/601127?period=1",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock/601127/analysis/latest",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stock-analysis/compare?code=601127&n=12",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/chart/300475?period=1",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/chip/601127?days=1",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/watch",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/chart/601127?period=1",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/chart/601127?period=1",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/status",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/verdicts/ledger/pending",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/verdicts/ledger/stats",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/stream",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/chart/601127?period=1&day=2026-12-16",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "caseId": null,
+        "url": "http://127.0.0.1:5174/api/v2/iv/chart/601127?period=1&day=2026-12-16",
+        "method": "GET",
+        "failure": "net::ERR_ABORTED"
+      }
+    ]
+  },
+  "total": 70,
+  "pass": 70,
+  "fail": 0,
+  "skip": 0
+}
