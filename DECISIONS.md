@@ -1418,3 +1418,120 @@ append-only、changed≠wrong_judgement、不在 325 日上反复调参。
 `python -m scripts.minute_review --date ... [--backfill|--force]`。
 新环境变量 `KAGENT_MINUTE_DIR`（默认 `var/minute_review`）；测试 conftest 已隔离。
 详见 `docs/MINUTE_REVIEW.md`。
+
+## D15-30 可买标的漏斗接线修复（2026-12-16 傍晚）
+
+用户「开始修接线 / 继续修接线」。只改接线，**不动任何策略阈值**
+（`selection` / `entry_setups` 的数值一个没改）。依据是只读评估
+`var/analysis/BUYABLE_TARGET_FUNNEL_20261216.md`；那一次的教训是：
+**不是没标的，是 194 个全市场模板命中被截断/互相打架的预筛吞成 2 个。**
+
+### 1）改了五处
+
+1. **`chg_5d/chg_20d` 真进快照**（此前 live 恒 None → `MAX_GAIN_5D=20%` 永不触发、
+   position 分恒 0.5）：
+   - `history_data.batch_change()`：opentdx 批量报价的 `CHANGE_5D_PCT / CHANGE_20D_PCT`，
+     80 只/块；实测全市场 5,581 只 1.54s、返回 5,222（缺的 359 只全是北交，本来就被排除）。
+   - `service._build_snapshot` 写入 `rows`；`_CANDIDATE_FIELDS` 增加两列；
+     **`SNAPSHOT_SCHEMA 3→4`**（旧磁盘快照会丢弃重建）。
+   - 今天实测 `300620 chg_5d=4.59 / chg_20d=13.99`；selection 通过数 309→300（规则生效）。
+2. **拆开粗筛**：`_alternatives_for` 的 rows 直接取「热门前二全量成员 ∩ 快照候选池」，
+   不再先过 `selection.evaluate_member`；selection 与 `entry_setups` **各自独立**评估
+   同一批 rows。新增 `entry_setups.cheap_setup_candidate()`：中军/回踩各自的非日 K
+   条件（共用同一批阈值），`_setups_for` 删除 `chg<0` 预筛。**回踩首次在 live 可达**。
+3. **去截断 / 扩覆盖**：`MAX_CANDIDATES=0`（不再 `rows[:60]`）；`SETUP_KLINE_MAX=0`
+   （不再按成交额取前 24）；`SETUP_OUTPUT_MAX=0`（不再 `rank(limit=5)`）；
+   `HOT_CONCEPT_MEMBERS=2000`（500 档把 芯片 949/机器人概念 1245 截半）；
+   所有截断字段显式（`truncated_n` / `output_truncated_n` / `coarse_n`）。
+4. **剧本/观察态与 monitor**：
+   - `attach_strategy` 给每只 plan 写 `playbook_action`（monitor 的 entry_gate ⑦ 读它，
+     此前全仓库无人写入 → 永远是 None → 该闸门空转）。
+   - `build_playbook` 给 `alternatives["watch_only"]`：`not can_open` 或 `max_total<=0`
+     或 `action in (HOLD_ONLY, NO_TRADE)`。`PlaybookCard` 与新 `SetupCandidates`
+     据此把标题改成「同主线观察候选（当前剧本不允许开仓）」。
+   - `_setup_plans_from_payload()` 把 `setups.items` 转成 plan 形状（entry_zone=±1%、
+     stop/target/actionability/playbook_action）；`_stage_action_prewarm` 仅在
+     `can_open_new && max_total>0` 时把 **top `SETUP_MONITOR_MAX=10`** 追加进
+     `ctx.plans` → 进入 `entry_gate` 的 7 闸 + EntryTracker 连续站稳；
+     HOLD_ONLY 当天只观察，不逐只拉 `svc.stock`。
+   - 日 K 进程内缓存 `_daily_kline((today,id(client),code))`：首次 317 只粗筛候选
+     只取一次；第二轮 `/action` 0.24s（首轮含快照重建 + 317 次日 K ≈23s，之后当日命中）。
+5. **前端（当前 UI 不是旧 PlaybookCard）**：新增 `frontend/src/board/SetupCandidates.tsx`，
+   在 `PhaseReport`（所有时段）与 `PhaseExtras.PlansPanel`（盘后明日计划）展示：
+   入场模板命中（by_kind / coarse / scanned / passed / 全部可展开）、同主线候选；
+   HOLD_ONLY 或预算 0 时标「仅观察」。`PhaseReport` 的 TargetCard 徽章、`PhaseJudgement`
+   的「建仓建议」文案同步改为「观察位 / 建仓观察 / 计划观察」。
+   `PlaybookCard.tsx`（当前未被引用）也一并改了，避免将来启用时又是旧语义。
+
+### 2）重启后端后的实测（2026-12-16 收盘后，/api/v2/action）
+
+- `alternatives`: hot_members_n=1733、scanned_n=1733、passed_n=300、rejected_n=1433、
+  items=5（天华新能/歌尔股份/赛摩智能/劲拓股份/龙迅股份，与此前 5 只不同）；
+- `setups`: coarse_n=317、scanned_n=317、**passed_n=78、items=78**
+  （**中军 12 + 回踩 66**，原 2 只）、truncated_n=0、output_truncated_n=0、
+  kline_failed_n=0；top：宇树科技-W 95.0、光库科技 89.8、鸿富诚 86.7、拓斯达 81.3、
+  阿尔特 80.0、精研科技 76.5…（回踩 top：铖昌科技 58.7、金帝股份 56.5、海能达 56.0…）。
+- `playbook`: `HOLD_ONLY`、`max_total=0`、`alternatives.watch_only=true`；
+  `plans[*].playbook_action='HOLD_ONLY'`（3 只）。
+- `/api/v2/alerts/live`：3 条 `PLAN_BLOCKED`（原因含 HOLD_ONLY），**无 PLAN_ENTRY**——
+  playbook_action 的 ⑦ 闸门第一次真的拦住；5 条告警为 BREADTH_COLLAPSE + HOLDING_NEAR_STOP + 3×PLAN_BLOCKED。
+- `pulse` 首轮 48s（含首轮快照重建 + 317 次日K）；`/action` 首次（需重建快照）
+  **23.1s / 20.3s**（两次重启实测），快照已在 90s TTL 内时首次 **10.3s**
+  （主要 = 317 次日K 冷取），第二轮 **0.02-0.24s**（K 缓存 + action 缓存）。
+  `faults.total=0`。
+- 前端：tsc 通过、`npm run build` 通过、`npm test` 26/26。
+
+### 3）测试
+
+- 新增 `tests/test_buyable_funnel_wiring.py`（12 条）：selection 全量扫描/超过 60、
+  chg_5d 追高过滤、chg 字段与批量报价解析、cheap 预筛、回踩可达、30 只精算不被 24/5 截断、
+  watch_only、`_setup_plans_from_payload`、prewarm 只在可开仓时追加 setup、
+  `playbook_action=HOLD_ONLY` 使 entry_gate BLOCKED。
+   - 全量：**2240 passed, 2 deselected**（411.79s，后台 `pytest -q`）。
+     期间唯一一次 `test_strategy` 旧 12-02 快照失败是因为它读到的磁盘快照仍是 schema 3；
+     重启后端重建 schema=4 快照后该用例随全量通过（旧快照被 `_read_disk` 丢弃是预期行为）。
+   - 前端：`tsc -b --noEmit` 通过、`npm run build` 通过、`npm test` 26/26。
+   - 全量之后又做了两处纯展示微调（中军 `target` round 到 2 位、setup 行在 watch_only 时
+     标签显示「观察」），相关 94 条（entry_setups / plan_source / candidate_pool_fields /
+     iv_evidence / 新接线用例）复跑通过；再用 Playwright 实测盘后页面渲染：
+     `.candblock` 1 个、78 只可展开、标题「仅观察（当前不允许开仓）」、无 console/page error。
+
+### 4）没做的 / 仍欠
+
+- **没有扩到全市场 5030 只的模板粗筛**：目前是「热门前二全量成员」1733 只 → 317 只粗筛
+  → 78 命中；`plan_source` 的四路候选（涨幅前N ∪ 成交额前N ∪ 热门板块 ∪ 全市场回撤）
+  仍只在回测侧。P1（`funnel.py` 纯函数 + 四路 union）未做。
+- `SETUP_MONITOR_MAX=10`：只有 top10 setup 命中进 monitor 的 7 闸确认；其余 68 只仍在
+  前端「观察」列表里，没接盘中连续确认。若要让全部 78 只进 monitor，需先解决
+  30s 脉冲里 78 次 `svc.stock` 的开销（或换成快照行情 + 降级标注）。
+- 纸面：`_paper_inputs` **原本就已把 alternatives.items 加进 plans**（本轮勘误了评估里
+  「纸面不买替代」的误判）；本轮没有把 setups 加进纸面，也没有改 paper。
+- 策略阈值未动；「命中模板」仍不是买入信号；回测负期望 / H 系列 rejected 的结论不变。
+- 测试用的这一轮本地 `data/history/kline` 12-15 末根仍是 v=0 占位（`actuals_rebuild` 会跳过它）；
+  live 模板现在用 `opentdx` 当日 K 线，不受该占位影响。是否该修回测数据另议。
+
+## D15-31 「录错的持仓删除不了」：v6 把入口删丢了，补回持仓管理弹层
+
+**现象（2026-12-16 盘后）**：`/api/v2/holdings` 有 1 笔本地手工持仓（301666 大普微-UW，
+100 股，成本 311.42，建仓 2026-12-10），用户说录错后删不掉。后端
+`DELETE /api/v2/holdings/{code}` 与 `holdings_store.remove_holding` 都在且有测试；
+v6 看板把旧 `ActionDesk` 从主界面移走后，**「录入持仓 / 删除」两个入口一起没了**
+（全前端只剩 ActionDesk 里还引用 addHolding/removeHolding，而它已不被渲染）。
+
+**修**：新增 `frontend/src/components/HoldingsManager.tsx` + `holdings-manager.css`：
+- 原生 `<dialog>.showModal()` 的「持仓管理」弹层：列出已录入持仓、两步确认删除、
+  重新录入（代码 / 成本 / 股数 / 可选建仓日，带前端校验）；删除后刷新 action/auction。
+- 入口两处：持仓带 `管理` 按钮（有持仓时才在）；「更多」菜单的「持仓管理」（空仓也能进，
+  否则删完最后一笔就再也没办法录入）。`PositionStrip` 新增 `onManage`，`MoreMenu`
+  新增 `holdings` 动作。
+- ⚠️ StrictMode：effect cleanup 里的 `dialog.close()` 会派发 close；若把原生 onClose
+  直接接到 `setShowHoldings(false)`，弹层刚开就关。改为 `onCancel` 自己 preventDefault →
+  父级卸载，原生 onClose 不再绑定。
+- 删除确认按钮放左、`取消` 放原位并 autoFocus：双击同一位置第二次命中取消，不会误删。
+- 文案明确：这是「本地手工持仓 / 录入持仓」的账（`data/settings/holdings.json`），
+  不是「纸面账户」的模拟成交；本轮未改 paper 的任何状态。
+
+**已做**：通过新弹层删除 301666 → `/api/v2/holdings` 与 holdings.json 均为 `[]`，
+持仓带消失，toast 提示；临时录入 000001 → 再删除，验证新增与删除通路。tsc 通过、
+`npm run build` 通过、`pytest tests/test_action.py` 20 passed；Playwright 在 390 / 1366
+两个宽度确认弹层可见、无横向溢出、Esc 可关、无 console/page error。
