@@ -210,6 +210,74 @@ export interface ReviewResult {
   }
 }
 
+/** 分钟复盘：可溯源的事件 / 题材强度序列 / 规则叙事。 */
+export interface MinuteEvent {
+  id: string
+  time: string
+  type: string
+  label: string
+  code: string
+  name: string
+  price?: number
+  pct?: number | null
+  boards?: number
+  board_label?: string
+  themes?: string[]
+  key?: boolean
+  text?: string
+  detail?: string
+  drawdown_pct?: number | null
+  low_pct_before?: number | null
+}
+
+export interface MinuteTheme {
+  key: string
+  name: string
+  code?: string
+  membership_source?: string
+  stats?: {
+    member_n: number
+    matched_n: number
+    first_limit_up_time: string | null
+    peak_avg_chg?: { time: string; value: number } | null
+    peak_up_ratio?: { time: string; value: number } | null
+    peak_sealed?: { time: string; value: number } | null
+    break_total?: number
+    reseal_total?: number
+    close_avg_chg?: number | null
+    close_sealed?: number | null
+    first_limit_up_n?: number
+    limit_down_first_n?: number
+  }
+  top_members?: Array<{
+    code: string; name: string; chg?: number | null; boards?: number
+    first_limit_up?: string | null; limit_up_sealed?: boolean
+  }>
+  key_event_count?: number
+  first_event_time?: string | null
+  event_ids?: string[]
+}
+
+export interface MinuteReview {
+  ok: boolean
+  available: boolean
+  date?: string
+  reason?: string
+  generated_at?: string
+  quality?: string
+  warnings?: string[]
+  coverage?: Record<string, number | string | null | Record<string, number | null>>
+  context?: {
+    breadth?: Record<string, number>
+    structure?: { type?: string; reasons?: string[] }
+  }
+  themes?: MinuteTheme[]
+  events?: MinuteEvent[]
+  key_events?: MinuteEvent[]
+  narrative?: Array<{ theme: string; sentence: string; event_ids: string[]; more: number; stats?: string }>
+  notes?: string[]
+}
+
 /** 单条成交回单（快速录入 / 编辑）。 */
 export interface FillRow {
   date: string
@@ -742,6 +810,12 @@ export const api = {
     skipped: string[]
   }> {
     return request('/api/v2/review/settle', { method: 'POST' }, ANALYSIS_TIMEOUT_MS)
+  },
+  minuteReview(date: string): Promise<MinuteReview> {
+    return request(`/api/v2/minute-review/${encodeURIComponent(date)}`, undefined, ANALYSIS_TIMEOUT_MS)
+  },
+  minuteReviewBuild(date: string): Promise<MinuteReview> {
+    return request(`/api/v2/minute-review/${encodeURIComponent(date)}/build`, { method: 'POST' }, ANALYSIS_TIMEOUT_MS)
   },
 
   // ── 成交回单：单条增删改（快速录入 / 纠错 / 补记）──

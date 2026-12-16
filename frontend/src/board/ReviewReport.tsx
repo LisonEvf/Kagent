@@ -18,6 +18,7 @@ import type { Bootstrap, Judgement } from '../types'
 import { pct, yi } from '../format'
 import { actionWord } from './judgeWords'
 import { PhaseExtras } from './PhaseExtras'
+import { MinuteReview } from './MinuteReview'
 import type { PhaseKey } from './usePhaseRecipe'
 
 const STATUS_LABEL: Record<string, string> = {
@@ -101,6 +102,9 @@ export function ReviewReport({
         <div className="rv-tile"><span className="k">炸板率</span><b>{b.fail_rate != null ? `${Math.round(b.fail_rate * 100)}%` : '—'} <span className="faint">{b.fail_limit ?? '—'}/{b.touched_limit ?? '—'}</span></b></div>
         <div className="rv-tile"><span className="k">平均置信</span><b>{avgConf != null ? avgConf.toFixed(2) : '—'}</b></div>
       </div>
+
+      {/* ①.5 盘中时间线：分钟事件 → 题材强度 → 可溯源叙事（分钟复盘中间件） */}
+      <MinuteReview date={data.meta.trade_date} />
 
       {/* ② 今日复盘结论：判断卡并入报告 */}
       <div className="rv-block">
