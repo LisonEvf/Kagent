@@ -15,6 +15,7 @@ import type { ActionPayload, AuctionPayload, Bootstrap } from '../types'
 import { pct, toneOf, yi } from '../format'
 import { useStore } from '../store/useStore'
 import type { PhaseKey } from './usePhaseRecipe'
+import { SetupCandidates } from './SetupCandidates'
 
 function Card({ title, hint, children, tone }: {
   title: string
@@ -224,6 +225,8 @@ function PlansPanel({ action }: { action: ActionPayload | null }) {
           <span className="faint">{b.reason}</span>
         </div>
       ))}
+      {/* D15-30：入场模板命中 + 同主线候选（此前前端根本没展示） */}
+      <SetupCandidates action={action} limit={6} />
     </Card>
   )
 }

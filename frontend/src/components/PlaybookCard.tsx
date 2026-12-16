@@ -47,6 +47,8 @@ export function PlaybookCard({
   const rg = pb.regime
   const gate = pb.gate
   const alts = pb.alternatives?.items ?? []
+  const setups = pb.alternatives?.setups?.items ?? []
+  const altWatchOnly = Boolean(pb.alternatives?.watch_only)
 
   return (
     <section className={`panel playbook tone-${ACTION_TONE[pb.action] ?? 'observe'}`}>
@@ -153,11 +155,57 @@ export function PlaybookCard({
           </div>
         )}
 
-        {/* ④ 替代与自检 */}
+        {/* ④ 入场模板命中 + 替代与自检 */}
+        {setups.length > 0 && (
+          <div className="pb-sec">
+            <div className="pb-sec-t">
+              入场模板命中
+              <span className="faint">
+                {Object.entries(pb.alternatives?.setups?.by_kind ?? {})
+                  .map(([k, v]) => `${k} ${v}`).join(' · ')}
+                {' · '}扫描 {pb.alternatives?.setups?.scanned_n ?? 0} 只
+                {' · '}通过 {pb.alternatives?.setups?.passed_n ?? setups.length} 只
+                {altWatchOnly
+                  ? ' · 当前仅观察（不允许开仓）'
+                  : ' · RR≥2，仍需盘中确认'}
+              </span>
+            </div>
+            <div className="pb-alts">
+              {setups.map((s) => (
+                <button className="pb-alt" key={s.code}
+                  onClick={() => onOpenStock?.(s.code, s.name)}>
+                  <div className="row1">
+                    <b>{s.name}</b>
+                    <span className="cd mono">{s.code}</span>
+                    <span className="faint">{s.kind}</span>
+                    <span className={`ch mono ${s.chg >= 0 ? 'up' : 'down'}`}>
+                      {s.chg >= 0 ? '+' : ''}{s.chg.toFixed(2)}%
+                    </span>
+                    <span className="score mono">{s.score.toFixed(0)}</span>
+                  </div>
+                  <div className="row2">
+                    RR {s.risk_reward.toFixed(2)} · 买点 {s.entry.toFixed(2)} · 止损 {s.stop.toFixed(2)} · 目标 {s.target.toFixed(2)}
+                    {s.actionability ? ` · ${s.actionability.label}` : ''}
+                  </div>
+                </button>
+              ))}
+            </div>
+            {pb.alternatives?.setups?.note && (
+              <div className="pb-reject">{pb.alternatives.setups.note}</div>
+            )}
+            {(pb.alternatives?.setups?.output_truncated_n ?? 0) > 0 && (
+              <div className="pb-reject">
+                另有 {pb.alternatives?.setups?.output_truncated_n} 只命中未展示
+              </div>
+            )}
+          </div>
+        )}
+
         {alts.length > 0 && (
           <div className="pb-sec">
             <div className="pb-sec-t">
-              同主线可购买候选 <span className="faint">{pb.alternatives?.basis}</span>
+              {altWatchOnly ? '同主线观察候选（当前剧本不允许开仓）' : '同主线可购买候选'}{' '}
+              <span className="faint">{pb.alternatives?.basis}</span>
             </div>
             <div className="pb-alts">
               {alts.map((a) => (

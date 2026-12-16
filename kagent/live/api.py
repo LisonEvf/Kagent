@@ -61,9 +61,49 @@ from kagent.strategy.paper_engine import reset_engine as reset_paper_engine
 
 router = APIRouter(prefix="/api/v2", tags=["ui-v2"])
 
-# 入场模板的日 K 请求上限：模板需要 high_20d/dd_20d（板块成分接口不返回），
-# 每只票一次日 K。用预筛把候选压到这个数量再取，避免几百只全量请求。
-SETUP_KLINE_MAX = 24
+# 热门前二概念的成分取数档位：500 档会把 芯片(949)/机器人概念(1245) 截掉一半，
+# 导致「主线内还有可买票」直接漏掉（D15-30）。2000 档是 minute_review 同款。
+HOT_CONCEPT_MEMBERS = 2000
+
+# 入场模板的日 K 请求上限：0 = 不截断（只对通过「廉价模板粗筛」的票取日 K）。
+# D15-30：旧值 24 把今天 321 只热概念粗筛候选 / 404 只全市场粗筛候选砍到 24，
+# 194 个全市场模板命中只剩 2 个露出。截断必须显式（truncated_n），不能默认砍。
+SETUP_KLINE_MAX = 0
+# 模板命中输出上限：0 = 全部输出（rank 全量排序）。旧实现 rank(limit=5) 只露 5 只，
+# 与 passed_n 不一致；现在 items 全部给出，前端按需折叠。
+SETUP_OUTPUT_MAX = 0
+# 进入盘中 7 闸确认（monitor）的 setup 候选上限：每只要 svc.stock（约 0.1-0.2s），
+# 79 只都拉会拖慢 30s 脉冲；只把排名最靠前的 N 只接入盘中确认，其余仍在前端观察。
+SETUP_MONITOR_MAX = 10
+
+# 日 K 进程内缓存：(today, id(client), code) -> bars。模板只需要「今天以前」的
+# 20 日高点/回撤，同一天内不变；首次建仓/首屏一次取数，之后复用，避免 30s 脉冲
+# 每次都为同一批候选重复请求日 K。
+_KLINE_CACHE: dict[tuple[str, int, str], list[dict]] = {}
+_KLINE_CACHE_DAY = ""
+_KLINE_LOCK = threading.RLock()
+
+
+def _daily_kline(code: str, client, today: str) -> list[dict]:
+    """取 30 根日 K；同一天同一 client 的同一只票只请求一次。失败返回 []。"""
+    global _KLINE_CACHE_DAY
+    if client is None:
+        return []
+    key = (today, id(client), code)
+    with _KLINE_LOCK:
+        if _KLINE_CACHE_DAY != today:
+            _KLINE_CACHE.clear()
+            _KLINE_CACHE_DAY = today
+        hit = _KLINE_CACHE.get(key)
+    if hit is not None:
+        return hit
+    from kagent.live.service import market_of
+
+    kl = client.stock_kline(market_of(code), code, PERIOD.DAILY, start=0, count=30) or []
+    if kl:
+        with _KLINE_LOCK:
+            _KLINE_CACHE[key] = kl
+    return kl
 
 _service: LiveMarketService | None = None
 _service_lock = threading.Lock()
@@ -324,62 +364,65 @@ def strategy_context(snap: dict, svc) -> dict:
 
 
 def _alternatives_for(snap: dict, svc) -> dict:
-    """龙头封死时的替代：前置过滤用快照里的候选池（零额外请求），
-    再用 ``board_members`` 的真实成分构建（失败则由 selection 报告为空）。"""
+    """龙头封死时的替代候选 + 入场模板（2026-12-16 接线修复，D15-30）。
+
+    旧链路有两个互相打架的预筛，导致「能买 + 赔率够」的机会被吞：
+      * 先让全市场 5030 只过 ``selection.evaluate_member``（要求量比 ≥ 1.0），
+        再用这个通过集去卡 ``_setups_for``；而回踩模板要求量比 ≤ 0.8 → 交集为空；
+      * ``_setups_for`` 还丢掉 ``chg < 0``（回踩允许 > -6%），并按成交额只取前 24。
+
+    现在：
+      1. 候选 rows 统一取自快照 ``_candidates``（ST/北交已被排除，含 chg_5d/20d、
+         mv_yi、main_net_yi 等完整字段），成员来自热概念 **全量档**（2000）；
+      2. 选股打分（``selection.build_candidates``）与模板精算（``_setups_for``）
+         **各自独立**地对同一批 rows 运行——不再拿 selection 的通过集当模板前置；
+      3. 模板只按「不依赖日 K 的模板粗筛」决定补哪些日 K，不设 24 只/5 只截断；
+         截断数量一律显式写进 ``truncated_n`` / ``output_truncated_n``。
+    """
     hot = (snap.get("hot_concepts") or [])[:2]
-    members_by_hot: dict[str, list[dict]] = {}
+    by_code = {
+        str(r.get("code") or ""): r
+        for r in (snap.get("_candidates") or []) if r.get("code")
+    }
+    rows: list[dict] = []
+    seen: set[str] = set()
     if svc is not None:
         for h in hot:
-            code = h.get("code")
-            if not code:
+            bcode = h.get("code")
+            if not bcode:
                 continue
             try:
-                members_by_hot[code] = svc.board_members(code, count=500) or []
+                members = svc.board_members(bcode, count=HOT_CONCEPT_MEMBERS) or []
             except Exception as exc:  # noqa: BLE001
                 from kagent.runtime import faults as _faults
                 _faults.record('silent.live.api:340', exc, kind="degraded")
                 continue
-    # 前置：哪些股票在候选池里「没涨停、量价健康」
-    from kagent.strategy.selection import evaluate_member
-
-    pool_codes: set[str] = set()
-    for r in (snap.get("_candidates") or []):
-        cand, _why = evaluate_member(r)
-        if cand is not None:
-            pool_codes.add(str(r.get("code")))
-
-    rows: list[dict] = []
-    for h in hot:
-        for m in members_by_hot.get(h.get("code"), []) or []:
-            code = str(m.get("code") or "")
-            if code not in pool_codes:
-                continue
-            row = dict(m)
-            pre = float(m.get("pre_close") or 0)
-            close = float(m.get("close") or 0)
-            if pre <= 0 or close <= 0:
-                continue
-            row.setdefault("amount_yi", float(m.get("amount") or 0) / 1e8)
-            row.setdefault("main_net_yi", float(m.get("main_net_amount") or 0) / 1e8)
-            # 候选池只带 ``main_net``（元），不带 ``main_net_amount``：
-            # 不补这一行，下面 setdefault 写进去的是 0 → 「主力净流出 +0.00 亿」
-            # 把所有候选判死（与 mv_yi 同一类缺陷，同一处爆发）。
-            if not row.get("main_net_yi"):
-                row["main_net_yi"] = float(row.get("main_net") or 0) / 1e8
-            row["chg"] = round((close / pre - 1) * 100, 2)
-            # 板块成分接口不返回 5/20 日涨幅：标注缺失（selection 会按中性处理位置分）
-            row.pop("chg_5d", None)
-            rows.append(row)
+            for m in members:
+                code = str(m.get("code") or "")
+                if not code or code in seen:
+                    continue
+                base = by_code.get(code)
+                if base is None:
+                    continue       # ST / 北交 / 快照没有基础字段 → 不属于候选池
+                seen.add(code)
+                row = dict(base)
+                # ``_candidates`` 来自全 A 行，只有 ``main_net``（元）；模板/选股都读
+                # ``main_net_yi``（亿）。这里补上，避免再出现「缺字段=净流出 0」。
+                if row.get("main_net_yi") is None and row.get("main_net") is not None:
+                    row["main_net_yi"] = float(row.get("main_net") or 0) / 1e8
+                rows.append(row)
 
     if not rows:
         note = ("没有可用热概念，无法给替代候选" if not hot
                 else "板块成分取数失败或候选池里没有可买的票")
         return {"items": [], "rejected_n": 0, "rejected_sample": [], "scanned_n": 0,
-                "passed_n": 0, "note": note, "basis": "前置过滤：快照候选池"}
+                "passed_n": 0, "note": note, "basis": "前置过滤：快照候选池",
+                "hot_members_n": 0}
     out = strategy_selection.build_candidates(
         rows, sector_limit_ups=int(hot[0].get("limit_ups") or 0))
-    out["basis"] = (f"来源：{' + '.join(h.get('name', '') for h in hot)} 真实成分 · "
-                    f"已用快照候选池前置过滤")
+    out["basis"] = (f"来源：{' + '.join(h.get('name', '') for h in hot)} 真实成分"
+                    f"（全量 {HOT_CONCEPT_MEMBERS} 档）· 快照候选池")
+    out["hot_members_n"] = len(rows)
     # ---- 入场模板（中军蓄势 / 回踩确认）----
     try:
         out["setups"] = _setups_for(rows, svc, hot, today=str(snap.get("as_of") or ""))
@@ -390,38 +433,44 @@ def _alternatives_for(snap: dict, svc) -> dict:
 
 
 def _setups_for(rows: list[dict], svc, hot: list[dict], today: str = "") -> dict:
-    """对已通过的候选跑入场模板。
+    """对候选行跑入场模板（中军蓄势 / 回踩确认）。
 
-    **请求量控制**：``dd_20d / high_20d`` 需要日 K，而板块成员有几百只。
-    所以先用（不依赖日 K 的）中军蓄势条件做一次低成本预筛，
-    只对预筛留下的前 ``SETUP_KLINE_MAX`` 只拉日 K——不做全量请求。
+    D15-30 接线修复：
+    - 预筛改用 ``entry_setups.cheap_setup_candidate``：中军/回踩**各自**的
+      非日 K 条件，删除旧的 ``chg<0 → skip`` 与 selection 的 ``vol_ratio≥1`` 前置；
+      回踩（量比 ≤0.8、允许 chg>-6%）因此真正可达；
+    - 不再按成交额取前 24：所有过廉价粗筛的行都补日 K（``SETUP_KLINE_MAX=0``）；
+    - 不再只输出前 5：``items`` 返回全部命中，``passed_n`` 与 ``len(items)`` 一致；
+      截断时 ``truncated_n`` / ``output_truncated_n`` 显式报数。
     """
-    from kagent.data.limit_rules import true_limit_pct
     from kagent.strategy import entry_setups as es
 
     if not rows or svc is None:
         return {"available": False, "items": [], "note": "无候选或服务不可用"}
 
-    # 低成本预筛：中军蓄势只看现价字段；回踩模板需要日 K，先不预筛掉它们。
-    # 按代码去重：一只票常同时属于多个热概念，不去重会重复出现在候选里
-    # （实测：石头科技/海尔智家各出现两次，拉两次日 K 还重复打分）。
+    # 1) 不依赖日 K 的模板粗筛：只有「可能命中任一模板」的票才值得补日 K。
+    #    按代码去重：一只票常同时属于多个热概念，不去重会重复出现在候选里。
     seen_codes: set[str] = set()
     pre: list[dict] = []
     for r in rows:
         code = str(r.get("code") or "")
         if not code or code in seen_codes:
             continue
-        chg = float(r.get("chg") or 0)
-        cap = true_limit_pct(code, str(r.get("name") or "")) * 100
-        if chg < 0 or chg >= cap * es.ZJ_EXTEND_RATIO:
-            continue                       # 下跌 / 追高的直接跳过
-        if float(r.get("vol_ratio") or 0) <= 0:
+        row = dict(r)
+        if row.get("main_net_yi") is None and row.get("main_net") is not None:
+            row["main_net_yi"] = float(row.get("main_net") or 0) / 1e8
+        if not es.cheap_setup_candidate(row):
             continue
         seen_codes.add(code)
-        pre.append(r)
-    # 按成交额取前 N，控制日 K 请求数
-    pre.sort(key=lambda x: -(float(x.get("amount") or 0)))
-    pre = pre[:SETUP_KLINE_MAX]
+        pre.append(row)
+
+    coarse_n = len(pre)
+    truncated_n = 0
+    if SETUP_KLINE_MAX and SETUP_KLINE_MAX > 0 and len(pre) > SETUP_KLINE_MAX:
+        # 显式截断（默认 0=不截断）；若被外部调小，按成交额取前 N 并报数。
+        pre.sort(key=lambda x: -(float(x.get("amount") or 0)))
+        truncated_n = len(pre) - SETUP_KLINE_MAX
+        pre = pre[:SETUP_KLINE_MAX]
 
     enriched: list[dict] = []
     client = svc.client() if hasattr(svc, "client") else None
@@ -430,11 +479,11 @@ def _setups_for(rows: list[dict], svc, hot: list[dict], today: str = "") -> dict
         row = dict(r)
         try:
             if client is not None:
-                from kagent.live.service import market_of
-                kl = client.stock_kline(market_of(str(r.get("code"))), str(r.get("code")),
-                                        PERIOD.DAILY, start=0, count=30)
+                kl = _daily_kline(str(r.get("code") or ""), client, today)
+                if not kl:
+                    raise ValueError("日K为空")
                 # today 必须传：日 K 末根就是当日，不排除会让 dd_20d 变负
-                row = es.enrich_with_kline(row, kl or [], today=today)
+                row = es.enrich_with_kline(row, kl, today=today)
         except Exception as exc:  # noqa: BLE001 - 单只日 K 失败不影响其它
             # 关键区别：日 K 拿不到的票**不能**混进 enriched 当「不匹配」。
             # 少了 high_20d/dd_20d，它会以「距 20 日高点不符」这种理由被淘汰，
@@ -476,26 +525,114 @@ def _setups_for(rows: list[dict], svc, hot: list[dict], today: str = "") -> dict
             continue
         got.append(s)
 
-    picked = es.rank(got, limit=5)
+    ranked = es.rank(got, limit=(SETUP_OUTPUT_MAX if SETUP_OUTPUT_MAX > 0 else max(len(got), 1)))
+    rows_by_code = {str(r.get("code") or ""): r for r in enriched}
     by_kind: dict[str, int] = {}
     for s in got:
         by_kind[s.kind] = by_kind.get(s.kind, 0) + 1
+
+    # 模板命中 → 带买点区间与「此刻能不能买」的 actionability，供前端/monitor 直接使用。
+    from kagent.strategy.actionability import classify_execution
+
+    items: list[dict] = []
+    for s in ranked:
+        item = s.to_dict()
+        row = rows_by_code.get(s.code) or {}
+        zone = [round(s.entry * 0.99, 2), round(s.entry * 1.01, 2)]
+        item["entry_zone"] = zone
+        try:
+            ex = classify_execution(
+                code=s.code, name=s.name, close=s.close,
+                pre_close=float(row.get("pre_close") or 0),
+                high=row.get("high"), open_=row.get("open"), low=row.get("low"),
+                chg=s.chg, amount=row.get("amount"),
+                entry_zone=(zone[0], zone[1]),
+            )
+            item["actionability"] = ex.to_dict()
+        except Exception as exc:  # noqa: BLE001 - 可执行性只是附加信息，不拦命中
+            from kagent.runtime import faults
+
+            faults.record("live.setups.actionability", exc, kind="degraded")
+        items.append(item)
+
     return {
         "available": True,
-        "items": [s.to_dict() for s in picked],
+        "items": items,
         "by_kind": by_kind,
         "scanned_n": len(enriched),
         "passed_n": len(got),
+        "coarse_n": coarse_n,
+        "truncated_n": truncated_n,
+        "output_truncated_n": len(got) - len(items),
         # 取数失败数与「不匹配」分开报：两者都被排除，但原因相反
         "kline_failed_n": len(kline_failed),
         "kline_failed_sample": kline_failed[:5],
         "rejected_sample": rejected,
-        "note": ("只列「此刻能买、且盈亏比≥2」的机会；龙头本身不在此列（它涨停了）"
-                 if picked else
+        "note": (f"入场模板命中 {len(got)} 只（{', '.join(f'{k} {v}' for k, v in by_kind.items())}）"
+                 f"；按得分排序，仅列「形态可买 + 赔率≥2」的候选，不是买入信号——"
+                 f"仍需盘中确认与剧本预算"
+                 if got else
                  ("当前没有同时满足「能买 + 赔率够」的入场机会"
                   + (f"（另有 {len(kline_failed)} 只因日 K 取数失败未评估）"
                      if kline_failed else ""))),
     }
+
+
+def _setup_plans_from_payload(payload: dict, *, limit: int | None = None) -> list[dict]:
+    """把 ``playbook.alternatives.setups.items`` 转成 monitor 能消费的 plan 形状。
+
+    D15-30：入场模板命中此前只在前端看不到的 payload 里；monitor 的
+    ``entry_gate`` 只对 ``action().plans``（龙头）生效，因此模板候选从未经过
+    「连续站稳 / 盘口 / 分时 / 空间」确认。这里用模板自带的 entry/stop/target
+    构造与 ``build_plan`` 同构的 plan，供 ``_stage_action_prewarm`` 追加进
+    ``ctx.plans``（仅剧本允许开仓时；HOLD_ONLY 当天只观察，不跑 7 闸）。
+    """
+    from kagent.data.limit_rules import chase_open_max
+
+    pb = payload.get("playbook") or {}
+    alts = pb.get("alternatives") or {}
+    sets = alts.get("setups") or {}
+    raw = sets.get("items") or []
+    single_pct = float((pb.get("new_positions") or {}).get("single_pct") or 0.0)
+    action = str(pb.get("action") or "")
+    out: list[dict] = []
+    seen: set[str] = set()
+    for s in raw:
+        code = str(s.get("code") or "")
+        if not code or code in seen:
+            continue
+        entry = float(s.get("entry") or s.get("close") or 0)
+        stop = float(s.get("stop") or 0)
+        target = float(s.get("target") or 0)
+        if entry <= 0 or stop <= 0 or target <= 0:
+            continue
+        seen.add(code)
+        kind = str(s.get("kind") or "")
+        zone = s.get("entry_zone") or [round(entry * 0.99, 2), round(entry * 1.01, 2)]
+        ex = s.get("actionability") or {
+            "tradable": True, "entry_unreachable": False, "level": "TRADABLE",
+            "label": "可买", "reasons": [],
+        }
+        out.append({
+            "code": code, "name": s.get("name") or code,
+            "chg": s.get("chg") or 0.0, "close": s.get("close") or entry,
+            "entry": {"zone": list(zone)},
+            "stop": {"price": stop,
+                     "pct": round((stop / entry - 1) * 100, 2) if entry else 0.0},
+            "target": {"t1": target, "t2": target},
+            "rr": s.get("risk_reward"),
+            "chase_max": chase_open_max(code, str(s.get("name") or "")),
+            "actionability": ex,
+            "kelly": {"pct": single_pct, "binding": "setup_budget",
+                      "reasons": ["入场模板命中：未单独做凯利，按单票预算上限"]},
+            "size": {"pct": single_pct},
+            "stance": f"入场模板·{kind}",
+            "source": "setup", "kind": kind, "score": s.get("score"),
+            "playbook_action": action,
+        })
+        if limit is not None and limit > 0 and len(out) >= limit:
+            break
+    return out
 
 
 def _previous_action(as_of: str) -> str | None:
@@ -623,6 +760,11 @@ def attach_strategy(payload: dict, snap: dict, cards: list[dict], ctx: dict) -> 
         hot=snap.get("hot_concepts") or [],
     )
     payload["playbook"] = pb.to_dict()
+    # D15-30：把剧本动作写到每只 plan 上。monitor 的 entry_gate ⑦「剧本禁止」读
+    # ``p.get("playbook_action")``（monitor.py:615），此前无人写入 → 永远 None →
+    # 这道闸门形同虚设。必须在 monitor 读之前写（这里即 action 缓存的产物）。
+    for p in plans:
+        p["playbook_action"] = pb.action
     _remember_action(str(payload.get("as_of") or snap.get("as_of") or ""), pb.action)
     payload["trading"] = trading
     # 信号账本：冻结当日计划/判断/信号（只追加、同日幂等）。失败不影响主链路。
@@ -1863,8 +2005,27 @@ class PulseContext:
 
 
 def _stage_action_prewarm(ctx: PulseContext) -> None:
-    """预热行动台（含计划标的）；竞价时段顺带预热竞价面板。"""
-    ctx.plans = action().get("plans") or []
+    """预热行动台（含计划标的与入场模板候选）；竞价时段顺带预热竞价面板。
+
+    D15-30：入场模板命中（``playbook.alternatives.setups``）也要进 monitor 的
+    ``entry_gate`` 确认链路，但只在剧本允许开仓（can_open_new 且预算>0）时——
+    HOLD_ONLY / 预算 0 当天它们只是观察池，不应为 79 只候选逐只拉 svc.stock。
+    取排名最靠前的 ``SETUP_MONITOR_MAX`` 只，控制 30s 脉冲的取数开销。
+    """
+    data = action()
+    ctx.plans = list(data.get("plans") or [])
+    pb = data.get("playbook") or {}
+    if pb.get("can_open_new") and float(pb.get("max_total") or 0) > 0:
+        try:
+            seen = {str(p.get("code") or "") for p in ctx.plans}
+            for sp in _setup_plans_from_payload(data, limit=SETUP_MONITOR_MAX):
+                code = str(sp.get("code") or "")
+                if code and code not in seen:
+                    ctx.plans.append(sp)
+                    seen.add(code)
+        except Exception as exc:  # noqa: BLE001 - 模板候选接入失败不影响龙头计划
+            from kagent.runtime import faults as _faults
+            _faults.record("api.pulse.action_prewarm.setups", exc, kind="degraded")
     if ctx.phase == "AUCTION":
         auction_panel()  # 竞价时段预热竞价面板（15s 缓存）
 

@@ -26,8 +26,10 @@
 ## 边界
 
 - 只出**观察候选**，不出买点；买点仍由行动台按 ATR/结构位给出；
-- 候选池大小 ``MAX_CANDIDATES`` 封顶，避免盘中打爆请求；
-- 所有数值来自行情字段，缺字段即淘汰并写明「缺数据」，不猜。
+- 全量扫描入参行，不再按前 60 只截断（D15-30：旧 ``[:MAX_CANDIDATES]`` 让
+  229 只候选里的后 169 只从未被打分；``MAX_CANDIDATES`` 仅保留为兼容名字）；
+- 缺失 ``chg_5d/chg_20d`` 时跳过对应过滤/给中性位置分——这是降级，不是「数据为 0」；
+  生产快照现由 ``_build_snapshot`` 填充这两个字段，缺失会在数据质量里可见。
 """
 
 from __future__ import annotations
@@ -40,8 +42,10 @@ MIN_AMOUNT_YI = 2.0        # 成交额下限（亿）
 MIN_VOL_RATIO = 1.0        # 量比下限
 MAX_GAIN_5D = 20.0         # 近 5 日涨幅上限（%）
 EXTEND_RATIO = 0.55        # 当日涨幅 ≥ 涨停幅 × 此比例即视为「追高」
-MAX_CANDIDATES = 60        # 每板块取前 N 只做过滤，控制请求量
-MAX_OUTPUT = 5             # 最终输出条数
+#: 兼容旧引用：0 表示不截断。旧实现按输入顺序取前 60 只，229 只里后 169 只从未
+#: 打分；现在 ``build_candidates`` 默认扫描全部入参行（调用方负责只传入候选池）。
+MAX_CANDIDATES = 0
+MAX_OUTPUT = 5             # 最终输出条数（展示用，不代表全量通过数）
 
 W_FUND, W_VOLUME, W_POSITION = 0.45, 0.30, 0.25
 
@@ -190,16 +194,24 @@ def pick(candidates: list[Candidate], limit: int = MAX_OUTPUT) -> list[Candidate
 
 
 def build_candidates(board_rows: list[dict], *, sector_limit_ups: int = 0,
-                     limit: int = MAX_OUTPUT) -> dict:
-    """从一个板块的成分行情里挑出可买候选。
+                     limit: int = MAX_OUTPUT, max_scan: int | None = None) -> dict:
+    """从一个候选行集合里挑出可买候选。
 
-    :param board_rows: ``board_members`` 返回的行情行（含 ``chg/vol_ratio/main_net``）。
-    :return: ``{items, rejected_n, rejected_sample, scanned_n}``
+    :param board_rows: 候选行情行（含 ``chg/vol_ratio/main_net/chg_5d/chg_20d``）。
+    :param limit: 最终展示条数（默认 5）；不等于通过数。
+    :param max_scan: 可选扫描上限（缺省全部扫描）。仅用于调用方明确要截断时；
+        结果里的 ``truncated_n`` 会写明被截断的数量，绝不静默。
+    :return: ``{items, rejected_n, rejected_sample, scanned_n, passed_n, truncated_n}``
     """
+    all_rows = list(board_rows or [])
+    truncated_n = 0
+    if max_scan and max_scan > 0 and len(all_rows) > max_scan:
+        truncated_n = len(all_rows) - max_scan
+        all_rows = all_rows[:max_scan]
     ok: list[Candidate] = []
     rejected = 0
     sample: list[str] = []
-    for row in board_rows[:MAX_CANDIDATES]:
+    for row in all_rows:
         cand, why = evaluate_member(row, sector_limit_ups=sector_limit_ups)
         if cand is None:
             rejected += 1
@@ -212,6 +224,8 @@ def build_candidates(board_rows: list[dict], *, sector_limit_ups: int = 0,
         "items": [c.to_dict() for c in picked],
         "rejected_n": rejected,
         "rejected_sample": sample,
-        "scanned_n": min(len(board_rows), MAX_CANDIDATES),
+        "scanned_n": len(all_rows),
         "passed_n": len(ok),
+        "truncated_n": truncated_n,
+        "output_truncated_n": max(0, len(ok) - len(picked)),
     }

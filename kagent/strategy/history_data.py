@@ -180,6 +180,50 @@ def batch_quotes(codes: list[str], client, fields=None) -> dict[str, dict]:
     return out
 
 
+def batch_change(codes: list[str], client) -> dict[str, dict]:
+    """批量取「5 日 / 20 日涨跌幅（%）」：``{code: {chg_5d, chg_20d}}``。
+
+    D15-30（接线修复）：``selection.evaluate_member`` 的 ``MAX_GAIN_5D`` 过滤与
+    ``position`` 打分需要这两个字段，但快照与板块成分接口都不返回它们——
+    此前 ``chg_5d/chg_20d`` 在 live 里恒为 None，追高过滤永远不触发、位置分恒
+    0.5（等于这条规则从未上线）。opentdx 的批量报价接口已有现成字段
+    ``FieldBit.CHANGE_5D_PCT / CHANGE_20D_PCT``，一次 80 只，全市场 ~1.5s。
+
+    返回缺字段的 code 不出现（调用方保留 ``None``，不编 0）。失败按块跳过，
+    由调用方决定是否记为降级；本函数不抛异常。
+    """
+    if not codes or client is None:
+        return {}
+    from opentdx.utils.bitmap import FieldBit, PresetField
+
+    fields = PresetField.BASIC + FieldBit.CHANGE_5D_PCT + FieldBit.CHANGE_20D_PCT
+    out: dict[str, dict] = {}
+    for i in range(0, len(codes), 80):
+        chunk = codes[i:i + 80]
+        pairs = [(_market_of(_bare(c)), _bare(c)) for c in chunk]
+        try:
+            rows = client.stock_quotes_fields(pairs, fields) or []
+        except Exception as exc:  # noqa: BLE001 - 单块失败不拖垮整批
+            from kagent.runtime import faults as _faults
+
+            _faults.record("silent.strategy.history_data:batch_change", exc,
+                           kind="degraded")
+            continue
+        for r in rows:
+            code = _bare(str(r.get("code") or ""))
+            if not code:
+                continue
+            item: dict = {}
+            for key, src in (("chg_5d", "change_5d_pct"), ("chg_20d", "change_20d_pct")):
+                v = r.get(src)
+                try:
+                    item[key] = None if v is None else round(float(v), 2)
+                except (TypeError, ValueError):
+                    item[key] = None
+            out[code] = item
+    return out
+
+
 def reset_cache_for_tests() -> None:
     """测试隔离：清空内存锁状态（磁盘缓存由测试自行指向 tmp）。"""
     with _LOCK:

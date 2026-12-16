@@ -1,0 +1,127 @@
+/**
+ * 入场模板命中 / 同主线候选（D15-30）。
+ *
+ * 数据来自 `action.playbook.alternatives`：
+ *   - `setups.items`  = 中军蓄势 / 回踩确认（RR≥2，已按 score 排序）
+ *   - `items`         = 同主线 selection 候选（旧前端未展示）
+ *   - `watch_only`    = 当前剧本不允许开仓 / 预算 0 → 只能观察，不是买入指令
+ *
+ * 全部是「候选」，不是买入信号：真正可买还要过盘中 entry_gate 7 闸 + 剧本预算。
+ * 这些数字由后端纯规则给出，前端不做二次判断。
+ */
+
+import type { ActionPayload } from '../types'
+import { pct, toneOf } from '../format'
+
+type SetupItem = NonNullable<
+  NonNullable<NonNullable<ActionPayload['playbook']>['alternatives']['setups']>['items']
+>[number]
+type AltItem = NonNullable<
+  NonNullable<NonNullable<ActionPayload['playbook']>['alternatives']['items']>
+>[number]
+
+function SetupLine({ s, watchOnly }: { s: SetupItem; watchOnly: boolean }) {
+  const zone = s.entry_zone?.length === 2
+    ? `${s.entry_zone[0].toFixed(2)}–${s.entry_zone[1].toFixed(2)}`
+    : s.entry.toFixed(2)
+  const tradable = Boolean(s.actionability?.tradable && !s.actionability?.entry_unreachable)
+  return (
+    <div className="candline">
+      <span className="nm">{s.name}</span>
+      <span className="cd mono">{s.code}</span>
+      <span className="kd">{s.kind}</span>
+      <span className={`mono ${toneOf(s.chg)}`}>{pct(s.chg)}</span>
+      <span className="mono rr">RR {s.risk_reward.toFixed(2)}</span>
+      <span className="mono">买点 {zone}</span>
+      <span className="mono">止损 {s.stop.toFixed(2)}</span>
+      <span className="mono">目标 {s.target.toFixed(2)}</span>
+      <span className="mono">分 {s.score.toFixed(0)}</span>
+      {s.actionability && (
+        <span className={`candtag ${watchOnly || !tradable ? 'warn' : 'ok'}`} title={s.actionability.label}>
+          {watchOnly ? '观察' : s.actionability.label}
+        </span>
+      )}
+    </div>
+  )
+}
+
+function AltLine({ a }: { a: AltItem }) {
+  return (
+    <div className="candline">
+      <span className="nm">{a.name}</span>
+      <span className="cd mono">{a.code}</span>
+      <span className={`mono ${toneOf(a.chg)}`}>{pct(a.chg)}</span>
+      <span className="mono">量比 {a.vol_ratio.toFixed(2)}</span>
+      <span className="mono">分 {a.score.toFixed(0)}</span>
+      <span className="faint cand-why">{a.reasons.slice(0, 2).join(' · ')}</span>
+    </div>
+  )
+}
+
+export function SetupCandidates({
+  action,
+  limit = 6,
+  showAlternatives = true,
+}: {
+  action: ActionPayload | null
+  limit?: number
+  showAlternatives?: boolean
+}) {
+  const alt = action?.playbook?.alternatives
+  if (!alt) return null
+  const setups = alt.setups?.items ?? []
+  const alts = alt.items ?? []
+  if (setups.length === 0 && alts.length === 0) return null
+  const watchOnly = Boolean(alt.watch_only)
+  const pb = action?.playbook
+  const st = alt.setups
+  const kinds = Object.entries(st?.by_kind ?? {}).map(([k, v]) => `${k} ${v}`).join(' · ')
+  return (
+    <div className="candblock">
+      {setups.length > 0 && (
+        <>
+          <div className="candblock-h">
+            <b>入场模板命中</b>
+            <span className="faint">
+              {kinds && `${kinds} · `}粗筛 {st?.coarse_n ?? '—'} · 精算 {st?.scanned_n ?? '—'}
+              {' · '}命中 {st?.passed_n ?? setups.length}
+              {watchOnly ? ' · 仅观察（当前不允许开仓）' : ' · RR≥2，仍需盘中确认'}
+            </span>
+          </div>
+          {watchOnly && (
+            <div className="cand-note">
+              当前剧本「{pb?.action_label ?? pb?.action ?? '—'}」、总仓上限 {Math.round((pb?.max_total ?? 0) * 100)}%：
+              以下只是候选，不是买入指令；要动手需等剧本转为允许开仓且盘中确认通过。
+            </div>
+          )}
+          <div className="candlist">
+            {setups.slice(0, limit).map((s) => <SetupLine key={s.code} s={s} watchOnly={watchOnly} />)}
+          </div>
+          {setups.length > limit && (
+            <details className="candmore">
+              <summary>展开全部 {setups.length} 只模板命中</summary>
+              <div className="candlist">
+                {setups.map((s) => <SetupLine key={`all-${s.code}`} s={s} watchOnly={watchOnly} />)}
+              </div>
+            </details>
+          )}
+          {(st?.output_truncated_n ?? 0) > 0 && (
+            <div className="cand-note">另有 {st?.output_truncated_n} 只命中未展示。</div>
+          )}
+        </>
+      )}
+
+      {showAlternatives && alts.length > 0 && (
+        <>
+          <div className="candblock-h" style={{ marginTop: setups.length > 0 ? 10 : 0 }}>
+            <b>{watchOnly ? '同主线观察候选' : '同主线可购买候选'}</b>
+            <span className="faint">{alt.basis}</span>
+          </div>
+          <div className="candlist">
+            {alts.map((a) => <AltLine key={a.code} a={a} />)}
+          </div>
+        </>
+      )}
+    </div>
+  )
+}

@@ -21,6 +21,7 @@ import { useStore } from '../store/useStore'
 import { useStock } from './useStockCache'
 import { Sparkline } from './Sparkline'
 import { PhaseExtras } from './PhaseExtras'
+import { SetupCandidates } from './SetupCandidates'
 import { RECIPES, type PhaseKey } from './usePhaseRecipe'
 
 /** phase → action.windows 的 id（offhours 归到 close） */
@@ -64,10 +65,11 @@ function IndexMini({ ix, tick }: { ix: IndexQuote; tick: IndexTickResponse | nul
 }
 
 /** 需要关注的标的卡：分时缩略图 + 关键点位 */
-function TargetCard({ code, kind, plan, hold }: {
+function TargetCard({ code, kind, plan, hold, canOpenNow = true }: {
   code: string
   kind: 'plan' | 'hold'
   plan?: TradePlan
+  canOpenNow?: boolean
   hold?: {
     name: string; action: string; reason: string; cost: number; close: number
     stop: number; ma20: number; pnl_pct: number; t1?: string; t2?: string
@@ -93,8 +95,8 @@ function TargetCard({ code, kind, plan, hold }: {
             持仓 · {hold?.action}
           </span>
         ) : (
-          <span className={`tc-badge ${plan?.actionability?.tradable ? 'up' : 'amber'}`}>
-            {plan?.actionability?.label ?? plan?.stance ?? '计划'}
+          <span className={`tc-badge ${canOpenNow && plan?.actionability?.tradable ? 'up' : 'amber'}`}>
+            {canOpenNow ? (plan?.actionability?.label ?? plan?.stance ?? '计划') : '观察位'}
           </span>
         )}
       </div>
@@ -152,6 +154,10 @@ export function PhaseReport({ data, phase }: { data: Bootstrap; phase: PhaseKey 
   const win = (action?.windows ?? []).find((w) => w.id === PHASE_WIN[phase]) ?? action?.windows?.[0]
   const plans = action?.plans ?? []
   const holdings = action?.holdings ?? []
+  const pb = action?.playbook
+  // 剧本不允许开仓（HOLD_ONLY / 预算 0）时，计划只能标「观察位」——
+  // 不能继续拿 actionability 的「可买」当买入信号（D15-30）。
+  const canOpenNow = pb ? (pb.can_open_new !== false && (pb.max_total ?? 0) > 0) : true
   const label = RECIPES[phase]?.label ?? phase
   const indexes = data.market.indexes ?? []
   // 没有计划/持仓时：从观察池 L2 + 龙头里取几只当「现在盯这些」
@@ -206,7 +212,7 @@ export function PhaseReport({ data, phase }: { data: Bootstrap; phase: PhaseKey 
                   stop: h.stop, ma20: h.ma20, pnl_pct: h.pnl_pct }} />
             ))}
             {plans.slice(0, 4).map((p) => (
-              <TargetCard key={`p-${p.code}`} code={p.code} kind="plan" plan={p} />
+              <TargetCard key={`p-${p.code}`} code={p.code} kind="plan" plan={p} canOpenNow={canOpenNow} />
             ))}
             {holdings.length === 0 && plans.length === 0 && fallback.map((w) => (
               <TargetCard key={`f-${w.code}`} code={w.code} kind="plan"
@@ -216,6 +222,9 @@ export function PhaseReport({ data, phase }: { data: Bootstrap; phase: PhaseKey 
           </div>
         </div>
       )}
+
+      {/* D15-30：入场模板命中 / 同主线候选（所有时段可见；仅候选，待盘中确认） */}
+      <SetupCandidates action={action} limit={6} />
 
       <div className="phrep-index">
         <h5>大盘分时 <span className="faint">点击板块/个股区看个股分时；指数缩略图 60s 刷新</span></h5>

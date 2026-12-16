@@ -19,7 +19,9 @@ import logging
 #   1 -> 2：theme_lines 增加 concept/members/kind/heat/primary 等字段
 #   2 -> 3：breadth 增加 fail_limit / fail_rate / touched_limit；
 #           leaders 增加 is_limit_up / boards / first_seal（观察池角色判定所需）
-SNAPSHOT_SCHEMA = 3
+#   3 -> 4：rows / _candidates 增加 chg_5d / chg_20d（selection 的追高过滤与位置分
+#           需要；此前 live 里恒为 None，规则实际没上线）
+SNAPSHOT_SCHEMA = 4
 
 log = logging.getLogger(__name__)
 
@@ -295,6 +297,10 @@ _CANDIDATE_FIELDS = (
     # 涨停价（交易所口径）：模板判「已涨停 / 涨停后开板」与目标位都靠它。
     # 少了它，下游只能按昨收自算，而自算会踩两类已知坑（浮点截断、ST 幅度过时）。
     "limit_up_price",
+    # 5 / 20 日涨跌幅（%）：selection 的 MAX_GAIN_5D 追高过滤与 position 打分要用。
+    # 由 _build_snapshot 用 opentdx 批量报价的 CHANGE_5D_PCT / CHANGE_20D_PCT 填充；
+    # 取不到时保留 None（调用方按「缺数据」处理，不编 0）。
+    "chg_5d", "chg_20d",
 )
 
 
@@ -824,6 +830,25 @@ class LiveMarketService:
                 # 无涨跌幅限制（N 字新股）→ 置 0，seal_stats 会跳过。
                 "limit_up_price": 0.0 if no_limit else lu_price,
             })
+
+        # 5 / 20 日涨跌幅：selection 的追高过滤与位置分需要；快照原始行没有这两个
+        # 字段。opentdx 批量报价有现成列，一次 80 只，全市场 ~1.5s；失败则保留
+        # None（下游按缺数据处理），不影响快照主链路。D15-30。
+        try:
+            from kagent.strategy import history_data as _history_data
+
+            _gains = _history_data.batch_change([r["code"] for r in rows], c)
+            for r in rows:
+                g = _gains.get(r["code"]) or {}
+                r["chg_5d"] = g.get("chg_5d")
+                r["chg_20d"] = g.get("chg_20d")
+        except Exception as exc:  # noqa: BLE001 - 多日涨幅只是选股增强项
+            from kagent.runtime import faults
+
+            faults.record("live.snapshot.chg5d20d", exc, kind="degraded")
+            for r in rows:
+                r.setdefault("chg_5d", None)
+                r.setdefault("chg_20d", None)
 
         chgs = [r["chg"] for r in rows]
         total_amount = sum(r["amount"] for r in rows)

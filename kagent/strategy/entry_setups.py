@@ -219,6 +219,77 @@ def _with_iv_evidence(base_score: float, ev: dict | None,
     return round(score, 1), f"区间证据 {ev.get('verdict')}：{names}（得分 {sign}{delta:.1f}）"
 
 
+def _main_net_yi_of(row: dict) -> float | None:
+    """主力净流入（亿元）：外层字段优先，其次元字段；都没有 = None（不猜 0）。"""
+    if row.get("main_net_yi") is not None:
+        return _f(row.get("main_net_yi"))
+    if row.get("main_net_amount") is not None:
+        return _f(row.get("main_net_amount")) / 1e8
+    return None
+
+
+def _mv_yi_of(row: dict) -> float | None:
+    """总市值（亿元）：``total_market_cap_ab`` 原值优先（元→亿），其次 ``mv_yi``。"""
+    if row.get("total_market_cap_ab") is not None:
+        return _f(row.get("total_market_cap_ab")) / 1e8
+    if row.get("mv_yi") is not None:
+        return _f(row.get("mv_yi"))
+    return None
+
+
+def cheap_setup_candidate(row: dict) -> bool:
+    """不读日 K 的粗筛：这只有没有可能命中任一入场模板（决定是否值得补日 K）。
+
+    D15-30：旧 ``_setups_for`` 的预筛是 ``chg < 0 → 跳过`` + ``vol_ratio > 0``，
+    与两个模板各自的真实条件不一致——回踩模板允许 ``chg > -6%``、要求
+    ``vol_ratio ≤ 0.8``，却被``selection`` 的 ``vol_ratio ≥ 1`` 和这条 ``chg < 0``
+    在更早的环节滤死，live 从未命中过回踩。这里按模板各自条件做「廉价可能集」：
+
+    - 中军：2% ≤ chg < 涨停幅×55%、量比 1.2–3.0、主力净流入 > 0（缺数据不排除）、
+      市值 ≥ 30 亿、成交额 ≥ 2 亿、非涨停/开板、非 ST/北交；
+    - 回踩：chg > -6%、量比 ≤ 0.8（20 日回撤需要日 K，留到 ``evaluate_setup``）。
+
+    返回 True 只说明「值得补日 K」；最终是否命中仍由 :func:`evaluate_setup` 裁决，
+    本条不改变任何阈值、不替代最终闸门。
+    """
+    code = str(row.get("code") or "")
+    name = str(row.get("name") or "")
+    if not code or is_st(name) or board_of(code) == "BJ":
+        return False
+    pre = _f(row.get("pre_close"))
+    close = _f(row.get("close"))
+    if pre <= 0 or close <= 0:
+        # 关键字段缺失时无法在日 K 前裁决——交给 evaluate_setup 去拒并给理由，
+        # 不在粗筛里静默丢掉（与「缺数据不猜」同向；也兼容只传部分字段的调用方）。
+        return True
+    lu = limit_up_price_of(row)
+    lu_known = lu > 0
+    if lu_known and close >= lu - 0.011:
+        return False
+    high = _f(row.get("high"))
+    if high > 0 and lu_known and high >= lu - 0.011:
+        return False
+    amount_yi = _f(row.get("amount_yi"), _f(row.get("amount")) / 1e8)
+    if amount_yi < MIN_AMOUNT_YI:
+        return False
+    vol_ratio = _f(row.get("vol_ratio"))
+    if vol_ratio <= 0:          # 缺量比不能当成「缩量」放行（回踩）或「放量」（中军）
+        return False
+    chg = round((close / pre - 1) * 100, 2)
+    cap_pct = true_limit_pct(code, name) * 100.0
+    main_net_yi = _main_net_yi_of(row)
+    mv_yi = _mv_yi_of(row)
+    zj = (
+        chg >= ZJ_MIN_CHG
+        and chg < cap_pct * ZJ_EXTEND_RATIO
+        and ZJ_MIN_VOL_RATIO <= vol_ratio <= ZJ_MAX_VOL_RATIO
+        and (main_net_yi is None or main_net_yi > 0)
+        and mv_yi is not None and mv_yi >= ZJ_MIN_MV_YI
+    )
+    pb = chg >= PB_MIN_CHG and vol_ratio <= PB_MAX_VOL_RATIO
+    return bool(zj or pb)
+
+
 def evaluate_setup(row: dict, *, sector_limit_ups: int = 0,
                    allow_missing_mv: bool = False,
                    iv_evidence: dict | None = None) -> tuple[Setup | None, str]:
@@ -271,12 +342,7 @@ def evaluate_setup(row: dict, *, sector_limit_ups: int = 0,
     # 用户看到的是「资金在跑」，真相是「这一项没取到」。
     # 回测（历史日 K 没有主力资金字段）里这条会把**每一只**候选都淘汰，
     # 2026-12-14 实测：60 个候选 → 中军模板命中 0。
-    if row.get("main_net_yi") is not None:
-        main_net_yi = _f(row.get("main_net_yi"))
-    elif row.get("main_net_amount") is not None:
-        main_net_yi = _f(row.get("main_net_amount")) / 1e8
-    else:
-        main_net_yi = None       # 缺数据：不淘汰，但**不参与打分**
+    main_net_yi = _main_net_yi_of(row)
     # 市值：优先 raw 字段，其次快照里已换算好的 ``mv_yi``（单位：亿）。
     #
     # ⚠️ 缺陷来源（P0-3a）：候选池 ``snap["_candidates"]`` 只挑了部分键，
@@ -284,12 +350,7 @@ def evaluate_setup(row: dict, *, sector_limit_ups: int = 0,
     # 「市值 0 亿 < 30 亿」——2026-12-14 实测 24/24 候选全灭，入场模板从未生效。
     # 现在兼容 ``mv_yi``；而「字段缺失」与「市值真的很小」必须分开报告：
     # 前者是没取到数（不能当成「这票不是中军」），后者才是真淘汰。
-    if row.get("total_market_cap_ab") is not None:
-        mv_yi = _f(row.get("total_market_cap_ab")) / 1e8
-    elif row.get("mv_yi") is not None:
-        mv_yi = _f(row.get("mv_yi"))
-    else:
-        mv_yi = None
+    mv_yi = _mv_yi_of(row)
     cap_pct = true_limit_pct(code, name) * 100.0
 
     setups: list[tuple[Setup, float]] = []
@@ -349,7 +410,7 @@ def evaluate_setup(row: dict, *, sector_limit_ups: int = 0,
                     amount_yi=round(amount_yi, 2), vol_ratio=round(vol_ratio, 2),
                     main_net_yi=(None if main_net_yi is None else round(main_net_yi, 2)),
                     entry=round(close, 2),
-                    stop=stop, target=target, risk_reward=rr, score=score,
+                    stop=stop, target=round(target, 2), risk_reward=rr, score=score,
                     parts={"fund": round(fund_s, 3), "volume": round(vol_s, 3),
                            "mv": round(mv_s, 3),
                            "fund_missing": main_net_yi is None,
@@ -475,7 +536,8 @@ def rank(setups: list[Setup], limit: int = 5) -> list[Setup]:
 
 
 __all__ = ["ZHONGJUN", "PULLBACK", "Setup", "evaluate_setup", "rank",
-           "limit_up_price_of", "enrich_with_kline", "MIN_RR"]
+           "limit_up_price_of", "enrich_with_kline", "cheap_setup_candidate",
+           "MIN_RR"]
 
 
 def enrich_with_kline(row: dict, kline: list[dict], *, lookback: int = 20,

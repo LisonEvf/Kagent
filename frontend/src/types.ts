@@ -796,9 +796,38 @@ export interface Playbook {
       code: string; name: string; chg: number; close: number; amount_yi: number
       vol_ratio: number; main_net_yi: number; score: number; reasons: string[]
     }>
+    /** 入场模板命中：中军蓄势 / 回踩确认（RR≥2，已按 score 排序） */
+    setups?: {
+      available?: boolean
+      items?: Array<{
+        code: string; name: string; kind: string
+        chg: number; close: number; amount_yi: number; vol_ratio: number
+        main_net_yi: number | null
+        entry: number; stop: number; target: number
+        risk_reward: number; score: number
+        reasons: string[]
+        entry_zone?: number[]
+        actionability?: {
+          level: string; label: string; tradable: boolean
+          entry_unreachable?: boolean; reasons?: string[]
+        }
+      }>
+      by_kind?: Record<string, number>
+      scanned_n?: number
+      passed_n?: number
+      coarse_n?: number
+      truncated_n?: number
+      output_truncated_n?: number
+      kline_failed_n?: number
+      rejected_sample?: string[]
+      note?: string
+    }
     rejected_sample?: string[]
     basis?: string
     note?: string
+    /** true = 当前剧本不允许开仓/预算为 0，候选只能观察，不是可购买清单 */
+    watch_only?: boolean
+    hot_members_n?: number
   }
   regime: RegimePayload
   gate: GatePayload

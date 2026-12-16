@@ -47,6 +47,8 @@ export function PhaseJudgement({ data, phase }: {
   const pb = action?.playbook
   const holdings = action?.holdings ?? []
   const plans = action?.plans ?? []
+  // 剧本不允许开仓（HOLD_ONLY / 预算 0）时，计划只能叫「观察」，不能叫建仓建议。
+  const canOpen = pb ? (pb.can_open_new !== false && (pb.max_total ?? 0) > 0) : true
 
   const rows: Row[] = []
   for (const h of holdings) {
@@ -70,10 +72,11 @@ export function PhaseJudgement({ data, phase }: {
   for (const p of plans) {
     const act = p.actionability
     const tradable = act?.tradable !== false
+    const actionable = canOpen && tradable
     rows.push({
       key: `p-${p.code}`, kind: 'plan', code: p.code, name: p.name,
-      word: `${tradable ? '建仓建议' : '建仓观察'} · ${p.stance || '计划'}`,
-      tone: tradable ? 'up' : 'amber',
+      word: `${actionable ? '建仓建议' : '建仓观察'} · ${p.stance || '计划'}`,
+      tone: actionable ? 'up' : 'amber',
       chg: p.chg,
       levels: [
         { k: '买点', v: `${p.entry.zone[0]}–${p.entry.zone[1]}` },
@@ -86,7 +89,6 @@ export function PhaseJudgement({ data, phase }: {
     })
   }
 
-  const canOpen = pb?.can_open_new !== false
   const constraint = (win?.do ?? []).slice(0, 2)
 
   return (
@@ -95,7 +97,7 @@ export function PhaseJudgement({ data, phase }: {
         <b>当前时段 · {label} 的具体判断</b>
         <span className="faint">
           {rows.length > 0
-            ? `${rows.filter((r) => r.kind === 'hold').length} 条持仓处置 · ${rows.filter((r) => r.kind === 'plan').length} 条建仓建议`
+            ? `${rows.filter((r) => r.kind === 'hold').length} 条持仓处置 · ${rows.filter((r) => r.kind === 'plan').length} 条${canOpen ? '建仓建议' : '计划观察'}`
             : '此刻没有持仓/计划 · 按上面的时段约束执行'}
         </span>
         <span className="grow" />

@@ -243,7 +243,7 @@ def build_playbook(
     """
     plans = plans or []
     holdings = holdings or []
-    alternatives = alternatives or {}
+    alternatives = dict(alternatives or {})
     when = _when(trading)
     scope = "现在（盘中）" if trading else "下一次开盘"
 
@@ -418,6 +418,13 @@ def build_playbook(
         gaps.append("判断卡之间存在分歧，仓位已按 50% 折扣处理")
     if not alternatives.get("items") and blocked:
         gaps.append("同主线可购买候选为空——可能是主线内全部封板，也可能是取数失败")
+
+    # D15-30：「同主线可购买候选」只在剧本真的允许开仓且预算>0 时才成立；
+    # HOLD_ONLY / NO_TRADE / 预算 0 时它们只是观察池，不能叫「可购买」。
+    # 前端与调用方以该字段决定文案；不改任何选股/仓位阈值。
+    alternatives["watch_only"] = bool(
+        (not can_open) or max_total <= 0 or action in (ACTION_HOLD, ACTION_NONE)
+    )
 
     return Playbook(
         action=action,
