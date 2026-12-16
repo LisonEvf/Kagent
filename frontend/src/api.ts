@@ -420,7 +420,11 @@ export const api = {
   searchSymbols(q: string, limit = 20): Promise<{
     q: string
     total: number
-    items: Array<{ code: string; name: string; chg: number | null; close: number | null; amount_yi: number | null; is_limit_up: boolean; sector: string }>
+    items: Array<{
+      code: string; name: string; chg: number | null; close: number | null
+      amount_yi: number | null; is_limit_up: boolean; sector: string
+      kind?: 'stock' | 'etf'
+    }>
   }> {
     return request(`/api/v2/search?q=${encodeURIComponent(q)}&limit=${limit}`)
   },

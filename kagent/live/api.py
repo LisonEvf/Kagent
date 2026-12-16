@@ -3022,16 +3022,26 @@ def search_symbols(q: str = Query(default="", max_length=24),
 
     snap = get_service().market_snapshot()
     rows = snap.get("_rows") or []
-    if not rows:
+    # ETF 是单独的行情列表，不能并进全 A 的 _rows（会污染宽度 / 涨停统计）。
+    # ETF 取数失败只降级为「本次只搜 A 股」，不影响原来的搜索。
+    etfs: list[dict] = []
+    try:
+        etfs = get_service().etf_rows() or []
+    except Exception as exc:  # noqa: BLE001 - 增强项失败不影响 A 股搜索
+        from kagent.runtime import faults as _faults
+        _faults.record("live.search.etf", exc, kind="degraded")
+    if not rows and not etfs:
         return {"q": kw, "items": [], "total": 0, "note": "快照尚未就绪"}
 
     low = kw.lower()
     scored: list[tuple[int, float, dict]] = []
-    for r in rows:
+    seen: set[str] = set()
+    for r in [*rows, *etfs]:
         code = str(r.get("code") or "")
         name = str(r.get("name") or "")
-        if not code:
+        if not code or code in seen:
             continue
+        seen.add(code)
         nl = name.lower()
         if code == kw:
             rank = 0
@@ -3053,6 +3063,7 @@ def search_symbols(q: str = Query(default="", max_length=24),
             "amount_yi": r.get("amount_yi"),
             "is_limit_up": bool(r.get("is_limit_up")),
             "sector": r.get("sector") or "",
+            "kind": r.get("kind") or "stock",
         }))
 
     scored.sort(key=lambda x: (x[0], -x[1]))

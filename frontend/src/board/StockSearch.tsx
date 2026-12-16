@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import { pct, toneOf } from '../format'
+import { useDismiss } from '../useDismiss'
 import { IconSearch } from './Icons'
 
 interface Hit {
@@ -21,6 +22,7 @@ interface Hit {
   amount_yi: number | null
   is_limit_up: boolean
   sector: string
+  kind?: 'stock' | 'etf'
 }
 
 export function StockSearch({ onPick, onClose }: {
@@ -34,6 +36,8 @@ export function StockSearch({ onPick, onClose }: {
   const [active, setActive] = useState(0)
   const [err, setErr] = useState('')
   const inputRef = useRef<HTMLInputElement | null>(null)
+  const panelRef = useRef<HTMLDivElement | null>(null)
+  useDismiss(panelRef, onClose)
 
   useEffect(() => { inputRef.current?.focus() }, [])
 
@@ -64,12 +68,10 @@ export function StockSearch({ onPick, onClose }: {
     if (e.key === 'ArrowDown') { e.preventDefault(); setActive((i) => Math.min(hits.length - 1, i + 1)) }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((i) => Math.max(0, i - 1)) }
     else if (e.key === 'Enter') { e.preventDefault(); const h = hits[active]; if (h) pick(h) }
-    else if (e.key === 'Escape') { e.preventDefault(); onClose() }
   }
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="searchwrap" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="搜索标的">
+    <div ref={panelRef} className="searchwrap" role="dialog" aria-label="搜索标的">
         <div className="searchbar">
           <span className="mag"><IconSearch size={16} /></span>
           <input
@@ -77,7 +79,7 @@ export function StockSearch({ onPick, onClose }: {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={onKeyDown}
-            placeholder="代码或名称，如 300308 / 中际 / 银行"
+            placeholder="代码或名称，如 300308 / 中际 / 沪深300ETF"
             aria-label="搜索标的"
           />
           {loading && <span className="faint">查询中…</span>}
@@ -86,7 +88,7 @@ export function StockSearch({ onPick, onClose }: {
         </div>
 
         <div className="hitlist">
-          {!q && <div className="cmp-empty">输入代码或名称即可搜索全市场（↑↓ 选择，Enter 打开）</div>}
+          {!q && <div className="cmp-empty">输入代码或名称即可搜索全市场 A 股 + ETF（↑↓ 选择，Enter 打开）</div>}
           {q && !loading && hits.length === 0 && <div className="cmp-empty">没有匹配「{q}」的标的</div>}
           {err && <div className="cmp-empty">搜索失败：{err}</div>}
           {hits.map((h, i) => (
@@ -101,13 +103,14 @@ export function StockSearch({ onPick, onClose }: {
               <span className={`ch mono ${toneOf(h.chg ?? 0)}`}>
                 {h.chg == null ? '待开盘' : pct(h.chg)}
               </span>
-              {h.is_limit_up && <span className="lu">涨停</span>}
+              {h.kind === 'etf'
+                ? <span className="lu etf">ETF</span>
+                : h.is_limit_up && <span className="lu">涨停</span>}
               {h.sector && <span className="sec">{h.sector}</span>}
               <span className="amt faint">{h.amount_yi != null ? `${h.amount_yi.toFixed(1)}亿` : ''}</span>
             </button>
           ))}
         </div>
-      </div>
     </div>
   )
 }

@@ -163,7 +163,17 @@ STOCK = {
 
 class StubService:
     def market_snapshot(self, force: bool = False) -> dict:
-        return make_snapshot()
+        snap = make_snapshot()
+        # /api/v2/search 只读快照的 _rows（内部字段，不进响应体）
+        snap["_rows"] = [
+            {"code": "300308", "name": "中际旭创", "chg": 19.98, "close": 516.15,
+             "amount": 33_397_000_000.0, "amount_yi": 333.97, "is_limit_up": True,
+             "sector": "5G概念"},
+            {"code": "300502", "name": "新易盛", "chg": 20.0, "close": 226.84,
+             "amount": 26_924_000_000.0, "amount_yi": 269.24, "is_limit_up": True,
+             "sector": "5G概念"},
+        ]
+        return snap
 
     def stock(self, code: str, chip_window: int | None = None) -> dict:
         """替身签名必须与真实 ``LiveMarketService.stock`` 一致。
@@ -174,6 +184,11 @@ class StubService:
         看起来像网络/数据问题，其实是桩没跟上接口。
         """
         return STOCK
+
+    def etf_rows(self) -> list[dict]:
+        return [{"code": "510300", "name": "沪深300ETF华泰柏瑞", "chg": 0.35,
+                 "close": 4.12, "amount": 1_200_000_000.0, "amount_yi": 12.0,
+                 "is_limit_up": False, "sector": "", "kind": "etf"}]
 
 
 # --------------------------------------------------------------- 判断卡
@@ -862,6 +877,29 @@ def test_api_judgements_lite(client: TestClient):
     assert len(body["judgements"]) == 5   # A3 起含轮动卡（J-05）
     for j in body["judgements"]:
         assert {"id", "title", "status", "confidence", "confidence_history"} <= set(j)
+
+
+def test_api_search_merges_etf_with_stock_results(client: TestClient):
+    etf = client.get("/api/v2/search", params={"q": "etf"}).json()
+    assert etf["total"] == 1
+    assert etf["items"][0]["code"] == "510300"
+    assert etf["items"][0]["kind"] == "etf"
+
+    stock = client.get("/api/v2/search", params={"q": "中际"}).json()
+    assert stock["items"][0]["code"] == "300308"
+    assert stock["items"][0]["kind"] == "stock"
+
+
+def test_api_search_keeps_stock_results_if_etf_source_fails(client: TestClient, monkeypatch):
+    def fail() -> list[dict]:
+        raise RuntimeError("ETF source down")
+
+    monkeypatch.setattr(live_api._service, "etf_rows", fail)
+    r = client.get("/api/v2/search", params={"q": "中际"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["items"][0]["code"] == "300308"
+    assert body["items"][0]["kind"] == "stock"
 
 
 def test_api_stock_and_decision(client: TestClient):

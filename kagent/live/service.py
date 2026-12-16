@@ -678,6 +678,42 @@ class LiveMarketService:
                     return disk
         return self.cached(key, ttl, self._build_snapshot)
 
+    def etf_rows(self) -> list[dict]:
+        """全市场搜索用的 ETF 列表（不并入全 A 快照）。
+
+        ``stock_board_members(CATEGORY.ETF)`` 实测 1,800+ 只、约 0.8 秒。
+        它有独立的 ``kind='etf'`` 标记，不进入 breadth / 涨停 / 结构统计，
+        避免影响全 A 的宽度和五档模型。搜索端点按需合并，缓存 120 秒。
+        """
+        return self.cached("search_etf_rows", 120, self._build_etf_rows)
+
+    def _build_etf_rows(self) -> list[dict]:
+        c = self.client()
+        raw = self._retry(
+            lambda: c.stock_board_members(opentdx.CATEGORY.ETF),
+            tries=3, delay=0.6, validate=lambda r: bool(r),
+        ) or []
+        out: list[dict] = []
+        for m in raw:
+            pre = _f(m.get("pre_close"))
+            close = _f(m.get("close"))
+            code = str(m.get("code") or "")
+            name = str(m.get("name") or "").strip()
+            if not code or not name or pre <= 0 or close <= 0:
+                continue
+            out.append({
+                "code": code,
+                "name": name,
+                "chg": _round((close / pre - 1) * 100, 2),
+                "close": close,
+                "amount": _f(m.get("amount")),
+                "amount_yi": _round(_f(m.get("amount")) / 1e8, 2),
+                "is_limit_up": False,
+                "sector": "",
+                "kind": "etf",
+            })
+        return out
+
     def _disk_age(self, key: str) -> float:
         p = self._disk_path(key)
         try:
