@@ -133,7 +133,7 @@ export function VerdictLedger({ onClose }: { onClose: () => void }) {
                     <b>{it.title}</b>
                     <span className={`vl-cf ${it.status}`}>{it.status}</span>
                     {typeof it.confidence === 'number' && (
-                      <span className="mono faint">置信 {it.confidence.toFixed(2)}</span>
+                      <span className="mono faint">证据分 {it.confidence.toFixed(2)}</span>
                     )}
                   </div>
                   <p className="vl-claim">{it.claim}</p>

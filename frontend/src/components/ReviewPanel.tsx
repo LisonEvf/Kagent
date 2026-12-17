@@ -6,7 +6,7 @@
  * 复盘的全部价值都建立在"历史可信"上。实测这套档案确实有不可比的问题：
  *
  * - **结构字段全空**（落盘时没带上当日结构判定）→ "结构变没变"无从判断；
- * - **口径断层**：11-27 平均置信 0.83，12-03 之后稳定在 0.5 →
+ * - **口径断层**：11-27 平均证据分 0.83，12-03 之后稳定在 0.5 →
  *   这是评分尺子变了，不是市场更没方向了；
  * - **盘中轨迹与日终快照混存** → 不分清会把瞬时值当结论。
  *
@@ -241,7 +241,7 @@ export function ReviewPanel({ onClose }: { onClose: () => void }) {
 
               {audit.regime_breaks.length > 0 && (
                 <div className="rv-breaks">
-                  <div className="vl-sec-head"><b>置信度断层（仅供排查）</b></div>
+                  <div className="vl-sec-head"><b>证据分断层（仅供排查）</b></div>
                   {audit.regime_breaks.map((b, i) => (
                     <div className="rv-break" key={i}>
                       {b.from}（{b.from_avg}）→ {b.to}（{b.to_avg}）：{b.note}
@@ -259,7 +259,7 @@ export function ReviewPanel({ onClose }: { onClose: () => void }) {
                       <span className="rv-day-date mono">{d.as_of}</span>
                       <span className={`rv-vd ${v.cls}`}>{v.text}</span>
                       <span className="faint">
-                        卡 {d.cards} · 结构 {d.structure || '空'} · 置信 {d.avg_confidence ?? '—'}
+                        卡 {d.cards} · 结构 {d.structure || '空'} · 证据分 {d.avg_confidence ?? '—'}
                         {d.confidence_drift > 0 && ` · 日内漂移 ${d.confidence_drift}`}
                       </span>
                     </div>

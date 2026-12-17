@@ -3,7 +3,7 @@
  *
  * 每行只回答三件事：
  * 1. 这是什么票（代码/名称）；
- * 2. 现在的结论是什么（动作 + 置信度 + 是不是规则兜底）；
+ * 2. 现在的结论是什么（动作 + 证据分 + 是不是规则兜底）；
  * 3. 什么时候会自动再分析（next_due）。
  *
  * 点击整行进核验面板（与观察池一致）。
@@ -88,7 +88,7 @@ export function WatchListCard({
               </span>
               <span className="sub">
                 <span className="cd">{it.code}</span>
-                <span className="num">{it.has_analysis && it.last_confidence ? `置信` : '未分析'}</span>
+                <span className="num">{it.has_analysis && it.last_confidence ? `证据分` : '未分析'}</span>
                 <span>{dueText(it.next_due_ms)}</span>
                 {it.last_source === 'rules' && <span className="bad">规则版</span>}
               </span>

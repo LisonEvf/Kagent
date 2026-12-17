@@ -127,6 +127,8 @@ class Regime:
             "desc": self.desc,
             "score": self.score,
             "confidence": self.confidence,
+            # W4：confidence 是公式证据分，不是概率；新读取方用这个字段。
+            "evidence_strength": self.confidence,
             "factors": self.factors,
             "evidence": list(self.evidence),
             "warnings": list(self.warnings),
@@ -135,6 +137,11 @@ class Regime:
             "max_total": self.max_total,
             "method_version": self.method_version,
         }
+
+    @property
+    def evidence_strength(self) -> float:
+        """兼容旧 ``confidence`` 字段的语义正名：证据分，不是胜率。"""
+        return self.confidence
 
 
 # ---------------------------------------------------------------- 小工具

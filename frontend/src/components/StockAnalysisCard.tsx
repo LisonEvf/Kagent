@@ -5,7 +5,7 @@
  *   正文 2178 字符 + 多空因素各 6 条 + 不该做 6 条 + 证伪 4 条 + 事实 40 条
  * 全部平铺必然杂乱。所以按「阅读优先级」重排：
  *
- *   ① 一句话结论（verdict）+ 动作徽章 + 置信度   ← 只看这一行也够
+ *   ① 一句话结论（verdict）+ 动作徽章 + 证据分   ← 只看这一行也够
  *   ② 关键数字条（目标/止损/盈亏比/仓位）        ← 最常被问的四个数
  *   ③ 操作清单（不该做的事）                     ← 行动建议，红色醒目
  *   ④ 多空权衡（折叠，默认开）                   ← 为什么这么判断
@@ -124,7 +124,7 @@ export function StockAnalysisCard({
             {meta.label}
           </span>
           <span className="sa-lead-hint" style={{ color: meta.color }}>{meta.hint}</span>
-          <span className="sa-conf num">置信 {analysis.confidence.toFixed(2)}</span>
+          <span className="sa-conf num">证据分 {analysis.confidence.toFixed(2)}</span>
           {analysis.p_bull > 0 && (
             <span className="sa-conf num">多头 {analysis.p_bull.toFixed(2)}</span>
           )}

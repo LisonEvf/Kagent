@@ -104,6 +104,11 @@ def save(date: str, snap: dict, cards: list[dict] | None = None, *,
             "liquidity": liq,
             "size_bias": size,
             "structure": snap.get("structure"),
+            # W4：历史对比必须能看到同一份四维读数及其 unknown/缺失标记，
+            # 不把旧 structure 标签当成唯一历史状态。
+            "market_read": snap.get("market_read"),
+            "legacy_breadth_label": snap.get("legacy_breadth_label"),
+            "sentiment": snap.get("sentiment"),
             "hot_concepts": [{k: h.get(k) for k in ("name", "code", "limit_ups", "count")}
                              for h in (snap.get("hot_concepts") or [])[:6]],
             # leaders 是 deprecated 别名；正名见 active_amount_leaders。
@@ -125,7 +130,9 @@ def save(date: str, snap: dict, cards: list[dict] | None = None, *,
                          "note": (snap.get("rotation") or {}).get("note"),
                          "strong": [s.get("name") for s in ((snap.get("rotation") or {}).get("strong") or [])[:3]],
                          "weak": [s.get("name") for s in ((snap.get("rotation") or {}).get("weak") or [])[:3]]},
-            "judgements": [{k: c.get(k) for k in ("id", "title", "stance", "confidence", "status")}
+            "judgements": [{k: c.get(k) for k in
+                            ("id", "title", "stance", "confidence",
+                             "evidence_strength", "status")}
                            for c in (cards or [])],
         }
         DIR.mkdir(parents=True, exist_ok=True)

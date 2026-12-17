@@ -1043,6 +1043,9 @@ def _bootstrap(snap: dict, cards: list[dict] | None = None) -> dict:
         "market": {
             "date": snap["as_of"],
             "structure": snap["structure"],
+            # W4：仅 reference_only；主读数看四维 market_read（无综合分）。
+            "legacy_breadth_label": snap.get("legacy_breadth_label") or {},
+            "market_read": snap.get("market_read") or {},
             "tone": ("ATTACK" if snap["structure"]["type"] in ("情绪高潮", "普涨", "抱团") else
                      "DEFEND" if snap["structure"]["type"] in
                      ("撤退", "高潮退潮", "高位杀跌") else "OBSERVE"),
@@ -1241,7 +1244,7 @@ def _revise_from_falsification(card: dict, snap: dict) -> dict | None:
 
     1. 修正方向取该卡的 ``counterpart``（同轴对立面）——它代表"如果原判错，
        数据支持的另一面是什么"；
-    2. 置信度直接取 ``1 − 原置信度``（同轴互补，与 A5 的定义一致）；
+    2. 证据分直接取 ``1 − 原证据分``（仅作同轴展示互补，不是概率）；
     3. claim 里带入**证伪时点的真实数值**，保证新结论也是可追溯的。
     """
     cp = card.get("counterpart") or {}
@@ -1252,6 +1255,8 @@ def _revise_from_falsification(card: dict, snap: dict) -> dict | None:
     evidence = "；".join(f"{h['text']}（{h['detail']}）" for h in hits[:2])
     b = snap.get("breadth") or {}
     liq = snap.get("liquidity") or {}
+    _ev = round(1.0 - float(
+        card.get("evidence_strength", card.get("confidence")) or 0.5), 3)
     return {
         "title": cp.get("title") or f"修正：{card.get('title')}",
         "claim": (
@@ -1261,7 +1266,9 @@ def _revise_from_falsification(card: dict, snap: dict) -> dict | None:
             f"按最新事实改判为「{cp.get('title') or '方向待定'}」。"
         ),
         "stance": cp.get("stance") or "OBSERVE",
-        "confidence": round(1.0 - float(card.get("confidence") or 0.5), 3),
+        "evidence_strength": _ev,
+        # 兼容旧读取：同值是展示互补，不是另一面胜率。
+        "confidence": _ev,
         "source": "recomputed_from_falsification",
     }
 
@@ -2697,6 +2704,8 @@ def _market_block(snap: dict) -> dict:
         "market": {
             "date": snap["as_of"],
             "structure": snap["structure"],
+            "legacy_breadth_label": snap.get("legacy_breadth_label") or {},
+            "market_read": snap.get("market_read") or {},
             "tone": ("ATTACK" if snap["structure"]["type"] in ("情绪高潮", "普涨", "抱团") else
                      "DEFEND" if snap["structure"]["type"] in
                      ("撤退", "高潮退潮", "高位杀跌") else "OBSERVE"),

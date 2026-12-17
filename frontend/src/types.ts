@@ -96,21 +96,57 @@ export interface Breadth {
  */
 export interface SentimentCycle {
   available: boolean
-  phase: 'ice' | 'warmup' | 'hot' | 'overheat' | 'cooling' | null
-  score: number | null
+  phase: 'ice' | 'warmup' | 'hot' | 'overheat' | 'cooling' | 'unknown' | null
+  /** W4：阶段序码（标签枚举，不是0-100强度分/概率） */
+  stage_level?: number | null
+  /** @deprecated W4 前的固定标签分；不可再读作强度/概率 */
+  score?: number | null
   description: string
+  conditions?: Record<string, 'matched' | 'not_matched' | 'unavailable'>
+  missing_conditions?: string[]
   metrics: {
-    promotion_rate: number
-    loss_effect: number
-    limit_down_seal: number
-    consecutive_limit_up: number
-    breadth_ratio: number
-    fail_rate: number
+    promotion_rate: number | null
+    loss_effect: number | null
+    limit_down_seal: number | null
+    consecutive_limit_up: number | null
+    breadth_ratio: number | null
+    fail_rate: number | null
   } | null
   /** 缺失的关键指标名（available=false 时非空） */
   missing: string[]
   /** 参与了判定、但数据源未提供完整支持的指标 */
   degraded?: string[]
+}
+
+/** W4：四维市场读数；没有综合分，不产生动作（动作只在 playbook）。 */
+export interface MarketReadDimension {
+  available: boolean
+  state: string
+  label: string
+  facts: Record<string, any>
+  missing?: string[]
+  note?: string
+  degraded?: string[]
+  condition_states?: Record<string, string>
+}
+
+export interface MarketRead {
+  version: string
+  as_of: string
+  available: boolean
+  complete: boolean
+  dimensions: {
+    breadth: MarketReadDimension
+    sentiment: MarketReadDimension
+    liquidity: MarketReadDimension
+    mainline_style: MarketReadDimension
+  }
+  missing: string[]
+  decision_entry: 'playbook'
+  is_decision: false
+  no_composite_score: true
+  note: string
+  reference_only?: Record<string, any>
 }
 
 /** 板块轮动追踪（今日 vs 昨日排名变化）。 */
@@ -221,6 +257,15 @@ export interface Market {
     leaders_n?: number
   }
   role_definition_version?: string
+  /** W4：四维事实读数（无综合分，不是动作） */
+  market_read?: MarketRead
+  /** W4：旧宽度标签仅参考，不是主结构标签 */
+  legacy_breadth_label?: {
+    type?: string
+    reasons?: string[]
+    source?: string
+    reference_only?: boolean
+  }
   /** 题材线：市场自己的共动结构切出来的主线，**每条线各有各的龙头**。
    *  取代旧的"全市场只有一个 leaders 列表 + 按下标分配角色"。 */
   theme_lines?: ThemeLinesBlock
@@ -270,7 +315,7 @@ export interface ThemeLine {
   leaders?: ThemeRole[]
   leader_scope?: 'line'
   leader_status?: 'ok' | 'no_limit_up' | 'unknown'
-  /** 凝聚低于 MIN_COHESION：低置信观察，不是主线 */
+  /** 凝聚低于 MIN_COHESION：低证据分观察，不是主线 */
   low_confidence?: boolean
   /** 该线**全部**成分（含未入选角色的），按涨幅降序；UI 成员列表用 */
   members?: ThemeRole[]
@@ -471,11 +516,12 @@ export interface Judgement {
   }
   narrative_source: 'template' | 'llm'
   fallback_used: boolean
-  /** A5（D7-25）：同轴对立面。confidence = 1 − 主卡置信度。 */
+  /** A5（D7-25）：同轴对立面。W4 起只有 display_complement，仅供展示、非概率、不参与门控。 */
   counterpart?: {
     stance: Stance
     title: string
-    confidence: number
+    display_complement: number
+    display_only: true
     rule: string
   } | null
   llm?: {
@@ -984,7 +1030,7 @@ export interface HistoryDayDetail {
   outcomes: HistoryOutcome[]
   signals: Record<string, { n: number; names: string[] }>
   trades: { n?: number; buy_n?: number; sell_n?: number; buy_amount?: number; sell_amount?: number }
-  /** 当日盘中轨迹（D12-04）：某张卡在盘中的姿态/置信度变化 */
+  /** 当日盘中轨迹（D12-04）：某张卡在盘中的姿态/证据分变化 */
   trail?: HistoryTrail[]
   warnings: string[]
 }

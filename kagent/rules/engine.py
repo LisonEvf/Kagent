@@ -54,8 +54,11 @@ class RuleEngine:
     """
 
     def __init__(self, thresholds: dict | None = None) -> None:
-        # 默认阈值（plan §6.1）；生产环境从语义记忆读取，人工确认后生效
-        self.t = {
+        # 默认阈值（plan §6.1）；W4 起走 threshold_config（可覆盖）而不是只在
+        # 本类里写死。这里的 dict 是缺 key / 缺配置时的文档化兜底。
+        from kagent.rules.thresholds import threshold_config
+
+        _defaults = {
             # ---- 绝对家数额度（无 total_count 时的兜底口径）----
             "puzhang_advance": 3500,   # 普涨：上涨家数
             "puzhang_limit_up": 60,    # 普涨：涨停家数
@@ -87,6 +90,11 @@ class RuleEngine:
             "tuicui_limit_down_ratio": 0.0018,   # ≈ 10/5500
             "yaogu_limit_up_ratio": 0.0073,      # ≈ 40/5500
             "hunxao_limit_up_ratio": 0.0073,     # ≈ 40/5500
+        }
+        self.t = {
+            k: (threshold_config(f"rule.structure.{k}", v) if
+                threshold_config(f"rule.structure.{k}", v) is not None else v)
+            for k, v in _defaults.items()
         }
         if thresholds:
             self.t.update(thresholds)
@@ -168,6 +176,16 @@ class RuleEngine:
         D11-06：按标签做统计（如「reversal 日次日胜率」）时，应当用 ``matched``
         而不是 ``structure_type``——否则高优先级的 OR 规则会吸走其它档的样本。
         """
+        if not any((snapshot.total_count, snapshot.limit_up, snapshot.limit_down,
+                    snapshot.fail_limit, snapshot.advance_count,
+                    snapshot.decline_count)):
+            # W4：空横截面不是「撤退」，也不是任何结构；没有数据就不可用。
+            return RuleResult(
+                structure_type="range_bound", evidence_strength=0.0,
+                missing_inputs=["breadth"], rule_hits=[], reasoning_chain=[],
+                matched=[], basis=self._basis(snapshot), reference_only=True,
+                available=False,
+            )
         hits: list[RuleHit] = []
         steps: list[ReasoningChainStep] = []
 
@@ -180,7 +198,7 @@ class RuleEngine:
         base = self._base_confidence(st, snapshot, max_boards, top_sector_limit_up)
         confidence = max(0.0, min(1.0, base - 0.15 * len(missing)))
         return RuleResult(
-            structure_type=st, confidence=confidence, missing_inputs=missing,
+            structure_type=st, evidence_strength=confidence, missing_inputs=missing,
             rule_hits=hits, reasoning_chain=steps,
             matched=matched, basis=self._basis(snapshot),
         )
@@ -380,7 +398,7 @@ class RuleResult:
     """
 
     structure_type: STRUCTURE_TYPE
-    confidence: float = 0.0
+    evidence_strength: float = 0.0
     missing_inputs: list[str] = field(default_factory=list)
     rule_hits: list[RuleHit] = field(default_factory=list)
     reasoning_chain: list[ReasoningChainStep] = field(default_factory=list)
@@ -388,6 +406,14 @@ class RuleResult:
     matched: list[str] = field(default_factory=list)
     # 阈值口径：ratio=按占比判定 / absolute=按绝对家数判定（缺 total_count）
     basis: str = "absolute"
+    #: W4：结构标签是证据参考，不是动作入口；动作只由 playbook 给出。
+    reference_only: bool = True
+    available: bool = True
+
+    @property
+    def confidence(self) -> float:
+        """已弃用旧名；语义是证据强度，不是概率。"""
+        return self.evidence_strength
 
     def __post_init__(self) -> None:
         if not self.matched:

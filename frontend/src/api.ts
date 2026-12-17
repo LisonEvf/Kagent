@@ -402,7 +402,8 @@ export interface SelfContextBrief {
     available?: boolean
     phase?: string | null
     phase_cn?: string | null
-    score?: number | null
+    stage_level?: number | null
+    conditions?: Record<string, string>
     description?: string
     structure?: string
     structure_reasons?: string[]

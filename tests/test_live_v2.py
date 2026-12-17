@@ -328,8 +328,18 @@ def test_every_card_has_counterpart():
         assert cp is not None, f"{c['id']} 缺 counterpart"
         assert cp["stance"] in ("ATTACK", "DEFEND", "OBSERVE")
         assert cp["title"]
-        # 同轴互补：两面置信度之和为 1
-        assert abs(cp["confidence"] + c["confidence"] - 1.0) < 1e-9
+        # W4：只保留展示互补，不再叫 confidence，也不代表概率/不参与门控。
+        assert "confidence" not in cp
+        assert cp["display_only"] is True
+        assert abs(cp["display_complement"]
+                   - (1.0 - c["evidence_strength"])) < 1e-9
+        assert "不参与门控" in cp["rule"]
+
+
+def test_cards_expose_evidence_strength_alias_not_probability():
+    for c in build_judgements(make_snapshot()):
+        assert c["evidence_strength"] == c["confidence"]
+        assert c["confidence_deprecated"] is True
 
 
 def test_counterpart_is_logical_opposite():
@@ -794,8 +804,8 @@ def test_classify_ebb_after_euphoria():
     """
     b = {"up": 1500, "down": 3800, "flat": 200, "n": 5500, "limit_up": 60,
          "limit_down": 25, "up_ratio": 0.273, "median": -1.8}
-    # 旧口径保持向后兼容
-    assert classify_structure(b, 0.59, -2.4)[0] == "混沌"
+    # W4：旧宽度标签里「没有明确命中」回落为震荡，不再默认混沌。
+    assert classify_structure(b, 0.59, -2.4)[0] == "震荡"
     # 新口径：识别退潮，并给出可追溯理由
     t, reasons = classify_structure(b, 0.59, -2.4, tech_chg=-3.77, prev_limit_up=534)
     assert t == "高潮退潮"

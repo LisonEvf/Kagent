@@ -1193,20 +1193,58 @@ class LiveMarketService:
             _prev_lu = None
             # 缺昨日涨停家数 → 防御判据少一条，结构判定可靠性下降
             degrade_reasons.append("昨日涨停家数缺失")
-        structure, structure_reasons = classify_structure(
+        # W4：旧宽度标签降级为 reference_only。结构标签唯一来源是 RuleEngine，
+        # 且两者都只是「参考」，动作只由 playbook 生成。
+        legacy_label, legacy_reasons = legacy_breadth_label(
             breadth, liq_ratio, spread, tech_chg=tech_chg, prev_limit_up=_prev_lu)
-        # D11-04：把「全市场只数」交给规则引擎，让家数阈值可以换算成占比。
-        # 这一步以前缺失，导致 RuleEngine 永远走 absolute 口径。
+
+        from kagent.live.market_read import RULE_STRUCTURE_LABEL
+
+        _streak_max = max(boards_by_code.values()) if boards_by_code else 0
+        structure_ref: dict | None = None
+        rule_tags: list[str] = []
+        rule_basis = "unavailable"
+        structure = "未知"
+        structure_reasons: list[str] = ["市场宽度不可用，结构标签不判定"]
+        structure_code = "unknown"
+        structure_evidence: float | None = None
+        structure_missing: list[str] = ["breadth"]
+        structure_available = False
         try:
             from kagent.rules.engine import RuleEngine
 
             rr = RuleEngine().evaluate_all(
-                _snapshot_for_rules(breadth, structure), max_boards=0,
+                _snapshot_for_rules(breadth, legacy_label,
+                                    large_cap_change=_zz_c, small_cap_change=_s50_c,
+                                    large_small_diff=spread),
+                max_boards=_streak_max,
                 top_sector_limit_up=hot_concepts[0]["limit_ups"] if hot_concepts else 0)
             rule_tags, rule_basis = rr.matched, rr.basis
+            structure_available = bool(rr.available)
+            structure_code = rr.structure_type if rr.available else "unknown"
+            structure = (RULE_STRUCTURE_LABEL.get(structure_code, structure_code)
+                         if rr.available else "未知")
+            structure_reasons = [hit.detail for hit in rr.rule_hits
+                                 if hit.result and hit.detail]
+            structure_evidence = rr.evidence_strength
+            structure_missing = list(rr.missing_inputs)
+            structure_ref = {
+                "code": structure_code,
+                "label": structure,
+                "source": "RuleEngine.evaluate_all",
+                "matched": list(rr.matched),
+                "basis": rr.basis,
+                "evidence_strength": rr.evidence_strength,
+                "missing_inputs": list(rr.missing_inputs),
+                "available": bool(rr.available),
+                "reference_only": True,
+            }
         except Exception as _exc:  # noqa: BLE001 - 规则引擎异常不阻断快照
+            from kagent.runtime import faults
+
             faults.record("live.snapshot.rule_engine", _exc)
-            rule_tags, rule_basis = [structure], "unavailable"
+            structure_ref = None
+            rule_tags, rule_basis = [], "unavailable"
 
         snap = {
             "as_of": daily[-1]["d"] if daily else datetime.now().strftime("%Y-%m-%d"),
@@ -1256,12 +1294,23 @@ class LiveMarketService:
             "size_bias": {"spread": spread, "state": size_state,
                           "small": _zz_c, "large": _s50_c},
             "structure": {"type": structure, "reasons": structure_reasons,
-                          # D14-01：type 由 classify_structure 判定；规则引擎只提供
-                          # 「命中标签」旁证。此前这里写死 "rules:R_STRUCT_01..06"，
-                          # 等于把一个宽度口径的结论挂到规则引擎名下——两者会不一致。
-                          "decided_by": "classify_structure",
+                          # W4：唯一结构标签来源是 RuleEngine；旧宽度标签降为
+                          # reference_only，不能冒充「结构判定」。
+                          "code": structure_code,
+                          "decided_by": "RuleEngine.evaluate_all",
                           # D11-06：全部命中标签（多标签）+ 阈值口径（ratio/absolute）
-                          "matched": rule_tags, "basis": rule_basis},
+                          "matched": rule_tags, "basis": rule_basis,
+                          "evidence_strength": structure_evidence,
+                          "missing_inputs": structure_missing,
+                          "available": structure_available,
+                          "reference_only": True,
+                          "legacy_breadth_label": legacy_label},
+            "legacy_breadth_label": {
+                "type": legacy_label,
+                "reasons": legacy_reasons,
+                "source": "legacy_breadth_label",
+                "reference_only": True,
+            },
             "limit_up_premium": premium,
             # 策略层（kagent.strategy）取因子用：全 A 行 + 昨日涨停家数。
             # 以 "_" 开头表示「内部字段」，API 输出前会剥离，不改变对外契约。
@@ -1279,9 +1328,28 @@ class LiveMarketService:
 
             snap["sentiment"] = sentiment_wiring.build_sentiment(snap)
         except Exception as exc:  # noqa: BLE001 - 聚合失败不影响快照
+            from kagent.runtime import faults
+
             faults.record("live.snapshot.sentiment", exc, kind="degraded")
             snap["sentiment"] = {"available": False, "phase": None,
                                  "description": "情绪周期聚合失败", "missing": ["exception"]}
+
+        # W4：四维市场读数（宽度 / 情绪 / 量能 / 主线+风格）。不造综合分；
+        # 唯一动作入口仍是 playbook。角色/结构旧字段仅放 reference_only。
+        try:
+            from kagent.live.market_read import build_market_read
+
+            snap["market_read"] = build_market_read(
+                snap, structure_ref=structure_ref,
+                legacy_ref={"label": legacy_label, "reasons": legacy_reasons},
+            )
+        except Exception as exc:  # noqa: BLE001 - 市场读数失败不阻断快照
+            from kagent.runtime import faults
+
+            faults.record("live.snapshot.market_read", exc, kind="degraded")
+            snap["market_read"] = {"available": False, "dimensions": {},
+                                   "decision_entry": "playbook", "is_decision": False,
+                                   "no_composite_score": True, "error": str(exc)}
 
         # D11-07：质量标记跟着**这份快照**走。旧实现把 quality 挂在 service
         # 实例上，A key 成功刷新会把 B key 的 degraded 冲掉；并发下快照与标记
@@ -1733,10 +1801,13 @@ def _chg_label(s: dict) -> str:
     return f"探针均涨 {s['chg']:+.2f}%（{s.get('probe_n', 0)} 只，口径不完整）"
 
 
-def classify_structure(breadth: dict, liq_ratio: float, spread: float,
-                       tech_chg: float | None = None,
-                       prev_limit_up: int | None = None) -> tuple[str, list[str]]:
-    """规则引擎结构判定（plan §6.1，纯规则，LLM 不参与）。
+def legacy_breadth_label(breadth: dict, liq_ratio: float, spread: float,
+                         tech_chg: float | None = None,
+                         prev_limit_up: int | None = None) -> tuple[str, list[str]]:
+    """旧宽度标签（W4 起 **reference_only**，不再写进主 ``structure.type``）。
+
+    旧名 ``classify_structure`` 仅为兼容别名保留；W4 的主结构标签来自
+    ``RuleEngine.evaluate_all``，页面读 ``snap.market_read``。
 
     A2（D7-23）：原实现只有「情绪高潮 / 普涨 / 撤退 / 混沌」四档，全部是
     **宽度口径**（涨停家数、上涨占比），无法命名「高潮次日退潮」这种
@@ -1767,6 +1838,14 @@ def classify_structure(breadth: dict, liq_ratio: float, spread: float,
         ``None`` 时退化为不看科技维度的旧口径。
     :param prev_limit_up: 上一交易日涨停家数，``None`` 时无法判「退潮」。
     """
+    from kagent.rules.thresholds import threshold_config as _tc
+
+    def _t(key: str, default: float) -> float:
+        try:
+            return float(_tc("legacy_structure." + key, default))
+        except (TypeError, ValueError):
+            return float(default)
+
     up = breadth["up"]
     limit_up = breadth["limit_up"]
     limit_down = breadth["limit_down"]
@@ -1789,32 +1868,36 @@ def classify_structure(breadth: dict, liq_ratio: float, spread: float,
     if _n_total <= 0:
         return "数据缺失", ["横截面为空（全A快照未就绪或取数失败），不做结构判定"]
 
-    if limit_up >= 80 and up_ratio >= 0.7:
-        reasons.append(f"涨停 {limit_up} 家 ≥80")
-        reasons.append(f"上涨占比 {up_ratio:.0%} ≥70%")
-        if spread >= 1.0:
+    if limit_up >= _t("euphoria_limit_up", 80) and up_ratio >= _t("euphoria_up_ratio", 0.70):
+        reasons.append(f"涨停 {limit_up} 家 ≥{_t('euphoria_limit_up', 80):g}")
+        reasons.append(f"上涨占比 {up_ratio:.0%} ≥{_t('euphoria_up_ratio', 0.70):.0%}")
+        if spread >= _t("euphoria_spread", 1.0):
             reasons.append(f"小盘强于大盘 {spread:+.2f}pct")
         return "情绪高潮", reasons
-    if up >= 3500 and limit_up >= 60 and limit_down <= 5:
-        reasons.append(f"上涨 {up} 家 ≥3500")
+    if (up >= _t("broad_advance", 3500) and limit_up >= _t("broad_limit_up", 60)
+            and limit_down <= _t("broad_limit_down", 5)):
+        reasons.append(f"上涨 {up} 家 ≥{_t('broad_advance', 3500):g}")
         reasons.append(f"涨停 {limit_up} 家、跌停 {limit_down} 家")
         return "普涨", reasons
     # ---- A2 新增：高潮次日退潮 / 高位杀跌 ----
     # D12-01：昨日涨停门槛从「≥150」放宽为「≥60 且今日腰斩」或「≥150 且跌停抬头」
-    _prev_halved = (prev_limit_up is not None and prev_limit_up >= 60
-                    and limit_up <= prev_limit_up * 0.6)
+    _prev_halved = (prev_limit_up is not None
+                    and prev_limit_up >= _t("ebb_prev_halved_min", 60)
+                    and limit_up <= prev_limit_up * _t("ebb_halved_ratio", 0.6))
     if (tech_chg is not None and prev_limit_up is not None
-            and (prev_limit_up >= 150 or _prev_halved)
-            and limit_down >= 10 and tech_chg <= -2.0):
+            and (prev_limit_up >= _t("ebb_prev_lu", 150) or _prev_halved)
+            and limit_down >= _t("ebb_limit_down", 10)
+            and tech_chg <= -_t("ebb_tech_drop", 2.0)):
         reasons.append(f"昨日涨停 {prev_limit_up} 家（高位筹码集中）")
         reasons.append(f"今日跌停 {limit_down} 家 ≥10")
         if _prev_halved:
             reasons.append(f"且今日涨停 {limit_up} 家已腰斩至昨日的 {limit_up / max(prev_limit_up, 1):.0%}")
         reasons.append(f"科技强度 {tech_chg:+.2f}% ≤−2%（获利盘兑现）")
-        if liq_ratio <= 0.85:
+        if liq_ratio <= _t("ebb_liq_ratio", 0.85):
             reasons.append(f"量能 {liq_ratio:.2f}x ≤0.85（缩量回踩）")
         return "高潮退潮", reasons
-    if tech_chg is not None and tech_chg <= -3.0 and limit_down >= 20:
+    if (tech_chg is not None and tech_chg <= -_t("selloff_tech_drop", 3.0)
+            and limit_down >= _t("selloff_limit_down", 20)):
         reasons.append(f"科技强度 {tech_chg:+.2f}% ≤−3%")
         reasons.append(f"跌停 {limit_down} 家 ≥20")
         return "高位杀跌", reasons
@@ -1823,9 +1906,12 @@ def classify_structure(breadth: dict, liq_ratio: float, spread: float,
     # 只要涨停 ≥40 家就进不来，于是「崩塌」被写成「混沌」。
     # 现在：宽度崩 + 跌停显著（≥40 家或跌停多于涨停）即判退潮。
     # 跌停与涨停同为 0 时不得算作「恐慌」——0>=0 恒真会污染判据（D12-14）
-    _panic = limit_down >= 40 or (limit_down > 0 and limit_down >= limit_up)
-    if up_ratio < 0.35 and (_panic or limit_up < 40):
-        reasons.append(f"上涨占比 {up_ratio:.0%} <35%（上涨 {up} / 下跌 {breadth.get('down', 0)}）")
+    _panic = (limit_down >= _t("retreat_limit_down", 40)
+              or (limit_down > 0 and limit_down >= limit_up))
+    if up_ratio < _t("retreat_up_ratio", 0.35) and (
+            _panic or limit_up < _t("retreat_limit_up", 40)):
+        reasons.append(f"上涨占比 {up_ratio:.0%} <{_t('retreat_up_ratio', .35):.0%}"
+                       f"（上涨 {up} / 下跌 {breadth.get('down', 0)}）")
         if _panic:
             reasons.append(f"跌停 {limit_down} 家（≥40 或 ≥涨停 {limit_up} 家）")
         else:
@@ -1834,18 +1920,32 @@ def classify_structure(breadth: dict, liq_ratio: float, spread: float,
     # ---- 炸板率单独构成撤退：赚钱效应在盘中被打掉 ----
     # 与 rules/engine.py 的 R_STRUCT_01 同一阈值（25%）。缺样本（None）时不判，
     # 不能把「没触板样本」当成「0% 炸板」。
-    if fail_rate is not None and fail_rate > 0.25:
-        reasons.append(f"炸板率 {fail_rate:.0%} >25%（炸板 {breadth.get('fail_limit', 0)} 家 / "
+    if fail_rate is not None and fail_rate > _t("fail_retreat_rate", 0.25):
+        reasons.append(f"炸板率 {fail_rate:.0%} >{_t('fail_retreat_rate', .25):.0%}"
+                       f"（炸板 {breadth.get('fail_limit', 0)} 家 / "
                        f"触板 {breadth.get('touched_limit', 0)} 家）：盘中赚钱效应被打掉")
         reasons.append(f"涨停 {limit_up} 家 / 上涨占比 {up_ratio:.0%}")
         return "撤退", reasons
     reasons.append(f"涨停 {limit_up} 家 / 上涨占比 {up_ratio:.0%}")
     if fail_rate is not None:
         reasons.append(f"炸板率 {fail_rate:.0%}")
-    return "混沌", reasons
+    # W4：只有**明确命中**「涨停少 + 高炸板」才叫混沌；其余回落为区间震荡。
+    if (fail_rate is not None
+            and limit_up < _t("chaos_limit_up", 40)
+            and fail_rate >= _t("chaos_fail_rate", 0.20)):
+        return "混沌", reasons
+    return "震荡", reasons
 
 
-def _snapshot_for_rules(breadth: dict, structure_label: str = "") -> "MarketSnapshot":
+# 旧名兼容：外部脚本/历史测试仍可能 import classify_structure；文档与新代码
+# 一律把它当 legacy_breadth_label（reference_only），不再当主结构判定。
+classify_structure = legacy_breadth_label
+
+
+def _snapshot_for_rules(breadth: dict, structure_label: str = "", *,
+                        large_cap_change: float | None = None,
+                        small_cap_change: float | None = None,
+                        large_small_diff: float | None = None) -> "MarketSnapshot":
     """把快照的 ``breadth`` dict 转成规则引擎要的 :class:`MarketSnapshot`。
 
     D11-04：只有带上 ``total_count``（全市场只数），规则引擎才能把
@@ -1854,6 +1954,10 @@ def _snapshot_for_rules(breadth: dict, structure_label: str = "") -> "MarketSnap
     """
     from kagent.contracts.market import MarketSnapshot
 
+    _large = large_cap_change if large_cap_change is not None else breadth.get("large_chg")
+    _small = small_cap_change if small_cap_change is not None else breadth.get("small_chg")
+    _diff = (large_small_diff if large_small_diff is not None
+             else breadth.get("large_small_diff"))
     return MarketSnapshot(
         as_of=str(breadth.get("as_of") or ""),
         limit_up=int(breadth.get("limit_up") or 0),
@@ -1862,9 +1966,9 @@ def _snapshot_for_rules(breadth: dict, structure_label: str = "") -> "MarketSnap
         limit_up_ratio=float(breadth.get("limit_up_ratio") or 0.0),
         advance_count=int(breadth.get("up") or 0),
         decline_count=int(breadth.get("down") or 0),
-        large_cap_change=float(breadth.get("large_chg") or 0.0),
-        small_cap_change=float(breadth.get("small_chg") or 0.0),
-        large_small_diff=float(breadth.get("large_small_diff") or 0.0),
+        large_cap_change=float(_large or 0.0),
+        small_cap_change=float(_small or 0.0),
+        large_small_diff=float(_diff or 0.0),
         total_count=int(breadth.get("n") or 0),
     )
 

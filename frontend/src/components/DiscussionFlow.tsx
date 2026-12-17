@@ -166,12 +166,12 @@ export function DiscussionSummary({ data }: { data: Bootstrap }) {
   return (
     <div className="rule-strip">
       <span className="tag">今日共识</span>
-      <b>{data.market.structure.type}</b>
+      <b>结构参考 {data.market.structure.type}</b>
       <span className="why">
         涨停 {b.limit_up} · 上涨占比 {(b.up_ratio * 100).toFixed(0)}% · 中位 {pct(b.median)}
       </span>
       <span className="why" style={{ marginLeft: 'auto' }}>
-        最高置信判断：{j1?.title} {j1 ? j1.confidence.toFixed(2) : '—'}
+        最高证据分判断：{j1?.title} {j1 ? j1.confidence.toFixed(2) : '—'}
       </span>
     </div>
   )
@@ -192,7 +192,7 @@ function PhaseCard({ a, onRun }: { a: PhaseAnalysis; onRun: () => void }) {
       <div className="pa-headline">{a.headline}</div>
       <div className="pa-view">{a.view}</div>
       <div className="pa-foot">
-        <span className={`pa-conf ${tone}`}>置信 {a.confidence.toFixed(2)}</span>
+        <span className={`pa-conf ${tone}`}>证据分 {a.confidence.toFixed(2)}</span>
         {a.evidence.slice(0, 2).map((e) => <span className="pa-ev" key={e}>{e}</span>)}
       </div>
       {a.falsify && <div className="pa-falsify">证伪：{a.falsify}</div>}

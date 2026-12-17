@@ -8,7 +8,7 @@ from kagent.live import self_context as sc
 
 SNAP = {
     "as_of": "2026-12-15",
-    "sentiment": {"available": True, "phase": "overheat", "score": 75.0,
+    "sentiment": {"available": True, "phase": "overheat", "stage_level": 3,
                   "description": "情绪过热，高位分歧加大。",
                   "missing": [], "degraded": ["limit_down_seal"]},
     "breadth": {"up_ratio": 0.437, "limit_up": 42, "limit_down": 3,
@@ -23,7 +23,7 @@ def test_sentiment_block_from_snapshot():
     b = sc.sentiment_block(SNAP)
     assert b["available"] is True
     assert b["phase"] == "overheat" and b["phase_cn"] == "过热"
-    assert b["score"] == 75.0
+    assert b["stage_level"] == 3
     assert b["structure"] == "撤退"
     assert b["breadth"]["limit_up"] == 42
     assert b["degraded"] == ["limit_down_seal"]
@@ -119,7 +119,7 @@ def test_build_stock_context_composes_all_five(monkeypatch):
 def _full_ctx():
     return {
         "sentiment": {"available": True, "phase": "overheat", "phase_cn": "过热",
-                      "score": 75.0, "structure": "撤退",
+                      "stage_level": 3, "structure": "撤退",
                       "structure_reasons": ["炸板率 41%"],
                       "breadth": {"limit_up": 42, "limit_down": 3,
                                   "up_ratio": 0.42, "fail_rate": 40.85}},

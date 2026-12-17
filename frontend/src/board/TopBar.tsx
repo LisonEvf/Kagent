@@ -97,7 +97,7 @@ export function TopBar({
         {phaseLabel} <b>{meta.trade_date.slice(5)}</b>
       </span>
 
-      <span className="chip3" title={`结构判定：${market.structure.type}（${market.structure.reasons.join(' / ')}）`}>
+      <span className="chip3" title={`结构参考（reference_only，动作看剧本）：${market.structure.type}（${market.structure.reasons.join(' / ')}）`}>
         涨停 <b>{b.limit_up}</b>
         <span className="sep">·</span>涨占 <b>{Math.round((b.up_ratio ?? 0) * 100)}%</b>
         <span className="sep">·</span>跌停 <b>{b.limit_down}</b>
@@ -110,7 +110,7 @@ export function TopBar({
 
       <span
         className="chip3 hot"
-        title={`基调 ${TONE_LABEL[market.tone] ?? market.tone} · 当前仓位 ${Math.round(risk.position_pct * 100)}% · 上限 ${Math.round(risk.position_cap * 100)}%`}
+        title={`结构基调 ${TONE_LABEL[market.tone] ?? market.tone} · 当前仓位 ${Math.round(risk.position_pct * 100)}% · 上限 ${Math.round(risk.position_cap * 100)}%`}
       >
         仓位 <b>{Math.round(risk.position_pct * 100)}%</b> / {Math.round(risk.position_cap * 100)}%
       </span>

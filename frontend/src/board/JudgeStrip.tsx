@@ -10,7 +10,7 @@
  *   ├ 判断摘要（固定不变）    ┤  ← 这一层永远在底部，位置和内容都稳定
  *   └────────────────────────┘
  *
- * 摘要条一行一张卡：状态 · 动作词 · 置信 · 结论一行 · 下一验证；
+ * 摘要条一行一张卡：状态 · 动作词 · 证据分 · 结论一行 · 下一验证；
  * 点一行仍在展开区显示完整内容（WHY/WHEN/HOW/证伪/盘内验证/对立面）。
  */
 
@@ -194,7 +194,7 @@ export function JudgeStrip({ data, onOpen }: { data: Bootstrap; onOpen: (j: Judg
                     <div className="sr-cp">
                       <span className="k">对立面</span>
                       <span>{j.counterpart.title}</span>
-                      <span className="faint">置信 {j.counterpart.confidence.toFixed(2)}</span>
+                      <span className="faint">仅叙事展示，不参与门控</span>
                     </div>
                   )}
                 </div>

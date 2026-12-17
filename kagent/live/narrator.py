@@ -168,7 +168,7 @@ def build_facts(snap: dict) -> list[str]:
         f"创业板指 {cyb.get('close', 0):.2f} 点，{cyb.get('chg', 0):+.2f}%，偏离 MA20 {cyb.get('dev_ma20', 0):+.2f}%",
         f"科创50 {kc.get('close', 0):.2f} 点，{kc.get('chg', 0):+.2f}%，偏离 MA20 {kc.get('dev_ma20', 0):+.2f}%",
         f"中证1000 {zz.get('chg', 0):+.2f}%，上证50 {s50.get('chg', 0):+.2f}%，价差 {snap['size_bias']['spread']:+.2f} 个百分点",
-        f"结构判定（规则引擎）：{snap['structure']['type']}",
+        f"结构参考（RuleEngine，仅参考，不是动作）：{snap['structure']['type']}",
     ]
     for h in hot[:4]:
         facts.append(f"概念「{h['name']}」涨停 {h['limit_ups']} 家，强势股共现 {h['count']} 只")

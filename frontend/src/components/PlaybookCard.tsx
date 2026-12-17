@@ -113,7 +113,7 @@ export function PlaybookCard({
           <div className={`pb-chip ${REGIME_TONE[rg.state] ?? 'observe'}`} title={rg.desc}>
             <span className="k">市场状态</span>
             <b>{rg.label}</b>
-            <span className="mono">分 {rg.score >= 0 ? '+' : ''}{rg.score.toFixed(2)} · 置信 {rg.confidence.toFixed(2)}</span>
+            <span className="mono">分 {rg.score >= 0 ? '+' : ''}{rg.score.toFixed(2)} · 证据分 {rg.confidence.toFixed(2)}</span>
           </div>
           <div className={`pb-chip ${VERDICT_TONE[gate.verdict] ?? 'observe'}`} title={gate.reason}>
             <span className="k">判断门控</span>

@@ -12,6 +12,7 @@ const PHASE_LABEL: Record<string, string> = {
   hot: '火热',
   overheat: '过热',
   cooling: '退潮',
+  unknown: '未判定',
 }
 const PHASE_VAR: Record<string, string> = {
   ice: 'var(--down)',
@@ -19,6 +20,7 @@ const PHASE_VAR: Record<string, string> = {
   hot: 'var(--up)',
   overheat: 'var(--pending)',
   cooling: 'var(--down)',
+  unknown: 'var(--dim)',
 }
 
 /** 情绪周期一行。
@@ -50,13 +52,16 @@ function SentimentLine({ sentiment }: { sentiment?: SentimentCycle }) {
           <b style={{ color: PHASE_VAR[sentiment.phase] ?? 'var(--dim)' }}>
             {PHASE_LABEL[sentiment.phase] ?? sentiment.phase}
           </b>
-          {typeof sentiment.score === 'number' && (
-            <span className="faint"> · 分 {sentiment.score}</span>
+          {typeof sentiment.stage_level === 'number' && (
+            <span className="faint" title="阶段标签的序码，仅用于区分阶段；不是 0-100 强度分或概率">
+              {' '}· 层级 {sentiment.stage_level}
+            </span>
           )}
           {m && (
             <span className="faint">
-              {' '}· 晋级 {m.promotion_rate.toFixed(1)}% · 亏钱 {m.loss_effect.toFixed(2)}% ·
-              炸板 {m.fail_rate.toFixed(1)}%
+              {' '}· 晋级 {typeof m.promotion_rate === 'number' ? `${m.promotion_rate.toFixed(1)}%` : '—'}
+              {' '}· 亏钱 {typeof m.loss_effect === 'number' ? `${m.loss_effect.toFixed(2)}%` : '—'}
+              {' '}· 炸板 {typeof m.fail_rate === 'number' ? `${m.fail_rate.toFixed(1)}%` : '—'}
             </span>
           )}
           {sentiment.degraded?.length ? (
@@ -79,6 +84,11 @@ export function MarketPulse({
 }) {
   const b = market.breadth
   const liq = market.liquidity
+  const mr = market.market_read
+  const msFacts = (mr?.dimensions?.mainline_style?.facts ?? {}) as {
+    mainline?: { label?: string }
+    style?: { label?: string }
+  }
   const total = Math.max(b.up + b.down + b.flat, 1)
   const upPct = (b.up / total) * 100
   const flatPct = (b.flat / total) * 100
@@ -209,6 +219,23 @@ export function MarketPulse({
           </div>
 
           <SentimentLine sentiment={market.sentiment} />
+
+          {/* W4：四维并列读数；没有综合总分，也不是动作。动作只在剧本/行动台。 */}
+          {mr?.dimensions && (
+            <div className="bar-row" style={{ marginTop: 10 }} title={mr.note}>
+              <div className="t">
+                <span>四维读数</span>
+                <span>
+                  宽度 <b>{mr.dimensions.breadth.label}</b>
+                  {' '}· 情绪 <b>{mr.dimensions.sentiment.label}</b>
+                  {' '}· 量能 <b>{mr.dimensions.liquidity.label}</b>
+                  {' '}· 主线 <b>{msFacts.mainline?.label ?? '—'}</b>
+                  {' '}/ 风格 <b>{msFacts.style?.label ?? '—'}</b>
+                  <span className="faint"> · 无综合分；动作看剧本</span>
+                </span>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 

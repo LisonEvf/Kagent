@@ -1,5 +1,5 @@
 /**
- * 判断卡（视觉中心）：结论醒目 + 状态挂起 + 置信度演化 + WHEN/WHY/HOW 证据三联。
+ * 判断卡（视觉中心）：结论醒目 + 状态挂起 + 证据分演化 + WHEN/WHY/HOW 证据三联。
  * 所有数字来自后端 /api/v2/bootstrap（opentdx 真实数据），不含硬编码行情。
  */
 
@@ -99,7 +99,7 @@ export function JudgementCard({
               {STANCE_LABEL[j.counterpart.stance] ?? j.counterpart.stance}
             </span>
             <span className="cp-title">{j.counterpart.title}</span>
-            <span className="cp-conf">置信 {j.counterpart.confidence.toFixed(2)}</span>
+            <span className="cp-conf">仅叙事展示，不参与门控</span>
           </div>
         )}
 
@@ -183,7 +183,7 @@ export function JudgementCard({
 
         <div className="jfoot">
           <div className="conf">
-            <span className="lb">置信度</span>
+            <span className="lb">证据分</span>
             <span className={`v ${confTone}`}>{j.confidence.toFixed(2)}</span>
             {delta !== null && delta !== undefined && (
               <span className={`delta ${delta >= 0 ? 'pos' : 'neg'}`}>

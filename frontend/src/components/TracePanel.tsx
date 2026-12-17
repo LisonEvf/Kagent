@@ -22,7 +22,7 @@ const FAILURE_LABEL: Record<string, string> = {
   provider: '调用失败/超时',
   action: 'action 非法',
   falsify: '证伪条件缺失',
-  confidence: '置信度越界',
+  confidence: '证据分越界',
   consistency: '计划自相矛盾',
   schema: '字段缺失',
   other: '其他',

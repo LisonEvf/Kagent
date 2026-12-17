@@ -253,6 +253,31 @@ def compare(today: dict, history: list[dict]) -> dict[str, Any]:
             "note": f"历史 {base.get('as_of')} 未记录结构，此项无法对比（今日为 {s_now}）",
         })
 
+    # ①b W4 四维读数：有历史才并排；unknown / 缺字段是「不可比」，不是「变了」。
+    _mr_now = (today.get("market_read") or {}).get("dimensions") or {}
+    _mr_prev = (base.get("market_read") or {}).get("dimensions") or {}
+    for _key, _label in (("breadth", "宽度"), ("sentiment", "情绪阶段"),
+                         ("liquidity", "量能"), ("mainline_style", "主线/风格")):
+        _n = _mr_now.get(_key) or {}
+        _p = _mr_prev.get(_key) or {}
+        _ns, _ps = str(_n.get("state") or ""), str(_p.get("state") or "")
+        if not _ns and not _ps:
+            continue
+        if not _ns or not _ps or "unknown" in (_ns, _ps):
+            changes.append({
+                "dim": f"market_read.{_key}", "label": f"四维·{_label}",
+                "prev": _ps, "now": _ns, "changed": False, "incomparable": True,
+                "note": "一方为 unknown 或缺字段，四维状态不作变化判断",
+            })
+        else:
+            _same = _ns == _ps
+            changes.append({
+                "dim": f"market_read.{_key}", "label": f"四维·{_label}",
+                "prev": _ps, "now": _ns, "changed": not _same,
+                "note": ("四维状态未变" if _same
+                         else f"{_p.get('label') or _ps} → {_n.get('label') or _ns}"),
+            })
+
     # ② 宽度（涨停家数 / 上涨占比）
     for key, label, unit in (("limit_up", "涨停家数", ""),
                              ("up_ratio", "上涨占比", "%")):

@@ -43,7 +43,7 @@ PROFILES: dict[str, dict] = {
     "T_WINDOW": {"agent": "TTradingAgent", "role": "做T", "role_key": "ttrade",
                  "min_interval": 180, "focus": "尾盘：持仓浮盈、分时偏离、是否留仓"},
     "CLOSE_JOURNAL": {"agent": "JournalAgent", "role": "日志", "role_key": "journal",
-                      "min_interval": 600, "focus": "收盘：结构判定、涨停跌停、量能、明日预案"},
+        "min_interval": 600, "focus": "收盘：结构参考、涨停跌停、量能、明日预案"},
     "IDLE": {"agent": "ReviewAgent", "role": "复盘", "role_key": "review",
              "min_interval": 3600, "focus": "盘后复盘：结构、主线、明日验证点"},
 }

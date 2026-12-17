@@ -78,14 +78,16 @@ def build_sentiment(snap: dict) -> dict:
     ]
     if missing:
         # 关键：证据不足就**不判定**。落进 cooling 兜底是在编造结论。
-        return {"available": False, "phase": None, "score": None,
+        return {"available": False, "phase": None, "stage_level": None,
                 "description": "情绪周期证据不足，未判定", "metrics": None,
-                "missing": missing}
+                "missing": missing, "degraded": ["limit_down_seal"],
+                "conditions": {}, "missing_conditions": []}
 
     metrics = SentimentMetrics(
         promotion_rate=promotion_rate,
         loss_effect=loss_effect,
-        limit_down_seal=limit_down_seal if limit_down_seal is not None else 0.0,
+        # W4：None 一路传下去；绝不再填 0 使 overheat 第一支路恒假。
+        limit_down_seal=None,
         consecutive_limit_up=int(streak_max),
         breadth_ratio=breadth_ratio,
         fail_rate=fail_rate,
@@ -94,10 +96,13 @@ def build_sentiment(snap: dict) -> dict:
     return {
         "available": True,
         "phase": result.phase,
-        "score": result.score,
+        "stage_level": result.stage_level,
         "description": result.description,
         "metrics": result.metrics.model_dump(),
         "missing": [],
+        "conditions": result.conditions,
+        "missing_conditions": result.missing_conditions,
+        "partial": True,
         # 跌停封单强度缺失时，overheat 判据少一条——必须让用户看得见
         "degraded": [] if limit_down_seal is not None else ["limit_down_seal"],
     }

@@ -6,7 +6,7 @@
  * 展示纪律（与后端 self_context 一致）：
  * 1. 缺数据就写「无数据」，不装成 0；
  * 2. `probability.p_bull` **未校准** → 必须标出来，不能当胜率读；
- * 3. 经验只做上下文提示：不改阈值、不改置信度。
+ * 3. 经验只做上下文提示：不改阈值、不改证据分。
  */
 
 import { useEffect, useState } from 'react'
@@ -68,7 +68,7 @@ export function SelfContextPanel({ code }: { code: string }) {
             <>
               <div className="iv-infer-big">
                 {s.phase_cn ?? s.phase}
-                {s.score != null ? `（${s.score}）` : ''}
+                {s.stage_level != null ? `（阶段序码 ${s.stage_level}）` : ''}
               </div>
               <div className="iv-dim">
                 结构 {s.structure || '—'} · 涨停 {s.breadth?.limit_up ?? '—'} / 跌停 {s.breadth?.limit_down ?? '—'}

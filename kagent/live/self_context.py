@@ -90,7 +90,8 @@ def sentiment_block(snap: dict) -> dict:
         "available": bool(sent.get("available")),
         "phase": phase,
         "phase_cn": _PHASE_CN.get(str(phase), phase),
-        "score": sent.get("score"),
+        "stage_level": sent.get("stage_level"),
+        "conditions": dict(sent.get("conditions") or {}),
         "description": sent.get("description") or "",
         "structure": stype,
         "structure_reasons": reasons,
@@ -460,7 +461,8 @@ def to_fact_lines(ctx: dict) -> list[str]:
     if s.get("available"):
         b = s.get("breadth") or {}
         out.append(
-            f"情绪：{_fmt(s.get('phase_cn') or s.get('phase'))}（score {_fmt(s.get('score'))}）"
+            f"情绪：{_fmt(s.get('phase_cn') or s.get('phase'))}"
+            f"（阶段序码 {_fmt(s.get('stage_level'))}，不是概率）"
             f" · 结构 {_fmt(s.get('structure'))} · 涨停 {_fmt(b.get('limit_up'))}"
             f" / 跌停 {_fmt(b.get('limit_down'))} / 上涨占比 {_fmt(b.get('up_ratio'))}"
             f" / 炸板率 {_fmt(b.get('fail_rate'))}"

@@ -347,7 +347,7 @@ export const useStore = create<UiState>((set, get) => ({
           meta: { ...data.meta, narrative: r.narrative ?? data.meta.narrative },
           judgements: data.judgements.map((j) => {
             const next = byId.get(j.id)
-            // 轮询会带回 LLM 叙述（title/claim/when/why/how）与置信度变化，整卡合并
+            // 轮询会带回 LLM 叙述（title/claim/when/why/how）与证据分变化，整卡合并
             return next ? { ...j, ...next } : j
           }),
         },
@@ -500,7 +500,7 @@ export const useStore = create<UiState>((set, get) => ({
             set({ stockAnalysis: a, analysisRunning: false })
             get().notify(
               a.source === 'llm'
-                ? `分析完成：${a.action}（置信 ${a.confidence.toFixed(2)}）`
+                ? `分析完成：${a.action}（证据分 ${a.confidence.toFixed(2)}）`
                 : `分析降级为规则版：${a.failed_checks[0] ?? '未知原因'}`,
             )
             // 存档列表从后端重新拉（权威来源是 JSONL，不在前端拼接）

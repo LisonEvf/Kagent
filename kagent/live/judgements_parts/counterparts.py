@@ -207,9 +207,9 @@ def _attach_counterparts(cards: list[dict]) -> list[dict]:
     下游（API 契约、LLM 叙述骨架、测试），代价远大于收益；
     这里改为「主卡 + 并列反方面」的轻量结构。
 
-    ``counterpart``：``{stance, title, confidence, rule}``，
-    其中 ``confidence = 1 − 本卡置信度``（同一证据轴上的互补）。
-    UI 折叠展示，不改变主卡的 id / seq / verdict 字段。
+    ``counterpart``：``{stance, title, display_complement, display_only, rule}``。
+    W4 起不再叫 ``confidence``：``display_complement = 1 − evidence_strength``
+    只是一个**展示用互补序码**，不代表「对立判断有 X 概率成立」，也不进入门控。
     """
     for c in cards:
         seq = int(c.get("seq") or 0)
@@ -224,9 +224,13 @@ def _attach_counterparts(cards: list[dict]) -> list[dict]:
         c["counterpart"] = {
             "stance": opp_stance,
             "title": opp_title,
-            # 对立面置信度 = 1 − 本卡置信度（同一证据轴上的互补）
-            "confidence": round(1.0 - float(c["confidence"]), 3),
-            "rule": "counterpart.confidence = 1 − primary.confidence（同轴互补）",
+            # W4：只作展示，不冒充概率；命名为 display_complement，不再叫 confidence。
+            "display_complement": round(
+                1.0 - float(c.get("evidence_strength", c.get("confidence", 0.0))), 3
+            ),
+            "display_only": True,
+            "rule": ("display_complement = 1 − primary.evidence_strength（仅供展示，"
+                     "不是另一面胜率，不参与门控）"),
         }
     return cards
 
@@ -266,4 +270,3 @@ def apply_narrative_fields(cards: list[dict], fields: dict, meta: dict) -> None:
         c["narrative_source"] = "llm"
         c["fallback_used"] = False
         c["llm"] = meta
-

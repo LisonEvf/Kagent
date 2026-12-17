@@ -1,6 +1,6 @@
 # 方法状态登记表（W0）
 
-> 末次更新：2026-12-17 · D15-41（W0–W2）  
+> 末次更新：2026-12-17 · D15-44（W0–W4）
 > 规则：`证据等级=未验证` 的方法可以展示作研究，**不得自动进 actions/allocations/paper（paper）**。
 > 全部开关的权威实现：`kagent/strategy/method_switches.py`。
 
@@ -14,6 +14,9 @@
 | `entry_setups` / `Setup.score` | H-007 已拒绝 | 入场模板 + score 排序；旧日志为 DEV 90 天/280 笔，mean IC −0.2322，t −3.08 | **rejected**，仅研究展示 | 否（默认 `KAGENT_SETUP_ALLOC_ENABLED=0`） |
 | `iv_evidence` 叠分 | W1 关闭 | 区间规则命中汇总；原方向表存在符号覆盖冲突 | 未过样本外验证；`KAGENT_IV_SCORE_ENABLED=0` 时连读都不读、也不给 score 加分 | 否 |
 | LLM 单票分析 | 研究观点 | LLM 的 structure/sentiment/plan 文本，单独账本，不参与规则分/仓位 | 另行评估（W6） | 否 |
+| 强势角色 / 题材线 / focus | W3 `strength-roles-v1` | 市场情绪龙头=全市场涨停池最高实际连板；线内龙头 scope=line；中军按成交额≥2亿；focus 只读排序 | 定义/契约单测，无独立 OOS | 否 |
+| `market_read`（四维市场读数） | W4 `market-read-v1` | 宽度 / 情绪阶段 / 量能 / 主线+风格并列事实；无综合总分、`is_decision=false`，空数据=unknown | 仅规则描述；不是预测 | 否（唯一动作入口仍是 playbook） |
+| 情绪周期 `sentiment_cycle` | W4 | 三态 conditions；缺 seal=unavailable；无命中=unknown；`stage_level` 是标签序码不是概率 | 规则分类，未校准；不进仓位 | 否 |
 | 持仓止损/风险提醒 | 保留 | 由 holdings 与规则评估直接产生，不依赖上述新仓模型 | 规则提醒不等于收益承诺 | 仅提示；本轮未改 |
 | 自动因子权重 / LLM 自学习 | 冻结 | `review_weights` 当前 samples=9 < min=20，`can_apply=False`；主题映射仍有问题 | 不可用 | 否 |
 
@@ -38,6 +41,7 @@
    `board_series` 回退等权代理，`scripts.check_regime_parity` 会退出1、不冒充 parity。
 2. `KAGENT_STRENGTH_SHADOW` 目前只是登记开关，尚未写独立影子日志（原计划把新算法影子
    运行放到 W8；在 W2 只做了同数据对照脚本 `scripts/check_regime_parity.py`）。
-3. W3+ 的龙头/题材线/focus/情绪/量能/LLM 账本不改；审计中列出的这些项仍为已知问题。
+3. W5+ 的盘中同时点量能、scanner_z/LLM 账本等不改；W3 已统一强势角色/题材线/focus，
+   W4 已统一 market_read/情绪 unknown/证据分与门控文案；其余审计问题仍待后续。
 4. 本次只证明三项 regime 因子在历史数据上同源；concentration 的 live 成员口径与历史合成
    权重还没做 parity，仍按未验证留在研究层。

@@ -92,7 +92,7 @@ def build_discussion(snap: dict, cards: list[dict], now: datetime | None = None)
            refs=[{"label": "涨停家数", "value": f"{b['limit_up']} 家", "field": "breadth.limit_up"},
                  {"label": "上涨占比", "value": f"{b['up_ratio']:.1%}", "field": "breadth.up_ratio"},
             {"label": "科创50", "value": (f"{kc['chg']:+.2f}%" if kc.get("chg") is not None else "待开盘"), "field": "indexes.科创50.chg"}],
-           card_id=j1.get("id"), tag="结构判定"),
+           card_id=j1.get("id"), tag="结构参考"),
         _m(2, date, "FlowAgent", "资金", t[1],
            f"资金口径交叉：两市成交 {liq['amount_yi']:,.0f} 亿（{ratio:.2f}x 五日均），"
            f"主力净流入合计 {liq['main_net_yi']:+.1f} 亿。这是增量不是存量搬家，"

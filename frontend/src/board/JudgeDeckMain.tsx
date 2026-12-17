@@ -9,9 +9,9 @@
  * 判断卡反而藏得太深了"*。
  *
  * 所以主位默认就是判断卡，并且：
- *   1. **按"该先读哪张"排序**：挂起 > 已采信 > 已证伪；同状态内置信度从高到低；
+ *   1. **按"该先读哪张"排序**：挂起 > 已采信 > 已证伪；同状态内证据分从高到低；
  *   2. **首屏必须看全**：卡片按 3 列自适应铺开，一屏能看到全部判断的标题+结论+动作；
- *   3. 这张卡是**紧凑版**（标题/结论/动作/置信/指标/证伪），完整版（WHY/HOW/盘内验证/
+ *   3. 这张卡是**紧凑版**（标题/结论/动作/证据分/指标/证伪），完整版（WHY/HOW/盘内验证/
  *      复盘先验/打分分解）在点开后展开——不再需要去别处找"完整卡片"。
  */
 
@@ -47,7 +47,7 @@ export function JudgeDeckMain({
       <div className="deckmain-head">
         <b>判断卡</b>
         <span className="faint">
-          {sorted.length} 张 · 挂起 {suspended} · 按「该先读哪张」排序（挂起 → 采信 → 证伪，同级看置信）
+          {sorted.length} 张 · 挂起 {suspended} · 按「该先读哪张」排序（挂起 → 采信 → 证伪，同级看证据分）
         </span>
         <span className="grow" />
         <span className="faint">点卡片展开证据 / 证伪 / 时间窗</span>
@@ -68,7 +68,7 @@ export function JudgeDeckMain({
               <header>
                 <span className={`st ${w.tone}`}>{STATUS_LABEL[j.status] ?? j.status}</span>
                 <span className={`act ${w.tone}`}>{w.text}</span>
-                <span className="conf" title="置信度">
+                <span className="conf" title="证据分">
                   {j.confidence.toFixed(2)}
                   {delta !== null && delta !== undefined && (
                     <em className={delta >= 0 ? 'up' : 'down'}>{delta >= 0 ? '▲' : '▼'}{Math.abs(delta).toFixed(2)}</em>
@@ -117,7 +117,7 @@ export function JudgeDeckMain({
                     <div className="cptr">
                       <span className="k">对立面</span>
                       <span className="cp-title">{j.counterpart.title}</span>
-                      <span className="faint">置信 {j.counterpart.confidence.toFixed(2)}</span>
+                      <span className="faint">仅叙事展示，不参与门控</span>
                     </div>
                   )}
                   <div className="expfoot">

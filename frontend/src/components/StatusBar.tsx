@@ -97,13 +97,14 @@ export function StatusBar({
         <b>数据 {meta.trade_date.slice(5)}</b>
       </span>
 
-      <span className="sb-chip structure-pill" title={structure.reasons.join(' / ')}>
+      <span className="sb-chip structure-pill"
+        title={`结构参考（reference_only，不是动作）：${structure.reasons.join(' / ')}`}>
         {structure.type}
-        <small>规则判定</small>
+        <small>结构参考</small>
       </span>
 
       <span className={`sb-chip tone-lamp ${market.tone}`}>
-        基调 {TONE_LABEL[market.tone] ?? market.tone}
+        结构基调 {TONE_LABEL[market.tone] ?? market.tone}
       </span>
 
       <span className="sb-chip" title="情绪高潮态仓位上限 60%">

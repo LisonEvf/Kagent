@@ -726,6 +726,12 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
     for c in cards:
         prev = c.get("confidence_prev")
         c["confidence_delta"] = round(c["confidence"] - prev, 3) if prev is not None else None
+        # W4：confidence 的语义是证据强度（公式分），不是正确概率/胜率。
+        # 新代码读 evidence_strength；confidence* 留兼容别名并标 deprecated。
+        c["evidence_strength"] = c.get("confidence")
+        c["evidence_strength_prev"] = c.get("confidence_prev")
+        c["evidence_strength_delta"] = c.get("confidence_delta")
+        c["confidence_deprecated"] = True
         # P3-1：同时给出「公式分」与「校准后概率」及差值。
         # 样本不足（当前 n=5 < 30）时 calibrated 为 None 并在 note 里写明，
         # 绝不拿未校准的值冒充校准值（计划要求界面上必须显示 n=xx）。

@@ -169,7 +169,7 @@ def build_windows(snap: dict, cards: list[dict]) -> list[dict]:
             "id": "close", "label": "收盘", "time": "15:00 后", "state": states[4],
             "goal": "复盘今天做对没有，明天改什么",
             "look": [
-                {"k": "结构判定", "v": snap["structure"]["type"], "target": "与盘中判断是否一致", "state": "live"},
+        {"k": "结构参考（仅参考，非动作）", "v": snap["structure"]["type"], "target": "与盘中判断是否一致", "state": "live"},
                 {"k": "涨停 / 跌停", "v": f"{b['limit_up']} / {b['limit_down']}", "target": "环比变化", "state": "baseline"},
                 {"k": "判断命中", "v": "待验证（明日 09:15）", "target": "4 条挂起判断逐条打勾", "state": "pending"},
             ],

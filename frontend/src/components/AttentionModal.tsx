@@ -124,7 +124,7 @@ export function AttentionModal({
                   <div className="row">
                     <span className="who">{judgement.agent} 的判断</span>
                     <span className="faint" style={{ fontSize: 12 }}>⏳ 挂起</span>
-                    <span className="cf">置信度 {judgement.confidence.toFixed(2)}</span>
+                    <span className="cf">证据分 {judgement.confidence.toFixed(2)}</span>
                   </div>
                   <div className="tx">{judgement.title}：{judgement.claim}</div>
                   <div className="tx" style={{ color: 'var(--faint)', marginTop: 4, fontSize: 12.5 }}>

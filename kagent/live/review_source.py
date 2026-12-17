@@ -107,6 +107,7 @@ def snapshot_digest(snap: dict, cards: list[dict] | None = None,
         # 今日主线来自题目线（HIST 共动聚类 + LLM 命名），与历史的 concept 分类不同体系
         "main_line_source": "theme_line" if lines else "",
         "avg_confidence": (sum(confs) / len(confs)) if confs else None,
+        "market_read": snap.get("market_read") or {},
     }
 
 
@@ -178,6 +179,8 @@ def _review_digest_merged(as_of: str, rows: list[dict], snapshots: dict,
     snap = (snapshots or {}).get(as_of) or {}
     if snap and _archive.is_eod_snapshot(snap):
         b = snap.get("breadth") or {}
+        if snap.get("market_read"):
+            d["market_read"] = snap.get("market_read")
         if not d.get("structure"):
             d["structure"] = str((snap.get("structure") or {}).get("type") or "")
         if d.get("limit_up") is None:
@@ -311,6 +314,17 @@ def build(snap: dict | None = None, cards: list[dict] | None = None,
     audits = rd.audit(by_day)
 
     digests = [_day_digest(d, rows) for d, rows in sorted(by_day.items())]
+    # W4：历史日也挂上同一份四维读数（如当日 archive 已有）；旧档案没有这一项
+    # 就不补造，compare 会显式显示「不可比」而不是假装没变。
+    try:
+        from kagent.live import archive as _archive_snaps
+        _snaps = _archive_snaps.load_all()
+        for _g in digests:
+            _mr = ((_snaps.get(_g.get("as_of") or "") or {}).get("market_read") or {})
+            if _mr:
+                _g["market_read"] = _mr
+    except Exception as _exc:  # noqa: BLE001 - 历史对比缺字段不影响今日页
+        _log_degraded("review.build.market_read_history", _exc)
     # 全部日子都可对比：可信度由结算给，不由字段检查给
     usable = digests
 

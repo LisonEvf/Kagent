@@ -6,7 +6,7 @@
  *
  * 所以右栏从「一行标题」升级为：
  *   - 主题标签（主线方向 / 情绪周期 / 流动性 / 大小盘风格 / 板块分化）
- *   - 动作词 + 置信度 + 当日变动
+ *   - 动作词 + 证据分 + 当日变动
  *   - 标题 + claim 摘要（一行）
  *   - 下一验证时间
  *   - **悬停** → 悬浮卡片：完整 claim / why / 指标 / 证伪 / 下一验证
@@ -52,7 +52,7 @@ export function JudgeRail({
               aria-pressed={sort === k}
               onClick={() => setSort(k)}
             >
-              {k === 'conf' ? '按置信' : '按时间'}
+              {k === 'conf' ? '按证据分' : '按时间'}
             </button>
           ))}
         </div>
@@ -77,7 +77,7 @@ export function JudgeRail({
             role="button"
             tabIndex={0}
             aria-expanded={isPop}
-            aria-label={`${SEQ_LABEL[j.seq] ?? `判断 ${j.seq}`}，${w.text}，置信度 ${j.confidence.toFixed(2)}，${j.title}，${j.claim}，下一验证 ${j.next_check?.slice(5, 16) ?? '—'}`}
+            aria-label={`${SEQ_LABEL[j.seq] ?? `判断 ${j.seq}`}，${w.text}，证据分 ${j.confidence.toFixed(2)}，${j.title}，${j.claim}，下一验证 ${j.next_check?.slice(5, 16) ?? '—'}`}
             onClick={() => onOpen(j)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {

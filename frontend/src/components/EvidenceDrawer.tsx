@@ -121,7 +121,7 @@ export function EvidenceDrawer({
             <div className="sub">
               <span>{judgement.agent}·{judgement.agent_role}</span>
               <span className="mono">{judgement.id}</span>
-              <span>置信度 <b style={{ color: 'var(--pending)' }}>{judgement.confidence.toFixed(2)}</b></span>
+              <span>证据分 <b style={{ color: 'var(--pending)' }}>{judgement.confidence.toFixed(2)}</b></span>
               <span>{judgement.status_label}</span>
             </div>
           </div>
@@ -221,7 +221,7 @@ function LlmTab({ j }: { j: Judgement }) {
   }))
   steps.push({
     i: steps.length + 1,
-    text: `加权合成置信度 ${j.confidence.toFixed(3)}（历史同公式重算，见置信度曲线）；`
+    text: `加权合成证据分 ${j.confidence.toFixed(3)}（历史同公式重算，见证据分曲线）；`
       + `结论保持「挂起」：未通过 ${j.next_check} 验证前不写徽章。`,
     refs: ['confidence_history', 'verification'],
   })

@@ -322,7 +322,7 @@ def build_playbook(
         # 综合分为 None = 证据不足、分数无意义（D12-14），不能格式化成方向
         f"市场状态：{regime_obj.label}（综合分 "
         f"{f'{regime_obj.score:+.2f}' if regime_obj.score is not None else '不可用'}，"
-        f"置信度 {regime_obj.confidence:.2f}）",
+        f"证据分 {regime_obj.confidence:.2f}，不是概率）",
         f"判断门控：{gate_obj.label}——{gate_obj.reason}",
         f"{_band_text(max_total)} = 状态预算 {regime_obj.max_total:.0%} × 门控系数 {gate_obj.factor:.2f}",
     ]
@@ -413,7 +413,7 @@ def build_playbook(
             "不是「现在还能买」——盘中数据变化后动作会重新判定"
         )
     if regime_obj.fallback:
-        gaps.append("市场状态使用了回落判据（部分因子取不到），置信度已下调、仓位已降档")
+        gaps.append("市场状态使用了回落判据（部分因子取不到），证据分已下调、仓位已降档")
     if gate_obj.verdict == gating.VERDICT_CONFLICT:
         gaps.append("判断卡之间存在分歧，仓位已按 50% 折扣处理")
     if not alternatives.get("items") and blocked:

@@ -74,8 +74,12 @@ class Gate:
     label: str
     factor: float                 # 仓位系数
     reason: str
-    cited: list = field(default_factory=list)      # [(card_id, title, stance, conf)]
+    cited: list = field(default_factory=list)      # [(card_id, title, stance, evidence)]
     veto_card: str | None = None
+    #: W4：这是风险偏好规则（否决优先/观望降档），不是统计概率或独立投票。
+    rule_nature: str = "risk_preference_rule"
+    statistical_probability: bool = False
+    note: str = "否决/观望是多张相关卡的规则加权，不是独立投票、不是胜率。"
 
     def to_dict(self) -> dict:
         return {
@@ -85,6 +89,9 @@ class Gate:
             "reason": self.reason,
             "cited": list(self.cited),
             "veto_card": self.veto_card,
+            "rule_nature": self.rule_nature,
+            "statistical_probability": self.statistical_probability,
+            "note": self.note,
         }
 
 
@@ -93,8 +100,12 @@ def _stance(card: dict) -> str:
 
 
 def _conf(card: dict) -> float:
+    """取证据强度（兼容旧字段 confidence；两者都非概率）。"""
     try:
-        return float(card.get("confidence") or 0.0)
+        value = card.get("evidence_strength")
+        if value is None:
+            value = card.get("confidence")
+        return float(value or 0.0)
     except (TypeError, ValueError):
         return 0.0
 
@@ -122,7 +133,7 @@ def gate(cards: list[dict]) -> Gate:
         v = vetoes[0]
         return Gate(
             VERDICT_HOLD_ONLY, VERDICT_LABEL[VERDICT_HOLD_ONLY], VERDICT_FACTOR[VERDICT_HOLD_ONLY],
-            f"{v.get('id')}「{v.get('title')}」立场 DEFEND、置信度 {_conf(v):.2f} ≥ {VETO_CONF:.2f} "
+            f"{v.get('id')}「{v.get('title')}」立场 DEFEND、证据分 {_conf(v):.2f} ≥ {VETO_CONF:.2f} "
             f"且不弱于看多卡（{top_attack:.2f}）→ 否决开新仓",
             cited=[_cite(v)] + [_cite(c) for c in defends[1:3]],
             veto_card=v.get("id"),
@@ -178,6 +189,6 @@ def gate(cards: list[dict]) -> Gate:
     # ⑤ 全是弱信号
     return Gate(
         VERDICT_CONFIRM_ONLY, VERDICT_LABEL[VERDICT_CONFIRM_ONLY], VERDICT_FACTOR[VERDICT_CONFIRM_ONLY],
-        f"没有任何卡达到 {ATTACK_CONF:.2f} 的确定性 → 只做确认",
+            f"没有任何卡达到 {ATTACK_CONF:.2f} 的证据分 → 只做确认",
         cited=[_cite(c) for c in sorted(cards, key=_conf, reverse=True)[:3]],
     )

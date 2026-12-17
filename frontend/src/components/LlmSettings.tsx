@@ -1,6 +1,6 @@
 /**
  * 模型接入（LLM 设置弹窗）：像 DSH 一样在 UI 里选 provider / 填 base_url+key / 测试 / 保存即生效。
- * 只影响判断卡的叙述文本；结构、置信度、规则命中、风控不经过 LLM。
+ * 只影响判断卡的叙述文本；结构、证据分、规则命中、风控不经过 LLM。
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -184,7 +184,7 @@ export function LlmSettings() {
             <span className="s-scope-k">改动范围</span>
             <span>只改判断卡 5 个文本字段（标题 / 结论 / 何时 / 为何 / 如何）</span>
             <span className="s-scope-dot" aria-hidden="true">·</span>
-            <span>结构、置信度、规则命中、风控不经过 LLM</span>
+            <span>结构、证据分、规则命中、风控不经过 LLM</span>
             <span className="s-scope-dot" aria-hidden="true">·</span>
             <span>失败自动回退规则模板</span>
           </div>

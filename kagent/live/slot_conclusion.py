@@ -383,13 +383,13 @@ def _basis(market: dict, pb: dict, plans: list[dict], holdings: list[dict],
     stype = str(structure.get("type") or "").strip()
     if stype:
         reasons = _list(structure.get("reasons"))
-        add("结构", stype, str(reasons[0]) if reasons else "")
+        add("结构参考", stype, str(reasons[0]) if reasons else "")
 
     sent = _dict(market.get("sentiment"))
     if sent.get("available"):
         phase = str(sent.get("phase") or "")
         cn = _SENT_CN.get(phase, phase)
-        score = _num(sent.get("score"))
+        stage_level = _num(sent.get("stage_level"))
         metrics = _dict(sent.get("metrics"))
         mbits = []
         promo = _num(metrics.get("promotion_rate"))
@@ -398,7 +398,8 @@ def _basis(market: dict, pb: dict, plans: list[dict], holdings: list[dict],
             mbits.append(f"晋级率 {promo:.1f}%")
         if loss is not None:
             mbits.append(f"亏损效应 {loss:+.2f}")
-        add("情绪", (f"{cn} · {score:.0f} 分" if score is not None else cn),
+        add("情绪", (f"{cn} · 阶段序码 {stage_level:.0f}"
+                     if stage_level is not None else cn),
             " · ".join(mbits))
 
     liq = _dict(market.get("liquidity"))
@@ -477,8 +478,8 @@ def _numbers(market: dict, pb: dict, plans: list[dict], holdings: list[dict],
     sent = _dict(market.get("sentiment"))
     if sent.get("phase"):
         out["sentiment_phase"] = sent.get("phase")
-    if _num(sent.get("score")) is not None:
-        out["sentiment_score"] = _num(sent.get("score"))
+    if _num(sent.get("stage_level")) is not None:
+        out["sentiment_stage_level"] = _num(sent.get("stage_level"))
     b = _dict(market.get("breadth"))
     for k in ("up", "down", "up_ratio", "limit_up", "limit_down", "fail_rate",
               "promotion_rate", "loss_effect", "touched_limit"):

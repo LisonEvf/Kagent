@@ -444,7 +444,8 @@ def test_structure_ebb_no_longer_requires_150_prev_limit_ups():
     label_new, _ = classify_structure(breadth, 0.8, -0.5, tech_chg=-2.4,
                                       prev_limit_up=80)
     assert label_new == "高潮退潮"
-    assert label in ("高潮退潮", "撤退", "混沌")   # 门槛下仍可能不命中，但不崩
+    # W4：门槛下未命中的默认回落是「震荡」，不再叫「混沌」。
+    assert label in ("高潮退潮", "撤退", "震荡")
 
 
 def test_regime_defense_on_index_breakdown():

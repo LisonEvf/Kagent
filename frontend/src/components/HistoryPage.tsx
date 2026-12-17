@@ -350,7 +350,7 @@ function DayDetail({ d }: { d: HistoryDayDetail }) {
         <table className="dd-table">
           {d.judgements.length > 0 && (
             <thead>
-              <tr><th>主题</th><th>结论</th><th>立场</th><th>置信</th><th>徽章</th></tr>
+              <tr><th>主题</th><th>结论</th><th>立场</th><th>证据分</th><th>徽章</th></tr>
             </thead>
           )}
           <tbody>
@@ -435,7 +435,7 @@ function DayDetail({ d }: { d: HistoryDayDetail }) {
         <div className="dd-sec">
           <div className="dd-sec-t">
             盘中轨迹 <span className="faint">
-              只记录姿态/置信度有可见变化的时刻（门槛 0.05）
+              只记录姿态/证据分有可见变化的时刻（门槛 0.05）
             </span>
           </div>
           <div className="dd-trail">

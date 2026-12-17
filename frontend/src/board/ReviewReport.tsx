@@ -5,7 +5,7 @@
  * 完全可以合并进复盘报告」。
  *
  * 所以盘后不再摆「判断卡 deck」+ 对比图，而是：
- *   ① 今日市场快照（结构 / 涨停跌停 / 上涨占比 / 成交 / 平均置信）
+ *   ① 今日市场快照（结构 / 涨停跌停 / 上涨占比 / 成交 / 平均证据分）
  *   ② 今日复盘结论 —— 原判断卡**并入**报告，作为「复盘条目」逐条列（可点看证据）
  *   ③ 历史复盘结算（`/api/v2/review` 的 settlement_stats + 最近结算明细）
  *   ④ 对比上一有效复盘的变化
@@ -88,7 +88,7 @@ export function ReviewReport({
           <b className="rv-date">{data.meta.trade_date}</b>
           {weekday && <span className="rv-weekday">{weekday}</span>}
         </div>
-        <span className="rv-struct">结构 <b>{m.structure?.type || '—'}</b></span>
+        <span className="rv-struct">结构参考 <b>{m.structure?.type || '—'}</b></span>
         <span className="grow" />
         {review?.audit?.summary && <span className="faint rv-audit">{review.audit.summary}</span>}
         {m.structure?.reasons?.length ? (
@@ -107,7 +107,7 @@ export function ReviewReport({
         <div className="rv-tile"><span className="k">中位涨跌</span><b className={b.median > 0 ? 'up' : b.median < 0 ? 'down' : ''}>{pct(b.median)}</b></div>
         <div className="rv-tile"><span className="k">两市成交</span><b>{yi(b.amount_yi ?? m.liquidity?.amount_yi)}<span className="faint rv-tile-sub">{m.liquidity?.ratio?.toFixed(2)}x</span></b></div>
         <div className="rv-tile"><span className="k">炸板率</span><b>{b.fail_rate != null ? `${Math.round(b.fail_rate * 100)}%` : '—'} <span className="faint">{b.fail_limit ?? '—'}/{b.touched_limit ?? '—'}</span></b></div>
-        <div className="rv-tile"><span className="k">平均置信</span><b>{avgConf != null ? avgConf.toFixed(2) : '—'}</b></div>
+        <div className="rv-tile"><span className="k">平均证据分</span><b>{avgConf != null ? avgConf.toFixed(2) : '—'}</b></div>
       </div>
 
       {/* ①.5 盘中时间线：分钟事件 → 题材强度 → 可溯源叙事（分钟复盘中间件） */}

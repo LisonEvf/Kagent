@@ -265,7 +265,7 @@ export function VerificationPanel({
                       onClick={() => onEvidence(j)}>
                       <span className="tag">{j.agent}</span>
                       <b>{j.title}</b>
-                      <span className="why">置信度 {j.confidence.toFixed(2)} · {j.status_label}</span>
+                      <span className="why">证据分 {j.confidence.toFixed(2)} · {j.status_label}</span>
                       <span className="why" style={{ marginLeft: 'auto' }}>证据 {j.evidence.length}</span>
                     </div>
                   ))}

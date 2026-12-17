@@ -87,7 +87,7 @@ def test_missing_metric_does_not_fall_back_to_cooling(missing_key):
     assert out["available"] is False
     assert out["phase"] is None
     assert missing_key in out["missing"]
-    assert out["score"] is None
+    assert out["stage_level"] is None
 
 
 def test_missing_streak_max_is_not_zero():
@@ -104,6 +104,24 @@ def test_limit_down_seal_absence_is_disclosed():
     out = sentiment_wiring.build_sentiment(_snap())
     assert out["available"] is True
     assert "limit_down_seal" in out["degraded"]
+    assert out["metrics"]["limit_down_seal"] is None, "缺数据不能填 0"
+
+
+def test_missing_seal_cannot_silently_disable_promotion_overheat_branch():
+    """W4：promotion>70 时，缺 limit_down_seal 使 overheat 条件 unavailable → unknown。"""
+    out = sentiment_wiring.build_sentiment(_snap(promotion_rate=80.0))
+    assert out["conditions"]["overheat"] == "unavailable"
+    assert out["phase"] == "unknown"
+    assert out["stage_level"] is None
+
+
+def test_no_explicit_condition_is_unknown_not_cooling():
+    """所有条件都不命中 → unknown；不能默认 cooling。"""
+    out = sentiment_wiring.build_sentiment(_snap(promotion_rate=45.0, fail_rate=0.10,
+                                                 up_ratio=0.55, loss_effect=0.0))
+    assert out["available"] is True
+    assert out["phase"] == "unknown"
+    assert out["stage_level"] is None
 
 
 def test_empty_breadth_is_unavailable_not_cooling():

@@ -2007,3 +2007,39 @@ D15-41 留下的 persistence 数据源缺口，通过补数据与统一细节口
   focus `n=4/n_accel=3/n_lead=1/n_scanned=43/n_sealed=28`。
 - **验证**：全量 5 个新进程 `216+380+596+596+593=2381 passed, 2 deselected`；
   `npm run typecheck`、`npm test`（27）、`npm run build` 通过。详见 `docs/STRENGTH_W3_RESULTS.md`。
+
+## D15-44 强弱 v2 W4：统一市场读数、情绪未知态与证据分门控（2026-12-17 晚）
+
+只做 W4；W5+ 未动，所有方法开关保持 W1 默认（自动分配仍关闭，阈值未调）。
+
+- **四维市场读数**：新增 `kagent/live/market_read.py`（`market-read-v1`）：`breadth` 宽度、
+  `sentiment` 情绪阶段、`liquidity` 量能/流动性、`mainline_style` 主线+风格。
+  `decision_entry="playbook"`、`is_decision=false`、`no_composite_score=true`，不造综合总分；
+  `complete`/`missing` 明示缺口。snapshot、两处 bootstrap market、archive 和 MarketPulse 已接入；
+  review_source/review_digest 历史对比也并排四维，unknown 记 incomparable 不当作变化。
+- **结构降级**：`classify_structure` 改名 `legacy_breadth_label`（旧名只留兼容别名），
+  `structure.type` 唯一来源改 `RuleEngine.evaluate_all`（中文映射，`decided_by` 如实点名），
+  `reference_only=true`；旧宽度另存 `legacy_breadth_label`。修 `max_boards` 恒 0 →
+  `max(boards_by_code.values())`，并传真实 size_bias。阈值统一到 `threshold_config` 的
+  `rule.structure.*` / `legacy_structure.*`；RuleEngine `basis=ratio`（不拿绝对家数假装）。
+- **默认不再混沌**：旧宽度标签全没命中 → 震荡，混沌只在明确规则（涨停<40 且
+  20%≤炸板率<25%）命中；RuleEngine 空截面 `available=false` 用 range_bound 兜底。旧标签的
+  fail_rate 缺失不走炸板率分支。archive 新增 market_read/sentiment/legacy 标签与卡 evidence_strength。
+- **情绪周期三态**：`SentimentMetrics` 字段可 None；`limit_down_seal` 由 wiring 传 None 并披露
+  degraded，overheat 第一支路标 unavailable；`conditions`/`missing_conditions` 记录
+  matched/not_matched/unavailable。所有条件 False → `unknown`（不默认 cooling）；
+  `score` 删除改 `stage_level`（0冰点/1回暖/2火热/3过热/4退潮，仅阶段序码不是概率）；
+  缺关键指标 available=false，description 不再给建议仓位。
+- **证据分与门控**：判断卡加 `evidence_strength`（=confidence 值）及 prev/delta，旧 confidence
+  标 deprecated；frontend 24 文件文案改「证据分」，types.gen 已重建。Gating 优先读
+  evidence_strength、阈值不变，并写 rule_nature=risk_preference_rule/statistical_probability=false；
+  counterpart 不再有 confidence，只留 display_only 的 display_complement（不参与门控）。
+  stance 保持规则。`Regime.to_dict` 增 evidence_strength；playbook 文案写「证据分，不是概率」。
+- **12-17 实测**：market_read = breadth mixed / sentiment cooling / liquidity neutral /
+  mainline_style observed，complete=true，missing=[]；结构 type=撤退 code=reversal
+  matched=[reversal,grouping] basis=ratio evidence_strength=.85 reference_only=true；
+  sentiment phase=cooling stage_level=4 conditions cooling=matched（不是兜底），seal=null、
+  degraded=[limit_down_seal]；四开关仍 false/false/false/false，shadow=true。
+- **验证**：全量 6 个新进程 `400+400+400+400+400+398=2398 passed, 2 deselected`；
+  `npm run typecheck`、`npm test`（27）、`npm run build` 通过。详见
+  `docs/STRENGTH_W4_RESULTS.md`。W5 盘中同时点量能/LLM 账本等未做。

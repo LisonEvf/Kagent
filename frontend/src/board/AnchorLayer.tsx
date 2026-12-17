@@ -101,7 +101,7 @@ function Anchor({
         className="a3-btn"
         onClick={() => { setPinned((v) => !v); setOpen(true) }}
         title={pinned ? '点击取消钉住（Esc）' : `${spec.j.title}（点击钉住）`}
-        aria-label={`${w.text} 置信 ${spec.j.confidence.toFixed(2)}：${spec.j.title}`}
+        aria-label={`${w.text} 证据分 ${spec.j.confidence.toFixed(2)}：${spec.j.title}`}
       >
         <span className="dot" />
         <span className="lbl">{w.text}</span>
@@ -115,7 +115,7 @@ function Anchor({
         <div className="a3-card" role="dialog" aria-label={spec.j.title}>
           <div className="hd">
             <span className={`chip ${w.tone}`}>{w.text}</span>
-            <span className="conf">置信 {spec.j.confidence.toFixed(2)}</span>
+            <span className="conf">证据分 {spec.j.confidence.toFixed(2)}</span>
             <span className="faint">{spec.j.agent} · {spec.j.status}</span>
             <span className="grow" />
             {pinned && <span className="faint">已钉住 · Esc</span>}

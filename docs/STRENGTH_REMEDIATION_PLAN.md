@@ -197,17 +197,17 @@
 
 ### W4 · 统一市场状态：不要几套「强」各说各话（2 天）
 
-- [ ] 将 `classify_structure` 降级为 `legacy_breadth_label`，不再作为 `structure.type` 的主来源；统一一个 `market_read` 输出，至少分四维：宽度、情绪阶段、量能/流动性、主线和风格。**不再造一个新的综合总分**；对外只让 `playbook` 生成一个「现在做什么」。
-- [ ] 若保留结构标签：将硬编码阈值统一到一个配置、全部按 `n` 家数占比（或明确分母），并纳入历史对比；不能一个引擎用占比、另一个用绝对家数。
-- [ ] 默认不再「其它一切=混沌」：无强信号/无数据 → `range_bound`/`unknown`；「混沌」只能由明确规则命中。缺 `fail_rate` 时不得走「炸板率>25」分支后又被当正常有数据。
-- [ ] 情绪周期：
-  - 缺 `limit_down_seal` 不能填 `0`；该条件标 `unavailable`，不能悄悄把 overheat 的第一支路关掉；
-  - 所有条件都不命中 → `unknown/neutral`，不要默认 `cooling`；
-  - `score` 固定标签分改名为 `stage_level`（或明确是 ordinal，不是强度概率）；
-  - 样本不足/日数据不全时 `available=false`，不输出建议仓位。
-- [ ] `RuleEngine.evaluate_all` 与 `classify_structure` 只保留一个决策入口；另一个若只是计算 `matched` 作参考，必须标 `reference_only`，不能出现在「结构判定」字面。
-- [ ] 将 `confidence` 改为 `evidence_strength`（或 UI 写「证据分」）；`stance` 保持规则。反向卡 `1−confidence` 删除/只作展示，不再称「置信度」。
-- [ ] 门控保留「DEFEND 可一票否决、观望多只确认」，但注明是**风险偏好规则**，不是统计多数概率；不让相关性高的卡按独立投票宣传。
+- [x] 将 `classify_structure` 降级为 `legacy_breadth_label`，不再作为 `structure.type` 的主来源；统一一个 `market_read` 输出，至少分四维：宽度、情绪阶段、量能/流动性、主线和风格。**不再造一个新的综合总分**；对外只让 `playbook` 生成一个「现在做什么」。
+- [x] 若保留结构标签：将硬编码阈值统一到一个配置、全部按 `n` 家数占比（或明确分母），并纳入历史对比；不能一个引擎用占比、另一个用绝对家数。
+- [x] 默认不再「其它一切=混沌」：无强信号/无数据 → `range_bound`/`unknown`；「混沌」只能由明确规则命中。缺 `fail_rate` 时不得走「炸板率>25」分支后又被当正常有数据。
+- [x] 情绪周期：
+  - [x] 缺 `limit_down_seal` 不能填 `0`；该条件标 `unavailable`，不能悄悄把 overheat 的第一支路关掉；
+  - [x] 所有条件都不命中 → `unknown/neutral`，不要默认 `cooling`；
+  - [x] `score` 固定标签分改名为 `stage_level`（或明确是 ordinal，不是强度概率）；
+  - [x] 样本不足/日数据不全时 `available=false`，不输出建议仓位。
+- [x] `RuleEngine.evaluate_all` 与 `classify_structure` 只保留一个决策入口；另一个若只是计算 `matched` 作参考，必须标 `reference_only`，不能出现在「结构判定」字面。
+- [x] 将 `confidence` 改为 `evidence_strength`（或 UI 写「证据分」）；`stance` 保持规则。反向卡 `1−confidence` 删除/只作展示，不再称「置信度」。
+- [x] 门控保留「DEFEND 可一票否决、观望多只确认」，但注明是**风险偏好规则**，不是统计多数概率；不让相关性高的卡按独立投票宣传。
 
 **影响：**中性日不再叫「混沌」；早盘/缺数据时会有更多「未知/待确认」，而不是随便套冷却或高潮。阶段结论的文字会少一点戏剧化，这符合「不要假确定」。
 

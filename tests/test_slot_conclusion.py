@@ -124,8 +124,8 @@ def test_build_conclusion_grounded_in_market_and_playbook():
     assert "2026-12-18" in c["scope"]
     # 依据来自当下快照 / playbook 字段（不是写死文案）
     by = {b["k"]: b for b in c["basis"]}
-    assert by["结构"]["v"] == "撤退"
-    assert "炸板率 38%" in by["结构"]["note"]
+    assert by["结构参考"]["v"] == "撤退"
+    assert "炸板率 38%" in by["结构参考"]["note"]
     assert by["情绪"]["v"].startswith("退潮")
     assert by["量能"]["v"] == "0.89x"
     assert "涨停 50 / 跌停 25" in by["宽度"]["v"]
