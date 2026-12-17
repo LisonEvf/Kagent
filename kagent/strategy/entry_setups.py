@@ -205,6 +205,12 @@ def _with_iv_evidence(base_score: float, ev: dict | None,
 
     :param ev: ``IvEvidence.to_dict()``；``None`` / 未进入决策 → 原样返回。
     """
+    # W1：H-004/H-005 之后方向表既未经样本外验证、校准符号又会被原方向
+    # 覆盖；默认不再让它给排序分加权。显式打开才走旧计算（供复现/新验证）。
+    from kagent.strategy import method_switches
+
+    if not method_switches.iv_score_enabled():
+        return round(base_score, 1), ""
     if not ev or not ev.get("entered"):
         return round(base_score, 1), ""
     try:

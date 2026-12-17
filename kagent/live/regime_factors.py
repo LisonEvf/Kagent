@@ -6,8 +6,8 @@
 |---|---|---|
 | ``persist_ratio`` | 概念板块日 K（今日涨幅前 40 个概念） | 40 次日 K |
 | ``concentration`` | 热概念**真实成分股**（`board_members`）的涨停占比 | 3 个板块 × 1 次 |
-| ``streak_max`` | 涨停股日 K 抽样（按成交额取前 24 只） | 24 次日 K |
-| ``dominance`` | 无需取数（快照里的 leaders / breadth） | — |
+| ``streak_max`` | 涨停股日 K，**全量扫描涨停池**（1 基实际连板数 + 覆盖率） | 涨停池数量 |
+| ``dominance`` | 无需取数；从快照 ``_rows`` 的「涨停池 ∪ 涨幅前50」算 | — |
 
 ## 三条取数原则
 
@@ -66,42 +66,25 @@ def consecutive_limit_ups(bars: list[float], code: str, name: str) -> int:
     后果很大：结构判定少吃「连板高度」这一维（regime 的 ``streak_max`` 因子恒为 0），
     打板接力的执行闸门也永远说"最高无连板（全是首板）"。
     """
-    if not bars or len(bars) < 2:
-        return 0
-    n = 0
-    for i in range(len(bars) - 1, 0, -1):
-        prev = float(bars[i - 1])
-        cur = float(bars[i])
-        if prev <= 0 or cur <= 0:
-            break
-        if is_limit_up_close(code, name, prev, cur):
-            n += 1
-        else:
-            break
-    return n
+    from kagent.strategy.regime_measure import trailing_limit_up_count
+
+    return trailing_limit_up_count(
+        bars, lambda prev, cur: is_limit_up_close(code, name, prev, cur))
 
 
-def max_streak(rows: list[dict], client, sample: int | None = None) -> int | None:
-    """涨停池最高「连板口径」：0 = 无连板（全是首板），k = k+1 连板。
+def max_streak_detail(rows: list[dict], client, sample: int | None = None) -> dict:
+    """涨停池最高「实际连板数」及覆盖率（1 基：首板=1、二板=2）。
 
-    ## 为什么不能再按"成交额前 N"抽样
-
-    旧实现只查成交额最大的 24 只。但**高连板股通常是中小市值**（连板靠的是
-    题材接力，不是大盘股），成交额榜前列往往是大市值首板/趋势股。
-    实测 2026-12-08：抽查前 24 只全是首板，而当天真实最高是「8天5板」——
-    抽样让连板高度被系统性低估，进而让「情绪高潮」判定（要求连板≥5）
-    和「妖股炒作」判定全部失准。
-
-    现在默认**全量**（涨停池通常 50~200 只，日 K 走缓存，代价可接受）；
-    仍保留 ``sample`` 参数给极端行情或弱网环境手动封顶。
+    W2：这里以前返回「连板数 − 1」（0 基），而 `history_dataset.streak_max`
+    与回测因子按 1 基使用，导致同一盘面 live 比回测矮一档。现在统一为
+    1 基实际连板数；没有涨停（可观测的 0）与取数全失败（`None`）分开。
     """
     pool = [r for r in rows if r.get("is_limit_up")]
-    # 成交额降序只用于"抽样模式"下的排序，全量模式不影响结果
     pool.sort(key=lambda r: r.get("amount") or 0, reverse=True)
     if sample and sample > 0:
         pool = pool[:sample]
     if not pool:
-        return None
+        return {"value": 0, "total": 0, "fetched": 0, "failed": 0, "coverage": 0.0}
     best = 0
     got = 0
     for r in pool:
@@ -120,22 +103,43 @@ def max_streak(rows: list[dict], client, sample: int | None = None) -> int | Non
         if len(closes) < 2:
             continue
         got += 1
-        best = max(best, consecutive_limit_ups(closes, code, str(r.get("name") or "")) - 1)
-    return best if got else None
+        best = max(best, consecutive_limit_ups(closes, code, str(r.get("name") or "")))
+    total = len(pool)
+    return {"value": best if got else None, "total": total, "fetched": got,
+            "failed": total - got, "coverage": round(got / total, 4) if total else 0.0}
+
+
+def max_streak(rows: list[dict], client, sample: int | None = None) -> int | None:
+    """涨停池最高「实际连板数」：首板=1、二板=2；无涨停=0，取数全失败=None。
+
+    ## 为什么不能再按"成交额前 N"抽样
+
+    旧实现只查成交额最大的 24 只。但**高连板股通常是中小市值**（连板靠的是
+    题材接力，不是大盘股），成交额榜前列往往是大市值首板/趋势股。
+    实测 2026-12-08：抽查前 24 只全是首板，而当天真实最高是「8天5板」——
+    抽样让连板高度被系统性低估，进而让「情绪高潮」判定（要求连板≥5）
+    和「妖股炒作」判定全部失准。
+
+    现在默认**全量**（涨停池通常 50~200 只，日 K 走缓存，代价可接受）；
+    仍保留 ``sample`` 参数给极端行情或弱网环境手动封顶。
+    """
+    return max_streak_detail(rows, client, sample=sample)["value"]
 
 
 # ---------------------------------------------------------------- 持续度
 
 def concept_persistence(snap: dict, client, top_n: int = PERSIST_TOP_N,
                         days: int = PERSIST_DAYS, sample: int = PERSIST_SAMPLE) -> float | None:
-    """概念持续度：今日涨幅前 ``top_n`` 的板块，在过去 ``days+1`` 个交易日里
-    进入当日前 ``PERSIST_TOP_PCT`` 的比例。
+    """概念持续度：今日涨幅前 ``top_n`` 的板块，在过去 ``days`` 个交易日里
+    进入当日前 ``PERSIST_TOP_PCT`` 的比例（与历史数据集同一口径，不含当日）。
 
     口径：每个交易日把抽样的 ``sample`` 个概念按当日涨幅排序，前 20% 记「强」；
     统计今日前 ``top_n`` 概念被判强的次数 ÷ 总次数。
     """
     boards = []
-    for c in (snap.get("concepts") or []):
+    # 不用 UI 截断后的 concepts[:14]（那会让 top8 永远包含于样本，和回测不可比）；
+    # 优先用快照里保留的今日涨幅前 40 个概念。
+    for c in (snap.get("_concepts_all") or snap.get("concepts") or []):
         code = str(c.get("code") or "")
         if code:
             boards.append((code, str(c.get("name") or ""), float(c.get("chg") or 0.0)))
@@ -145,7 +149,17 @@ def concept_persistence(snap: dict, client, top_n: int = PERSIST_TOP_N,
     sample_boards = boards[:sample]
     today_top = {b[0] for b in sample_boards[:top_n]}
 
-    chg: dict[str, list[float]] = {}
+    # code -> {date: 当日涨幅%}；只保留 as_of 之前（或最后一根之前）的交易日。
+    as_of = str(snap.get("as_of") or "")[:10]
+
+    def _kdate(k: dict) -> str:
+        for key in ("datetime", "date", "d"):
+            v = k.get(key)
+            if v:
+                return str(v)[:10]
+        return ""
+
+    daily: dict[str, dict[str, float]] = {}
     for code, _name, _chg in sample_boards:
         try:
             kl = client.stock_kline(MARKET.SH, code, PERIOD.DAILY, start=0,
@@ -154,26 +168,49 @@ def concept_persistence(snap: dict, client, top_n: int = PERSIST_TOP_N,
             from kagent.runtime import faults as _faults
             _faults.record('silent.live.regime_factors:153', exc, kind="degraded")
             continue
-        ks = list(reversed(list(kl or [])))
+        # opentdx 返回升序（旧→新）。**绝不能 reversed**：曾把旧→新翻成新→旧，
+        # p1/p0 变成反向收益且 days 窗口错位（W2 修复；与回测 persist_ratio 同向）。
+        ks = list(kl or [])
+        dates = [_kdate(k) for k in ks]
+        if all(dates):
+            if as_of:
+                ks = [k for k, d in zip(ks, dates) if d < as_of]
+            else:
+                # 有日期但未给 as_of：仍把最后一根当"今日"，不把当日收益算进历史。
+                ks = ks[:-1]
+        elif as_of:
+            # 没有日期就假定最后一根是 as_of 当日（实盘 K 线通常包含当日）。
+            ks = ks[:-1]
+        else:
+            # 无 as_of 也无日期：同样把末根当"今日"，不让当日收益泄进历史。
+            ks = ks[:-1]
         if len(ks) < days + 1:
             continue
-        series = []
+        rows: dict[str, float] = {}
         for i in range(1, len(ks)):
             p0 = float(ks[i - 1].get("close") or 0)
             p1 = float(ks[i].get("close") or 0)
-            series.append((p1 / p0 - 1) * 100 if p0 else 0.0)
-        chg[code] = series
-    if len(chg) < 10:
+            day = _kdate(ks[i]) or f"#{i}"
+            rows[day] = (p1 / p0 - 1) * 100 if p0 else 0.0
+        daily[code] = rows
+    if len(daily) < 10:
         return None
 
-    ndays = min(len(v) for v in chg.values())
+    # 历史口径：所有可用日期里取 as_of 之前最近 days 个；<3 个不出分。
+    all_dates = sorted({d for rows in daily.values() for d in rows})
+    hist = all_dates[-days:]
+    if len(hist) < 3:
+        return None
     hits = total = 0
-    for d in range(max(0, ndays - days - 1), ndays):
-        ranked = sorted(chg.items(), key=lambda kv: -kv[1][d])
+    for d in hist:
+        day_vals = [(code, rows[d]) for code, rows in daily.items() if d in rows]
+        if not day_vals:
+            continue
+        ranked = sorted(day_vals, key=lambda kv: -kv[1])
         cut = max(1, int(len(ranked) * PERSIST_TOP_PCT))
         strong = {code for code, _ in ranked[:cut]}
         for code in today_top:
-            if code not in chg:
+            if code not in daily or d not in daily[code]:
                 continue
             total += 1
             if code in strong:
@@ -239,18 +276,18 @@ def concept_concentration(snap: dict, svc, limit_up_codes: list[str],
 # ---------------------------------------------------------------- 龙头集中度
 
 def dominance(snap: dict, rows: list[dict] | None = None) -> float | None:
-    """龙头集中度：前 3 名龙头成交额 ÷ 全 A 成交额。"""
-    leaders = sorted((snap.get("leaders") or []), key=lambda r: r.get("amount_yi") or 0,
-                     reverse=True)[:3]
-    if not leaders:
+    """龙头集中度：top3 成交额 ÷（涨停池 ∪ 涨幅前 50）成交额。
+
+    W2：以前除以全 A 成交额，和回测的候选池分母不是一把尺（阈值 0.35
+    在全 A 分母下几乎不可达）。现在与 ``history_dataset.dominance`` 共用
+    ``regime_measure.dominance_from_rows``。
+    """
+    from kagent.strategy.regime_measure import dominance_from_rows
+
+    use_rows = rows if rows is not None else (snap.get("_rows") or [])
+    if not use_rows:
         return None
-    top = sum(float(r.get("amount_yi") or 0) for r in leaders)
-    total = float((snap.get("breadth") or {}).get("amount_yi") or 0)
-    if total <= 0 and rows:
-        total = sum(float(r.get("amount_yi") or 0) for r in rows)
-    if total <= 0:
-        return None
-    return round(top / total, 4)
+    return dominance_from_rows(use_rows)
 
 
 # ---------------------------------------------------------------- 汇总
@@ -263,7 +300,8 @@ def collect(snap: dict, rows: list[dict], client, svc=None, *, refresh: bool = F
         连板抽样。增量接口（/playbook、/history）用 light=True，避免每次翻页都查日 K。
     """
     as_of = str(snap.get("as_of") or "")
-    key = f"{as_of}|{'light' if light else 'full'}"
+    # 缓存键带口径版本：W2 改正单位/分母后，旧进程里的同日旧缓存必须失效。
+    key = f"regime-v2.0|{as_of}|{'light' if light else 'full'}"
     with _LOCK:
         if not refresh and as_of and key in _CACHE:
             return _CACHE[key]
@@ -284,9 +322,13 @@ def collect(snap: dict, rows: list[dict], client, svc=None, *, refresh: bool = F
         except Exception:  # noqa: BLE001
             out["persist_ratio"] = None
         try:
-            out["streak_max"] = max_streak(rows, client)
+            detail = max_streak_detail(rows, client)
+            out["streak_max"] = detail["value"]
+            out["streak_coverage"] = detail
         except Exception:  # noqa: BLE001
             out["streak_max"] = None
+            out["streak_coverage"] = {"value": None, "total": 0, "fetched": 0,
+                                       "failed": 0, "coverage": 0.0}
     out["available"] = [k for k in ("persist_ratio", "concentration", "streak_max", "dominance")
                         if out.get(k) is not None]
 
@@ -301,7 +343,7 @@ def collect_cached(snap: dict, rows: list[dict], client, svc=None,
                    now: float | None = None, light: bool = False) -> dict:
     """带「同交易日限流」的 ``collect``（概念日 K / 连板抽样每天重算一次）。"""
     as_of = str(snap.get("as_of") or "")
-    key = f"{as_of}|{'light' if light else 'full'}"
+    key = f"regime-v2.0|{as_of}|{'light' if light else 'full'}"
     now = time.time() if now is None else now
     with _LOCK:
         cached = _CACHE.get(key)

@@ -1916,3 +1916,44 @@ D15-35 的 L2 把 top setup 并入策略池时，setup 的 `kelly/size` 还是�
   4 个 chunk（各新进程）全绿：483 + 591 + 642 + 635 = **2351 passed, 2 deselected**
   （比上次 2316 多 35 = 新增 test_slot_conclusion）。
 - 文档：`docs/SLOT_CONCLUSION.md`。
+
+## D15-41 强弱 v2 W0–W2：先关自动分配，修 live/回测 regime 三项口径（2026-12-17）
+
+用户对强弱体系审计报告与 W0–W8 计划回复「按推荐」，只批准先做 W0–W2；W3+ 未开始。
+
+- **W0 基线**：`5b4f823`；本地 tag `pre-strength-v2`。记录改造前读数/哈希到
+  `docs/STRENGTH_BASELINE.md`，方法证据等级到 `docs/METHOD_STATUS.md`。
+  改造前 live：`CONFIRM_ONLY` / `max_total=.087` / `streak_max=3`（应为4）/
+  `dominance=.0065`（候选池 .1999）/ `persistence=.125`。
+- **W1 安全闸门**（`kagent/strategy/method_switches.py`）：
+  `KAGENT_ALLOC_AUTOMATION=0`、`KAGENT_REGIME_TRUSTED=0`、
+  `KAGENT_SETUP_ALLOC_ENABLED=0`、`KAGENT_IV_SCORE_ENABLED=0`，默认全部关闭；
+  `KAGENT_STRENGTH_SHADOW=1` 仅登记（影子任务留 W8）。
+  `attach_strategy` 加派生的 `playbook.method_guard`：默认
+  `action=NO_TRADE / can_open_new=false / max_total=0 / allocations=[]`；
+  原值在 `suppressed`；`plans` 研究材料、持仓风险/止损/档案/历史都保留。
+  candidate_radar 在闸门下写「尚无独立 OOS 证据，仅研究观察」；`signal_ledger.freeze`
+  的 playbook 行记 `method_guard`。设置 `SETUP_ALLOC_ENABLED=0` 时 setup 不进 plans；
+  `IV_SCORE_ENABLED=0` 时 `_with_iv_evidence` 不加分、`_setups_for` 不读证据。
+- **W2 口径**：
+  1. `max_streak` 改 **1 基实际连板数**（首板=1/五连板=5），无涨停=0、全取数失败=None；
+     共享 `regime_measure.trailing_limit_up_count` 计数循环，`max_streak_detail` 报
+     total/fetched/failed/coverage；`factor_streak`/展示/测试改为同一单位。
+  2. `dominance` 改「top3成交额 ÷（涨停池 ∪ 涨幅前50）」；live/history 共用
+     `regime_measure.dominance_from_rows`，不再用全A分母。当前快照 .0065→.1999
+     （因子仍 −1，因 .1999 紧贴 DOMINANCE_WEAK=.20 下方；不是变强）。
+  3. `concept_persistence` 去掉 reversed、只取 as_of 前 5 日；新增快照
+     `_concepts_all`（top40，UI 的 concepts仍14）并让 history `persist_ratio` 同步
+     top40 抽样；合成 `top_n=1` 案例 1.0（旧 0.0）。`Regime` 加
+     `method_version=regime-v2.0`、`factors.input_digest`、`streak_coverage`；缓存键带版本。
+  - 真实 3 日脚本（`scripts/check_regime_parity.py`）：12-11/14/15 的 streak=5/6/0、
+    dominance=.1556/.2451/None 双方一致；persistence 在**同一 board_series** 下
+    .475/.225/.200 一致。
+- **未闭环，未宣称 `REGIME_MATH_PARITY=ok`**：history board_series 是「成分股等权、当前
+  成员」代理，live 是「官方板块指数日K」，数据源不同源；因此 `REGIME_TRUSTED` 仍默认0，
+  自动分配仍关闭。影子对照仅证明修三项会改哪些字段：暂固定 persistence=.125/concentration=.6
+  时 score −.08→−.00、confidence .585→.525、仍 TREND；这不是最终新 live 读数。
+- **验证**：定向 156 passed,1 deselected；`scripts.check_regime_parity` exit0；
+  全量单进程在15%复现已知 Windows access violation，改4个新进程分块
+  588+588+586+606 = **2368 passed, 2 deselected**。文档：
+  `docs/STRENGTH_W2_RESULTS.md`、`docs/METHOD_STATUS.md`。

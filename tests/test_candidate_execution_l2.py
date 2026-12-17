@@ -74,6 +74,12 @@ def _patch_attach(monkeypatch, alternatives: dict):
                         lambda **kw: {"kelly_inputs": {"chosen": "prior", "from_ledger": {}}})
 
 
+def _clear_guard_env(monkeypatch):
+    for name in ("KAGENT_ALLOC_AUTOMATION", "KAGENT_REGIME_TRUSTED",
+                 "KAGENT_SETUP_ALLOC_ENABLED", "KAGENT_IV_SCORE_ENABLED"):
+        monkeypatch.delenv(name, raising=False)
+
+
 def _payload(as_of: str = "2099-01-02") -> dict:
     return {
         "as_of": as_of, "next_trading_day": "2099-01-03",
@@ -82,6 +88,10 @@ def _payload(as_of: str = "2099-01-02") -> dict:
 
 
 def test_attach_strategy_adds_setup_plans_and_allocates_when_allowed(monkeypatch):
+    # W1 默认安全闸门关闭；这里显式打开旧路径，另见 test_strength_guardrails。
+    monkeypatch.setenv("KAGENT_ALLOC_AUTOMATION", "1")
+    monkeypatch.setenv("KAGENT_REGIME_TRUSTED", "1")
+    monkeypatch.setenv("KAGENT_SETUP_ALLOC_ENABLED", "1")
     items = [_setup("300001", "甲", score=95), _setup("300002", "乙", score=90),
              _setup("300003", "丙", score=99, tradable=False, label="已封死涨停")]
     _patch_attach(monkeypatch, _alternatives(items))
@@ -117,6 +127,42 @@ def test_attach_strategy_does_not_add_setups_when_playbook_blocked(monkeypatch):
     assert pb["allocations"] == []
     assert pb["alternatives"]["watch_only"] is True
     assert pb["action"] in ("HOLD_ONLY", "NO_TRADE")
+
+
+def test_attach_strategy_default_guard_blocks_everything_without_explicit_switches(monkeypatch):
+    """W1：默认不读环境变量时，即使有可买 setup，也不生成计划/分配。"""
+    _clear_guard_env(monkeypatch)
+    items = [_setup("300001", "甲", score=99)]
+    _patch_attach(monkeypatch, _alternatives(items))
+    out = live_api.attach_strategy(
+        _payload(), {"as_of": "2099-01-02", "hot_concepts": []},
+        _allowed_ctx()[1], {"regime": _allowed_ctx()[0], "service": None},
+    )
+    pb = out["playbook"]
+    assert out["plans"] == []
+    assert pb["allocations"] == []
+    assert pb["action"] == "NO_TRADE"
+    assert pb["can_open_new"] is False and pb["max_total"] == 0.0
+    assert pb["method_guard"]["active"] is True
+    assert pb["alternatives"]["watch_only"] is True
+    assert out["method_guard"] == pb["method_guard"]
+
+
+def test_attach_strategy_master_switches_on_but_setup_switch_off_keeps_setups_out(monkeypatch):
+    _clear_guard_env(monkeypatch)
+    monkeypatch.setenv("KAGENT_ALLOC_AUTOMATION", "1")
+    monkeypatch.setenv("KAGENT_REGIME_TRUSTED", "1")
+    items = [_setup("300001", "甲", score=99)]
+    _patch_attach(monkeypatch, _alternatives(items))
+    rg, cards = _allowed_ctx()
+    out = live_api.attach_strategy(
+        _payload(), {"as_of": "2099-01-02", "hot_concepts": []}, cards,
+        {"regime": rg, "service": None},
+    )
+    pb = out["playbook"]
+    assert out["plans"] == [] and pb["allocations"] == []
+    assert pb["method_guard"]["active"] is False  # 总闸开了
+    assert pb["can_open_new"] is False              # 但无 plan，不能凭 setup 开
 
 
 def test_apply_setup_kelly_uses_stop_width_and_regime_budget():

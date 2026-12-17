@@ -97,6 +97,10 @@ def _playbook_flags(payload: dict) -> tuple[bool, bool, dict, str]:
     can_open = bool(pb.get("can_open_new"))
     blocked = bool(watch_only or not can_open or max_total <= 0)
     action_label = str(pb.get("action_label") or pb.get("action") or "—")
+    if blocked and (pb.get("method_guard") or {}).get("active"):
+        # W1：入场模板的 score 已被 H-007 拒绝，默认只是研究观察；
+        # 不要把它写成「剧本暂时不允许」（市场今日不好）而丢掉证据原因。
+        return watch_only, blocked, pb, "尚无独立 OOS 证据，仅研究观察（自动分配暂停）"
     if blocked:
         reason = f"剧本「{action_label}」"
         if max_total <= 0:

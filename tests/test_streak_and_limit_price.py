@@ -21,7 +21,7 @@ from __future__ import annotations
 import pytest
 
 from kagent.data.limit_rules import TRUE_LIMIT_PCT, board_of, true_limit_pct
-from kagent.live.regime_factors import consecutive_limit_ups, max_streak
+from kagent.live.regime_factors import consecutive_limit_ups, max_streak, max_streak_detail
 from kagent.strategy.actionability import is_limit_up_close, limit_up_price
 
 # 新疆火炬 603080 的真实日线（2026-11-24 ~ 12-08，升序收盘）
@@ -171,7 +171,8 @@ def test_max_streak_scans_whole_pool_by_default():
     board5 = [10.0, 11.0, 12.1, 13.31, 14.64, 16.11]
     client = _FakeClient({"600001": flat, "600002": flat, "600003": board5})
 
-    assert max_streak(rows, client) == 4, "5 连板 → 0-based 口径应为 4"
+    # W2：统一为 1 基实际连板数（首板=1、五连板=5），与历史数据集同一口径。
+    assert max_streak(rows, client) == 5, "5 连板 → 实际连板数应为 5"
     assert "600003" in client.calls, "高连板股必须被扫描到，不能因为成交额小被漏掉"
 
 
@@ -181,15 +182,18 @@ def test_max_streak_sample_param_still_works():
         {"code": "600001", "name": "大票首板", "is_limit_up": True, "amount": 9e9},
         {"code": "600003", "name": "小票五板", "is_limit_up": True, "amount": 1e8},
     ]
-    flat = [10.0, 10.05, 10.02, 10.1, 9.98, 10.04]
+    # 首板：最后一天 10→11（+10%）。旧 fixture 的 flat 其实不是涨停 K 线，
+    # 但行标记 is_limit_up=True，导致旧 0 基断言看起来“通过”。
+    flat = [10.0, 10.5, 10.2, 10.3, 10.4, 11.44]
     board5 = [10.0, 11.0, 12.1, 13.31, 14.64, 16.11]
     client = _FakeClient({"600001": flat, "600003": board5})
-    assert max_streak(rows, client, sample=1) == 0     # 只查了首板那只
+    assert max_streak(rows, client, sample=1) == 1     # 只查了首板那只（1 基）
     assert "600003" not in client.calls
 
 
 def test_max_streak_empty_pool():
-    assert max_streak([], _FakeClient({})) is None
+    # 「没有涨停」是可观测的 0；「全是取数失败」才是 None。
+    assert max_streak([], _FakeClient({})) == 0
 
 
 def test_max_streak_skips_failing_ticker():
@@ -206,7 +210,26 @@ def test_max_streak_skips_failing_ticker():
         {"code": "600009", "name": "取数失败", "is_limit_up": True, "amount": 9e9},
         {"code": "600003", "name": "小票五板", "is_limit_up": True, "amount": 1e8},
     ]
-    assert max_streak(rows, Flaky({"600003": board5})) == 4
+    assert max_streak(rows, Flaky({"600003": board5})) == 5
+
+
+def test_max_streak_detail_exposes_partial_coverage_not_silent_perfect():
+    """一只取数失败不能拖垮整体，但覆盖率必须如实写出（W2）。"""
+    board5 = [10.0, 11.0, 12.1, 13.31, 14.64, 16.11]
+    rows = [
+        {"code": "600009", "name": "取数失败", "is_limit_up": True, "amount": 9e9},
+        {"code": "600003", "name": "小票五板", "is_limit_up": True, "amount": 1e8},
+    ]
+    # 用第一个 code 抛错、第二个成功，避免依赖 _FakeClient 的默认空返回
+    class Half(_FakeClient):
+        def stock_kline(self, market, code, period, start=0, count=10):
+            if code == "600009":
+                raise RuntimeError("网络超时")
+            return super().stock_kline(market, code, period, start, count)
+
+    d = max_streak_detail(rows, Half({"600003": board5}))
+    assert d["value"] == 5 and d["total"] == 2 and d["fetched"] == 1
+    assert d["coverage"] == 0.5 and d["failed"] == 1
 
 
 # ---------------------------------------------------------------- 涨停判定

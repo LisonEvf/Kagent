@@ -16,8 +16,8 @@
 
 3. **多个关键实现与其文档口径不一致，已足以否定「实盘 regime 已按回测同样口径计算」这个前提：**
    - 连板高度：实盘 `max_streak()` 返回「连板数 − 1」，历史数据集返回真实连板数；同一输入在两边差一档。
-   - 龙头集中度 `dominance`：实盘的分母是**全 A 成交额**，回测的分母是**涨停池 ∪ 当日涨幅前 50 的候选池**；当前快照复算分别为 `0.65%` 和 `20.11%`。
-   - 概念持续度：实盘把日 K 倒序后求收益，回测按时间正序且**不含当日**；实盘还多算当日。已用最小例子复现：一个每天 +10% 的强概念，按定义应得 1.00，实盘函数得到 0.25。
+   - 龙头集中度 `dominance`：实盘的分母是**全 A 成交额**，回测的分母是**涨停池 ∪ 当日涨幅前 50 的候选池**；当前快照复算分别为 `0.65%` 和 `19.99%`。
+   - 概念持续度：实盘把日 K 倒序后求收益，回测按时间正序且**不含当日**；实盘还多算当日。已用最小例子复现（**更正：必须用 `top_n=1`**；默认 `top_n=8` 时 8 个零涨幅概念会以并列名次进入命中分母，旧/新都约为 0.25，不能用作复现）：一个每天 +10% 的强概念、其余持平，按定义应得 1.00，实盘旧函数得到 0.0。
    因此，**净 R −0.1024 之类的回测结论，不能直接解释或背书现在 live 的数值和仓位。**
 
 4. **「龙头」仍是多套并存的定义，且当前实时数据中已经自相矛盾。** 规则角色把 **鸣志电器**（2 连板）判为龙头、把 **光库科技** 判为中军（未涨停中成交额最大）；但判断卡证据、竞价面板、阶段分析仍直接把 `leaders[0]`（成交额最大、当前 0 连板的光库科技）写成「龙头」。`snap.leaders` 本质是「涨停或涨幅≥9% 的成交额榜前 26，再按热概念筛出的展示名单」，不是龙头名单。
@@ -323,10 +323,10 @@ service 快照
    当前 `snapshot.streak_max=4`，live API 的 `regime.factors.streak_max=3`；代入 `factor_streak` 得 0.6，而回测同一天会得 1.0。**权重 0.20 × 因子差 0.40 = 0.08 综合分差**，足以改变 TREND 边界上的档位。
 
 2. **`dominance` 分子相同、分母不同。**  
-   实盘 = top3 leaders 成交额 / 全 A 成交额（[regime_factors.py:241](../kagent/live/regime_factors.py#L241)）；回测 = top3 /（涨停池 ∪ 涨幅前50）成交额（[history_dataset.py:530](../kagent/strategy/history_dataset.py#L530)）。当前快照复算：全 A 分母 0.0065；候选池分母约 0.2011（66 只候选、429.4 亿、top3 86.4 亿）。在 `[0.20,0.35]` 的因子区间里，实盘的值几乎永远贴地板，而回测可达中性以上；**阈值是按哪个口径定的也没有说明**。
+   实盘 = top3 leaders 成交额 / 全 A 成交额（[regime_factors.py:241](../kagent/live/regime_factors.py#L241)）；回测 = top3 /（涨停池 ∪ 涨幅前50）成交额（[history_dataset.py:530](../kagent/strategy/history_dataset.py#L530)）。当前快照按**全部行（含 ST/北交，与回测同口径）**复算：全 A 分母 0.0065；候选池分母 0.1999（69 只候选、432.08 亿、top3 86.37 亿；先前报告写的 20.11% 是过滤掉 ST/北交的近似，已更正）。在 `[0.20,0.35]` 的因子区间里，实盘的值几乎永远贴地板，而回测可达中性以上；**阈值是按哪个口径定的也没有说明**。
 
 3. **`concept_persistence` 倒序求收益，且多算当日。**  
-   实盘 `ks = reversed(kl)` 后再 `p1/p0−1`（[regime_factors.py:157](../kagent/live/regime_factors.py#L157)）；历史数据集 `history_dataset.persist_ratio` 显式 `hist = ...[:i]` 不含当日（[history_dataset.py:508](../kagent/strategy/history_dataset.py#L508)）。最小复现：10 个概念中一个每天 +10%、其余不动，按回测口径应 1.00，实盘函数返回 0.25。**live 的 persistence 因子目前不可信。**
+   实盘 `ks = reversed(kl)` 后再 `p1/p0−1`（[regime_factors.py:157](../kagent/live/regime_factors.py#L157)）；历史数据集 `history_dataset.persist_ratio` 显式 `hist = ...[:i]` 不含当日（[history_dataset.py:508](../kagent/strategy/history_dataset.py#L508)）。最小复现：10 个概念中一个每天 +10%、其余不动，取 `top_n=1`，按回测口径应 1.00，实盘旧函数返回 0.0。**live 的 persistence 因子目前不可信。**
 
 4. **校准后的 IV 方向被原 scanner 方向覆盖。**  
    `summarize_hits` 先取 `_RULE_SIGN[rid]`，随后当 `h["direction"]` 为 bearish/bullish 时覆盖符号（[iv_evidence.py:203](../kagent/live/iv_evidence.py#L203)）。scanner 仍输出原语义方向（例如 `19`=bearish、`1★`=bullish，[rules.py:156](../kagent/scanner_core/rules.py#L156)/[328](../kagent/scanner_core/rules.py#L328)），而 `RULE_SIGN` 已按 D15-10 翻转。实测：`19` 的校准符号 `+0.4`，传入 `direction=bearish, M1, strength=.45` 得 `score=-0.18`，仍按原语义。**H-005 的「6/10 方向被数据推翻」修复在热点路径上等于没生效。**
@@ -407,8 +407,8 @@ service 快照
 以下均在只读数据上：
 
 - `snapshot.streak_max=4`；`/api/v2/action` 的 `playbook.regime.factors.streak_max=3`（同一天）。`max_streak` 的 `-1` 在 [regime_factors.py:123](../kagent/live/regime_factors.py#L123)。
-- 当前快照 `dominance()` 返回 `0.0065`；按 `history_dataset.dominance` 的候选池口径对同一快照复算约 `0.2011`。
-- 合成 10 个概念、一个每日 +10%、其余持平，`regime_factors.concept_persistence` 返回 `0.25`，分母是固定 `days` 的正确时间序列应 `1.00`（[regime_factors.py:157](../kagent/live/regime_factors.py#L157)）。
+- 当前快照 `dominance()` 返回 `0.0065`；按 `history_dataset.dominance` 的候选池口径对同一快照复算 `0.1999`（全部行口径；先前写的 0.2011 已更正）。
+- 合成 10 个概念、一个每日 +10%、其余持平，取 `top_n=1`：旧 `regime_factors.concept_persistence` 返回 `0.0`，正确时间序列应 `1.00`。默认 `top_n=8` 时 8 个零涨幅概念按并列排名进分母，旧/新都约 0.25，不是有效反例（[regime_factors.py:157](../kagent/live/regime_factors.py#L157)）。
 - `summarize_hits("x", [{"rule_id":"19","direction":"bearish","evidence_level":"M1","strength":.45,"iv_code":"i1"}])` → `score=-0.18, verdict=neutral`，尽管 `_RULE_SIGN["19"]=+0.4`。
 - `classify_structure({'n':5000,'up':2500,'down':2400,'flat':100,'limit_up':30,'limit_down':10,'up_ratio':.5,'fail_rate':.10}, 1.0, 0.0)` → 「混沌」；中性盘不是「range_bound」。
 - 当前 `data/memory/signal_ledger.jsonl` 的 400 行窗口内：186 条 `kind=stock_analysis`，全为 `action=avoid`、`entry_hint=0`、无 `status/outcome`。

@@ -1192,6 +1192,10 @@ class LiveMarketService:
             "indexes": indexes,
             "daily": daily,
             "concepts": concepts[:14],
+            # 持续度因子需要“今日涨幅前40”这个样本；concepts 只是 UI 的14条展示。
+            # 若只拿展示列表，live 的 top8 永远包含在14条里，和回测的全板块排名
+            # 根本不可比（W2 修复）。以下划线开头，不进入前端展示。
+            "_concepts_all": concepts[:40],
             "industries": industries[:10],
             "rotation": rotation,
             # D14-03：最高连板高度。此前 ``boards_by_code`` 只喂给角色判定

@@ -226,10 +226,14 @@ def test_iv_evidence_does_not_change_admission():
     assert "成交额" in why
 
 
-def test_iv_evidence_raises_score_when_candidate_is_valid():
-    """合格候选上，正向证据应提高得分；负向证据应降低得分。"""
+def test_iv_evidence_raises_score_when_candidate_is_valid(monkeypatch):
+    """显式打开 IV_SCORE 后，正向证据应提高得分；负向证据应降低得分。
+
+    W1 起默认关闭（H-004/H-005 未过）；本用例只保留旧数学行为的回归。
+    """
     from kagent.strategy import entry_setups
 
+    monkeypatch.setenv("KAGENT_IV_SCORE_ENABLED", "1")
     base = {
         "code": "600002", "name": "合成乙", "pre_close": 10.0, "close": 9.7,
         "open": 9.8, "high": 9.85, "low": 9.6, "chg": -3.0,
@@ -252,10 +256,11 @@ def test_iv_evidence_raises_score_when_candidate_is_valid():
     assert any("区间证据" in r for r in up.reasons), "理由里必须能看出凭什么加分"
 
 
-def test_iv_evidence_score_delta_is_capped():
+def test_iv_evidence_score_delta_is_capped(monkeypatch):
     """证据再强也不能翻盘：加成有上限（默认 ±15 分）。"""
     from kagent.strategy.entry_setups import _with_iv_evidence
 
+    monkeypatch.setenv("KAGENT_IV_SCORE_ENABLED", "1")
     huge = {"entered": True, "score": 100.0, "verdict": "bullish", "hits": []}
     score, _ = _with_iv_evidence(50.0, huge)
     assert score <= 65.0
@@ -328,6 +333,8 @@ def test_setups_for_passes_iv_evidence_to_evaluate_setup(monkeypatch):
     from kagent.live import iv_evidence as ie
     from kagent.strategy import entry_setups as es
 
+    # W1 默认关闭；本用例验证的是显式打开时的旧接线仍然存在。
+    monkeypatch.setenv("KAGENT_IV_SCORE_ENABLED", "1")
     calls: list[dict] = []
 
     def spy(row, **kw):

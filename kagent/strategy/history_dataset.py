@@ -338,6 +338,8 @@ def day_stats(ds: Dataset, date: str) -> dict:
 
 def streak_max(ds: Dataset, date: str, limit_up_codes: list[str]) -> int:
     """当日涨停池的最高连板数（regime 的 ``streak_max`` 因子）。"""
+    from kagent.strategy.regime_measure import trailing_limit_up_count
+
     best = 0
     for code in limit_up_codes:
         bars = ds.klines.get(code) or []
@@ -345,16 +347,15 @@ def streak_max(ds: Dataset, date: str, limit_up_codes: list[str]) -> int:
         upto = [b for b in bars if b["d"] <= date]
         if not upto or upto[-1]["d"] != date:
             continue
-        n = 0
-        i = len(upto) - 1
-        while i > 0:
-            cur, prev = upto[i], upto[i - 1]
-            chg = (cur["c"] / prev["c"] - 1) * 100 if prev["c"] else 0.0
-            if not _is_limit_up(code, ds.names.get(code, ""), prev["c"], cur["c"], chg):
-                break
-            n += 1
-            i -= 1
-        best = max(best, min(n, MAX_BOARDS))
+        name = ds.names.get(code, "")
+        closes = [float(b["c"]) for b in upto]
+
+        def _is_here(prev: float, cur: float) -> bool:
+            chg = (cur / prev - 1) * 100 if prev else 0.0
+            return _is_limit_up(code, name, prev, cur, chg)
+
+        n = trailing_limit_up_count(closes, _is_here, cap=MAX_BOARDS)
+        best = max(best, n)
     return best
 
 
@@ -485,11 +486,14 @@ def board_names(ds: Dataset) -> dict[str, str]:
 
 
 def persist_ratio(series: dict[str, list[tuple[str, float]]], date: str,
-                  top_n: int = 8, days: int = 5, top_pct: float = 0.2) -> float | None:
+                  top_n: int = 8, days: int = 5, top_pct: float = 0.2,
+                  sample: int = 40) -> float | None:
     """概念持续度：今日前 ``top_n`` 强板块，在过去 ``days`` 个交易日的「强度命中率」。
 
-    与 ``live/regime_factors.concept_persistence`` **同一口径**：每个交易日把全部
-    板块按涨幅排序，前 ``top_pct`` 记「强」；统计今日前 N 强板块被判强的次数 ÷ 总次数。
+    W2 与 ``live/regime_factors.concept_persistence`` **同一抽样口径**：先取今日
+    涨幅前 ``sample`` 个板块（live 为 top40，默认值相同），再在这批样本里按
+    每个历史交易日的涨幅取前 ``top_pct`` 记「强」；只统计 `date` 之前
+    ``days`` 个交易日（不含 date），避免当日收益泄漏。
 
     :return: 0~1；样本不足（可用板块 < 10 或历史天数 < 3）→ ``None``，不猜。
     """
@@ -509,13 +513,19 @@ def persist_ratio(series: dict[str, list[tuple[str, float]]], date: str,
     if len(hist) < 3:
         return None
 
-    today = sorted(by_date[date].items(), key=lambda kv: -kv[1])
+    today_all = sorted(by_date[date].items(), key=lambda kv: -kv[1])
+    today = today_all[:sample]
+    # live 的 ``_concepts_all`` 也只取今日涨幅前 40；样本外概念不再参与排名。
+    sampled = {s for s, _ in today}
     today_top = {s for s, _ in today[:top_n]}
 
     hits = total = 0
     for d in hist:
         row = by_date[d]
-        ranked = sorted(row.items(), key=lambda kv: -kv[1])
+        row_sample = [(s, v) for s, v in row.items() if s in sampled]
+        if not row_sample:
+            continue
+        ranked = sorted(row_sample, key=lambda kv: -kv[1])
         cut = max(1, int(len(ranked) * top_pct))
         strong = {s for s, _ in ranked[:cut]}
         for sym in today_top:
@@ -530,9 +540,12 @@ def persist_ratio(series: dict[str, list[tuple[str, float]]], date: str,
 def dominance(ds: Dataset, pool: list[dict], date: str, top: int = 3) -> float | None:
     """龙头集中度：成交额前 ``top`` 名占候选池的比例（regime 的 ``dominance`` 因子）。
 
-    候选池 = 当日涨停池 ∪ 当日涨幅前 50（与实盘 ``leaders / breadth`` 的口径接近）。
+    候选池 = 当日涨停池 ∪ 当日涨幅前 50；与 live ``regime_factors.dominance``
+    共用 ``regime_measure.dominance_from_rows``（W2，不再用全 A 成交额分母）。
     候选池太小（< 5）→ ``None``。
     """
+    from kagent.strategy.regime_measure import dominance_from_rows
+
     rows = []
     for code, bars in ds.klines.items():
         b = None
@@ -546,26 +559,13 @@ def dominance(ds: Dataset, pool: list[dict], date: str, top: int = 3) -> float |
         if not prev or prev["c"] <= 0:
             continue
         chg = (b["c"] / prev["c"] - 1) * 100
-        rows.append((code, chg, float(b.get("amount") or 0)))
+        rows.append({"code": code, "chg": chg, "amount": float(b.get("amount") or 0)})
     if len(rows) < 5:
         return None
     limit_codes = {s["code"] for s in pool}
-    cands = [r for r in rows if r[0] in limit_codes] + \
-            sorted(rows, key=lambda r: -r[1])[:50]
-    seen: set[str] = set()
-    uniq = []
-    for c, chg, amt in cands:
-        if c in seen:
-            continue
-        seen.add(c)
-        uniq.append((c, chg, amt))
-    if len(uniq) < 5:
-        return None
-    total_amt = sum(a for _, _, a in uniq)
-    if total_amt <= 0:
-        return None
-    top_amt = sum(a for _, _, a in sorted(uniq, key=lambda r: -r[2])[:top])
-    return round(top_amt / total_amt, 4)
+    for r in rows:
+        r["is_limit_up"] = r["code"] in limit_codes
+    return dominance_from_rows(rows, top=top)
 
 
 def proxy_plans(pool: list[dict], ds: Dataset, date: str, *, top_n: int = 3,

@@ -360,6 +360,7 @@ def strategy_context(snap: dict, svc) -> dict:
         structure_type=(snap.get("structure") or {}).get("type"),
         concentration_basis=str(factors.get("concentration_basis") or ""),
         index_drop=_worst_index_chg(snap),
+        streak_coverage=factors.get("streak_coverage"),
     )
     return {"regime": rg, "factors": factors, "service": svc, "snap": snap}
 
@@ -503,16 +504,22 @@ def _setups_for(rows: list[dict], svc, hot: list[dict], today: str = "") -> dict
     # 此前 ``entry_setups.evaluate_setup`` 有 ``iv_evidence`` 形参、``iv_evidence.py``
     # 有纯函数与测试，但生产代码**一处都没调用** —— ``entered_kagent`` 恒 0。
     # 只叠分（±15 上限），不改任何准入闸门；读不到 = 无证据，不是负面证据。
-    try:
-        from kagent.live import iv_evidence as _iv_ev
+    # W1：区间证据方向/校准未过样本外验证，默认不参与 setup score。
+    # 关闭时连读取都不做（避免无谓的 IO）；显式打开才回到旧路径。
+    from kagent.strategy import method_switches
 
-        _ev_map = _iv_ev.evidence_for_codes(
-            [str(r.get("code") or "") for r in enriched], str(today))
-    except Exception as _exc:  # noqa: BLE001 - 证据只是加分项，失败不影响模板
-        from kagent.runtime import faults as _faults
+    _ev_map = {}
+    if method_switches.iv_score_enabled():
+        try:
+            from kagent.live import iv_evidence as _iv_ev
 
-        _faults.record("live.setups.iv_evidence", _exc, kind="degraded")
-        _ev_map = {}
+            _ev_map = _iv_ev.evidence_for_codes(
+                [str(r.get("code") or "") for r in enriched], str(today))
+        except Exception as _exc:  # noqa: BLE001 - 证据只是加分项，失败不影响模板
+            from kagent.runtime import faults as _faults
+
+            _faults.record("live.setups.iv_evidence", _exc, kind="degraded")
+            _ev_map = {}
 
     got: list[es.Setup] = []
     rejected: list[str] = []
@@ -803,7 +810,13 @@ def attach_strategy(payload: dict, snap: dict, cards: list[dict], ctx: dict) -> 
     # L2：只有市场状态与判断门控都允许开仓、且预算>0 时，才把 top 可成交模板候选
     # 并入策略计划池；今天（NO_TRADE / gate factor 0）走不到这里，行为不变。
     # 龙头 plans 保持在前，setup 排后，真正的 allocation 仍由 build_playbook 决定。
-    if rg.can_open_new and gate_obj.factor > 0:
+    # W1：模板候选进入分配链需要独立的 setup 开关；默认关闭。
+    # 注册表里没有它时这不影响展示，只是不再生成 allocations/纸面买单。
+    from kagent.strategy import method_switches
+
+    if (rg.can_open_new and gate_obj.factor > 0
+            and method_switches.setup_alloc_enabled()
+            and method_switches.automation_allowed()):
         _setup_budget = round(max(0.0, rg.max_total * gate_obj.factor), 3)
         if _setup_budget > 0:
             _mode = playbook.MODE_OF_REGIME.get(rg.state, playbook.MODE_CONFIRM)
@@ -847,7 +860,9 @@ def attach_strategy(payload: dict, snap: dict, cards: list[dict], ctx: dict) -> 
         # D11-08：组合层板块暴露上限需要主线归属
         hot=snap.get("hot_concepts") or [],
     )
-    payload["playbook"] = pb.to_dict()
+    pb_dict = method_switches.apply_playbook_guard(pb.to_dict())
+    payload["playbook"] = pb_dict
+    payload["method_guard"] = pb_dict.get("method_guard") or {}
     # 旧 `action.summary` 是 build_action 的排版字段（max_total=TOTAL_CAP 等），
     # 不读 playbook，会出现「summary 写按计划执行/0.6/2 只，playbook 却是 NO_TRADE/0%」的
     # 自相矛盾（2026-12-17 10:24 实测）。当前 v6 主界面用 playbook，但旧 ActionDesk
@@ -865,8 +880,8 @@ def attach_strategy(payload: dict, snap: dict, cards: list[dict], ctx: dict) -> 
     # ``p.get("playbook_action")``（monitor.py:615），此前无人写入 → 永远 None →
     # 这道闸门形同虚设。必须在 monitor 读之前写（这里即 action 缓存的产物）。
     for p in plans:
-        p["playbook_action"] = pb.action
-    _remember_action(str(payload.get("as_of") or snap.get("as_of") or ""), pb.action)
+        p["playbook_action"] = pb_dict["action"]
+    _remember_action(str(payload.get("as_of") or snap.get("as_of") or ""), pb_dict["action"])
     payload["trading"] = trading
     # 信号账本：冻结当日计划/判断/信号（只追加、同日幂等）。失败不影响主链路。
     try:
@@ -2805,7 +2820,12 @@ def trade_types() -> dict:
              and rg.state != regime.REGIME_DEFENSE)
     lu_reasons = [f"全市场涨停 {lu} 家（门槛 {LIMIT_UP_MIN_LIMIT_UPS}）"]
     if streak is not None:
-        lu_reasons.append(f"最高 {streak + 1} 连板" if streak > 0 else "最高无连板（全是首板）")
+        if streak <= 0:
+            lu_reasons.append("无涨停")
+        elif streak == 1:
+            lu_reasons.append("最高首板")
+        else:
+            lu_reasons.append(f"最高 {streak} 连板")
     if conc is not None:
         lu_reasons.append(f"涨停概念集中度 {conc:.0%}")
     if rg.state == regime.REGIME_ROTATION:

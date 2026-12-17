@@ -38,6 +38,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass, field
 
 # ---------------------------------------------------------------- 状态定义
@@ -115,6 +117,8 @@ class Regime:
     fallback: bool = False
     can_open_new: bool = True
     max_total: float = 0.6
+    #: W2：因子口径版本。live/backtest 比对时先看是不是同一版。
+    method_version: str = "regime-v2.0"
 
     def to_dict(self) -> dict:
         return {
@@ -129,6 +133,7 @@ class Regime:
             "fallback": self.fallback,
             "can_open_new": self.can_open_new,
             "max_total": self.max_total,
+            "method_version": self.method_version,
         }
 
 
@@ -164,8 +169,9 @@ def factor_concentration(concentration: float | None) -> float:
 def factor_streak(streak_max: int | None) -> float:
     """梯队高度因子。
 
-    ``streak_max`` 口径见 ``selection.streak_of``：0 = 无连板（全是首板），
-    1 = 两连板，k = k+1 连板。
+    W2：``streak_max`` 统一为**实际连板数**（1 基）：0 = 无涨停、1 = 首板、
+    2 = 二连板，依此类推。同样一份历史数据在 live 与回测必须传同一数值。
+    ``None`` = 取数失败（中性、不参与），不能与 0 混。
     """
     if streak_max is None:
         return 0.0
@@ -252,6 +258,7 @@ def classify_regime(
     structure_type: str | None = None,
     concentration_basis: str = "",
     index_drop: float | None = None,
+    streak_coverage: dict | None = None,
 ) -> Regime:
     """判定今天的市场状态。
 
@@ -266,6 +273,8 @@ def classify_regime(
         写进证据里防止把「重叠概念的并集」读成「单一主线」。
     :param index_drop: 主要指数当日跌幅（%，取最小值），用于把盘中
         「指数破位告警」联动成防御态（D12-03）。
+    :param streak_coverage: 连板取数的 total/fetched/coverage；仅作证据，
+        不改变因子分。覆盖不全时保留值并在 warnings 明示。
     """
     raw = {
         "persistence": persist_ratio,
@@ -277,6 +286,12 @@ def classify_regime(
     n_avail = sum(ok.values())
 
     warnings = [f"{k} 取不到，该因子不参与判定" for k, v in ok.items() if not v]
+    if (streak_coverage and int(streak_coverage.get("total") or 0) > 0
+            and streak_coverage.get("coverage") not in (None, 1.0)):
+        warnings.append(
+            f"连板样本覆盖 {streak_coverage.get('fetched', 0)}/"
+            f"{streak_coverage.get('total', 0)}（{streak_coverage.get('coverage', 0):.0%}）"
+        )
     evidence: list[str] = []
     if persist_ratio is not None:
         evidence.append(
@@ -289,8 +304,8 @@ def classify_regime(
             evidence.append(concentration_basis)
     if streak_max is not None:
         evidence.append(
-            "涨停池最高无连板（全是首板）" if streak_max <= 0
-            else f"涨停池最高 {streak_max + 1} 连板"
+            "涨停池无涨停" if streak_max <= 0
+            else f"涨停池最高 {streak_max} 连板"
         )
     if dominance is not None:
         evidence.append(f"前 3 名龙头成交额占候选池 {dominance:.0%}")
@@ -339,6 +354,10 @@ def classify_regime(
         "structure_type": structure_type,
         "prev_limit_up": prev_limit_up,
         "score": score,
+        "input_digest": hashlib.sha1(json.dumps(
+            raw, sort_keys=True, ensure_ascii=False, default=str
+        ).encode("utf-8")).hexdigest()[:16],
+        "streak_coverage": dict(streak_coverage or {}),
     }
 
     # 置信度 = 覆盖率 ×（基础 + 信号强度）。四个因子齐全且信号强烈才接近 0.9。

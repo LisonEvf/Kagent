@@ -1,6 +1,8 @@
 # Kagent 强弱体系修正计划与落实步骤
 
-> 状态：待确认，不开始改代码。审计依据：[STRENGTH_REVIEW.md](STRENGTH_REVIEW.md)（2026-12-17）。
+> 状态：2026-12-17 用户已确认「按推荐」。**W0–W2 已执行，W3+ 未开始。**
+> 实际结果、测试与未闭环项见 [STRENGTH_W2_RESULTS.md](STRENGTH_W2_RESULTS.md)；
+> 方法证据等级见 [METHOD_STATUS.md](METHOD_STATUS.md)。审计依据：[STRENGTH_REVIEW.md](STRENGTH_REVIEW.md)（2026-12-17）。
 > 需求依据：除当前对话外，还读了 `~/.dsh/sessions/...Kagent--/` 的 77 个会话档案（44 个主会话、33 个子会话），按时间去重归纳了其中的用户消息与子代理任务文本。本文引用的是**人类直接提出的要求**，不是子代理的任务措辞。
 
 ## 0. 先给结论
@@ -125,10 +127,10 @@
 
 ### W0 · 定需求、锁基线（0.5 天）
 
-- [ ] 你确认本文 §7 的四个默认决定；无异议则按「推荐」列执行。
-- [ ] 给当前 `main` 打基线 tag（如 `pre-strength-v2`），记录 commit 与当前 `/api/v2/action`、`/bootstrap` 的 JSON 摘要。
-- [ ] 固定本次审计结论到文档；后续不以「回测变好」作为验收，只以一致性和可追溯性验收。
-- [ ] 建 `method_status` 登记表：每个判断的口径、版本、证据等级、是否可进仓位、负责人/任务号。
+- [x] 你确认本文 §7 的四个默认决定；无异议则按「推荐」列执行。
+- [x] 给当前 `main` 打基线 tag（`pre-strength-v2`），记录 commit 与改造前 action 读数到 `STRENGTH_BASELINE.md`。
+- [x] 固定本次审计结论到文档；后续不以「回测变好」作为验收，只以一致性和可追溯性验收。
+- [x] 建 `method_status` 登记表：`METHOD_STATUS.md`（口径、版本、证据等级、是否可进仓位、任务号）。
 
 **退出门槛：**基线可复现；每个待改模块都有 before 样例；用户确认 W1 的开关行为。
 
@@ -136,15 +138,15 @@
 
 不先修代码逻辑，先让错误的链路不再影响仓位：
 
-- [ ] 增加统一开关层（env/配置均可），至少四个独立开关：
+- [x] 增加统一开关层（env；`kagent/strategy/method_switches.py`），四个独立开关 + shadow：
   - `SETUP_ALLOC_ENABLED=0`：暂停 `entry_setups` 模板候选进入 plans / allocations / paper；
   - `IV_SCORE_ENABLED=0`：暂停 `iv_evidence` 叠加进 setup score；
   - `REGIME_TRUSTED=0`：在 W2 通过前，live regime 只显示「校准中」，不再据此给新开仓预算；
   - `ALLOC_AUTOMATION=0`：W1–W7 的产出默认只是研究计划，不自动写模拟买入、不标成「可开新仓」；你仍可人工查看/拿去核对；
-  - `STRENGTH_SHADOW=1`：新算法先影子计算，只记录，不改变用户动作。
-- [ ] `REGIME_TRUSTED=0` 时：仍显示持仓风险、止损提醒、观察/档案/历史；**不开新仓、不写新的模拟买入**。明确文案「数值校准中，新开仓预算暂不可用」。
-- [ ] `SETUP_ALLOC_ENABLED=0` 时，候选雷达仍然展示，但 `blocked_reason` 改成「尚无独立 OOS 证据，仅研究观察」；不生成 allocation。
-- [ ] 记录每次请求中哪些判断被禁止影响动作，测试/静态检查保证不是只改前端文案。
+  - `STRENGTH_SHADOW=1`：新算法先影子计算，只记录，不改变用户动作（**本轮仅登记开关；影子日志留 W8**）。
+- [x] `REGIME_TRUSTED=0` 时：仍显示持仓风险、止损提醒、观察/档案/历史；**不开新仓、不写新的模拟买入**。文案「研究观察：自动分配暂停（证据口径校准中）」。
+- [x] `SETUP_ALLOC_ENABLED=0` 时，候选雷达仍然展示，`blocked_reason` 为「尚无独立 OOS 证据，仅研究观察（自动分配暂停）」；不生成 allocation。
+- [x] 每次 action payload 的 `method_guard` 记录被收起的内容与开关快照；同日首次账本行冻结 `method_guard`。测试证明不是只改文案。
 
 **影响：** 自动模拟买入会暂停，更多状态落在「只做确认/只观察」；现有持仓的风险与复盘功能不变。这是有意的，不以「信号变少」为回归失败。**这不是永久禁用研究**：W2 通过后可恢复「口径已对齐」的规则显示；但「自动进入仓位/纸面」必须等 W8 的预注册 OOS（或你逐次明确的人工确认），不能因为是规则就算已验证。
 
@@ -154,17 +156,17 @@
 
 **目的：先让回测数据和实盘数据说同一种话。**
 
-- [ ] **连板高度统一为 1 基「实际连板数」**（首板=1，无涨停=0），或统一为 0 基并在所有 API/测试/字段名中显式 `zero_based`；不允许一边 `−1`、一边不减。
-  - 改 `live/regime_factors.max_streak` 与 `strategy/history_dataset.streak_max`，抽成一个纯函数，两处共享。
-  - `streak_max` 缺少日 K 时返回缺失覆盖率，不能用部分样本静默当「最高就这么多」。
-  - `factor_streak` 的注释、阈值和测试统一到同一单位。
-- [ ] **`dominance` 统一分母为「涨停池 ∪ 当日涨幅前 50（去重）」的候选池**；实盘从 `_rows` 计算，不再用全 A 成交额作分母。若未来要改回全 A，必须另立预注册实验再改阈值。
-- [ ] **`concept_persistence` 改为时间正序；只回看前 5 个已完成交易日，不含今日**；实盘与 `history_dataset.persist_ratio` 使用同一窗口定义。
+- [x] **连板高度统一为 1 基「实际连板数」**（首板=1，无涨停=0），或统一为 0 基并在所有 API/测试/字段名中显式 `zero_based`；不允许一边 `−1`、一边不减。
+  - [x] 改 `live/regime_factors.max_streak` 与 `strategy/history_dataset.streak_max`；共享 `regime_measure.trailing_limit_up_count` 计数循环（涨停价谓词各自透传）。
+  - [x] `streak_max` 缺日 K 时返回 `streak_coverage`，部分样本在 warnings 明示，不再静默当完美覆盖。
+  - [x] `factor_streak` 的注释、阈值和测试统一到同一单位（函数体不变，输入改为实际连板数）。
+- [x] **`dominance` 统一分母为「涨停池 ∪ 当日涨幅前 50（去重）」的候选池**；实盘从 `_rows` 计算，不再用全 A 成交额作分母。共用 `regime_measure.dominance_from_rows`。
+- [x] **`concept_persistence` 改为时间正序；只回看前 5 个已完成交易日，不含今日**；实盘与 `history_dataset.persist_ratio` 用同一窗口 + top40 抽样。**遗留：历史 board_series 是成分股等权代理，live 是官方板块指数，数据源未同源（见结果文档）**。
   - 增加「同一输入：live 计算 = 历史数据集计算」的 parity 测试。
-  - 新增合成单测：一个每天 +10% 的强概念应得到 1.00，不得 0.25。
-- [ ] `regime` 输出加 `method_version`、`input_digest`、`coverage`；`regime.factors` 与原值可对照。
-- [ ] 建 `tests/test_regime_parity.py`：至少覆盖 3 个真实交易日 + 1 个合成日，逐因子/综合分/状态对比；验收是「同一天、同一数据、同一结果」，不是只看总体胜率。
-- [ ] W2 通过后把 `REGIME_MATH_PARITY=ok`，可恢复「口径已对齐」的规则显示；先在 shadow 记录一日差异，diff 只来自修正的预期字段，没有额外改变。**这不等于恢复自动进入仓位**，后者只走 W8。
+  - 新增合成单测（取 `top_n=1`）：一个每天 +10% 的强概念应得到 1.00，不得 0.0。默认 `top_n=8` 时有零涨幅并列样本进入分母，不能拿 0.25 当反例。
+- [x] `regime` 输出加 `method_version`、`input_digest`（原始因子值 SHA1 前16）、`streak_coverage`。
+- [x] 建 `tests/test_regime_parity.py`（合成/同数据对照）+ `scripts/check_regime_parity.py` 真实三日；已覆盖 streak/dominance 逐位一致、persistence 同序列一致；未宣称 persistence 跨源一致。
+- [ ] W2 未完全通过：persistence 数据源代理未同源，因此不设 `REGIME_MATH_PARITY=ok`、不恢复自动分配；shadow 仅做了同数据对照（W8 另做）。**这不等于恢复自动进入仓位**。
 
 **影响：** `regime` 数值必然变化。当前快照中 4→3 的连板差、`dominance=0.0065`、倒序的 `persistence=0.125` 都会变；可能更积极也可能更保守。**这些新数值仍不是已验证收益**，只是终于和回测同一口径。日志里保留旧值，便于回答「为什么昨天仓位是 8.7%」。
 

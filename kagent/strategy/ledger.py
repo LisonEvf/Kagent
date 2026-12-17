@@ -141,6 +141,9 @@ def freeze(
                     "regime": (regime or {}).get("state") or (playbook.get("regime") or {}).get("state"),
                     "gate": (playbook.get("gate") or {}).get("verdict"),
                     "blocked_n": len(playbook.get("blocked") or []),
+                    # W1：冻结当天究竟是原方法不可信还是用户选择不开；
+                    # 有闸门时原始动作在 suppressed 里，历史回看仍能说明为什么收起。
+                    "method_guard": playbook.get("method_guard") or {},
                 })
         if rows:
             _append_rows(rows, path)
