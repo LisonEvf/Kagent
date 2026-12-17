@@ -102,6 +102,21 @@ datas += opentdx_datas
 binaries += opentdx_bins
 hiddenimports += opentdx_hidden
 
+# opentdx 的协议实现已拆到独立的 ``opentdx_protocol`` 包（本地 opentdx 侧枝
+# 2026-12-15 的拆分）。``opentdx.*`` 的兼容层是 ``from opentdx_protocol... import *``，
+# PyInstaller 不跟 `import *` —— 不显式整包收，冻结后的 exe 一起动就报
+# ``ModuleNotFoundError: No module named 'opentdx_protocol'``。
+try:
+    opentdx_protocol_datas, opentdx_protocol_bins, opentdx_protocol_hidden = collect_all(
+        "opentdx_protocol"
+    )
+except Exception as exc:  # 旧版 opentdx 没拆出这个包，缺它也能打包
+    print(f"[spec] 未找到 opentdx_protocol（旧 opentdx 可忽略）：{exc}")
+else:
+    datas += opentdx_protocol_datas
+    binaries += opentdx_protocol_bins
+    hiddenimports += opentdx_protocol_hidden
+
 # ─────────────────────────────────────────── 明确排除
 # 这些是 pyproject 里声明但默认路径上**从不导入**的重依赖，以及测试/开发工具：
 # 不排除会让产物多出几十 MB，而且没有任何运行时代码会用到。
