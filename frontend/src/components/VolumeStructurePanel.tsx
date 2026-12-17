@@ -15,6 +15,21 @@ const POS_LABEL: Record<string, string> = {
   low: '低位', mid: '中位', high: '高位', unknown: '位置未知',
 }
 const DIR_LABEL: Record<string, string> = { up: '上涨', down: '下跌', flat: '平盘' }
+const REGIME_LABEL: Record<string, string> = {
+  absolute_expansion: '绝对放量',
+  relative_only: '相对占优（整体缩量）',
+  mixed: '量能混合',
+  unknown: '基线不足',
+}
+const TREND_LABEL: Record<string, string> = {
+  low_downtrend_late: '低位 · 下跌趋势中/末段',
+  low_downtrend: '低位 · 下跌趋势初段',
+  low_uptrend: '低位 · 上升趋势',
+  high_uptrend: '高位 · 上升趋势',
+  range: '区间震荡',
+  other: '其他',
+  unknown: '位置语境缺失',
+}
 
 function fmtVol(v: number | null | undefined): string {
   if (v == null || !Number.isFinite(v)) return '—'
@@ -43,10 +58,62 @@ function fmtPos(v: number | null | undefined): string {
   return v.toFixed(2)
 }
 
+/** 5 分钟桶收盘路径 + 涨跌段底纹（纯展示；不是买卖信号）。
+ * 点击底纹与表格/量能柱共享同一个 activeSeq。 */
+function LegChart({
+  data, activeSeq, onPick,
+}: {
+  data: VolStructureResponse
+  activeSeq: number | null
+  onPick: (seq: number | null) => void
+}) {
+  const bars = data.bars
+  const values = bars.map((b) => b.c).filter((x): x is number => x != null && Number.isFinite(x))
+  if (bars.length < 2 || values.length < 2) return null
+  const W = 960
+  const H = 148
+  const pad = 8
+  const lo = Math.min(...values)
+  const hi = Math.max(...values)
+  const span = hi - lo || Math.max(Math.abs(hi) * 0.01, 0.01)
+  const y = (v: number) => H - pad - ((v - (lo - span * 0.08)) / (span * 1.16)) * (H - 2 * pad)
+  const x = (i: number) => pad + (i * (W - 2 * pad)) / Math.max(bars.length - 1, 1)
+  const path = bars
+    .map((b, i) => (b.c == null ? null : `${i === 0 ? 'M' : 'L'}${x(i).toFixed(1)},${y(b.c).toFixed(1)}`))
+    .filter(Boolean).join(' ')
+  const vwapY = data.summary?.vwap != null ? y(data.summary.vwap) : null
+  return (
+    <svg className="vst-legchart" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none"
+      role="img" aria-label="5分钟价格路径与涨跌段">
+      {data.legs.map((l) => {
+        const ids = bars.map((b, i) => (b.t >= l.start && b.t < l.end ? i : -1)).filter((i) => i >= 0)
+        if (!ids.length) return null
+        const x0 = x(ids[0])
+        const x1 = x(ids[ids.length - 1]) + (W - 2 * pad) / Math.max(bars.length - 1, 1)
+        const on = activeSeq === l.seq
+        return (
+          <rect key={`band-${l.seq}`} x={x0} y={0} width={Math.max(2, x1 - x0)} height={H}
+            className={`legband ${l.dir}${on ? ' on' : ''}`}
+            onClick={() => onPick(on ? null : l.seq)}
+            style={{ cursor: 'pointer' }}
+          >
+            <title>{`${l.start}–${l.end} ${DIR_LABEL[l.dir] || l.dir} ${fmtPct(l.ret_pct)} · 点击高亮`}</title>
+          </rect>
+        )
+      })}
+      {vwapY != null && (
+        <line x1={0} x2={W} y1={vwapY} y2={vwapY} className="vwapref" />
+      )}
+      {path && <path d={path} className="priceline" />}
+    </svg>
+  )
+}
+
 export function VolumeStructurePanel({ code, day }: { code: string; day?: string }) {
   const [data, setData] = useState<VolStructureResponse | null>(null)
   const [loading, setLoading] = useState(false)
   const [err, setErr] = useState('')
+  const [activeSeq, setActiveSeq] = useState<number | null>(null)
 
   useEffect(() => {
     const c = code.trim()
@@ -73,7 +140,7 @@ export function VolumeStructurePanel({ code, day }: { code: string; day?: string
       <header className="vst-head">
         <div className="vst-head-title">
           <b>5 分钟量能结构</b>
-          <span className="vst-tag">v0 · 盘后复盘 · 参考假设</span>
+          <span className="vst-tag">v1 pilot · 盘后复盘 · 参考假设</span>
           {data && <span className="vst-day">{data.day} · {data.window} 分钟</span>}
         </div>
         <span className="vst-sub">差分 VWAP · 同时点基线 · 位置 / 时点</span>
@@ -104,7 +171,7 @@ export function VolumeStructurePanel({ code, day }: { code: string; day?: string
 
           <div className={`vst-hyp ${data.hypothesis.tone}`}>
             <div className="vst-hyp-top">
-              <span className="vst-kicker">初判（v0 启发式 · 未校准）</span>
+              <span className="vst-kicker">初判（v1 pilot · 未校准）</span>
               <b>{data.hypothesis.label}</b>
             </div>
             <div className="vst-hyp-note">{data.hypothesis.note}</div>
@@ -131,6 +198,18 @@ export function VolumeStructurePanel({ code, day }: { code: string; day?: string
               <small>pos120 {fmtPos(data.position.pos120)} · pos250 {fmtPos(data.position.pos250)}</small>
               {data.position.as_of && <small>截至 {data.position.as_of}</small>}
             </span>
+            {data.summary.volume_regime && (
+              <span title="v1 pilot：区分绝对放量与缩量里的相对占优；阈值未校准">
+                <i>量能形态</i>
+                <b>{REGIME_LABEL[data.summary.volume_regime] ?? data.summary.volume_regime}</b>
+              </span>
+            )}
+            {data.summary.trend_context && data.summary.trend_context !== 'unknown' && (
+              <span title="v1 pilot：由盘前日线 trend/phase 派生，不偷看未来">
+                <i>趋势语境</i>
+                <b>{TREND_LABEL[data.summary.trend_context] ?? data.summary.trend_context}</b>
+              </span>
+            )}
             <span>
               <i>日内收盘位置</i>
               <b>{data.summary.close_pos == null ? '—' : `${Math.round(data.summary.close_pos * 100)}%`}</b>
@@ -181,6 +260,9 @@ export function VolumeStructurePanel({ code, day }: { code: string; day?: string
                 <span>量/分钟 <b>{fmtVol(data.summary.up.vol_per_min)}</b></span>
                 <span>z <b>{fmtZ(data.summary.up.z)}</b></span>
                 <span>量能倍数 <b>{fmtRel(data.summary.up.rel)}</b></span>
+                <span title="上涨 leg 累计 |涨跌%|×100 ÷ 上涨量能倍数；越高=单位量能推动价格越多">
+                  效率 <b>{data.summary.up_efficiency == null ? '—' : data.summary.up_efficiency.toFixed(1)}</b>
+                </span>
               </div>
             </div>
             <div className="vst-side down">
@@ -190,24 +272,39 @@ export function VolumeStructurePanel({ code, day }: { code: string; day?: string
                 <span>量/分钟 <b>{fmtVol(data.summary.down.vol_per_min)}</b></span>
                 <span>z <b>{fmtZ(data.summary.down.z)}</b></span>
                 <span>量能倍数 <b>{fmtRel(data.summary.down.rel)}</b></span>
+                <span title="下跌 leg 累计 |涨跌%|×100 ÷ 下跌量能倍数；下跌效率越低而量越大 → 吸筹/抛压衰竭候选">
+                  效率 <b>{data.summary.down_efficiency == null ? '—' : data.summary.down_efficiency.toFixed(1)}</b>
+                </span>
               </div>
             </div>
+          </div>
+
+          <div className="vst-legchart-wrap">
+            <div className="vst-strip-h">
+              <b>5 分钟价格路径与涨跌段</b>
+              <span>底纹=上涨 / 下跌段；点击底纹或下表高亮；虚线=VWAP 参考（不是自动证伪）</span>
+            </div>
+            <LegChart data={data} activeSeq={activeSeq} onPick={setActiveSeq} />
           </div>
 
           <div className="vst-strip-wrap">
             <div className="vst-strip-h">
               <b>46 个 5 分钟桶的量能带</b>
-              <span>柱高 = 成交量；颜色 = 该桶方向（红涨 / 绿跌 / 灰平）</span>
+              <span>柱高 = 成交量；颜色 = 该桶方向（红涨 / 绿跌 / 灰平）；点击下方任一段可高亮</span>
             </div>
             <div className="vst-strip" role="img" aria-label="5分钟成交量柱带">
-              {data.bars.map((b) => (
-                <span
-                  key={b.t}
-                  className={`vst-col ${b.dir}`}
-                  title={`${b.t} · ${DIR_LABEL[b.dir] || b.dir} · ${fmtPct(b.ret_pct)} · 量 ${fmtVol(b.vol)} · z ${fmtZ(b.z)}`}
-                  style={{ height: `${Math.max(5, Math.round(100 * (b.vol || 0) / maxVol))}%` }}
-                />
-              ))}
+              {data.bars.map((b) => {
+                const leg = activeSeq == null ? null : data.legs.find((l) => l.seq === activeSeq)
+                const on = Boolean(leg && b.t >= leg.start && b.t < leg.end)
+                return (
+                  <span
+                    key={b.t}
+                    className={`vst-col ${b.dir}${on ? ' active' : ''}`}
+                    title={`${b.t} · ${DIR_LABEL[b.dir] || b.dir} · ${fmtPct(b.ret_pct)} · 量 ${fmtVol(b.vol)} · z ${fmtZ(b.z)}`}
+                    style={{ height: `${Math.max(5, Math.round(100 * (b.vol || 0) / maxVol))}%` }}
+                  />
+                )
+              })}
             </div>
           </div>
 
@@ -215,7 +312,7 @@ export function VolumeStructurePanel({ code, day }: { code: string; day?: string
             <div className="vst-table-wrap">
               <div className="vst-table-h">
                 <b>涨跌段明细</b>
-                <span>连续同向桶合成一段；{data.legs.length} 段 · 效率 = |段涨跌%|×100 ÷ 同时点量能倍数</span>
+                <span>连续同向桶合成一段；{data.legs.length} 段 · 点击一行高亮量能柱 · 效率 = |段涨跌%|×100 ÷ 同时点量能倍数</span>
               </div>
               <table className="vst-table">
                 <thead>
@@ -226,7 +323,9 @@ export function VolumeStructurePanel({ code, day }: { code: string; day?: string
                 </thead>
                 <tbody>
                   {data.legs.map((l) => (
-                    <tr key={l.seq}>
+                    <tr key={l.seq} className={activeSeq === l.seq ? 'on' : ''}
+                      onClick={() => setActiveSeq(activeSeq === l.seq ? null : l.seq)}
+                      title="点击高亮对应量能柱；再点取消">
                       <td className="vst-t">{l.start}–{l.end}</td>
                       <td><span className={`vst-dot ${l.dir}`} />{DIR_LABEL[l.dir] || l.dir}</td>
                       <td className={l.dir === 'up' ? 'vst-up' : l.dir === 'down' ? 'vst-down' : ''}>

@@ -1893,6 +1893,8 @@ export interface VolStructureSideStats {
   z: number | null
   rel: number | null
   avg_ret_pct?: number | null
+  /** v1 pilot：该方向 leg 的累计 |涨跌%|×100 ÷ 该方向量能倍数 */
+  efficiency?: number | null
 }
 
 export interface VolStructureSummary {
@@ -1901,6 +1903,12 @@ export interface VolStructureSummary {
   flat: VolStructureSideStats
   up_down_volume_ratio: number | null
   up_volume_share: number | null
+  /** v1 pilot：绝对放量 / 仅相对占优（两边 z<0）/ mixed / unknown */
+  volume_regime?: string
+  /** v1 pilot：low_downtrend_late 等趋势语境 */
+  trend_context?: string
+  up_efficiency?: number | null
+  down_efficiency?: number | null
   close: number | null
   high: number | null
   low: number | null

@@ -12,6 +12,7 @@
 
 import type { ActionPayload } from '../types'
 import { pct, toneOf } from '../format'
+import { useFocus } from './useFocus'
 
 type SetupItem = NonNullable<
   NonNullable<NonNullable<ActionPayload['playbook']>['alternatives']['setups']>['items']
@@ -19,6 +20,10 @@ type SetupItem = NonNullable<
 type AltItem = NonNullable<
   NonNullable<NonNullable<ActionPayload['playbook']>['alternatives']['items']>
 >[number]
+
+function openVolume(code: string, name: string) {
+  useFocus.getState().openStock(code, name, 'volume')
+}
 
 function SetupLine({ s, watchOnly }: { s: SetupItem; watchOnly: boolean }) {
   const zone = s.entry_zone?.length === 2
@@ -41,6 +46,8 @@ function SetupLine({ s, watchOnly }: { s: SetupItem; watchOnly: boolean }) {
           {watchOnly ? '观察' : s.actionability.label}
         </span>
       )}
+      <button type="button" className="candlink" title="在个股页打开「量能结构」"
+        onClick={() => openVolume(s.code, s.name)}>量能结构</button>
     </div>
   )
 }
@@ -54,6 +61,8 @@ function AltLine({ a }: { a: AltItem }) {
       <span className="mono">量比 {a.vol_ratio.toFixed(2)}</span>
       <span className="mono">分 {a.score.toFixed(0)}</span>
       <span className="faint cand-why">{a.reasons.slice(0, 2).join(' · ')}</span>
+      <button type="button" className="candlink" title="在个股页打开「量能结构」"
+        onClick={() => openVolume(a.code, a.name)}>量能结构</button>
     </div>
   )
 }

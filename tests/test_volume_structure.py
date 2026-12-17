@@ -235,3 +235,127 @@ def test_invalid_chart_code_short_circuits_without_fetching(monkeypatch):
     assert body["quality"] == "missing"
     assert body["source"] == "local:invalid-code"
     assert called == []
+
+def test_mid_position_up_volume_branches_are_reachable():
+    """回归：mid 分支曾缩进到 ``if pos == 'high'`` 内，导致 mid_push/mid_fade 永不产出。
+
+    mid + 量速占优 + 收在 VWAP 上方 → 「中位量速占优 · 需回踩确认」；
+    收弱 → 「中位量速占优但冲高回落 · 待确认」。两者此前都落到 undetermined。
+    """
+    from kagent.live.volume_structure import _hypothesis
+
+    pos = {"available": True, "label": "mid", "pos120": 0.5, "pos250": 0.5,
+           "as_of": "2026-12-15"}
+    base = {"up_down_volume_ratio": 1.5, "up_volume_share": 0.6,
+            "close_pos": 0.8, "close_vs_vwap_pct": 0.5,
+            "up": {"z": 1.0}, "down": {"z": 1.0}}
+    h = _hypothesis(base, pos)
+    assert h["key"] == "mid_push" and "需回踩确认" in h["label"]
+    weak = {**base, "close_pos": 0.2, "close_vs_vwap_pct": -0.5}
+    h2 = _hypothesis(weak, pos)
+    assert h2["key"] == "mid_fade" and "冲高回落" in h2["label"]
+
+# ── v1 pilot：绝对/相对量能、趋势语境、效率 ───────────────────────────────
+
+def _v1_pos(label: str, trend: str | None = None, phase: str | None = None) -> dict:
+    return {"available": True, "label": label, "pos120": 0.5, "pos250": 0.5,
+            "trend": trend, "phase": phase, "as_of": "2026-12-15"}
+
+
+def _v1_summary(**over) -> dict:
+    s = {
+        "up_down_volume_ratio": 1.5, "up_volume_share": 0.6,
+        "close_pos": 0.8, "close_vs_vwap_pct": 0.5,
+        "up": {"z": 1.0, "rel": 1.5, "efficiency": 2.0},
+        "down": {"z": 0.2, "rel": 0.9, "efficiency": 1.5},
+        "volume_regime": "absolute_expansion",
+        "up_efficiency": 2.0, "down_efficiency": 1.5,
+    }
+    s.update(over)
+    return s
+
+
+def test_v1_volume_regime_separates_absolute_and_relative():
+    from kagent.live.volume_structure import _volume_regime
+
+    assert _volume_regime({"z": -2.5, "rel": 0.7}, {"z": -3.8, "rel": 0.6}) == "relative_only"
+    assert _volume_regime({"z": 7.8, "rel": 1.5}, {"z": 8.3, "rel": 1.4}) == "absolute_expansion"
+    assert _volume_regime({"z": 0.2, "rel": 0.9}, {"z": 0.1, "rel": 0.9}) == "mixed"
+    assert _volume_regime({}, {}) == "unknown"
+
+
+def test_v1_low_relative_only_is_not_called_absorb():
+    from kagent.live.volume_structure import _hypothesis
+
+    s = _v1_summary(
+        up_down_volume_ratio=1.26, close_pos=0.65, close_vs_vwap_pct=0.11,
+        up={"z": -2.53, "rel": 0.72, "efficiency": 0.8},
+        down={"z": -3.78, "rel": 0.64, "efficiency": 0.6},
+        volume_regime="relative_only", up_efficiency=0.8, down_efficiency=0.6,
+    )
+    h = _hypothesis(s, _v1_pos("low"))
+    assert h["key"] == "low_relative_only"
+    assert h["tone"] == "neutral"
+    assert "相对占优" in h["label"] and "承接候选" not in h["label"]
+    assert any("量能形态" in x and "相对占优" in x for x in h["evidence"])
+
+
+def test_v1_low_downtrend_is_not_absorb_even_if_volume_ratio_high():
+    from kagent.live.volume_structure import _hypothesis
+
+    h = _hypothesis(_v1_summary(), _v1_pos("low", trend="down", phase="late"))
+    assert h["key"] == "low_downtrend_rebound"
+    assert "先看止跌" in h["label"]
+    assert h["tone"] == "neutral"
+    weak = _v1_summary(close_pos=0.2, close_vs_vwap_pct=-0.5)
+    h2 = _hypothesis(weak, _v1_pos("low", trend="down", phase="late"))
+    assert h2["key"] == "low_downtrend_rebound" and h2["tone"] == "negative"
+
+
+def test_v1_low_requires_absolute_expansion_and_efficiency():
+    from kagent.live.volume_structure import _hypothesis
+
+    h = _hypothesis(_v1_summary(), _v1_pos("low", trend="up"))
+    assert h["key"] == "low_absorb_candidate" and h["tone"] == "positive"
+
+    weak_eff = _v1_summary(up_efficiency=1.0, down_efficiency=2.0)
+    h2 = _hypothesis(weak_eff, _v1_pos("low", trend="up"))
+    assert h2["key"] == "low_eff_weak" and h2["tone"] == "neutral"
+
+    mixed = _v1_summary(volume_regime="mixed")
+    h3 = _hypothesis(mixed, _v1_pos("low"))
+    assert h3["key"] == "undetermined" and h3["tone"] == "unknown"
+
+
+def test_v1_high_distribution_needs_confirmation():
+    from kagent.live.volume_structure import _hypothesis
+
+    # not strong：冲高回落（收盘位置低、在 VWAP 下）
+    base = _v1_summary(close_pos=0.2, close_vs_vwap_pct=-0.5,
+                       up_efficiency=2.0, down_efficiency=1.0,
+                       down={"z": 0.2, "rel": 0.9, "efficiency": 1.0})
+    h = _hypothesis(base, _v1_pos("high"))
+    assert h["key"] == "high_weak_balanced" and h["tone"] == "neutral"
+
+    down_abs = _v1_summary(close_pos=0.2, close_vs_vwap_pct=-0.5,
+                           down={"z": 1.5, "rel": 1.3, "efficiency": 1.0})
+    h2 = _hypothesis(down_abs, _v1_pos("high"))
+    assert h2["key"] == "high_distribution" and h2["tone"] == "negative"
+
+    eff_weak = _v1_summary(close_pos=0.2, close_vs_vwap_pct=-0.5,
+                           up_efficiency=1.0, down_efficiency=2.0)
+    h3 = _hypothesis(eff_weak, _v1_pos("high"))
+    assert h3["key"] == "high_distribution"
+
+
+def test_v1_summary_exposes_new_fields_even_when_baseline_missing():
+    from kagent.live.volume_structure import build_volume_structure
+
+    rows, _vols = _pattern_rows()
+    out = build_volume_structure("000001", "2026-12-16", rows)
+    s = out["summary"]
+    assert s["volume_regime"] == "unknown"
+    assert s["up_efficiency"] is None and s["down_efficiency"] is None
+    assert s["trend_context"] == "unknown"
+    assert s["up"]["efficiency"] is None and s["down"]["efficiency"] is None
+    assert out["rule_version"] == "volstruct-v1-pilot"

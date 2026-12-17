@@ -61,8 +61,12 @@ EXCLUDED_BUCKETS = (0, N_BUCKETS - 1)
 ASYMMETRY_UP = 1.25
 ASYMMETRY_DOWN = 0.80
 CLOSE_POS_MID = 0.50
+# v1 pilot：区分「绝对放量」与「缩量里的相对占优」。未校准，仅用于把材料分开看。
+ABS_UP_Z = 0.5
+ABS_UP_REL = 1.0
 
-RULE_VERSION = "volstruct-v0-unfitted"
+# v0.1 = v0 + mid 分支修复（不改阈值）；任何行为变更都必须升版本，便于回测/UI 对账。
+RULE_VERSION = "volstruct-v1-pilot"
 DISCLAIMER = (
     "仅为 1 分钟线派生的资金行为假设，不是真实资金意图；K 线没有主动买卖方向。"
     "不做买卖建议。阈值未经统计校准，仅供复盘参考。"
@@ -86,6 +90,56 @@ def _num(v: Any, nd: int | None = 2) -> float | None:
     if not math.isfinite(x):
         return None
     return round(x, nd) if nd is not None else x
+
+
+def _volume_regime(up: dict | None, down: dict | None) -> str:
+    """v1 pilot：绝对放量 / 仅相对占优（两边都缩量）/ 混合 / 未知。
+
+    量速比只回答「上涨比下跌多」，不回答「是否比自身平时放量」。
+    两边 z 都为负时，ratio≥1.25 可能只是下跌缩得更多 → 不能叫放量承接。
+    """
+    up = up or {}
+    down = down or {}
+    uz, dz = up.get("z"), down.get("z")
+    ur = up.get("rel")
+    if uz is None and ur is None:
+        return "unknown"
+    if uz is not None and dz is not None and uz < 0 and dz < 0:
+        return "relative_only"
+    if (uz is not None and uz >= ABS_UP_Z) or (ur is not None and ur >= ABS_UP_REL):
+        return "absolute_expansion"
+    return "mixed"
+
+
+def _trend_context(position: dict | None) -> str:
+    """v1 pilot：把日线 trend/phase 纳入语境；下跌趋势里的低位不是「底」。"""
+    p = position or {}
+    label = str(p.get("label") or "unknown")
+    if not p.get("available") or label == "unknown":
+        return "unknown"
+    trend = str(p.get("trend") or "")
+    phase = str(p.get("phase") or "")
+    if label == "low":
+        if trend == "down":
+            return "low_downtrend_late" if phase in ("mid", "late") else "low_downtrend"
+        if trend == "up":
+            return "low_uptrend"
+    if label == "high" and trend == "up":
+        return "high_uptrend"
+    if trend == "range":
+        return "range"
+    return "other"
+
+
+def _side_efficiency(legs: list[dict], direction: str, rel: float | None) -> float | None:
+    """v1 pilot：该方向 leg 的累计 |涨跌%| × 100 ÷ 该方向量能倍数（rel）。"""
+    if rel is None or rel <= 0:
+        return None
+    moves = [abs(float(l.get("ret_pct"))) for l in legs
+             if l.get("dir") == direction and l.get("ret_pct") is not None]
+    if not moves:
+        return None
+    return _num(sum(moves) * 100.0 / rel, 3)
 
 
 def _excluded_meta() -> list[dict]:
@@ -391,16 +445,40 @@ def daily_position(code: str, day: str) -> dict:
 _POS_LABEL = {"low": "低位", "mid": "中位", "high": "高位", "unknown": "位置未知"}
 _TONE = {"positive": "positive", "negative": "negative", "neutral": "neutral",
          "unknown": "unknown"}
+_REGIME_LABEL = {
+    "absolute_expansion": "绝对放量（up_z≥0.5 或 up.rel≥1.0）",
+    "relative_only": "仅相对占优（上涨/下跌 z 均<0，整体缩量）",
+    "mixed": "量能混合",
+}
+_TREND_LABEL = {
+    "low_downtrend_late": "低位 + 下跌趋势中段/末段",
+    "low_downtrend": "低位 + 下跌趋势初段",
+    "low_uptrend": "低位 + 上升趋势",
+    "high_uptrend": "高位 + 上升趋势",
+    "range": "区间震荡",
+    "other": "其他",
+}
 
 
 def _hypothesis(summary: dict, position: dict) -> dict:
-    """把量价材料归到一条**待验证**的行为假设。阈值未校准。"""
+    """把量价材料归到一条**待验证**的行为假设。v1 pilot 阈值未校准。"""
+    position = position or {}
     pos = str(position.get("label") or "unknown")
     ratio = summary.get("up_down_volume_ratio")
     close_pos = summary.get("close_pos")
     vs_vwap = summary.get("close_vs_vwap_pct")
     above = vs_vwap is not None and vs_vwap >= 0
     cp = close_pos if close_pos is not None else 0.5
+    up = summary.get("up") or {}
+    down = summary.get("down") or {}
+    regime = summary.get("volume_regime") or _volume_regime(up, down)
+    trend_ctx = summary.get("trend_context") or _trend_context(position)
+    up_eff = summary.get("up_efficiency")
+    down_eff = summary.get("down_efficiency")
+    if up_eff is None:
+        up_eff = up.get("efficiency")
+    if down_eff is None:
+        down_eff = down.get("efficiency")
 
     ev: list[str] = []
     if position.get("available") and pos != "unknown":
@@ -424,18 +502,31 @@ def _hypothesis(summary: dict, position: dict) -> dict:
     else:
         ev.append("日内：收盘位置 / VWAP 数据缺失")
 
-    up_z, dn_z = summary.get("up", {}).get("z"), summary.get("down", {}).get("z")
+    up_z, dn_z = up.get("z"), down.get("z")
     if up_z is not None or dn_z is not None:
         ev.append(
             f"同时点量能 z：上涨 bar {('—' if up_z is None else f'{up_z:+.2f}')} / "
             f"下跌 bar {('—' if dn_z is None else f'{dn_z:+.2f}')}"
         )
 
+    if regime != "unknown":
+        ev.append(f"量能形态：{_REGIME_LABEL.get(regime, regime)}")
+    else:
+        ev.append("量能形态：同时点基线不足，无法区分绝对/相对放量")
+    if trend_ctx != "unknown":
+        ev.append(f"趋势语境：{_TREND_LABEL.get(trend_ctx, trend_ctx)}")
+    if up_eff is not None or down_eff is not None:
+        ev.append(
+            f"推进效率：上涨 {('—' if up_eff is None else f'{up_eff:.1f}')} / "
+            f"下跌 {('—' if down_eff is None else f'{down_eff:.1f}')}"
+            "（越高=单位量能推动价格越多）"
+        )
+
     def out(key: str, label: str, tone: str, falsify: list[str], note: str = "") -> dict:
         return {
             "key": key, "label": label, "tone": _TONE.get(tone, "unknown"),
             "evidence": ev, "falsify": falsify,
-            "note": note or "v0 启发式，未校准；只作行为假设参考，不是资金意图定论。",
+            "note": note or "v1 pilot 启发式，未校准；只作行为假设参考，不是资金意图定论。",
         }
 
     # 位置未知 / 量速比不可算：不硬给方向假设。
@@ -449,10 +540,33 @@ def _hypothesis(summary: dict, position: dict) -> dict:
     strong = cp >= CLOSE_POS_MID and above
 
     if pos == "low":
-        if ratio >= ASYMMETRY_UP and strong:
+        # v1：下跌趋势中的低位，先看止跌；不能叫「承接」。
+        if trend_ctx.startswith("low_downtrend"):
             return out(
-                "low_absorb_candidate", "低位量速占优 · 承接候选", "positive",
-                ["放量跌破本段上涨的起点", "回踩跌破 VWAP 且下跌段量能放大"],
+                "low_downtrend_rebound",
+                "低位下跌趋势中 · 先看止跌，不叫承接",
+                "neutral" if strong else "negative",
+                ["缩量止跌、收回 VWAP 且不再创新低（转强）", "继续放量创新低（转弱）"],
+            )
+        if ratio >= ASYMMETRY_UP and strong:
+            if regime == "relative_only":
+                return out(
+                    "low_relative_only", "低位缩量相对占优 · 抛压衰竭待确认", "neutral",
+                    ["缩量止跌后放量收回 VWAP", "再放量创新低"],
+                )
+            if regime == "absolute_expansion":
+                if up_eff is not None and down_eff is not None and up_eff < down_eff:
+                    return out(
+                        "low_eff_weak", "低位量速占优但推进效率偏弱 · 承接待确认", "neutral",
+                        ["放量突破 VWAP 且上攻效率改善", "放量跌破上涨段起点"],
+                    )
+                return out(
+                    "low_absorb_candidate", "低位放量承接候选 · 待验证", "positive",
+                    ["放量跌破本段上涨的起点", "回踩跌破 VWAP 且下跌段量能放大"],
+                )
+            return out(
+                "undetermined", "低位量速占优 · 量能形态混合，待定", "unknown",
+                ["等同时点基线确认绝对/相对量能"],
             )
         if ratio >= ASYMMETRY_UP and not strong:
             return out(
@@ -474,15 +588,23 @@ def _hypothesis(summary: dict, position: dict) -> dict:
         return out("undetermined", "低位量能均衡 · 待定", "unknown", [])
 
     if pos == "high":
-        if ratio >= ASYMMETRY_UP and not strong:
+        if ratio >= ASYMMETRY_UP:
+            if strong:
+                return out(
+                    "high_push", "高位量速占优 · 加速段（风险与收益并存）", "neutral",
+                    ["放量后跌破 VWAP 且回落段放量"],
+                )
+            down_abs = ((down.get("z") is not None and down.get("z") >= ABS_UP_Z)
+                        or (down.get("rel") is not None and down.get("rel") >= ABS_UP_REL))
+            eff_weak = (up_eff is not None and down_eff is not None and up_eff < down_eff)
+            if down_abs or eff_weak:
+                return out(
+                    "high_distribution", "高位放量滞涨 · 派发嫌疑", "negative",
+                    ["缩量回踩不破 VWAP 后放量再上", "收盘重新站回 VWAP 上方并保持"],
+                )
             return out(
-                "high_distribution", "高位量速占优但滞涨 · 派发嫌疑", "negative",
-                ["缩量回踩不破 VWAP 后放量再上", "收盘重新站回 VWAP 上方并保持"],
-            )
-        if ratio >= ASYMMETRY_UP and strong:
-            return out(
-                "high_push", "高位量速占优 · 加速段（风险与收益并存）", "neutral",
-                ["放量后跌破 VWAP 且回落段放量"],
+                "high_weak_balanced", "高位走弱 · 未见放量下跌确认，待定", "neutral",
+                ["放量跌破 VWAP 且下跌段量能放大", "缩量回踩不破 VWAP 后放量再上"],
             )
         if ratio <= ASYMMETRY_DOWN and strong:
             return out(
@@ -502,16 +624,16 @@ def _hypothesis(summary: dict, position: dict) -> dict:
         return out("undetermined", "高位量能均衡 · 待定", "unknown", [])
 
     # pos == mid
-        if ratio >= ASYMMETRY_UP and strong:
-            return out(
-                "mid_push", "中位量速占优 · 需回踩确认", "positive",
-                ["回踩跌破 VWAP", "跌回本段上涨的起点"],
-            )
-        if ratio >= ASYMMETRY_UP and not strong:
-            return out(
-                "mid_fade", "中位量速占优但冲高回落 · 待确认", "neutral",
-                ["缩量回踩不破 VWAP 后放量再上"],
-            )
+    if ratio >= ASYMMETRY_UP and strong:
+        return out(
+            "mid_push", "中位量速占优 · 需回踩确认", "positive",
+            ["回踩跌破 VWAP", "跌回本段上涨的起点"],
+        )
+    if ratio >= ASYMMETRY_UP and not strong:
+        return out(
+            "mid_fade", "中位量速占优但冲高回落 · 待确认", "neutral",
+            ["缩量回踩不破 VWAP 后放量再上"],
+        )
     if ratio <= ASYMMETRY_DOWN and strong:
         return out(
             "mid_shrink_up", "中位量速偏弱仍收高 · 待确认", "neutral",
@@ -644,6 +766,10 @@ def build_volume_structure(code: str, day: str, rows: list[dict], *,
         }
 
     up, down, flat = side_stats("up"), side_stats("down"), side_stats("flat")
+    up_eff = _side_efficiency(legs, "up", up.get("rel"))
+    down_eff = _side_efficiency(legs, "down", down.get("rel"))
+    up["efficiency"] = up_eff
+    down["efficiency"] = down_eff
     up_vpm, dn_vpm = up.get("vol_per_min"), down.get("vol_per_min")
     ratio = (up_vpm / dn_vpm) if up_vpm is not None and dn_vpm and dn_vpm > 0 else None
     both = (up.get("vol") or 0.0) + (down.get("vol") or 0.0)
@@ -673,6 +799,9 @@ def build_volume_structure(code: str, day: str, rows: list[dict], *,
 
     summary = {
         "up": up, "down": down, "flat": flat,
+        "up_efficiency": up_eff, "down_efficiency": down_eff,
+        "volume_regime": _volume_regime(up, down),
+        "trend_context": _trend_context(position),
         "up_down_volume_ratio": _num(ratio, 3),
         "up_volume_share": _num(share, 4),
         "close": _num(close, 4), "high": _num(hi, 4), "low": _num(lo, 4),
@@ -727,7 +856,10 @@ def build_volume_structure(code: str, day: str, rows: list[dict], *,
         ("同时点 z / 量能倍数来自此前 20 个交易日同一 5 分钟桶的均值 / 标准差；"
          "n_valid < 5 时留空。"),
         "位置是截至分析日前一交易日的 pos120/pos250（盘前已知），不是盘后偷看。",
-        "v0 的 1.25 / 0.80 阈值未校准；结论只作『行为假设』，必须按证伪条件观察。",
+        ("v1 pilot 的 1.25 / 0.80 / 0.50 / z≥0.5 / rel≥1.0 阈值均未校准；"
+         "结论只作『行为假设』，必须按证伪条件观察。"),
+        ("量能形态区分『绝对放量』与『仅相对占优（两边 z 均<0，整体缩量）』；"
+         "低位下跌趋势中的票只标『先看止跌』，不叫承接候选。"),
     ]
 
     return {

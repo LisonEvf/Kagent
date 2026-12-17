@@ -213,10 +213,26 @@ class BackfillWorker:
                     self._status.last_error = "标的清单为空：无法回补（未抓取任何分时）"
                 log.warning("[iv] 回补跳过：标的清单为空（不写 done_hdays）")
                 return
-            for hday in hdays:
-                if self._stop.is_set():
+            # 单日失败（如 Windows 杀软/索引器短暂锁住 parquet，导致 tmp.replace
+            # 报 WinError 5）不应中断全部回补：记下失败日，全部跑完后再试一轮。
+            pending = list(hdays)
+            for attempt in range(2):
+                failed: list[str] = []
+                for hday in pending:
+                    if self._stop.is_set():
+                        break
+                    try:
+                        self._backfill_one(hday, symbols, base)
+                    except Exception as exc:  # noqa: BLE001 - 单日失败继续下一日
+                        log.warning("[iv] 回补 %s 失败（第 %d 轮）：%s", hday, attempt + 1, exc)
+                        failed.append(hday)
+                        with self._lock:
+                            self._status.last_error = f"{hday}: {exc}"
+                pending = failed
+                if not pending or self._stop.is_set():
                     break
-                self._backfill_one(hday, symbols, base)
+                if attempt == 0:
+                    log.info("[iv] 回补重试 %d 个失败日：%s", len(pending), ",".join(pending))
         except Exception as exc:  # noqa: BLE001 - 回补失败绝不允许影响主进程
             log.warning("[iv] 回补异常退出：%s", exc)
             with self._lock:
@@ -411,7 +427,16 @@ class BackfillWorker:
             pq.write_table(to_warehouse_table(df), tmp)
         except Exception:  # noqa: BLE001 - 严格同构失败则退回普通写法
             df.to_parquet(tmp, index=False)
-        tmp.replace(p)  # 原子替换：中断不会留下半个文件
+        # 原子替换：中断不会留下半个文件。Windows 上目标文件偶发被杀软/索引器
+        # 短暂占用（WinError 5），重试几次；仍失败再由调用方记为失败日、后续重试。
+        for attempt in range(6):
+            try:
+                tmp.replace(p)
+                break
+            except PermissionError:
+                if attempt == 5:
+                    raise
+                time.sleep(0.5 * (attempt + 1))
         return _align_schema(pd.read_parquet(p), hday)
 
 
