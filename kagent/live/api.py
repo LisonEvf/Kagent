@@ -760,6 +760,19 @@ def attach_strategy(payload: dict, snap: dict, cards: list[dict], ctx: dict) -> 
         hot=snap.get("hot_concepts") or [],
     )
     payload["playbook"] = pb.to_dict()
+    # 旧 `action.summary` 是 build_action 的排版字段（max_total=TOTAL_CAP 等），
+    # 不读 playbook，会出现「summary 写按计划执行/0.6/2 只，playbook 却是 NO_TRADE/0%」的
+    # 自相矛盾（2026-12-17 10:24 实测）。当前 v6 主界面用 playbook，但旧 ActionDesk
+    # 与外部 API 消费方仍可能读 summary；这里在 attach_strategy 里统一以 playbook 为准。
+    _pbd = payload["playbook"]
+    _summary = payload.setdefault("summary", {})
+    _summary["stance"] = _pbd.get("action_label") or _pbd.get("action") or ""
+    _summary["max_total"] = float(_pbd.get("max_total") or 0.0)
+    _summary["max_new_positions"] = int((_pbd.get("new_positions") or {}).get("count") or 0)
+    # 用真实拿到的 allocations 数，而不是「此刻可成交」的 plan 数：
+    # 否则会再次出现「1 只可执行 / 0 只新开」的语义打架（10:29 实测）。
+    _summary["executable"] = len(_pbd.get("allocations") or [])
+    _summary["headline"] = _pbd.get("headline") or _summary.get("headline") or ""
     # D15-30：把剧本动作写到每只 plan 上。monitor 的 entry_gate ⑦「剧本禁止」读
     # ``p.get("playbook_action")``（monitor.py:615），此前无人写入 → 永远 None →
     # 这道闸门形同虚设。必须在 monitor 读之前写（这里即 action 缓存的产物）。
