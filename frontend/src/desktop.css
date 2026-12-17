@@ -1,0 +1,100 @@
+/* ───────────── 桌面客户端：无边框窗口的标题栏 / 窗口按钮 ─────────────
+   打包后的窗口没有系统标题栏（frameless），顶栏兼作标题栏：
+   空白处按下拖动 = 移动窗口，双击空白处 = 最大化/还原，右侧是最小化/最大化/关闭。
+
+   ⚠️ 刻意**不用** `-webkit-app-region: drag`：那个属性只对 Chromium 自己的
+   应用窗口（Electron 等）生效，WinForms + WebView2 会直接忽略 —— 写了也拖不动。
+   拖动由 JS 驱动（frontend/src/useWindowDrag.ts + kagent/desktop.py 的
+   `_move_window`）。
+
+   ⚠️ 这个文件必须**最后 import**（main.tsx）：它要和 theme-v5 / theme-v6 的
+   顶栏规则「同优先级后写者赢」地对抗。此前桌面样式散在 board.css 里，
+   theme-v5 把桌面顶栏抬到 40px、theme-v6（Night Ledger）又把顶栏改到 48px
+   并重写了 ≤1180 的换行，结果：
+     · 1024–1180：顶栏折行，窗口按钮掉到第二行（12–32px 高），被决策带盖住；
+     · 1181–1311 / 1500–1638：窗口按钮被挤出 overflow:hidden 的顶栏右侧，
+       最小化/关闭点不到；
+     · 1366–1499：余量为 0，内容一变动就会把关闭按钮顶出去。
+   桌面态比浏览器多 3 个窗口按钮（46×3 + 8 = 146px），所以下面把 v6 的
+   宽度守卫断点整体提前 146px，并且桌面顶栏无条件单行 48px。 */
+
+html.is-dragging,
+html.is-dragging * { user-select: none !important; }
+
+.app--desktop .topline {
+  height: 48px;            /* 与 v6 壳层的 48px 行高一致（40px 是 v5 的遗留） */
+  min-height: 0;
+  flex-wrap: nowrap;       /* 覆盖 v6 在 ≤1180 的 flex-wrap: wrap */
+  overflow: hidden;        /* 覆盖 v6 在 ≤1180 的 overflow: visible */
+  padding-top: 0;
+  padding-bottom: 0;
+  padding-right: 0;
+  /* 拖动时指针停在标题栏上，别让它变成"选中文字"的光标 */
+  cursor: default;
+  touch-action: none;
+}
+/* 「更多」下拉是浮层：打开时不能让顶栏把菜单裁掉（与 v6 的 :has 规则同义，
+   但优先级要压过上面的 overflow:hidden）。 */
+.app--desktop .topline:has(.mm-pop) { overflow: visible; }
+
+/* 交互控件保持手型光标，与拖动区区分开（纯视觉，不改布局） */
+.app--desktop .topline .btn,
+.app--desktop .topline .clickable,
+.app--desktop .topline .win-ctl { cursor: pointer; }
+
+.win-ctl {
+  display: flex;
+  align-items: stretch;
+  align-self: stretch;
+  flex: 0 0 auto;
+  margin-left: 8px;
+  user-select: none;
+}
+.win-btn {
+  width: 46px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--dim);
+  display: grid;
+  place-items: center;
+  transition: background .12s, color .12s;
+}
+.win-btn svg {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.1;
+  stroke-linecap: round;
+}
+.win-btn:hover { background: rgba(255, 255, 255, .07); color: var(--text); }
+.win-btn.close:hover { background: #c42b1c; color: #fff; }
+/* 顶栏是 overflow:hidden，默认 +2px 的焦点圈会被裁掉 -> 往内收 */
+.win-btn:focus-visible { outline-offset: -3px; }
+
+/* ── 宽度预算：窗口按钮 146px = 3×46 + 8 margin ─────────────────────────
+   v6 的「≤1499 收起次要 chip / 文案只留图标 / 收紧间距」在这里提前到
+   ≤1745（1499 + 146），给桌面态腾出窗口按钮的位置。 */
+@media (max-width: 1745px) {
+  .app--desktop .topline { gap: 6px; }
+  .app--desktop .topline .hide-narrow { display: none; }
+  .app--desktop .topline .hide-narrow-txt { display: none; }
+  .app--desktop .topline .chip3 { padding-left: 6px; padding-right: 6px; }
+  .app--desktop .topline .chip3.btn { padding-left: 9px; padding-right: 9px; }
+}
+
+/* 再窄：v6 的 8 个数字已顶到零余量。按「来源 → 风控 → 仓位」的优先级逐级
+   退场（都仍在各自 title 或下方决策带里），任何一档都不许把窗口按钮挤出去。 */
+@media (max-width: 1366px) {
+  .app--desktop .topline [data-topchip='source'],
+  .app--desktop .topline [data-topchip='faults'] { display: none; }
+}
+@media (max-width: 1190px) {
+  .app--desktop .topline [data-topchip='risk'] { display: none; }
+}
+@media (max-width: 1083px) {
+  .app--desktop .topline [data-topchip='position'] { display: none; }
+}

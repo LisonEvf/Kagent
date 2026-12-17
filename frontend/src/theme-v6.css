@@ -148,7 +148,6 @@ button, input, select, textarea { font-family: inherit; }
 .topline .bell .bell-n { margin-left: -1px; font-family: var(--font-num); font-size: 12px; font-weight: 700; line-height: 1; color: var(--pending); }
 .topline .ico { width: 16px; height: 16px; flex: 0 0 auto; }
 .topline .moremenu { display: inline-flex; }
-.topline .app--desktop .topline { padding-right: 0; }
 
 /* 决策带：一个字重更沉的「今日建议」+ 仓位与持仓 */
 .decisionbar {

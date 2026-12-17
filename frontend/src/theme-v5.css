@@ -573,6 +573,4 @@ body {
 .searchwrap .hit.on, .searchwrap .hit:hover { background: rgba(91, 157, 255, .14); }
 .searchwrap .cmp-empty { min-height: 76px; padding: 14px 8px; justify-content: center; }
 
-/* 无边框窗口的桌面端：拖动仍走 JS（见 useWindowDrag.ts），
-   这里只把 board.css 的 30px 桌面标题栏抬到与网页一致的 40px。 */
-.app--desktop .topline { height: 40px; padding-right: 0; }
+/* 无边框窗口的桌面端样式统一在 desktop.css（最后 import，见该文件头部注释）。 */

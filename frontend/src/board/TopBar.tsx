@@ -93,23 +93,24 @@ export function TopBar({
     <header className="topline" ref={barRef}>
       <h1 className="brand" aria-label="Kagent 复盘与验证工作台">KAGENT</h1>
 
-      <span className="chip3" title={`${phase.note} · 下一节点 ${phase.next_check}`}>
+      <span className="chip3" data-topchip="phase" title={`${phase.note} · 下一节点 ${phase.next_check}`}>
         {phaseLabel} <b>{meta.trade_date.slice(5)}</b>
       </span>
 
-      <span className="chip3" title={`结构参考（reference_only，动作看剧本）：${market.structure.type}（${market.structure.reasons.join(' / ')}）`}>
+      <span className="chip3" data-topchip="breadth" title={`结构参考（reference_only，动作看剧本）：${market.structure.type}（${market.structure.reasons.join(' / ')}）`}>
         涨停 <b>{b.limit_up}</b>
         <span className="sep">·</span>涨占 <b>{Math.round((b.up_ratio ?? 0) * 100)}%</b>
         <span className="sep">·</span>跌停 <b>{b.limit_down}</b>
       </span>
 
-      <span className="chip3 k" title="两市成交 / 五日均 · 全市场中位涨幅">
+      <span className="chip3 k" data-topchip="volume" title="两市成交 / 五日均 · 全市场中位涨幅">
         量能 <b>{market.liquidity?.ratio?.toFixed(2) ?? '—'}x</b>
         <span className="sep">·</span>中位 <b>{b.median >= 0 ? '+' : ''}{b.median?.toFixed(2)}%</b>
       </span>
 
       <span
         className="chip3 hot"
+        data-topchip="position"
         title={`结构基调 ${TONE_LABEL[market.tone] ?? market.tone} · 当前仓位 ${Math.round(risk.position_pct * 100)}% · 上限 ${Math.round(risk.position_cap * 100)}%`}
       >
         仓位 <b>{Math.round(risk.position_pct * 100)}%</b> / {Math.round(risk.position_cap * 100)}%
@@ -117,6 +118,7 @@ export function TopBar({
 
       <span
         className={`chip3 ${risk.tone === 'OK' ? 'ok' : 'warn'}`}
+        data-topchip="risk"
         title={risk.notes.join('\n') || '风控无提示'}
       >
         ● 风控 <b>{risk.tone}</b>
@@ -124,6 +126,7 @@ export function TopBar({
 
       <span
         className={`chip3 srcchip ${meta.quality === 'degraded' ? 'warn' : ''}`}
+        data-topchip="source"
         title={`来源 ${meta.source} · 采集 ${meta.collected_at} · 每 ${meta.ttl_s}s 刷新`}
       >
         ● <span className="src-full">{sourceLabel}</span><span className="src-short">{sourceShort}</span>
@@ -131,7 +134,7 @@ export function TopBar({
       </span>
 
       {pulse?.faults && pulse.faults.status === 'amber' && (
-        <span className="chip3 warn" title={pulse.faults.loud.map((f) => `${f.scope} × ${f.count}`).join('\n')}>
+        <span className="chip3 warn" data-topchip="faults" title={pulse.faults.loud.map((f) => `${f.scope} × ${f.count}`).join('\n')}>
           异常 <b>{pulse.faults.total}</b>
         </span>
       )}

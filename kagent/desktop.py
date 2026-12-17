@@ -324,9 +324,9 @@ class WindowApi:
         出问题时只能靠日志。「窗口起来了但没有界面」和「窗口起来了但前端崩了」
         从外面看一模一样，这个接口把两者区分开：
 
-        - ``app_mounted``：React 根节点下有没有渲染出内容；
+        - ``app_mounted``：React 根节点下有没有渲染出内容（``.app3``）；
         - ``titlebar``：自绘窗口按钮是否已挂上（说明桥接注入成功）；
-        - ``drag_hook``：状态条是否装上了拖动监听（``__kagentDrag`` 标记，
+        - ``drag_hook``：顶栏是否装上了拖动监听（``__kagentDrag`` 标记，
           由前端 useWindowDrag 打上）；
         - ``text``：页面可见文本的开头一段，能看出是不是停在了错误页。
         """
@@ -334,9 +334,9 @@ class WindowApi:
         if w is None:
             return {"ok": False, "error": "window not ready"}
         script = """(() => {
-          const root = document.querySelector('.app');
+          const root = document.querySelector('.app3');
           const ctl = document.querySelector('.win-ctl');
-          const bar = document.querySelector('.statusbar');
+          const bar = document.querySelector('.topline');
           const body = document.body ? (document.body.innerText || '').slice(0, 200) : '';
           const dbg = (bar && bar.__kagentDragDbg) || null;
           return JSON.stringify({

@@ -33,6 +33,10 @@
 
 # 清干净重打 + 压成可分发 zip
 .\scripts\build_win.ps1 -Clean -Zip
+
+# 桌面态顶栏 / 窗口按钮回归（需 5173 的 vite dev + 8000 后端在跑）
+cd frontend
+npm run check:desktop
 ```
 
 产物在 `dist\Kagent\`：
@@ -112,6 +116,7 @@ $env:KAGENT_DATA_DIR = "D:\KagentData"
 | 产物 5.5 GB | 开发机上的 torch / transformers / sklearn 等被 PyInstaller 钩子间接拖进来 | `kagent.spec` 里显式排除整条科学计算/AI 链路 → **85.9 MB** |
 | 关窗后进程残留 | 后端线程里的 APScheduler 拖住解释器退出 | `closed` 事件里 `os._exit(0)` |
 | 脚本在 Windows PowerShell 5.1 下乱码报错 | 无 BOM 的 UTF-8 被按 GBK 读，中文注释把语法吃掉 | `build_win.ps1` 存成 **UTF-8 with BOM** |
+| Night Ledger v6 改版后窗口按钮被挤出 / 折行 | 1024–1180 顶栏折行，三枚按钮掉到第二行被决策带盖住；1181–1311、1500–1638 右侧被裁，最小化/关闭点不到 | 桌面样式收归 `desktop.css` 且最后 import：顶栏恒 48px 单行；宽度守卫提前 146px 并逐级收起来源/风控/仓位；`npm run check:desktop` 量 10 档宽度 |
 
 ### 拖动窗口是怎么做的
 
@@ -133,6 +138,24 @@ pointerdown（指针在状态条矩形内）
 细节：双击状态条空白处 = 最大化/还原；最大化状态下开始拖动会先还原；
 `.win-ctl`（窗口按钮）与页面里的按钮/输入框不触发拖动。
 
+### 窗口按钮（最小化 / 最大化 / 关闭）与顶栏宽度
+
+窗口按钮是自绘的 `WindowControls`（浏览器里 `window.pywebview` 不存在 → 不渲染）。
+Night Ledger v6 把顶栏改成 48px 并重写了窄屏换行；桌面顶栏多 3 枚按钮
+（46×3 + 8 = 146px），若不扣这笔预算，`overflow:hidden` 会把按钮裁掉或把它折到
+决策带下面。**桌面样式全部收在 `frontend/src/desktop.css`，并在 main.tsx 最后 import**：
+
+- 顶栏固定 48px、恒单行（`flex-wrap:nowrap`）、`overflow:hidden`（打开「更多」时
+  `:has(.mm-pop)` 放开）；三枚按钮 46×47 占满标题栏高度，`flex:0 0 auto`。
+- v6 的「≤1499 收起次要 chip / 只留图标 / 收紧间距」在桌面提前到 ≤1745
+  （1499 + 146）；再窄按优先级退场：≤1366 收起「来源」（及异常数字）、
+  ≤1190 收起「风控」、≤1083 收起「仓位」。**任何一档都不许挤掉窗口按钮。**
+- 1024（窗口最小宽度）→ 1920+ 全部量过：`cd frontend && npm run check:desktop`。
+  该脚本用假 pywebview 桥在 Chrome 里渲染桌面态，逐个宽度断言 48px 单行不溢出、
+  三枚按钮的 `elementFromPoint` 命中自己、点击依次发出
+  `minimize / toggle_maximize / close`、双击空白 `toggle_maximize`、拖动有
+  `kagent_drag`、更多菜单不被裁切。
+
 ## 和技术细节相关的改动
 
 打包不只是加一个 spec 文件，因为源码里有几处默认假设「我在源码树里跑」：
@@ -149,7 +172,8 @@ pointerdown（指针在状态条矩形内）
    拖动由前端 JS 驱动（`frontend/src/useWindowDrag.ts`），后端只负责按增量平移；
    最大化仍可用，缩放能力默认关闭（原因见上面的坑表）。
 4. **前端自绘窗口按钮**（`frontend/src/components/WindowControls.tsx`）：
-   只在 `window.pywebview` 存在时渲染，浏览器开发时完全不受影响。
+   只在 `window.pywebview` 存在时渲染，浏览器开发时完全不受影响。桌面态顶栏
+   宽度适配与按钮样式在 `frontend/src/desktop.css`（最后 import，见上文）。
 
 ## 构建记录（可核对）
 
