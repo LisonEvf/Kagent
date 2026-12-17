@@ -89,7 +89,7 @@ export function WatchPoolRail({
   // 排序只影响展示顺序：后端给的原始顺序仍作为并列时的次序
   const sortedLines = [...lines].sort((a, b) => {
     if (sortBy === 'chg') return b.chg - a.chg
-    if (sortBy === 'stable') return b.stability - a.stability
+    if (sortBy === 'stable') return (b.stability ?? 0) - (a.stability ?? 0)
     return b.limit_up_n - a.limit_up_n || b.chg - a.chg
   })
   /**
@@ -102,7 +102,9 @@ export function WatchPoolRail({
     if (!code || typeof chg !== 'number' || !Number.isFinite(chg) || chg === 0) return
     quoteByCode.set(code, { chg, amount_yi: typeof amount === 'number' ? amount : undefined })
   }
-  for (const x of data.market.leaders ?? []) remember(x.code, x.chg, x.amount_yi)
+  for (const x of data.market.active_amount_leaders ?? data.market.leaders ?? []) {
+    remember(x.code, x.chg, x.amount_yi)
+  }
   for (const l of lines) for (const x of l.members ?? []) remember(x.code, x.chg, x.amount_yi)
   for (const x of watchlist.L2 ?? []) remember(x.code, x.chg, x.amount_yi)
   const [collapsedLines, setCollapsedLines] = useState<Record<string, boolean>>({})
@@ -131,9 +133,9 @@ export function WatchPoolRail({
         <button
           className={`wp-toggle${onlyLeaders ? ' on' : ''}`}
           onClick={() => setOnlyLeaders((v) => !v)}
-          title={onlyLeaders ? '显示每条线的全部成员（龙头+中军）' : '只显示每条线的龙头，节省纵向空间'}
+          title={onlyLeaders ? '显示每条线的全部成员（线内龙头+中军）' : '只显示每条线的线内龙头，节省纵向空间'}
         >
-          {onlyLeaders ? '只看龙头 ✓' : '全部成员'}
+          {onlyLeaders ? '只看线内龙头 ✓' : '全部成员'}
         </button>
         <select
           className="wp-sort"
@@ -172,7 +174,8 @@ export function WatchPoolRail({
                 <span className={`mono ${toneOf(ln.chg)}`}>{pct(ln.chg)}</span>
                 {ln.limit_up_n > 0 && <span className="tline-lu">涨停{ln.limit_up_n}</span>}
                 {ln.max_boards >= 2 && <span className="tline-boards">{ln.max_boards}板</span>}
-                {ln.stability < 0.5 && <span className="role warn">待确认</span>}
+                {ln.low_confidence && <span className="role warn">低凝聚</span>}
+                {(ln.stability ?? 0) < 0.5 && <span className="role warn">待确认</span>}
               </button>
               {(collapsedLines[ln.line_id] ? [] : (onlyLeaders ? lead.filter((r) => r.role === '龙头') : lead)).map((r) => {
                 const missingQuote = r.chg === 0 && (!r.amount_yi || r.amount_yi === 0)
@@ -220,7 +223,7 @@ export function WatchPoolRail({
             code={it.code}
             name={it.name}
             chg={it.chg}
-            role={it.role}
+            role={it.role_label ?? it.role}
             active={activeCode === it.code}
             onClick={() => onOpenStock(it.code, it.name)}
             sub={<span>{it.sector}</span>}

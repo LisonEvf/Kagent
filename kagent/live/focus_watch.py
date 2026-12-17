@@ -28,6 +28,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from kagent.live.theme_lines import MIN_COHESION
+
 # ------------------------------------------------------------------ 阈值（透明、可复核）
 
 #: 最多返回多少只聚焦标的（按 score 取前 N）
@@ -41,6 +43,10 @@ ACCEL_MIN_VOL_RATIO = 1.3
 ACCEL_MIN_ABOVE_AVG5 = 1.5
 #: 加速上涨：现价 / 日内最高价 的下限（贴近日内高点，没被回落打下来）
 ACCEL_MIN_HIGH_PROX = 0.97
+#: 加速上涨：相对全 A 中位涨幅的超额（百分点）
+ACCEL_MIN_MARKET_EXCESS = 1.5
+#: 加速上涨：相对所属线（最强相关线）涨幅的超额（百分点）
+ACCEL_MIN_LINE_EXCESS = 1.5
 
 #: 题材线引领：线内被规则认定的引领角色
 LEAD_ROLES = ("龙头", "先锋", "中军")
@@ -58,12 +64,48 @@ def _f(v: Any) -> float:
         return 0.0
 
 
+def _num(v: Any) -> float | None:
+    """可缺失的数值：None/NaN/非数 → None，**不算 0**。"""
+    try:
+        x = float(v)
+        return x if x == x else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _line_membership(snap: dict) -> dict[str, list[dict]]:
+    """code → 所属的全部题材线（codes 或 roles 里出现的都算）。"""
+    out: dict[str, list[dict]] = {}
+    for line in (snap.get("theme_lines") or {}).get("lines") or []:
+        codes = {str(c) for c in (line.get("codes") or []) if c}
+        codes |= {str(r.get("code")) for r in line.get("roles") or [] if r.get("code")}
+        for c in codes:
+            out.setdefault(c, []).append(line)
+    return out
+
+
+def _market_median(snap: dict, rows: dict[str, dict]) -> float | None:
+    b = snap.get("breadth") or {}
+    got = _num(b.get("median"))
+    if got is not None:
+        return got
+    # 没有 breadth.median 时只在全量 _rows 上补算；不能拿局部观察名单当市场。
+    if not snap.get("_rows"):
+        return None
+    vals = [_num(r.get("chg")) for r in rows.values()]
+    vals = sorted(v for v in vals if v is not None)
+    if not vals:
+        return None
+    n = len(vals)
+    return vals[n // 2] if n % 2 else (vals[n // 2 - 1] + vals[n // 2]) / 2
+
+
 def _row_map(snap: dict) -> dict[str, dict]:
     """全 A 行 → {code: row}；没有 `_rows` 时退回 leaders（字段少一些）。"""
     rows = snap.get("_rows") or []
     m: dict[str, dict] = {str(r.get("code") or ""): r for r in rows if r.get("code")}
     if not m:
-        for r in snap.get("leaders") or []:
+        for r in (snap.get("active_amount_leaders") or snap.get("leaders") or []):
             if r.get("code"):
                 m[str(r["code"])] = r
     return m
@@ -76,10 +118,17 @@ def _watch_codes(snap: dict, bootstrap: dict | None) -> set[str]:
     for x in wl.get("L2") or []:
         if x.get("code"):
             codes.add(str(x["code"]))
-    for x in snap.get("leaders") or []:
+    for x in (snap.get("active_amount_leaders") or snap.get("leaders") or []):
         if x.get("code"):
             codes.add(str(x["code"]))
-    for x in (bootstrap or {}).get("market", {}).get("leaders") or []:
+    for x in snap.get("market_emotion_leaders") or []:
+        if x.get("code"):
+            codes.add(str(x["code"]))
+    market = (bootstrap or {}).get("market") or {}
+    for x in (market.get("active_amount_leaders") or market.get("leaders") or []):
+        if x.get("code"):
+            codes.add(str(x["code"]))
+    for x in market.get("market_emotion_leaders") or []:
         if x.get("code"):
             codes.add(str(x["code"]))
     tl = snap.get("theme_lines") or {}
@@ -95,6 +144,12 @@ def _line_leadership(snap: dict) -> dict[str, list[dict]]:
     out: dict[str, list[dict]] = {}
     tl = snap.get("theme_lines") or {}
     for line in tl.get("lines") or []:
+        # 低凝聚只可低置信观察；不进入「题材线引领」的强线口径。
+        if line.get("low_confidence"):
+            continue
+        cohesion = _num(line.get("cohesion"))
+        if cohesion is not None and cohesion < MIN_COHESION:
+            continue
         line_chg = _f(line.get("chg"))
         heat_trend = line.get("heat_trend")
         strong = line_chg >= LEAD_MIN_LINE_CHG or heat_trend == "up"
@@ -128,10 +183,13 @@ def build_focus(snap: dict, bootstrap: dict | None = None, *,
     rows = _row_map(snap)
     universe = _watch_codes(snap, bootstrap)
     leads = _line_leadership(snap)
+    line_map = _line_membership(snap)
+    market_median = _market_median(snap, rows)
 
     items: list[dict] = []
     n_sealed = 0
     n_scanned = 0
+    n_missing_chg5 = 0
 
     for code in sorted(universe):
         row = rows.get(code)
@@ -148,30 +206,45 @@ def build_focus(snap: dict, bootstrap: dict | None = None, *,
         vr = _f(row.get("vol_ratio"))
         high = _f(row.get("high"))
         close = _f(row.get("close"))
-        chg5 = _f(row.get("chg_5d"))
-        avg5 = chg5 / 5.0
+        chg5 = _num(row.get("chg_5d"))
+        avg5 = chg5 / 5.0 if chg5 is not None else None
         gap = (high - close) / high * 100.0 if high > 0 else 0.0
         high_prox = close / high if high > 0 else 0.0
         amount = _f(row.get("amount_yi") or (row.get("amount") or 0) / 1e8)
         main = _f(row.get("main_net"))
         main_yi = main / 1e8 if abs(main) > 1e6 else main    # 行字段是元，龙头字段是亿
-        above_avg = chg - avg5
+        above_avg = chg - avg5 if avg5 is not None else None
+        if chg5 is None:
+            n_missing_chg5 += 1
+        my_lines = leads.get(code) or []
+        # 「所属线」以该票所在的最强相关线为基准（可跨线，line_id 在输出里）。
+        line_chgs = [_num(x.get("chg")) for x in line_map.get(code) or []]
+        line_chgs = [x for x in line_chgs if x is not None]
+        line_chg = max(line_chgs) if line_chgs else None
+        market_excess = (chg - market_median) if market_median is not None else None
+        line_excess = (chg - line_chg) if line_chg is not None else None
 
         why: list[str] = []
         signals: list[str] = []
 
-        # ① 加速上涨（价格加速 + 放量 + 贴近日内高点 + 强于自身 5 日均）
+        # ① 加速上涨（价格加速 + 放量 + 贴近日内高点 + 强于自身 5 日均
+        #    + 相对全 A 中位与所属线的超额）。缺 chg_5d → 不判加速（不是 0）。
         if (chg >= ACCEL_MIN_CHG and vr >= ACCEL_MIN_VOL_RATIO
                 and high_prox >= ACCEL_MIN_HIGH_PROX
-                and above_avg >= ACCEL_MIN_ABOVE_AVG5):
+                and above_avg is not None and above_avg >= ACCEL_MIN_ABOVE_AVG5
+                and market_excess is not None
+                and market_excess >= ACCEL_MIN_MARKET_EXCESS
+                and (line_excess is None or line_excess >= ACCEL_MIN_LINE_EXCESS)):
             signals.append("accel")
+            rel = f" · 超额 市场 {market_excess:+.1f} 点"
+            if line_excess is not None:
+                rel += f" / 线 {line_excess:+.1f} 点"
             why.append(
                 f"加速：今日 {chg:+.2f}% · 量比 {vr:.2f} · 距日内高点 {gap:.1f}%"
-                f" · 5日日均 {avg5:+.2f}%（今日高 {above_avg:+.1f} 个点）"
+                f" · 5日日均 {avg5:+.2f}%（今日高 {above_avg:+.1f} 个点）" + rel
             )
 
         # ② 题材线引领（线内 龙头/先锋/中军，且该线是强的）
-        my_lines = leads.get(code) or []
         if my_lines:
             signals.append("lead")
             ln = my_lines[0]
@@ -201,10 +274,16 @@ def build_focus(snap: dict, bootstrap: dict | None = None, *,
             "lines": [{"line_id": x["line_id"], "line_name": x["line_name"],
                        "role": x["role"], "line_chg": x["line_chg"]} for x in my_lines[:3]],
             "facts": {
-                "chg": round(chg, 2), "chg_5d": round(chg5, 2), "chg_20d": round(_f(row.get("chg_20d")), 2),
+                "chg": round(chg, 2),
+                "chg_5d": round(chg5, 2) if chg5 is not None else None,
+                "chg_20d": round(_f(row.get("chg_20d")), 2),
                 "vol_ratio": round(vr, 2), "high_prox": round(high_prox, 3),
                 "amount_yi": round(amount, 2), "main_net_yi": round(main_yi, 2),
                 "turnover": round(_f(row.get("turnover")), 2),
+                "market_excess": (round(market_excess, 2)
+                                  if market_excess is not None else None),
+                "line_excess": (round(line_excess, 2)
+                                if line_excess is not None else None),
                 "is_limit_up": False,
             },
         })
@@ -222,6 +301,8 @@ def build_focus(snap: dict, bootstrap: dict | None = None, *,
             "n_both": sum(1 for x in items if len(x["signals"]) > 1),
             "n_scanned": n_scanned,
             "n_sealed_excluded": n_sealed,
+            "n_accel_missing_chg5": n_missing_chg5,
+            "market_median": round(market_median, 2) if market_median is not None else None,
         },
         "note": (
             "聚焦观察：剔除封死涨停（买不到）后，只看加速上涨或题材线引领的标的。"

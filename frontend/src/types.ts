@@ -165,6 +165,15 @@ export interface Leader {
   main_net_yi: number
   concepts: string[]
   sector: string
+  /** W3：以下字段只在规范角色对象里出现，旧成交额榜单不保证有 */
+  boards?: number
+  first_seal?: string
+  is_limit_up?: boolean
+  role?: string
+  role_scope?: 'market_emotion' | 'local_pool' | string
+  role_label?: string
+  role_reason?: string
+  leader_rank?: number
 }
 
 export interface StructureBlock {
@@ -199,7 +208,19 @@ export interface Market {
   concepts: ConceptRow[]
   industries: ConceptRow[]
   hot_concepts: HotConcept[]
+  /** @deprecated W3 起是成交额活跃股的兼容别名；正名 active_amount_leaders。 */
   leaders: Leader[]
+  /** 成交额活跃股（不是龙头） */
+  active_amount_leaders?: Leader[]
+  /** W3 市场情绪龙头：全市场涨停池最高连板，最高板可并列 */
+  market_emotion_leaders?: Leader[]
+  market_emotion_leader?: Leader | null
+  market_emotion_leaders_meta?: {
+    version?: string
+    status?: 'ok' | 'no_limit_up' | 'unknown' | string
+    leaders_n?: number
+  }
+  role_definition_version?: string
   /** 题材线：市场自己的共动结构切出来的主线，**每条线各有各的龙头**。
    *  取代旧的"全市场只有一个 leaders 列表 + 按下标分配角色"。 */
   theme_lines?: ThemeLinesBlock
@@ -224,6 +245,10 @@ export interface ThemeRole {
   first_seal: string
   /** 为什么判它是这个角色（给人看的判定依据） */
   reason: string
+  /** W3：role 只在所属 scope/line 内成立；跨线要靠 line_id 区分 */
+  line_id?: string
+  role_scope?: 'line' | string
+  role_label?: string
 }
 
 export interface ThemeLine {
@@ -237,10 +262,16 @@ export interface ThemeLine {
   amount_yi: number
   max_boards: number
   cohesion: number
-  /** 稳定性 0~1；低于 0.5 时 UI 标「题材待确认」 */
-  stability: number
+  /** 稳定性 0~1；null=历史不足/待确认（不是 0 分） */
+  stability: number | null
   stability_note: string
   roles: ThemeRole[]
+  /** W3：线内龙头可并列；leader 是第一条兼容字段 */
+  leaders?: ThemeRole[]
+  leader_scope?: 'line'
+  leader_status?: 'ok' | 'no_limit_up' | 'unknown'
+  /** 凝聚低于 MIN_COHESION：低置信观察，不是主线 */
+  low_confidence?: boolean
   /** 该线**全部**成分（含未入选角色的），按涨幅降序；UI 成员列表用 */
   members?: ThemeRole[]
   /** concept = 概念内共动线（与判断对齐）；market = 全市场共动线 */
@@ -465,6 +496,11 @@ export interface WatchItem {
   value: string
   kind?: string
   role?: string
+  role_scope?: string
+  role_label?: string
+  role_reason?: string
+  line_id?: string
+  line_low_confidence?: boolean | null
   sector?: string
   amount_yi?: number
   main_net_yi?: number
@@ -1230,6 +1266,9 @@ export interface ActionPayload {
   holdings: HoldingPlan[]
   limits: { total_cap: number; single_cap: number; risk_per_trade: number; stop_atr: number; note: string }
   gaps: string[]
+  /** W3：计划来源必须显式；当前为 active_amount_leaders（成交额活跃股，不是龙头） */
+  plan_source?: { key: string; label: string } | string
+  plan_source_label?: string
   /** 策略层：今日决策卡（状态 → 打法 → 总仓 → 动作） */
   playbook?: Playbook
   /** 入场模板候选雷达（L1，只读；独立于观察池/自选） */
@@ -1284,7 +1323,14 @@ export interface AuctionPayload {
     /** 分板溢价被吃线（%，D7-16）与是否超限 */
     chase_max?: number
     over_ceil?: boolean
+    role_scope?: 'market_emotion' | 'active_amount' | string
+    role_label?: string
+    boards?: number | null
+    role_reason?: string
   }>
+  /** W3：竞价面板给市场情绪龙头单独一份，别再拿 leaders[0] 当龙头 */
+  market_emotion_leaders?: AuctionPayload['leaders']
+  active_amount_leaders?: AuctionPayload['leaders']
   premium: {
     base_date: string
     pool_n: number

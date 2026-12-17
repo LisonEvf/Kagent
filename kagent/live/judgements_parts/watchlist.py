@@ -32,23 +32,102 @@ def build_watchlist(snap: dict, cards: list[dict], holdings: list[dict] | None =
     # 这正是用户反馈的「龙头反复跳」。规则见 ``kagent.live.roles``。
     from kagent.live import roles as roles_mod
 
-    for s in roles_mod.assign_roles(snap.get("leaders", [])[:6]):
+    market_leaders = roles_mod.resolve_market_leaders(snap)
+    active = (snap.get("active_amount_leaders")
+              or snap.get("leaders") or [])[:6]
+    candidates: dict[str, dict] = {}
+    for x in active:
+        if x.get("code"):
+            candidates[str(x["code"])] = dict(x)
+    for x in market_leaders:
+        if x.get("code") and str(x["code"]) not in candidates:
+            candidates[str(x["code"])] = dict(x)
+
+    # W3：其它角色只借**题材线**的规则角色，不再从观察池这 6 只里另算一套
+    # 「先锋/中军」——同一票会同时叫线内龙头、局部中军，语义打架。
+    line_roles: dict[str, list[dict]] = {}
+    for line in (snap.get("theme_lines") or {}).get("lines") or []:
+        for r in line.get("roles") or []:
+            if r.get("code") and r.get("role") in roles_mod.ROLE_ORDER:
+                line_roles.setdefault(str(r["code"]), []).append({
+                    "role": str(r["role"]),
+                    "role_reason": str(r.get("reason") or r.get("role_reason") or ""),
+                    "line_id": str(line.get("line_id") or ""),
+                    "line_name": str(line.get("name") or ""),
+                    "line_low_confidence": bool(line.get("low_confidence")),
+                    "line_chg": float(line.get("chg") or 0),
+                    "line_limit_up_n": int(line.get("limit_up_n") or 0),
+                })
+
+    def _best_line_role(code: str) -> dict | None:
+        got = line_roles.get(code) or []
+        if not got:
+            return None
+        return min(got, key=lambda x: (
+            roles_mod.ROLE_ORDER.get(x["role"], 9), -x["line_limit_up_n"],
+            -x["line_chg"], x["line_id"],
+        ))
+
+    leader_by_code = {str(x.get("code") or ""): x for x in market_leaders}
+    for code, s in sorted(candidates.items(),
+                          key=lambda kv: -float(kv[1].get("amount_yi") or 0)):
+        ml = leader_by_code.get(code)
+        lr = _best_line_role(code)
+        if ml:
+            role = roles_mod.LEADER
+            role_scope = roles_mod.ROLE_SCOPE_MARKET
+            role_label = "市场情绪龙头"
+            role_reason = str(ml.get("role_reason") or "全市场最高连板")
+            line_id = ""
+            line_low = None
+        elif lr:
+            role = lr["role"]
+            role_scope = roles_mod.ROLE_SCOPE_LINE
+            role_label = "线内龙头" if role == "龙头" else role
+            role_reason = f"{lr['line_name']}：{lr['role_reason']}"
+            line_id = lr["line_id"]
+            line_low = lr["line_low_confidence"]
+        else:
+            role = roles_mod.WATCH
+            role_scope = "active_amount"
+            role_label = "成交额活跃股"
+            role_reason = "成交额活跃股榜候选（非情绪龙头；未入任何题材线角色）"
+            line_id = ""
+            line_low = None
+        boards_val = s.get("boards")
+        try:
+            boards = int(boards_val) if isinstance(boards_val, (int, float)) else 0
+        except (TypeError, ValueError):
+            boards = 0
         l2.append({
             "code": s["code"], "name": s["name"], "chg": s["chg"],
             "value": f"{s['close']:.2f}",
-            "role": s["role"],
+            "role": role,
+            "role_scope": role_scope,
+            "role_label": role_label,
             # 为什么是它：让用户能核对判定依据，而不是接受一个黑盒标签
-            "role_reason": s.get("role_reason", ""),
-            "boards": int(s.get("boards") or 0),
+            "role_reason": role_reason,
+            "line_id": line_id,
+            "line_low_confidence": line_low,
+            "boards": boards,
             "first_seal": s.get("first_seal") or "",
             "is_limit_up": bool(s.get("is_limit_up")),
             "sector": s.get("sector") or "—",
-            "amount_yi": s["amount_yi"], "main_net_yi": s["main_net_yi"],
-            "turnover": s["turnover"],
-            # alert 跟着**龙头**走，不再是「下标 0」
-            "alert": s["role"] == roles_mod.LEADER,
+            "amount_yi": s.get("amount_yi") or 0, "main_net_yi": s.get("main_net_yi") or 0,
+            "turnover": s.get("turnover") or 0,
+            # LEADER_SEALED 只跟**全市场情绪龙头**走；线内龙头留在题材线自己的
+            # scope 里，不能把每条线的龙头都当同一个告警对象。
+            "alert": (role == roles_mod.LEADER
+                      and role_scope == roles_mod.ROLE_SCOPE_MARKET),
             "judgement_ids": [c["id"] for c in cards[:2]],
         })
+    l2.sort(key=lambda x: (
+        0 if x["role_scope"] == roles_mod.ROLE_SCOPE_MARKET else
+        1 if x["role_scope"] == roles_mod.ROLE_SCOPE_LINE and x["role"] == roles_mod.LEADER else
+        2 if x["role_scope"] == roles_mod.ROLE_SCOPE_LINE else
+        3 + roles_mod.ROLE_ORDER.get(x["role"], 9),
+        -float(x.get("amount_yi") or 0),
+    ))
     l3: list[dict] = []
     for h in holdings or []:
         close = float(h.get("cost") or 0)
@@ -78,16 +157,14 @@ def build_watchlist(snap: dict, cards: list[dict], holdings: list[dict] | None =
 
 
 def _leader_of(snap: dict) -> dict:
-    """取**规则判定**的龙头（连板最高）。没有龙头时返回 ``{}``。
+    """取**全市场情绪龙头**（最高板可并列；展示取第一条）。没有时返回 ``{}``。
 
-    ``leaders[0]`` 是成交额最大者，不等于龙头——盘中会跳。
+    ``leaders[0]`` 只是成交额活跃股，不再当作龙头。
     """
     from kagent.live import roles as roles_mod
 
-    for s in roles_mod.assign_roles(snap.get("leaders") or []):
-        if s.get("role") == roles_mod.LEADER:
-            return s
-    return {}
+    got = roles_mod.resolve_market_leaders(snap)
+    return got[0] if got else {}
 
 
 def build_alerts(snap: dict, cards: list[dict]) -> list[dict]:
@@ -172,7 +249,7 @@ def build_verification(snap: dict, cards: list[dict]) -> dict:
     j2 = cards[1] if len(cards) > 1 else {}
     hot = "、".join((snap.get("hot_concepts") or [{}])[0].get("name", "").split("、"))
     concept = (snap.get("hot_concepts") or [{"name": "科技"}])[0]["name"]
-    lead = _leader_of(snap).get("name") or "龙头"
+    lead = _leader_of(snap).get("name") or "情绪龙头（未确认）"
     return {
         "hypothesis_id": j1.get("id", ""),
         "stages": [

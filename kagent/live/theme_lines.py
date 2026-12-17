@@ -75,6 +75,10 @@ MIN_CORR = 0.60
 # 主要靠**簇大小**区分题材与风格。曾经把门槛设成 0.62，结果把真题材全砍掉了。
 MIN_COHESION = 0.45
 
+#: 线内中军的最低成交额（亿元）。中军 = 线内未涨停且成交额最大的成员，
+#: 但这个「最大」必须达标；否则宁可不设。与中军蓄势模板的 2 亿门槛同量级。
+MAIN_MIN_AMOUNT_YI = 2.0
+
 # 聚类窗口（交易日）
 WINDOW = 90
 
@@ -125,14 +129,31 @@ class ThemeLine:
     roles: list[Role] = field(default_factory=list)
     # 该线**全部**成分（含未入选角色的），按涨幅降序；UI 成员列表用
     members: list[Role] = field(default_factory=list)
-    stability: float = 0.0        # 稳定性 0~1（见 compute_stability）
+    stability: float | None = 0.0  # 稳定性 0~1；None=历史不足/待确认
     stability_note: str = ""
+    leader_status: str = "unknown"  # ok / no_limit_up / unknown
+    low_confidence: bool = False
 
     @property
     def leader(self) -> Role | None:
         return next((r for r in self.roles if r.role == "龙头"), None)
 
+    @property
+    def leaders(self) -> list[Role]:
+        """线内龙头（最高板可能并列；每条都带 line_id/scope 在 to_dict 中）。"""
+        return [r for r in self.roles if r.role == "龙头"]
+
     def to_dict(self) -> dict[str, Any]:
+        def _role_dict(r: Role) -> dict[str, Any]:
+            d = r.to_dict()
+            d["line_id"] = self.line_id
+            d["role_scope"] = "line"
+            if r.role == "龙头":
+                d["role_label"] = "线内龙头"
+            return d
+
+        role_items = [_role_dict(r) for r in self.roles]
+        leader_items = [r for r in role_items if r["role"] == "龙头"]
         return {
             "line_id": self.line_id,
             "name": self.name,
@@ -143,11 +164,16 @@ class ThemeLine:
             "amount_yi": round(self.amount_yi, 2),
             "max_boards": self.max_boards,
             "cohesion": round(self.cohesion, 3),
-            "stability": round(self.stability, 3),
+            "stability": (round(self.stability, 3)
+                          if self.stability is not None else None),
             "stability_note": self.stability_note,
-            "roles": [r.to_dict() for r in self.roles],
+            "low_confidence": bool(self.low_confidence),
+            "leader_status": self.leader_status,
+            "roles": role_items,
             "members": [m.to_dict() for m in self.members],
-            "leader": self.leader.to_dict() if self.leader else None,
+            "leader": leader_items[0] if leader_items else None,
+            "leaders": leader_items,
+            "leader_scope": "line",
         }
 
 
@@ -272,20 +298,22 @@ def assign_roles(
             continue
         is_up = bool(r.get("is_limit_up"))
         if c in boards_by_code:
-            boards = int(boards_by_code.get(c) or 1)
+            boards = int(boards_by_code.get(c) or 0)
         else:
-            # 行内事实：涨停但没给连板 → 记首板(1)，不是「未涨停(0)」
-            boards = (_row_boards("boards") or 1) if is_up else 0
+            # W3：没连板事实就记 0/未知，不能把每只涨停都默认「首板」来造龙头。
+            boards = (_row_boards("boards") or 0) if is_up else 0
         seal = seal_by_code.get(c) or str(r.get("first_seal") or "")
         mv = r.get("mv_yi")
         if mv is None and r.get("total_market_cap_ab") is not None:
             mv = float(r.get("total_market_cap_ab") or 0) / 1e8
+        amount_val = float(r.get("amount") or 0)
+        amount_yi_val = float(r.get("amount_yi") or 0) or amount_val / 1e8
         members.append({
             "code": c,
             "name": str(r.get("name") or ""),
             "chg": float(r.get("chg") or 0),
-            "amount": float(r.get("amount") or 0),
-            "amount_yi": float(r.get("amount_yi") or 0),
+            "amount": amount_val,
+            "amount_yi": amount_yi_val,
             "is_limit_up": is_up,
             "mv_yi": float(mv or 0),
             # 连板数：1=首板。未涨停记 0；涨停就有至少 1 板。
@@ -300,24 +328,30 @@ def assign_roles(
 
     roles: dict[str, Role] = {}
 
-    # ① 龙头：涨停且连板最高（同高取成交额最大）；没有涨停时取涨幅最高
+    # ① 线内龙头：**最高板的全部并列**（同板按首封时间→成交额排序）。
+    # 没有涨停 / 连板事实不可确认 → 一个龙头都不造。
+    leaders: list[dict] = []
     if ups:
-        # boards 是**连板数**（1=首板），所以直接按数值比大小即可
-        top = max(ups, key=lambda m: (m["boards"], m["amount"]))
-        basis = f"{top['boards']} 连板" if top["boards"] >= 2 else "首板"
-        roles[top["code"]] = Role(
-            code=top["code"], name=top["name"], role="龙头",
-            chg=top["chg"], amount_yi=top["amount_yi"], boards=top["boards"],
-            is_limit_up=True, mv_yi=top["mv_yi"], first_seal=top["first_seal"],
-            reason=f"本线{basis}且成交额最大",
-        )
-    elif rest:
-        top = max(rest, key=lambda m: m["chg"])
-        roles[top["code"]] = Role(
-            code=top["code"], name=top["name"], role="龙头",
-            chg=top["chg"], amount_yi=top["amount_yi"], mv_yi=top["mv_yi"],
-            reason="本线无涨停，取涨幅最高者为线内最强",
-        )
+        from kagent.live.roles import is_leader_candidate
+
+        eligible = [m for m in ups
+                    if is_leader_candidate(
+                        {**m, "amount": m.get("amount_yi", 0) * 1e8})]
+        top_boards = max((m["boards"] for m in eligible), default=0)
+        if top_boards > 0:
+            leaders = [m for m in eligible if m["boards"] == top_boards]
+            leaders.sort(key=lambda m: (
+                (0, m["first_seal"]) if m["first_seal"] else (1, ""),
+                -m["amount_yi"], m["code"],
+            ))
+            for m in leaders:
+                n_note = f"，{len(leaders)} 只并列" if len(leaders) > 1 else ""
+                roles[m["code"]] = Role(
+                    code=m["code"], name=m["name"], role="龙头",
+                    chg=m["chg"], amount_yi=m["amount_yi"], boards=m["boards"],
+                    is_limit_up=True, mv_yi=m["mv_yi"], first_seal=m["first_seal"],
+                    reason=f"本线最高 {m['boards']} 连板{n_note}（同板按首封时间→成交额排序）",
+                )
 
     # ② 先锋：最早封板的非龙头（封板时间缺失时取涨幅次高）
     candidates = [m for m in ups if m["code"] not in roles]
@@ -336,15 +370,17 @@ def assign_roles(
             reason=why,
         )
 
-    # ③ 中军：市值最大且未涨停（承接大资金的那只）
+    # ③ 中军：线内未涨停、成交额最大，且必须达到最低门槛（不再用市值）。
     big = [m for m in rest if m["code"] not in roles]
+    big = [m for m in big if m["amount_yi"] >= MAIN_MIN_AMOUNT_YI]
     if big:
-        pick = max(big, key=lambda m: m["mv_yi"])
+        pick = max(big, key=lambda m: (m["amount_yi"], m["code"]))
         roles[pick["code"]] = Role(
             code=pick["code"], name=pick["name"], role="中军",
             chg=pick["chg"], amount_yi=pick["amount_yi"],
             is_limit_up=False, boards=0, mv_yi=pick["mv_yi"],
-            reason=f"本线市值最大（{pick['mv_yi']:.0f}亿）且未涨停",
+            reason=(f"本线未涨停中成交额最大（{pick['amount_yi']:.1f}亿"
+                    f"≥{MAIN_MIN_AMOUNT_YI:g}亿）"),
         )
 
     # ④ 跟风：其余涨停股
@@ -359,13 +395,18 @@ def assign_roles(
         )
 
     order = {"龙头": 0, "先锋": 1, "中军": 2, "跟风": 3}
-    return sorted(roles.values(), key=lambda r: (order.get(r.role, 9), -r.chg))
+    leader_roles = [r for r in roles.values() if r.role == "龙头"]
+    other_roles = sorted((r for r in roles.values() if r.role != "龙头"),
+                         key=lambda r: (order.get(r.role, 9), -r.chg))
+    return leader_roles + other_roles
 
 
 # ---------------------------------------------------------------- 稳定性
 
 
-def compute_stability(history: list[list[str]], code: str) -> tuple[float, str]:
+def compute_stability(
+    history: list[list[list[str]]], code: str
+) -> tuple[float | None, str]:
     """一条线的稳定性：最近 N 次快照里，``code`` 有多少次与它同簇。
 
     :param history: 最近几次快照的簇列表（每次是若干 ``codes`` 列表）
@@ -375,7 +416,9 @@ def compute_stability(history: list[list[str]], code: str) -> tuple[float, str]:
     避免跟着一条噪声线做决策。
     """
     if not history:
-        return 0.5, "无历史快照，暂按中等稳定"
+        # W3：没有历史就不知道是否稳定。0.5 会被 UI 当成「中等稳定」，
+        # 也会被风格切换当成有把握的新主线——缺数据必须是 None。
+        return None, "历史不足，稳定性待确认"
     hits = 0
     for clusters in history[-5:]:
         for cl in clusters:

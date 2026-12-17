@@ -146,7 +146,8 @@ export default function App() {
     if (!resolved || resolved === code) {
       const rows = [
         ...(data?.market.theme_lines?.lines ?? []).flatMap((l) => l.roles),
-        ...(data?.market.leaders ?? []),
+        ...(data?.market.market_emotion_leaders ?? []),
+        ...(data?.market.active_amount_leaders ?? data?.market.leaders ?? []),
         ...(data?.watchlist.L2 ?? []),
         ...(data?.watchlist.L3 ?? []),
         ...(data?.market.top_list ?? []),

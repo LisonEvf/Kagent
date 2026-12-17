@@ -275,6 +275,11 @@ export const useStore = create<UiState>((set, get) => ({
       }
       const byCode = new Map(tick.indexes.map((x) => [x.code, x]))
       const leader = new Map(tick.leaders.map((x) => [x.code, x]))
+      const withTick = <T extends { code: string; close?: number; chg?: number }>(rows: T[]) =>
+        rows.map((l) => {
+          const t = leader.get(l.code)
+          return t ? { ...l, close: t.price, chg: t.chg } : l
+        })
       set({
         tick,
         data: {
@@ -285,10 +290,9 @@ export const useStore = create<UiState>((set, get) => ({
               const t = byCode.get(ix.code)
               return t ? { ...ix, close: t.price, chg: t.chg, amount_yi: t.amount_yi } : ix
             }),
-            leaders: data.market.leaders.map((l) => {
-              const t = leader.get(l.code)
-              return t ? { ...l, close: t.price, chg: t.chg } : l
-            }),
+            leaders: withTick(data.market.leaders),
+            active_amount_leaders: withTick(data.market.active_amount_leaders ?? data.market.leaders),
+            market_emotion_leaders: withTick(data.market.market_emotion_leaders ?? []),
           },
         },
       })

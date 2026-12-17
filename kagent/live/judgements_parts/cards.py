@@ -63,7 +63,11 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
     zz = _idx("000852")
     s50 = _idx("000016")
     hot = snap.get("hot_concepts") or []
-    leaders = snap.get("leaders") or []
+    from kagent.live import roles as role_rules
+
+    amount_leaders = (snap.get("active_amount_leaders")
+                      or snap.get("leaders") or [])
+    market_leaders = role_rules.resolve_market_leaders(snap)
     ratio = float(liq.get("ratio") or 1.0)
     spread = float((snap.get("size_bias") or {}).get("spread") or 0.0)
     # 盘前部分指数还没有报价（chg=None）：不要 float(None) 炸掉整张卡。
@@ -81,14 +85,14 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
     # 补齐键：真实数据里 lead 的 ``chg`` 可能是 None，下游有 ``lead['chg']:+.2f``
     # 这类格式化，None 会抛 TypeError。（缺 key 与 key=None 都要挡住。）
     lead = {"name": "—", "code": "", "chg": 0.0, "main_net_yi": 0.0, "concepts": []}
-    if leaders:
-        lead.update(leaders[0] or {})
+    if market_leaders:
+        lead.update(market_leaders[0] or {})
     if lead.get("chg") is None:
         lead["chg"] = 0.0
     if lead.get("main_net_yi") is None:
         lead["main_net_yi"] = 0.0
     hot_names = "、".join(x["name"] for x in hot[:3]) if hot else "科技"
-    concept_text = "、".join(f"{x['name']}（{x['count']} 只龙头/涨停 {x['limit_ups']} 家）"
+    concept_text = "、".join(f"{x['name']}（{x['count']} 只强势股/涨停 {x['limit_ups']} 家）"
                             for x in hot[:2]) if hot else "—"
     # 板块级涨停基数（用于把验证阈值定成「相对今天」而不是拍脑袋绝对值）
     sector_lu_today = int(hot[0]["limit_ups"]) if hot else 0
@@ -116,7 +120,7 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
             f"结论：市场把 {hot_names} 当成主线在抱团——涨停 {b['limit_up']} 家集中在同一批"
             f"芯片/算力概念里（{hot[0]['name'] if hot else '科技'}板块涨停 {sector_lu_today} 家），"
             f"科创50 {_pct(kc['chg'])}、创业板 {_pct(cyb['chg'])}，量能 {ratio:.2f}x。"
-            f"这里可能不是普涨，而是「单一主线加速」，一旦龙头分歧，回撤会同步放大。"
+            f"这里可能不是普涨，而是「单一主线加速」，一旦情绪龙头分歧，回撤会同步放大。"
         )
         j1_verify = (
             f"{nxt} 09:15 竞价看三点：{hot_names}高开家数 ≥50%；{lead['name']} 高开 ≥2% 且"
@@ -130,7 +134,7 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
         ]
         j1_confirm = [
             f"{lead['name']} 高开 ≥2% 且竞价量 ≥1.2x 昨日同期",
-            f"{hot_names} 09:45 前涨停 ≥{verify_lu} 家，龙头封板不晚于昨日",
+            f"{hot_names} 09:45 前涨停 ≥{verify_lu} 家，情绪龙头封板不晚于昨日",
         ]
     elif j1_dir <= -0.15:
         j1_title = f"主线转弱：{hot_names} 高标分化"
@@ -147,7 +151,7 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
             f"三条中两条恢复 → 转弱判断证伪，可重新评估进攻。"
         )
         j1_falsify = [
-            f"{nxt} 竞价 {hot_names} 高开家数 ≥60% 且龙头高开 ≥2%",
+            f"{nxt} 竞价 {hot_names} 高开家数 ≥60% 且情绪龙头高开 ≥2%",
             "开盘 30 分钟科创50 转正且量能回到 1.0x 以上",
             f"{hot[0]['name'] if hot else '主线'}板块涨停回升至 ≥{max(sector_lu_today, verify_lu)} 家",
         ]
@@ -204,10 +208,10 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
             "text": (
                 f"① 涨停 {b['limit_up']} 家（占全A {b['limit_up_ratio']:.1%}），其中 "
                 f"{concept_text}；② 科创50 {_pct(kc['chg'])}、创业板 {_pct(cyb['chg'])}，"
-                f"科技强度 {_fmt_signed(tech)}pct；③ 龙头 {lead['name']} {_fmt_signed(lead['chg'])}%、"
+                f"科技强度 {_fmt_signed(tech)}pct；③ 情绪龙头 {lead['name']} {_fmt_signed(lead['chg'])}%、"
                 f"主力净流入 {lead.get('main_net_yi', 0):+.2f} 亿；④ 量能 {ratio:.2f}x 五日均。"
             ),
-            "refs": ["breadth.limit_up", "hot_concepts", "indexes.科创50.chg", "leaders[0]",
+            "refs": ["breadth.limit_up", "hot_concepts", "indexes.科创50.chg", "market_emotion_leaders[0]",
                      "liquidity.ratio"],
         },
         "how": {
@@ -239,12 +243,12 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
             {"field": "hot_concepts", "label": "抱团概念", "value": concept_text,
              "when": f"{date} 15:00:02", "source": "opentdx:stock_belong_board",
              "quality": "ok", "derived": False,
-             "why": "概念共现计数来自龙头股真实板块归属，非人工选板块"},
+            "why": "概念共现计数来自强势股真实板块归属，非人工选板块"},
             {"field": "indexes.科创50.chg", "label": "科创50 涨幅", "value": _pct(kc["chg"]),
              "when": f"{date} 15:00:00", "source": "opentdx:stock_symbol_info",
              "quality": "ok", "derived": False,
              "why": f"收盘 {_num(kc.get('close'))}，偏离 MA20 {_fmt_signed(kc.get('dev_ma20'))}%"},
-            {"field": "leaders[0]", "label": "龙头强度",
+            {"field": "market_emotion_leaders[0]", "label": "市场情绪龙头",
              "value": f"{lead['name']} {_fmt_signed(lead.get('chg'))}% / 主力 {_fmt_signed(lead.get('main_net_yi'))} 亿",
              "when": f"{date} 15:00:03", "source": "opentdx:stock_capital_flow",
              "quality": "ok", "derived": False,
@@ -283,7 +287,7 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
         ) or [{"t": date[5:], "v": round(j1_conf, 3), "why": "仅当日数据"}],
         "falsify": j1_falsify,
         "confirm": j1_confirm,
-        "codes": [x["code"] for x in leaders[:5]],
+        "codes": [x["code"] for x in amount_leaders[:5]],
         "concepts": [x["name"] for x in hot[:4]],
         "next_check": f"{nxt} 09:15",
         "narrative_source": "template",
@@ -468,7 +472,7 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
             if j2_pos <= -0.2 else
             [f"{nxt} 量能继续萎缩至 0.85x 以下"]
         ),
-        "codes": [x["code"] for x in leaders[:3]],
+        "codes": [x["code"] for x in amount_leaders[:3]],
         "concepts": [x["name"] for x in hot[:3]],
         "next_check": f"{nxt} 10:00",
         "narrative_source": "template",

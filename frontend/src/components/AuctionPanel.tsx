@@ -1,5 +1,5 @@
 /**
- * 竞价面板：全市场高开家数 + 热概念板块高开 + 龙头竞价明细 + 持仓做 T 偏离。
+ * 竞价面板：全市场高开家数 + 热概念板块高开 + 市场情绪龙头/成交额活跃股竞价明细 + 持仓做 T 偏离。
  * 数据来自 opentdx stock_auction / board_members / 分时；结论由 auction_verdict 规则给出。
  */
 
@@ -80,6 +80,7 @@ export function AuctionPanel({ data }: { data: AuctionPayload }) {
             <div className="lh">
               <b>{l.name}</b>
               <span className="cd">{l.code}</span>
+              {l.role_label && <span className="faint">{l.role_label}</span>}
               <span className={`mono ${l.auction.open_pct >= 0 ? 'up' : 'down'}`}>
                 {pct(l.auction.open_pct)}
               </span>

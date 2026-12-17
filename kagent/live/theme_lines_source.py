@@ -34,6 +34,15 @@ _CACHE: dict[str, dict] = {}          # as_of -> {lines, at}
 _NAME_CACHE: dict[str, dict] = {}     # fingerprint -> {name, by}
 _HISTORY: list[list[list[str]]] = []  # 最近几次快照的簇（算稳定性用）
 MAX_HISTORY = 8
+_BOARDS_BY_DATE: dict[str, dict[str, int]] = {}  # 快照已算的全量连板，概念线复用
+
+
+def register_board_counts(as_of: str, boards_by_code: dict[str, int]) -> None:
+    """快照侧算好全量涨停连板后登记，免得概念线为同一批票重拉 60 根日线。"""
+    if as_of and boards_by_code:
+        _BOARDS_BY_DATE[as_of] = dict(boards_by_code)
+        for old in list(_BOARDS_BY_DATE)[:-4]:
+            _BOARDS_BY_DATE.pop(old, None)
 
 # 命名时喂给模型的代表股数量（太多会稀释主题，太少不具代表性）
 NAME_SAMPLE = 10
@@ -355,7 +364,7 @@ def build_lines(
         # 注意一个结构性事实：候选池是成交额前 200，而高连板股多为中小市值
         # 题材股，往往进不了这个池子。所以"线内无涨停"是正常现象，
         # 此时 max_boards=0，UI 应显示"—"而不是"0连板"。
-        boards_vals = [int(boards_by_code.get(c, 1) or 1) for c in members
+        boards_vals = [int(boards_by_code.get(c, 0) or 0) for c in members
                        if c in rows_by_code and rows_by_code[c].get("is_limit_up")]
         max_boards = max(boards_vals) if boards_vals else 0
         rep = roles[0].code
@@ -386,6 +395,9 @@ def build_lines(
             max_boards=max_boards, cohesion=cohesion,
             roles=roles, members=all_members,
             stability=stability, stability_note=note,
+            leader_status=("ok" if any(r.role == "龙头" for r in roles) else
+                           "no_limit_up" if not ups else "unknown"),
+            low_confidence=bool(cohesion < tl.MIN_COHESION),
         )
         # 命名只给「够格当主线」的线，避免给碎片线也烧一次 LLM
         if line.limit_up_n >= 2 or line.chg >= 2.0:
@@ -431,15 +443,58 @@ def clear_cache() -> None:
         # 这次依然会「正常」返回旧收益——取数失败被旧缓存掩盖，
         # 与「缺数据必须显式化」的约定相反。clear_cache 必须真清干净。
         _RET_CACHE.clear()
+        _BOARDS_BY_DATE.clear()
 
 
-__all__ = ["build_lines", "clear_cache", "name_line"]
+__all__ = ["build_lines", "build_concept_lines", "clear_cache", "name_line",
+           "register_board_counts"]
 
 
 # ───────────────────── 方案 A：概念内聚类 ─────────────────────
 CONCEPT_TOP = 8          # 最多处理多少个热点概念
 CONCEPT_MAX = 60         # 每个概念最多取多少只成分（相关性矩阵 O(n²)）
 CONCEPT_MIN_CORR = 0.35  # 概念内的切边阈值（比全市场小：概念内已共享题材因子）
+
+
+def _concept_is_limit_up(row: dict) -> bool:
+    """概念成分行的真实涨停：优先 ``buy_price_limit``，其次交易所口径。
+
+    board_members 没有 ``is_limit_up`` 字段；旧实现用 close/high≥0.999 猜，
+    会把只是收在最高价的非涨停股误算。这里只用价格上限/涨停规则。
+    """
+    if row.get("is_limit_up") is not None:
+        return bool(row.get("is_limit_up"))
+    close = float(row.get("close") or 0)
+    buy = float(row.get("buy_price_limit") or 0)
+    if buy > 0 and close > 0:
+        return round(close, 2) >= round(buy, 2) - 0.005
+    pre = float(row.get("pre_close") or 0)
+    if pre > 0 and close > 0:
+        chg = (close / pre - 1) * 100
+    else:
+        chg = float(row.get("chg") or 0)
+    from kagent.data.limit_rules import is_limit_up
+
+    return is_limit_up(str(row.get("code") or ""), str(row.get("name") or ""),
+                       chg, pre_close=pre or None, close=close or None)
+
+
+def _concept_history(as_of: str) -> list[list[list[str]]]:
+    """前几个已落盘日的 concept 簇（严格早于 as_of；给性能/稳定性用）。"""
+    if not as_of:
+        return []
+    try:
+        from kagent.live import theme_lines_history
+
+        out: list[list[list[str]]] = []
+        for d in reversed([x for x in theme_lines_history.dates() if x < as_of][:5]):
+            rec = theme_lines_history.load(d) or {}
+            cls = [list(x.get("codes") or []) for x in rec.get("lines") or []
+                   if x.get("codes")]
+            out.append(cls)
+        return out
+    except Exception:  # noqa: BLE001 - 历史只影响稳定性，不影响建线
+        return []
 
 
 def build_concept_lines(
@@ -491,6 +546,49 @@ def build_concept_lines(
         if len(codes) < min_size:
             continue
         stats["codes_total"] += len(codes)
+        # W3：真实涨停身份（buy_price_limit / 交易所口径），不再拿 close≈high 猜。
+        for r in rows:
+            r["is_limit_up"] = _concept_is_limit_up(r)
+        up_rows = [r for r in rows if r.get("is_limit_up")]
+        all_boards = dict(boards_by_code or _BOARDS_BY_DATE.get(as_of) or {})
+        for r in up_rows:
+            c = str(r.get("code") or "")
+            if c not in all_boards and r.get("boards"):
+                all_boards[c] = int(r.get("boards") or 0)
+        missing_boards = [r for r in up_rows if str(r.get("code") or "") not in all_boards]
+        if missing_boards:
+            try:
+                from kagent.live.service import _boards_for_limit_ups
+
+                all_boards.update(_boards_for_limit_ups(svc.client(), up_rows))
+            except Exception as exc:  # noqa: BLE001 - 没连板就不造线内龙头
+                from kagent.runtime import faults as _faults
+
+                _faults.record('silent.live.theme_lines_source:concept_boards', exc,
+                               kind="degraded")
+        seal_map: dict[str, str] = {}
+        if up_rows and hasattr(svc, "client"):
+            for r in rows:
+                if r.get("buy_price_limit") and not r.get("limit_up_price"):
+                    r["limit_up_price"] = r.get("buy_price_limit")
+            try:
+                register_seal_prices(rows)
+                seal_map = refresh_seal_times(
+                    svc, [str(r.get("code") or "") for r in up_rows],
+                    date=as_of or "")
+            except Exception as exc:  # noqa: BLE001
+                from kagent.runtime import faults as _faults
+
+                _faults.record('silent.live.theme_lines_source:concept_seals', exc,
+                               kind="degraded")
+        for r in rows:
+            c = str(r.get("code") or "")
+            if r.get("is_limit_up"):
+                r["boards"] = int(all_boards.get(c, r.get("boards") or 0) or 0)
+                r["first_seal"] = seal_map.get(c) or str(r.get("first_seal") or "")
+            else:
+                r["boards"] = 0
+        concept_hist = _concept_history(as_of)
 
         raw = _fetch_returns(svc, codes, window)
         if len(raw) < min_size:
@@ -512,29 +610,34 @@ def build_concept_lines(
                 continue
             stats["groups"] += 1
             ups = [byc[c] for c in members
-                   if c in byc and float(byc[c].get("close") or 0) >= float(byc[c].get("high") or 0) * 0.999]
-            # 概念成分行来自 board_members，**不带** ``is_limit_up``；
-            # 上面 ups 的判据就是「收盘=最高」。这里把标记写回成员行，
-            # 否则 assign_roles 看到的全是「未涨停」，龙头只能退化成涨幅最高
-            # （实测：机器人概念 25 只涨停，角色判定却写「本线无涨停」）。
-            up_codes = {str(r.get("code")) for r in ups}
-            for c in members:
-                if c in byc:
-                    byc[c] = {**byc[c], "is_limit_up": c in up_codes}
+                   if c in byc and byc[c].get("is_limit_up")]
             chg = sum(float(byc[c].get("close") or 0) / max(1e-9, float(byc[c].get("pre_close") or 1)) - 1
                       for c in members if c in byc) / max(1, len(members)) * 100
             amt = sum(float(byc[c].get("amount") or 0) for c in members if c in byc) / 1e8
-            # 角色：**与市场线同一套规则**（D13-08 之后不允许再手写「成交额最大=龙头」）。
-            #
-            # 此前这里是 ``role="龙头" if i == 0 else "中军"``，正好是 D13-08
-            # 点名批评的「按下标发角色」的翻版，只是把下标换成了成交额序：
-            # 2026-12-14 实测 9 条概念线里 5 只涨停股的 boards 全 0、
-            # first_seal 全空，leader.reason 一律「概念内成交额第 1」。
-            #
-            # 概念成分行自带 ``boards/first_seal/mv_yi``，直接交给 assign_roles：
-            # 它优先用行内事实，外部字典（boards_by_code）只在快照侧已算过时覆盖。
-            dec = tl.assign_roles(members, byc, boards_by_code or {}, {})
-            roles = [r for r in dec if r.role in ("龙头", "先锋", "中军")][:2]
+            # W3：把全量连板/真实首封和真实涨停代入同一规则；**不再 [:2] 截掉中军**。
+            dec = tl.assign_roles(members, byc, all_boards, seal_map)
+            roles = list(dec)
+            leader_roles = [r for r in roles if r.role == "龙头"]
+            rep = roles[0].code if roles else str(members[0])
+            if cohesion < tl.MIN_COHESION:
+                stability = None
+                stab_note = (
+                    f"簇内凝聚 {cohesion:.2f} < {tl.MIN_COHESION:.2f}："
+                    "低置信观察，不称主线"
+                )
+            else:
+                stability, stab_note = tl.compute_stability(concept_hist, rep)
+                stab_note += f" · 概念「{cname}」内共动（{len(members)} 只）"
+            line_id = f"CV-{ccode}-{gi + 1:02d}"
+            role_dicts: list[dict] = []
+            for r in roles:
+                d = r.to_dict()
+                d["line_id"] = line_id
+                d["role_scope"] = "line"
+                if r.role == "龙头":
+                    d["role_label"] = "线内龙头"
+                role_dicts.append(d)
+            leader_dicts = [d for d in role_dicts if d.get("role") == "龙头"]
             ordered = sorted((byc[c] for c in members if c in byc),
                              key=lambda r: -(float(r.get("amount") or 0)))
             members_all = [tl.Role(
@@ -551,7 +654,7 @@ def build_concept_lines(
             members_all.sort(key=lambda r: r.chg, reverse=True)
 
             lines.append({
-                "line_id": f"CV-{ccode}-{gi + 1:02d}",
+                "line_id": line_id,
                 "name": f"{cname} · " + "·".join(r.name for r in roles[:2]) if roles else cname,
                 "named_by": "concept",
                 "kind": "concept",
@@ -562,11 +665,16 @@ def build_concept_lines(
                 "amount_yi": round(amt, 2),
                 "max_boards": max((r.boards for r in dec if r.is_limit_up), default=0),
                 "cohesion": round(cohesion, 3),
-                "stability": 1.0,
-                "stability_note": f"概念「{cname}」内共动（{len(members)} 只）",
-                "roles": [r.to_dict() for r in roles],
+                "stability": round(stability, 3) if stability is not None else None,
+                "stability_note": stab_note,
+                "low_confidence": bool(cohesion < tl.MIN_COHESION),
+                "leader_status": ("ok" if leader_roles else
+                                  "no_limit_up" if not ups else "unknown"),
+                "roles": role_dicts,
                 "members": [m.to_dict() for m in members_all],
-                "leader": roles[0].to_dict() if roles else None,
+                "leader": leader_dicts[0] if leader_dicts else None,
+                "leaders": leader_dicts,
+                "leader_scope": "line",
             })
 
     # ── 热度：多维度加权，避免只看涨停数 ──
@@ -613,6 +721,10 @@ def build_concept_lines(
     ))
     for i, ln in enumerate(lines):
         ln["line_id"] = f"CV-{i + 1:02d}"
+        for r in ln.get("roles") or []:
+            r["line_id"] = ln["line_id"]
+        for r in ln.get("leaders") or []:
+            r["line_id"] = ln["line_id"]
     return {
         "as_of": as_of,
         "lines": lines,

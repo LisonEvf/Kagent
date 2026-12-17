@@ -66,8 +66,10 @@ def build_discussion(snap: dict, cards: list[dict], now: datetime | None = None)
     zz = idx.get("000852", {"chg": 0.0})
     s50 = idx.get("000016", {"chg": 0.0})
     hot = snap.get("hot_concepts") or []
-    leaders = snap.get("leaders") or []
-    lead = leaders[0] if leaders else {"name": "龙头", "code": "", "chg": 0.0,
+    from kagent.live import roles as role_rules
+
+    leaders = role_rules.resolve_market_leaders(snap)
+    lead = leaders[0] if leaders else {"name": "情绪龙头（未确认）", "code": "", "chg": 0.0,
                                        "main_net_yi": 0.0, "turnover": 0.0, "concepts": []}
     concept = hot[0]["name"] if hot else "科技"
     concept2 = hot[1]["name"] if len(hot) > 1 else concept
@@ -118,7 +120,8 @@ def build_discussion(snap: dict, cards: list[dict], now: datetime | None = None)
            f"高开 40–50% → 严格按池子执行、不扩池；<40% → 放弃开仓。"
            f"我把分歧写进预案：只要竞价量 ≥1.2x，就不提前降档。",
            refs=[{"label": "预案", "value": "三档 · 观察池 6 只", "field": "plan.scenarios"},
-                 {"label": "龙头", "value": f"{lead['name']} {lead['chg']:+.2f}%", "field": "leaders[0]"}],
+                  {"label": "情绪龙头", "value": f"{lead['name']} {lead['chg']:+.2f}%",
+                   "field": "market_emotion_leaders[0]"}],
            at=["ReviewAgent", "RiskAgent"], card_id=j1.get("id"), tag="预案待确认"),
         _m(6, date, "RiskAgent", "风控", t[5],
            f"@PlanAgent 可以，但降档条件不是观点是规则：{nxt} 10:00 炸板率 >25% 就触发 R8，"
@@ -127,7 +130,7 @@ def build_discussion(snap: dict, cards: list[dict], now: datetime | None = None)
            at=["PlanAgent"], tone="block", tag="责任链"),
         _m(7, date, "PlanAgent", "预案", t[6],
            f"@RiskAgent 已补：三档都加了「炸板率 >25% → 仓位降至 40%」。"
-           f"另外 {concept2} 有 {hot[1]['count'] if len(hot) > 1 else 0} 只龙头共现，"
+           f"另外 {concept2} 有 {hot[1]['count'] if len(hot) > 1 else 0} 只强势股共现，"
            f"作为备选主线进观察池，但只观察不开仓。",
            refs=[{"label": "备选", "value": concept2, "field": "hot_concepts[1]"}],
            at=["RiskAgent"], tag="已修订"),

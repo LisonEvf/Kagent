@@ -141,9 +141,16 @@ class FastTicker:
         # 只读内存快照：逐笔层绝不能被全 A 构建（1.3s）阻塞
         peek = getattr(self.service, "snapshot_peek", None)
         snap = (peek() if callable(peek) else None) or {}
-        if snap.get("leaders"):
+        active_amount = (snap.get("active_amount_leaders")
+                         or snap.get("leaders") or [])
+        if active_amount or snap.get("market_emotion_leaders"):
             self._watch = [{"code": l["code"], "name": l.get("name") or ""}
-                           for l in snap["leaders"][:6]]
+                           for l in active_amount[:6]]
+            seen = {w["code"] for w in self._watch}
+            for l in snap.get("market_emotion_leaders") or []:
+                if l.get("code") and l["code"] not in seen:
+                    self._watch.append({"code": l["code"], "name": l.get("name") or ""})
+                    seen.add(l["code"])
         watch: list[dict] = list(getattr(self, "_watch", []))
         try:
             from kagent.live import holdings_store

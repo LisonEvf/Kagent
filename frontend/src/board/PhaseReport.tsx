@@ -213,8 +213,12 @@ export function PhaseReport({ data, phase }: { data: Bootstrap; phase: PhaseKey 
   const canOpenNow = pb ? (pb.can_open_new !== false && (pb.max_total ?? 0) > 0) : true
   const label = (reviewKey ? REVIEW_LABEL[reviewKey] : undefined) ?? RECIPES[phase]?.label ?? phase
   const indexes = data.market.indexes ?? []
-  // 没有计划/持仓时：从观察池 L2 + 龙头里取几只当「现在盯这些」
-  const fallback = [...(data.watchlist.L2 ?? []), ...(data.market.leaders ?? [])]
+  // 没有计划/持仓时：从观察池 L2 + 市场情绪龙头 + 成交额活跃股里取几只当「现在盯这些」
+  const fallback = [
+    ...(data.watchlist.L2 ?? []),
+    ...(data.market.market_emotion_leaders ?? []),
+    ...(data.market.active_amount_leaders ?? data.market.leaders ?? []),
+  ]
     .filter((x, i, a) => x.code && a.findIndex((y) => y.code === x.code) === i)
     .slice(0, 4)
   // 回看档案：聚焦排最前；「回踩确认」是等回踩的模板候选（常几十只）→ 折叠成一组，

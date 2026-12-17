@@ -66,7 +66,7 @@ def _boards_for_limit_ups(client, rows: list[dict]) -> dict[str, int]:
         code = str(r["code"])
         try:
             kl = client.stock_kline(market_of(code), code, PERIOD.DAILY,
-                                    start=0, count=15)
+                                    start=0, count=60)   # W3：15根会截断>14连板
         except Exception as exc:  # noqa: BLE001 - 单只失败不影响整体
             from kagent.runtime import faults as _faults
             _faults.record('silent.live.service:68', exc, kind="degraded")
@@ -107,6 +107,9 @@ def _theme_lines_block(svc: "LiveMarketService", rows: list[dict], trade_date: s
             boards_by_code if boards_by_code is not None
             else _boards_for_limit_ups(svc.client(), rows)
         )
+        # 概念线在后台线程另走 refresh_concept_lines，没有 snapshot 的函数参数；
+        # 把已经算好的全量连板登记给同一进程的 concept 构建复用（W3 同口径）。
+        theme_lines_source.register_board_counts(trade_date, boards)
 
         # ② 题材线（provider=None：命名走 fallback，避免快照里调 LLM 拖慢首屏）
         #    先把涨停价登记给封板时间用（「先锋」判定依赖它），再建线。
@@ -1075,9 +1078,16 @@ class LiveMarketService:
             s["boards"] = int(boards_by_code.get(s["code"], 0) or 0)
             s.setdefault("first_seal", "")
 
-        # 封板时间：只给 leaders 里的涨停股取（每票一次分时，通常 ≤6 次，
-        # 实测 40 只 0.7s）。取不到就留空——「先锋」判定会如实退化为
-        # 「涨停中涨幅最高」，不会编造一个封板时间。
+        # W3：市场情绪龙头从**全量涨停池**算，不再拿成交额 leaders 截断。
+        # 先不带封板时间取最高板，再把它并入后续首封时间取数。
+        from kagent.live import roles as _role_rules
+
+        _market_pre = _role_rules.market_emotion_leaders(
+            rows, boards_by_code=boards_by_code)
+        market_emotion_leaders: list[dict] = []
+
+        # 封板时间：给 leaders 的市场情绪龙头 + 观察名单取（每票一次分时）。
+        # 取不到就留空——「先锋」判定会如实退化为「涨停中涨幅最高」，不会编造。
         #
         # ⚠️ 顺序有讲究：``_seal_times`` 要用**涨停价**判「哪一分钟摸到板」，
         # 而涨停价来自 ``register_seal_prices``。必须先登记再取数，
@@ -1087,17 +1097,30 @@ class LiveMarketService:
             from kagent.live import theme_lines_source as _tls
 
             _tls.register_seal_prices(rows)
+            _seal_want = (
+                [s["code"] for s in leaders if s["is_limit_up"]]
+                + [x["code"] for x in _market_pre]
+            )
             _seal_map = _tls.refresh_seal_times(
-                self, [s["code"] for s in leaders if s["is_limit_up"]],
+                self, _seal_want,
                 date=daily[-1]["d"] if daily else "")
             for s in leaders:
                 s["first_seal"] = _seal_map.get(s["code"], "")
+            market_emotion_leaders = _role_rules.market_emotion_leaders(
+                rows, boards_by_code=boards_by_code, seal_by_code=_seal_map)
+            _league_by_code = {x["code"]: x for x in leaders}
+            for x in market_emotion_leaders:
+                ref = _league_by_code.get(x["code"]) or {}
+                x.setdefault("concepts", list(ref.get("concepts") or []))
+                x.setdefault("sector", ref.get("sector") or "")
+                x.setdefault("sector_limit_ups", int(ref.get("sector_limit_ups") or 0))
         except Exception as exc:  # noqa: BLE001 - 封板时间不可得不影响角色主链路
             # 同上：封板时间缺失会让「先锋」永远选不出来（退化成成交额序），
             # 而且是**看起来正常**的空列。只 pass 等于把这个失效藏起来。
             from kagent.runtime import faults
 
             faults.record("live.snapshot.seal_times", exc, kind="degraded")
+            market_emotion_leaders = _market_pre
 
         # 涨跌幅榜（主板口径，BJ 单列）
         main_rows = [r for r in pool if abs(r["chg"]) < 100]
@@ -1207,6 +1230,18 @@ class LiveMarketService:
             "streak_max": max(boards_by_code.values()) if boards_by_code else None,
             "hot_concepts": hot_concepts,
             "leaders": leaders,
+            # W3：leaders 只是「成交额活跃股」的兼容别名，不能再当龙头读。
+            "active_amount_leaders": leaders,
+            "market_emotion_leaders": market_emotion_leaders,
+            "market_emotion_leader": market_emotion_leaders[0] if market_emotion_leaders else None,
+            "market_emotion_leaders_meta": {
+                "version": _role_rules.ROLE_DEFINITION_VERSION,
+                "status": ("ok" if market_emotion_leaders else
+                           "no_limit_up" if not any(r.get("is_limit_up") for r in rows) else
+                           "unknown"),
+                "leaders_n": len(market_emotion_leaders),
+            },
+            "role_definition_version": _role_rules.ROLE_DEFINITION_VERSION,
             "theme_lines": _theme_lines_block(self, rows, trade_date, degrade_reasons,
                                               concept_pool=concept_pool,
                                               boards_by_code=boards_by_code),

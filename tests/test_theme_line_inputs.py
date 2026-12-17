@@ -9,11 +9,10 @@ leader 的 ``reason`` 一律是「概念内成交额第 1」——D13-08 刚把�
 
 这里钉四件事：
 
-1. 行里自带 ``is_limit_up`` 时，``boards_by_code`` 没给也不能把连板数抹成 0；
+1. 行里自带 ``is_limit_up`` 但没连板数时，不能再默认首板、造一个龙头；
 2. 封板时间没给也不能把 ``first_seal`` 抹成空串（行里若有就带上）；
 3. 概念线不再手写「龙头=成交额第 1」，而是走 ``assign_roles`` 同一套规则；
-4. 线内确实没有任何涨停股时（正常的冷线）仍然如实降级为「成交额最大」，
-   并把原因写清楚。
+4. 线内确实没有任何涨停股时（正常的冷线）不造龙头；中军仍按成交额门槛判定。
 """
 from __future__ import annotations
 
@@ -26,17 +25,15 @@ def _row(code, name, *, chg, amount, is_up=False, boards=0, seal=""):
             "boards": boards, "first_seal": seal, "mv_yi": 100.0}
 
 
-def test_limit_up_flag_without_boards_keeps_first_board():
-    """行里标明涨停、但没给连板数据 → 记**首板(1)**，不能当成未涨停(0)。"""
+def test_limit_up_flag_without_boards_does_not_fabricate_leader():
+    """涨停但没给连板数据 → 不能默认首板并造龙头；角色仍需有 reason。"""
     rows = {
         "600001": _row("600001", "甲", chg=10.0, amount=3e8, is_up=True),
         "600002": _row("600002", "乙", chg=5.0, amount=5e8),
     }
     roles = tl.assign_roles(["600001", "600002"], rows, {}, {})
-    leader = next(r for r in roles if r.role == "龙头")
-    assert leader.code == "600001"
-    assert leader.boards == 1
-    assert "首板" in leader.reason
+    assert all(r.role != "龙头" for r in roles)
+    assert all(r.reason for r in roles)
 
 
 def test_seal_time_from_row_is_used_when_map_is_empty():
@@ -78,16 +75,15 @@ def by_role(roles, code):
     return ""
 
 
-def test_line_without_limit_up_falls_back_to_strength_with_reason():
-    """线内没有涨停股：降级为「涨幅最高」，原因要写明是降级。"""
+def test_line_without_limit_up_has_main_but_no_leader():
+    """线内没有涨停股：不造龙头，中军仍按成交额门槛判定。"""
     rows = {
         "600001": _row("600001", "甲", chg=6.0, amount=3e8),
         "600002": _row("600002", "乙", chg=2.0, amount=5e8),
     }
     roles = tl.assign_roles(["600001", "600002"], rows, {}, {})
-    leader = next(r for r in roles if r.role == "龙头")
-    assert leader.code == "600001"
-    assert "无涨停" in leader.reason
+    assert all(r.role != "龙头" for r in roles)
+    assert next(r for r in roles if r.role == "中军").code == "600002"
 
 
 # ---------------------------------------------------------------- 概念线

@@ -4,8 +4,8 @@
 
 | 阶段 | 主责 Agent | 最小间隔 | 说明 |
 |---|---|---|---|
-| 竞价 AUCTION | AuctionAgent | 45s | 竞价三看：高开家数、龙头溢价、量比 |
-| 开盘 OPEN_VERIFY | Open30Agent | 90s | 量能/龙头/梯队三验证 |
+| 竞价 AUCTION | AuctionAgent | 45s | 竞价三看：高开家数、情绪龙头溢价、量比 |
+| 开盘 OPEN_VERIFY | Open30Agent | 90s | 量能/情绪龙头/梯队三验证 |
 | 盘中 INTRADAY_MONITOR | IntradaySentinel | 180s | 宽度、量能、主线、大小盘价差 |
 | 尾盘 T_WINDOW | TTradingAgent | 180s | 持仓浮盈/偏离、留不留 |
 | 收盘 CLOSE_JOURNAL | JournalAgent | 600s | 结构、涨停/跌停、量能 |
@@ -35,9 +35,9 @@ from kagent.llm.validation import check_forbidden_words
 
 PROFILES: dict[str, dict] = {
     "AUCTION": {"agent": "AuctionAgent", "role": "竞价", "role_key": "auction",
-                "min_interval": 45, "focus": "竞价三看：板块高开家数、龙头竞价溢价、竞价量比"},
+        "min_interval": 45, "focus": "竞价三看：板块高开家数、情绪龙头竞价溢价、竞价量比"},
     "OPEN_VERIFY": {"agent": "Open30Agent", "role": "开盘", "role_key": "open30",
-                    "min_interval": 90, "focus": "开盘 30 分钟：量能、龙头封板、板块涨停梯队"},
+        "min_interval": 90, "focus": "开盘 30 分钟：量能、情绪龙头封板、板块涨停梯队"},
     "INTRADAY_MONITOR": {"agent": "IntradaySentinel", "role": "监控", "role_key": "sentinel",
                          "min_interval": 180, "focus": "盘中：上涨宽度、量能变化、主线集中度、大小盘价差"},
     "T_WINDOW": {"agent": "TTradingAgent", "role": "做T", "role_key": "ttrade",
@@ -170,7 +170,10 @@ class PhaseAnalyst:
         cyb = idx.get("399006", {})
         kc = idx.get("000688", {})
         hot = (snap.get("hot_concepts") or [{}])[0]
-        lead = (snap.get("leaders") or [{}])[0]
+        from kagent.live import roles as role_rules
+
+        _ml = role_rules.resolve_market_leaders(snap)
+        lead = _ml[0] if _ml else {}
         structure = snap["structure"]["type"]
         tick = tick or {}
         t_idx = {x["code"]: x for x in tick.get("indexes", [])}
@@ -191,14 +194,14 @@ class PhaseAnalyst:
             if ratio is not None:
                 evidence.append(f"{extra.get('board_name', '主线')}高开家数占比 {ratio * 100:.1f}%")
             if open_pct is not None:
-                evidence.append(f"{lead.get('name', '龙头')}竞价 {open_pct:+.2f}%")
+                evidence.append(f"{lead.get('name', '情绪龙头（未确认）')}竞价 {open_pct:+.2f}%")
             evidence.extend(common[:2])
             headline = (
-                f"竞价：主线高开 {ratio * 100:.0f}%，龙头 {open_pct:+.2f}%"
+                f"竞价：主线高开 {ratio * 100:.0f}%，情绪龙头 {open_pct:+.2f}%"
                 if ratio is not None and open_pct is not None else f"竞价：{structure}结构待确认"
             )
             view = (
-                "板块高开达标但龙头溢价不足 → 只做半仓确认，9:45 看板块涨停再加"
+                "板块高开达标但情绪龙头溢价不足 → 只做半仓确认，9:45 看板块涨停再加"
                 if (ratio or 0) >= 0.5 and (open_pct or 0) < 2 else
                 "竞价达标 → 可按计划开首笔，不追高开 >5%"
                 if (ratio or 0) >= 0.5 else
@@ -264,7 +267,7 @@ class PhaseAnalyst:
         if extra.get("board_ratio") is not None:
             facts.append(f"{extra.get('board_name', '主线')}高开家数占比 {extra['board_ratio'] * 100:.1f}%")
         if extra.get("leader_open") is not None:
-            facts.append(f"龙头竞价 {extra['leader_open']:+.2f}%")
+            facts.append(f"情绪龙头竞价 {extra['leader_open']:+.2f}%")
 
         prompt = (
             f"[阶段]{phase}（{prof['focus']}）\n"

@@ -40,6 +40,7 @@ def _row(code="300001", name="测试股", chg=6.0, close=10.5, high=10.6,
 def _snap(rows=(), lines=()):
     return {
         "as_of": "2026-12-17",
+        "breadth": {"median": 0.0},
         "_rows": list(rows),
         "leaders": list(rows),
         "theme_lines": {"available": True, "lines": list(lines)},

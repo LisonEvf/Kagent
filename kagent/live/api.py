@@ -1059,7 +1059,12 @@ def _bootstrap(snap: dict, cards: list[dict] | None = None) -> dict:
             "concepts": snap["concepts"],
             "industries": snap["industries"],
             "hot_concepts": snap["hot_concepts"],
-            "leaders": snap["leaders"],
+            "leaders": snap["leaders"],  # deprecated alias；真名 active_amount_leaders
+            "active_amount_leaders": snap.get("active_amount_leaders") or snap["leaders"],
+            "market_emotion_leaders": snap.get("market_emotion_leaders") or [],
+            "market_emotion_leader": snap.get("market_emotion_leader"),
+            "market_emotion_leaders_meta": snap.get("market_emotion_leaders_meta") or {},
+            "role_definition_version": snap.get("role_definition_version", "strength-roles-v1"),
             # 题材线（每条线各有各的龙头/先锋/中军）+ 风格切换判定
             "theme_lines": snap.get("theme_lines") or {"available": False, "lines": []},
             "top_list": snap["top_list"],
@@ -1947,10 +1952,23 @@ def auction_panel() -> dict:
         boards.append({"name": h["name"], "code": code,
                        "stats": summarize_board_open(members)})
 
+    from kagent.live import roles as _role_rules
+
     leaders = []
+    _seen_leaders: set[str] = set()
+    _targets: list[tuple[dict, str, str]] = []
+    for _x in _role_rules.resolve_market_leaders(snap):
+        if _x.get("code"):
+            _targets.append((_x, "market_emotion", "市场情绪龙头"))
+            _seen_leaders.add(str(_x["code"]))
+    for _x in (snap.get("active_amount_leaders")
+               or snap.get("leaders") or [])[:3]:
+        if _x.get("code") and str(_x["code"]) not in _seen_leaders:
+            _targets.append((_x, "active_amount", "成交额活跃股"))
+            _seen_leaders.add(str(_x["code"]))
     prev_auc = pool_store.prev_auction(snap.get("as_of") or "")
     to_save = []
-    for l in (snap.get("leaders") or [])[:3]:
+    for l, _scope, _label in _targets:
         try:
             raw = svc.auction(l["code"])
         except Exception:  # noqa: BLE001
@@ -1970,6 +1988,10 @@ def auction_panel() -> dict:
             "vol_ratio": vol_ratio,
             "chase_max": c_max,
             "over_ceil": bool(summ.get("ok")) and summ.get("open_pct", 0.0) > c_max,
+            "role_scope": _scope,
+            "role_label": _label,
+            "boards": l.get("boards"),
+            "role_reason": l.get("role_reason") or "",
         })
         if summ.get("matched_last"):
             to_save.append({"code": l["code"], "name": l["name"], "pre_close": pre,
@@ -1996,8 +2018,12 @@ def auction_panel() -> dict:
                        "t": intraday_t(st.get("intraday") or [], st["quote"]["pre_close"],
                                        dev_th=hint_th)})
 
-    lead = leaders[0] if leaders else {"name": "龙头", "auction": {"open_pct": 0.0},
-                                       "chase_max": 5.0}
+    _market_auction = [x for x in leaders if x.get("role_scope") == "market_emotion"]
+    _active_auction = [x for x in leaders if x.get("role_scope") == "active_amount"]
+    lead = _market_auction[0] if _market_auction else {
+        "name": "情绪龙头（未确认）", "auction": {"open_pct": 0.0}, "chase_max": 5.0,
+        "role_scope": "unknown",
+    }
     verdict = auction_verdict(
         (boards[0]["stats"]["ratio"] if boards else 0.0),
         lead["auction"]["open_pct"],
@@ -2011,7 +2037,9 @@ def auction_panel() -> dict:
                    "open_up": b.get("open_up", 0), "open_ratio": b.get("open_ratio", 0)},
         "verdict": verdict,
         "boards": boards,
-        "leaders": leaders,
+        "leaders": leaders,  # 兼容合并列表：每项有 role_scope/role_label
+        "active_amount_leaders": _active_auction,
+        "market_emotion_leaders": _market_auction,
         "premium": snap.get("limit_up_premium"),
         "holdings_t": t_list,
         "gaps": [
@@ -2084,8 +2112,9 @@ def _maybe_analyze(phase: str, snap: dict) -> dict | None:
                 b = panel["boards"][0]
                 extra["board_ratio"] = b["stats"]["ratio"]
                 extra["board_name"] = b["name"]
-            if panel.get("leaders"):
-                extra["leader_open"] = panel["leaders"][0]["auction"]["open_pct"]
+            _ml = panel.get("market_emotion_leaders") or []
+            if _ml:
+                extra["leader_open"] = _ml[0]["auction"]["open_pct"]
         except Exception as exc:  # noqa: BLE001
             from kagent.runtime import faults as _faults
             _faults.record('silent.live.api:1780', exc, kind="degraded")
@@ -2681,7 +2710,12 @@ def _market_block(snap: dict) -> dict:
             "concepts": snap["concepts"],
             "industries": snap["industries"],
             "hot_concepts": snap["hot_concepts"],
-            "leaders": snap["leaders"],
+            "leaders": snap["leaders"],  # deprecated alias；真名 active_amount_leaders
+            "active_amount_leaders": snap.get("active_amount_leaders") or snap["leaders"],
+            "market_emotion_leaders": snap.get("market_emotion_leaders") or [],
+            "market_emotion_leader": snap.get("market_emotion_leader"),
+            "market_emotion_leaders_meta": snap.get("market_emotion_leaders_meta") or {},
+            "role_definition_version": snap.get("role_definition_version", "strength-roles-v1"),
             # 题材线（每条线各有各的龙头/先锋/中军）+ 风格切换判定
             "theme_lines": snap.get("theme_lines") or {"available": False, "lines": []},
             "top_list": snap["top_list"],
@@ -3161,8 +3195,9 @@ def analysis_run(phase: str | None = None) -> dict:
             panel = auction_panel()
             if panel.get("boards"):
                 b = panel["boards"][0]
+                _ml = panel.get("market_emotion_leaders") or []
                 extra = {"board_ratio": b["stats"]["ratio"], "board_name": b["name"],
-                         "leader_open": panel["leaders"][0]["auction"]["open_pct"] if panel.get("leaders") else None}
+                         "leader_open": _ml[0]["auction"]["open_pct"] if _ml else None}
         except Exception as exc:  # noqa: BLE001
             from kagent.runtime import faults as _faults
             _faults.record('silent.live.api:2693', exc, kind="degraded")
@@ -3223,7 +3258,9 @@ def _flow_member(row: dict) -> dict:
 def _flow_from_concepts(snap: dict) -> list[dict]:
     """题材线不可用时的兜底：用热概念桶 + 每票的资金额拼出"伪题材线"。"""
     hot = snap.get("hot_concepts") or []
-    by_code = {str(x.get("code") or ""): x for x in (snap.get("leaders") or [])}
+    by_code = {str(x.get("code") or ""): x
+               for x in (snap.get("active_amount_leaders")
+                         or snap.get("leaders") or [])}
     # 快照里没有逐票主力净额时，用「成交额 × 方向」做代理并明确标注
     out: list[dict] = []
     for h in hot[:8]:

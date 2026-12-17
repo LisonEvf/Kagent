@@ -106,8 +106,20 @@ def save(date: str, snap: dict, cards: list[dict] | None = None, *,
             "structure": snap.get("structure"),
             "hot_concepts": [{k: h.get(k) for k in ("name", "code", "limit_ups", "count")}
                              for h in (snap.get("hot_concepts") or [])[:6]],
+            # leaders 是 deprecated 别名；正名见 active_amount_leaders。
             "leaders": [{k: x.get(k) for k in ("code", "name", "chg", "amount_yi", "main_net_yi")}
-                        for x in (snap.get("leaders") or [])[:3]],
+                        for x in (snap.get("active_amount_leaders")
+                                  or snap.get("leaders") or [])[:3]],
+            "active_amount_leaders": [
+                {k: x.get(k) for k in ("code", "name", "chg", "amount_yi", "main_net_yi")}
+                for x in (snap.get("active_amount_leaders") or snap.get("leaders") or [])[:3]
+            ],
+            "market_emotion_leaders": [
+                {k: x.get(k) for k in
+                 ("code", "name", "chg", "boards", "first_seal", "amount_yi", "role_reason")}
+                for x in (snap.get("market_emotion_leaders") or [])[:5]
+            ],
+            "role_definition_version": snap.get("role_definition_version", "strength-roles-v1"),
             "limit_up_premium": snap.get("limit_up_premium"),
             "rotation": {"available": (snap.get("rotation") or {}).get("available"),
                          "note": (snap.get("rotation") or {}).get("note"),
@@ -206,6 +218,7 @@ def backfill(client, *, as_of: str, days: int = 12) -> int:
                         "limit_up": None, "limit_down": None},
             "liquidity": {}, "size_bias": {},
             "structure": None, "hot_concepts": [], "leaders": [],
+            "active_amount_leaders": [], "market_emotion_leaders": [],
             "rotation": {"available": False, "note": "补建日：无板块数据"},
             "judgements": [],
             "note": (f"无当日快照，市场段从指数日 K 反推：{up_idx}/{len(chgs)} 个主要指数收涨"

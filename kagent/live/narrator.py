@@ -148,7 +148,10 @@ def build_facts(snap: dict) -> list[str]:
     zz = idx.get("000852", {})
     s50 = idx.get("000016", {})
     hot = snap.get("hot_concepts") or []
-    leaders = snap.get("leaders") or []
+    amount_leaders = snap.get("active_amount_leaders") or snap.get("leaders") or []
+    from kagent.live import roles as role_rules
+
+    market_leaders = role_rules.resolve_market_leaders(snap)
     daily = snap.get("daily") or []
 
     facts = [
@@ -168,10 +171,15 @@ def build_facts(snap: dict) -> list[str]:
         f"结构判定（规则引擎）：{snap['structure']['type']}",
     ]
     for h in hot[:4]:
-        facts.append(f"概念「{h['name']}」涨停 {h['limit_ups']} 家，龙头股共现 {h['count']} 只")
-    for s in leaders[:4]:
+        facts.append(f"概念「{h['name']}」涨停 {h['limit_ups']} 家，强势股共现 {h['count']} 只")
+    for s in market_leaders[:4]:
         facts.append(
-            f"龙头 {s['name']}（{s['code']}）{s['chg']:+.2f}%，成交 {s['amount_yi']:.2f} 亿元，"
+            f"市场情绪龙头 {s['name']}（{s['code']}）{s['chg']:+.2f}%，"
+            f"{s.get('boards', 0)} 连板，成交 {float(s.get('amount_yi') or 0):.2f} 亿元"
+        )
+    for s in amount_leaders[:4]:
+        facts.append(
+            f"成交额活跃股 {s['name']}（{s['code']}）{s['chg']:+.2f}%，成交 {s['amount_yi']:.2f} 亿元，"
             f"换手 {s['turnover']:.2f}%，主力净流入 {s['main_net_yi']:+.2f} 亿元"
         )
     if len(daily) >= 2:

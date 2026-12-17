@@ -218,7 +218,8 @@ export function SectorBoard({ data, onDecide, onEvidence, decisions }: {
                 {line.heat_hist && line.heat_hist.length > 2 && <HeatSpark values={line.heat_hist} />}
               </span>
             )}
-            {line.stability < 0.5 && <span className="tag3 warn">题材待确认</span>}
+            {line.low_confidence && <span className="tag3 warn">低凝聚</span>}
+            {(line.stability ?? 0) < 0.5 && <span className="tag3 warn">题材待确认</span>}
           </>
         )}
         <span className="grow" />

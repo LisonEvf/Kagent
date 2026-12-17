@@ -25,7 +25,8 @@ export function PositionBadge({ pos }: { pos?: PositionState | null }) {
 function lookOf(win: ActionWindow, auction: AuctionPayload | null): ActionWindow['look'] {
   if (win.id !== 'auction' || !auction) return win.look
   const board = auction.boards[0]
-  const lead = auction.leaders[0]
+  // W3：竞价窗口的高开验证只认市场情绪龙头，不能拿成交额活跃股首项冒充。
+  const lead = (auction.market_emotion_leaders ?? [])[0]
   return win.look.map((l, i) => {
     if (i === 0 && board) {
       return { ...l, v: `${(board.stats.ratio * 100).toFixed(1)}%（${board.name}）`, state: 'live' as const }

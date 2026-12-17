@@ -32,7 +32,8 @@ const rank = (j: Judgement) => (STATUS_RANK[j.status] ?? 9) * 100 - Math.round(j
 function nameOf(data: Bootstrap, code: string): string {
   const pools: Array<Array<{ code: string; name?: string }>> = [
     ...(data.market.theme_lines?.lines ?? []).map((l) => l.roles),
-    data.market.leaders ?? [],
+    data.market.market_emotion_leaders ?? [],
+    data.market.active_amount_leaders ?? data.market.leaders ?? [],
     data.watchlist.L2 ?? [],
     data.watchlist.L3 ?? [],
     data.market.top_list ?? [],

@@ -49,13 +49,14 @@ def test_role_is_stable_when_amount_ranking_changes():
     assert l1["code"] == l2["code"] == "A"
 
 
-def test_tie_on_boards_falls_back_to_amount():
+def test_tie_on_boards_keeps_all_leaders_and_orders_by_seal_then_amount():
     rows = [
         _mk("A", "甲", 9.98, amount=10.0, up=True, boards=2),
         _mk("B", "乙", 9.98, amount=99.0, up=True, boards=2),
     ]
-    leader = next(r for r in roles_mod.assign_roles(rows) if r["role"] == "龙头")
-    assert leader["code"] == "B"
+    leaders = [r for r in roles_mod.assign_roles(rows) if r["role"] == "龙头"]
+    assert {r["code"] for r in leaders} == {"A", "B"}, "同板允许并列，不能再只留一个"
+    assert leaders[0]["code"] == "B" and leaders[1]["code"] == "A"  # 无封板时按成交额
 
 
 def test_vanguard_uses_earliest_seal_time():
@@ -98,15 +99,15 @@ def test_no_limit_up_does_not_call_anyone_leader():
     assert all(r["role"] != "龙头" for r in out)
 
 
-def test_missing_boards_degrades_honestly():
-    """没有连板数据时按成交额取，但 reason 要写明「不可得」，不假装知道。"""
+def test_missing_boards_do_not_fabricate_leader():
+    """没有连板数据时不能用成交额冒名；等连板可确认再说。"""
     rows = [
         _mk("A", "甲", 9.98, amount=10.0, up=True),
         _mk("B", "乙", 9.98, amount=99.0, up=True),
     ]
-    leader = next(r for r in roles_mod.assign_roles(rows) if r["role"] == "龙头")
-    assert leader["code"] == "B"
-    assert "不可得" in leader["role_reason"]
+    out = roles_mod.assign_roles(rows)
+    assert all(r["role"] != "龙头" for r in out)
+    assert all(r.get("role_reason") for r in out)
 
 
 def test_missing_is_limit_up_field_falls_back_to_chg():
@@ -117,9 +118,9 @@ def test_missing_is_limit_up_field_falls_back_to_chg():
     """
     rows = [
         {"code": "300308", "name": "中际旭创", "chg": 19.98, "amount_yi": 300.0,
-         "close": 516.15, "turnover": 6.0, "main_net_yi": 1.0},
+         "close": 516.15, "turnover": 6.0, "main_net_yi": 1.0, "boards": 1},
         {"code": "300502", "name": "新易盛", "chg": 20.0, "amount_yi": 20.0,
-         "close": 226.84, "turnover": 6.0, "main_net_yi": 1.0},
+         "close": 226.84, "turnover": 6.0, "main_net_yi": 1.0, "boards": 1},
     ]
     out = roles_mod.assign_roles(rows)
     assert any(r["role"] == "龙头" for r in out), "涨幅够涨停却没被认成涨停"

@@ -84,7 +84,10 @@ def build_windows(snap: dict, cards: list[dict]) -> list[dict]:
     cyb = idx.get("399006", {})
     spread = snap["size_bias"]["spread"]
     hot = snap.get("hot_concepts") or [{"name": "主线", "limit_ups": 0}]
-    lead = (snap.get("leaders") or [{"name": "龙头", "chg": 0.0}])[0]
+    from kagent.live import roles as role_rules
+
+    _ml = role_rules.resolve_market_leaders(snap)
+    lead = _ml[0] if _ml else {"name": "情绪龙头（未确认）", "chg": 0.0}
     main = hot[0]
     verify_lu = max(6, int(main["limit_ups"] * 0.4))
     limit_floor = int(b["limit_up"] * 0.6)
@@ -103,7 +106,7 @@ def build_windows(snap: dict, cards: list[dict]) -> list[dict]:
             "do": [
                 f"高开家数 ≥50% 且 {lead['name']} 高开 0~3% 有量 → 按计划开首笔（≤单票上限的一半）",
                 f"高开 40%~50% → 只做观察池核心，不加新标的",
-                f"高开 <40% 或龙头低开 → 今天不开新仓，持仓按止损位管理",
+                f"高开 <40% 或情绪龙头低开 → 今天不开新仓，持仓按止损位管理",
             ],
             "avoid": [
                 "不追高开超过分板溢价被吃线的票（主板 >{main:g}% / 创业·科创 >{gem:g}% / 北交 >{bj:g}% / ST >{st:g}%，隔夜溢价已被吃掉）".format(
@@ -111,7 +114,7 @@ def build_windows(snap: dict, cards: list[dict]) -> list[dict]:
                     bj=CHASE_OPEN_MAX_PCT["BJ"], st=CHASE_OPEN_MAX_PCT["ST"]),
                 "不在竞价阶段满仓（9:30 后还有一次分歧检验）",
             ],
-            "gaps": ["板块高开家数 / 龙头竞价已接入（见竞价面板）；竞价量比仍需昨日同期数据"],
+            "gaps": ["板块高开家数 / 情绪龙头竞价已接入（见竞价面板）；竞价量比仍需昨日同期数据"],
         },
         {
             "id": "open30", "label": "开盘 30 分钟", "time": "09:30–10:00", "state": states[1],
@@ -119,7 +122,7 @@ def build_windows(snap: dict, cards: list[dict]) -> list[dict]:
             "look": [
                 {"k": f"{main['name']}板块涨停", "v": f"今日收盘 {main['limit_ups']} 家", "target": f"≥{verify_lu} 家", "state": "baseline"},
                 {"k": "炸板率", "v": "待采集（盘中）", "target": "≤20%，>25% 证伪", "state": "pending"},
-                {"k": "龙头封板时间", "v": "待采集", "target": "不晚于昨日", "state": "pending"},
+                {"k": "情绪龙头封板时间", "v": "待采集", "target": "不晚于昨日", "state": "pending"},
             ],
             "do": [
                 f"板块涨停 ≥{verify_lu} 家且炸板率 ≤20% → 抱团延续，可加第二笔",
@@ -139,7 +142,7 @@ def build_windows(snap: dict, cards: list[dict]) -> list[dict]:
             ],
             "do": [
                 "结构维度 + 资金维度同时恶化 → 才承认风格切换（单一维度记待定）",
-                "跌破关键位但缩量、龙头弱而中军稳 → 诱空，不砍在坑里",
+                "跌破关键位但缩量、情绪龙头弱而中军稳 → 诱空，不砍在坑里",
                 "突破关键位但 5 分钟量能萎缩 → 诱多，不加仓",
                 "做 T 全天可做（09:30–15:00）：按分时均线偏离高抛低吸，仓位 ≤1/3、当日了结；加速市不做反 T，退潮市不做正 T",
             ],
@@ -239,6 +242,8 @@ def build_plan(leader: dict, stock: dict, cards: list[dict]) -> dict:
     stance, why = _stance(leader, cards)
     j1 = cards[0] if cards else None
     return {
+        "plan_source": "active_amount_leaders",
+        "plan_source_label": "成交额活跃股计划（非龙头）",
         "code": leader["code"],
         "name": leader["name"],
         "chg": leader["chg"],
@@ -347,7 +352,9 @@ def build_action(snap: dict, cards: list[dict], stock_fn, holdings: list[dict],
     plans = []
     fills = fills or []
     as_of = snap.get("as_of") or ""
-    for leader in (snap.get("leaders") or [])[:3]:
+    # W3：这批候选是**成交额活跃股**（active_amount_leaders），不是全市场情绪龙头。
+    # 计划名称与来源都明确标注；不能再把 leaders[0] 当龙头来发计划。
+    for leader in (snap.get("active_amount_leaders") or snap.get("leaders") or [])[:3]:
         try:
             stock = stock_fn(leader["code"])
         except Exception as exc:  # noqa: BLE001 - 单票取数失败不影响整体
@@ -433,6 +440,10 @@ def build_action(snap: dict, cards: list[dict], stock_fn, holdings: list[dict],
     executable = [p for p in plans if p["stance"] in ("可计划", "轻仓试错", "只做竞价确认")]
     b = snap["breadth"]
     return {
+        "plan_source": {
+            "key": "active_amount_leaders",
+            "label": "成交额活跃股计划（非龙头）",
+        },
         "as_of": snap.get("as_of"),
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "phase": phase,

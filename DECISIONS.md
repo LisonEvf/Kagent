@@ -1981,3 +1981,29 @@ D15-41 留下的 persistence 数据源缺口，通过补数据与统一细节口
 - 验证：定向179 passed,1 deselected；4个新进程全量 589+588+588+606=**2371 passed,2 deselected**；
   `check_regime_parity` / `--all` exit0。文档：`docs/STRENGTH_W2_RESULTS.md`、
   `docs/METHOD_STATUS.md`。仍未打开 `REGIME_TRUSTED` / `ALLOC_AUTOMATION`，未做 W3+。
+
+## D15-43 强弱 v2 W3：强势角色定义 v1 与龙头/题材线/focus 收口（2026-12-17 晚）
+
+只做 W3；W4+ 未动，所有方法开关保持 W1 默认（自动分配仍关闭，阈值未调）。
+
+- **先定本体**：新 `docs/STRENGTH_ROLE_ONTOLOGY.md`（`role_definition_version="strength-roles-v1"`）。
+  市场情绪龙头从**全市场涨停池**（去 ST/北交/无有效行情）按实际连板最高、最高板全部并列，
+  同板首封时间→成交额只排展示序；无涨停/无连板=[]。线内龙头同定义且带 `line_id`/`role_scope=line`；
+  线内中军改「未涨停且成交额最大 ≥2 亿」；`leaders` 正名 `active_amount_leaders`，`leaders` 只留兼容别名。
+- **接线**：新增 `market_emotion_leaders`/`market_emotion_leader`/`market_emotion_leaders_meta` 到 snap 与两处
+  bootstrap market；判断卡证据/竞价 verdict/action windows/discussion/analyst/narrator/archive 全部读市场情绪龙头。
+  `build_action` 旧计划明确是 `active_amount_leaders`「成交额活跃股计划（非龙头）」并可追溯 `plan_source`。
+  L2 只认 market_emotion 或题材线自己的角色（`role_scope`/`role_label`/`line_id`），LEADER_SEALED 只跟市场情绪龙头。
+- **题材线**：概念线涨停用 `buy_price_limit`/`data.limit_rules.is_limit_up`；删 `roles[:2]`；
+  连板/首封随快照 boards 与首封时间补齐；`compute_stability([])`→None；低 cohesion 标 `low_confidence`
+  且 stability=None；跨线 role 带 line_id。`_boards_for_limit_ups` 的日K由 15 根改 60 根（W2 漏的同源点）。
+- **focus**：`chg_5d` 缺失为 None 不判 accel；accel 还须相对全 A 中位 ≥1.5pct、
+  有所属线时相对最强相关线 ≥1.5pct；`lead` 跳过 low_confidence/cohesion<.45 的线；仍只读排序。
+- **12-17 实测（重建）**：市场情绪龙头=`600376 首开股份`（4 连板，09:30）；旧 `leaders[0]`
+  光库科技=成交额活跃股（0 连板），不再叫龙头。判断卡证据 field=`market_emotion_leaders[0]`，
+  `_leader_of`、LEADER_SEALED 告警均=首开股份。L2：首开 scope=market_emotion；电科网安/广和通/
+  鸣志电器 scope=line（TL-01/CV-04/CV-07，线内龙头）；光库 scope=active_amount label=成交额活跃股。
+  15 条概念线 14 条有中军（CV-03 全涨停无未涨停成员可设）；`龙头+中军` 同线冲突=0；所有 role reason 非空；
+  focus `n=4/n_accel=3/n_lead=1/n_scanned=43/n_sealed=28`。
+- **验证**：全量 5 个新进程 `216+380+596+596+593=2381 passed, 2 deselected`；
+  `npm run typecheck`、`npm test`（27）、`npm run build` 通过。详见 `docs/STRENGTH_W3_RESULTS.md`。

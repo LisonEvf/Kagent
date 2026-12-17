@@ -85,7 +85,7 @@ export function WatchPool({
         <section className="wp-section">
           <div className="wp-section-head">
             <b>L2 题材线</b><span className="ln" />
-            <span style={{ fontSize: 12, color: 'var(--faint)' }}>每条线各有龙头</span>
+            <span style={{ fontSize: 12, color: 'var(--faint)' }}>每条线各有线内龙头</span>
           </div>
 
           {/* 风格切换提示：一旦判定切换，顶部立刻挂一条带确认时间的横幅 */}
@@ -99,7 +99,8 @@ export function WatchPool({
                   <span className={`tl-chg num ${toneOf(ln.chg)}`}>{pct(ln.chg)}</span>
                   {ln.limit_up_n > 0 && <span className="tl-tag">涨停{ln.limit_up_n}</span>}
                   {ln.max_boards >= 2 && <span className="tl-tag hot">{ln.max_boards}连板</span>}
-                  {ln.stability < 0.5 && <span className="tl-tag warn">题材待确认</span>}
+                  {ln.low_confidence && <span className="tl-tag warn">低凝聚</span>}
+                  {(ln.stability ?? 0) < 0.5 && <span className="tl-tag warn">题材待确认</span>}
                 </div>
                 {ln.roles.map((r) => (
                   <div key={`${ln.line_id}-${r.code}`} className="wp-item"
@@ -107,7 +108,7 @@ export function WatchPool({
                     <div className="nm">
                       {alertCodes.has(r.code) && <span className="alert-dot" />}
                       {r.name}
-                      <span className={`role role-${r.role}`}>{r.role}</span>
+                      <span className={`role role-${r.role}`}>{r.role_label ?? r.role}</span>
                       {r.boards >= 2 && <span className="tl-boards">{r.boards}板</span>}
                     </div>
                     <div className={`val num ${toneOf(r.chg)}`}>{pct(r.chg)}</div>
@@ -128,7 +129,7 @@ export function WatchPool({
                 <div className="nm">
                   {alertCodes.has(it.code) && <span className="alert-dot" />}
                   {it.name}
-                  <span className="role">{it.role}</span>
+                      <span className="role">{it.role_label ?? it.role}</span>
                 </div>
                 <div className={`val num ${toneOf(it.chg)}`}>{pct(it.chg)}</div>
                 <div className="sub">

@@ -150,10 +150,16 @@ def build_rotation_facts(snap: dict) -> tuple[list[str], set[str]]:
         add("rotation.spread", f"{rot.get('spread', 0):+.2f}pct")
         add("rotation.switching", "是" if rot.get("switching") else "否")
 
-    for s in (snap.get("leaders") or [])[:3]:
+    for s in (snap.get("market_emotion_leaders") or [])[:3]:
         code = s.get("code", "")
-        add(f"leaders[{code}].chg", f"{s.get('chg', 0):+.2f}%")
-        add(f"leaders[{code}].main_net_yi", f"{s.get('main_net_yi', 0):+.2f} 亿元")
+        add(f"market_emotion_leaders[{code}].chg", f"{s.get('chg', 0):+.2f}%")
+        add(f"market_emotion_leaders[{code}].boards", f"{s.get('boards', 0)} 连板")
+    for s in (snap.get("active_amount_leaders")
+              or snap.get("leaders") or [])[:3]:
+        code = s.get("code", "")
+        add(f"active_amount_leaders[{code}].chg", f"{s.get('chg', 0):+.2f}%")
+        add(f"active_amount_leaders[{code}].main_net_yi",
+            f"{s.get('main_net_yi', 0):+.2f} 亿元")
 
     return facts, paths
 

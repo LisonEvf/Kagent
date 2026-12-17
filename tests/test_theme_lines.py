@@ -46,15 +46,16 @@ def test_leader_is_highest_boards_not_first_in_list():
     assert "5 连板" in leader.reason
 
 
-def test_leader_tiebreak_by_amount():
-    """连板数相同时，成交额大的当龙头。"""
+def test_leader_tie_keeps_both_and_orders_by_amount_when_seal_missing():
+    """连板数相同时都保留为龙头；无首封时只按成交额决定展示顺序。"""
     rows = {
         "600001": _row("600001", "A", 10.0, 30, is_up=True),
         "600002": _row("600002", "B", 10.0, 10, is_up=True),
     }
     roles = tl.assign_roles(["600001", "600002"], rows,
                             boards_by_code={"600001": 3, "600002": 3})
-    assert next(r for r in roles if r.role == "龙头").code == "600001"
+    leaders = [r for r in roles if r.role == "龙头"]
+    assert [r.code for r in leaders] == ["600001", "600002"]
 
 
 def test_pioneer_is_earliest_seal():
@@ -101,8 +102,8 @@ def test_mid_army_is_largest_cap_not_limit_up():
     assert mid.code == "600002", "涨停的大票是龙头，不是中军"
 
 
-def test_roles_without_any_limit_up():
-    """全线无涨停时：龙头取涨幅最高，其余不进跟风（跟风只收涨停）。"""
+def test_roles_without_any_limit_up_do_not_fabricate_leader():
+    """全线无涨停时不能拿涨幅最高冒充龙头；中军仍按未涨停成交额门槛判定。"""
     rows = {
         "600001": _row("600001", "最强", 8.0, 30),
         "600002": _row("600002", "次强", 5.0, 20),
@@ -110,9 +111,9 @@ def test_roles_without_any_limit_up():
     }
     roles = tl.assign_roles(["600001", "600002", "600003"], rows)
     kinds = {r.role for r in roles}
-    assert "龙头" in kinds and "中军" in kinds
+    assert "龙头" not in kinds and "中军" in kinds
     assert "跟风" not in kinds
-    assert next(r for r in roles if r.role == "龙头").code == "600001"
+    assert next(r for r in roles if r.role == "中军").code == "600001"
 
 
 def test_roles_sorted_leader_first():
@@ -256,5 +257,5 @@ def test_stability_low_marks_unconfirmed_theme():
 
 def test_stability_without_history():
     score, note = tl.compute_stability([], "600001")
-    assert score == 0.5
-    assert "无历史快照" in note
+    assert score is None
+    assert "待确认" in note
