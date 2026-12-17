@@ -24,6 +24,7 @@ from kagent.live import api
 EXPECTED_STAGES = [
     "action_prewarm",
     "evaluate",
+    "candidate_radar",
     "invalidate_stops",
     "record_messages",
     "review_settle",

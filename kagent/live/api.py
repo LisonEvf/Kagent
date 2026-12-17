@@ -75,6 +75,7 @@ SETUP_OUTPUT_MAX = 0
 # 进入盘中 7 闸确认（monitor）的 setup 候选上限：每只要 svc.stock（约 0.1-0.2s），
 # 79 只都拉会拖慢 30s 脉冲；只把排名最靠前的 N 只接入盘中确认，其余仍在前端观察。
 SETUP_MONITOR_MAX = 10
+SETUP_PLAN_MAX = 10
 
 # 日 K 进程内缓存：(today, id(client), code) -> bars。模板只需要「今天以前」的
 # 20 日高点/回撤，同一天内不变；首次建仓/首屏一次取数，之后复用，避免 30s 脉冲
@@ -635,6 +636,73 @@ def _setup_plans_from_payload(payload: dict, *, limit: int | None = None) -> lis
     return out
 
 
+def _setup_strategy_plans(plans: list[dict], alternatives: dict, *,
+                          max_total: float, max_new: int,
+                          single_pct: float, limit: int = SETUP_PLAN_MAX) -> list[dict]:
+    """L2：剧本允许开仓时，把 top 可成交模板候选并入策略计划池。
+
+    只在 ``regime.can_open_new`` 且 gate 系数 >0 且预算>0 时由 attach_strategy 调用；
+    原 ``plans``（龙头）保持在前，setup 按 score 排后；``build_playbook`` 的
+    ``max_new`` / 凯利归一化 / 板块上限仍决定谁真正拿到 allocation。
+
+    这里只挑 ``actionability.tradable`` 的候选（封死/不可成交不进池），
+    最多 ``SETUP_PLAN_MAX`` 只，并与已有 plans 去重；不改变今日 NO_TRADE 的行为。
+    """
+    seen = {str(p.get("code") or "") for p in plans}
+    tmp = {"playbook": {
+        "action": "OPEN", "can_open_new": True, "max_total": max_total,
+        "new_positions": {"count": max_new, "single_cap": 0.10,
+                          "single_pct": single_pct},
+        "alternatives": alternatives,
+    }}
+    out: list[dict] = []
+    for p in _setup_plans_from_payload(tmp):
+        code = str(p.get("code") or "")
+        ex = p.get("actionability") or {}
+        if not code or code in seen:
+            continue
+        if not ex.get("tradable") or ex.get("entry_unreachable"):
+            continue
+        out.append(p)
+        seen.add(code)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _apply_setup_kelly(plans: list[dict], *, p_win: float, samples: int,
+                       kelly_b: float, regime_budget: float,
+                       confidence: float) -> None:
+    """L2：给 setup plans 按与龙头 plan 同口径的凯利独立算仓位。
+
+    此前 ``_setup_plans_from_payload`` 暂时把 kelly/size 都写成单票预算上限
+    (``single_pct``)；这里用 setup 自己的止损幅度 + 同一份胜率/盈亏比样本/状态预算
+    重新计算，避免「止损 4% 和止损 20% 的候选拿同样仓位」。
+    """
+    for p in plans:
+        stop_pct = abs(float((p.get("stop") or {}).get("pct") or 0)) / 100.0
+        if stop_pct <= 0.005:
+            try:
+                from kagent.data.limit_rules import max_stop_pct
+                stop_pct = max_stop_pct(str(p.get("code") or ""), str(p.get("name") or "")) / 100.0
+            except Exception:  # noqa: BLE001 - 异常数据退回 8%
+                stop_pct = 0.08
+        k = kelly.compute(
+            stop_pct=stop_pct,
+            b=kelly_b,
+            p_win=p_win,
+            samples=samples,
+            cap=0.20,
+            regime_budget=regime_budget,
+            confidence=confidence,
+        )
+        d = k.to_dict()
+        d.setdefault("reasons", []).append(
+            "入场模板候选：按同口径凯利独立计算（非单票上限）")
+        p["kelly"] = d
+        p["size"] = {"pct": d.get("pct", 0.0)}
+
+
 def _previous_action(as_of: str) -> str | None:
     """取同一交易日内上一次的动作档位（D11-10 滞回输入）；跨日返回 None。"""
     with _decisions_lock:
@@ -661,6 +729,8 @@ def attach_strategy(payload: dict, snap: dict, cards: list[dict], ctx: dict) -> 
     """
     rg = ctx["regime"]
     plans = payload.get("plans") or []
+    # 空 plans 时 `or []` 会新建列表；后续 L2 的 setup 追加必须写回 payload。
+    payload["plans"] = plans
     holdings = payload.get("holdings") or []
 
     # ---- 凯利输入：账本样本够用账本，否则用成交回单，再否则先验 ----
@@ -730,6 +800,24 @@ def attach_strategy(payload: dict, snap: dict, cards: list[dict], ctx: dict) -> 
 
     gate_obj = gating.gate(cards)
     alternatives = _alternatives_for(snap, ctx.get("service"))
+    # L2：只有市场状态与判断门控都允许开仓、且预算>0 时，才把 top 可成交模板候选
+    # 并入策略计划池；今天（NO_TRADE / gate factor 0）走不到这里，行为不变。
+    # 龙头 plans 保持在前，setup 排后，真正的 allocation 仍由 build_playbook 决定。
+    if rg.can_open_new and gate_obj.factor > 0:
+        _setup_budget = round(max(0.0, rg.max_total * gate_obj.factor), 3)
+        if _setup_budget > 0:
+            _mode = playbook.MODE_OF_REGIME.get(rg.state, playbook.MODE_CONFIRM)
+            _max_new = playbook.MAX_NEW_BY_MODE.get(_mode, 1)
+            _single = round(min(0.10, _setup_budget / max(_max_new, 1)), 3)
+            _setup_candidates = _setup_strategy_plans(
+                plans, alternatives,
+                max_total=_setup_budget, max_new=_max_new, single_pct=_single,
+            )
+            _apply_setup_kelly(
+                _setup_candidates, p_win=p_win, samples=samples, kelly_b=kelly_b,
+                regime_budget=rg.max_total, confidence=rg.confidence,
+            )
+            plans.extend(_setup_candidates)
     trading = market_open_now()
     # 动作被降档的首要原因：一句话回答「为什么没开仓」
     if not rg.can_open_new:
@@ -1756,8 +1844,24 @@ def action() -> dict:
                            holdings_store.list_holdings(),
                            fills_store.list_fills())
     attach_strategy(payload, snap, data["judgements"], strategy_context(snap, svc))
+    try:
+        from kagent.live import candidate_radar
+
+        # 只读雷达：把模板命中的当前状态（买点区内/接近/高于/跌破/不可成交）
+        # 与剧本门控一起带给 UI；不改变 allocations / 纸面 / 下单。
+        payload["candidate_radar"] = candidate_radar.view(payload)
+    except Exception as exc:  # noqa: BLE001 - 雷达失败不能影响行动台
+        from kagent.runtime import faults as _faults
+        _faults.record("api.action.candidate_radar", exc, kind="degraded")
     _cache["action"] = (now, payload)
     return payload
+
+
+@router.get("/candidate-radar")
+def candidate_radar_view() -> dict:
+    """入场模板候选雷达（L1，只读；与观察池/自选分开）。"""
+    data = action()
+    return data.get("candidate_radar") or {}
 
 
 @router.get("/playbook")
@@ -2090,6 +2194,20 @@ def _stage_evaluate(ctx: PulseContext) -> None:
         _faults.record('silent.live.api:1881', exc, kind="degraded")
 
 
+def _stage_candidate_radar(ctx: PulseContext) -> None:
+    """入场模板候选雷达（L1）：只读状态 + 新进/进区间 info 提示。
+
+    放在 evaluate 之后：candidate 的 info 告警与规则告警一起进入 AlertHub，
+    但不改变任何 allocations / 纸面 / 下单；``need_confirm=False`` 所以不会弹关注窗。
+    """
+    from kagent.live import candidate_radar
+
+    data = action()
+    snap, alerts = candidate_radar.observe(data)
+    data["candidate_radar"] = snap
+    ctx.alerts.extend(alerts)
+
+
 def _stage_invalidate_stops(ctx: PulseContext) -> None:
     """D11-29：发出「停止建仓」的标的当日作废，不再因价格回到区间而重新建议。
 
@@ -2144,6 +2262,8 @@ PULSE_STAGES: list[PulseStage] = [
     PulseStage("action_prewarm", _stage_action_prewarm, "api.pulse.action_prewarm"),
     # 评估本身不吞异常：它是脉冲的核心产物，吞掉等于「今天没告警」的假象
     PulseStage("evaluate", _stage_evaluate, None),
+    PulseStage("candidate_radar", _stage_candidate_radar, "api.pulse.candidate_radar",
+               fault_kind="degraded"),
     PulseStage("invalidate_stops", _stage_invalidate_stops, None),
     PulseStage("record_messages", _stage_record_messages, None),
     PulseStage("review_settle", _stage_review_settle, "api.review.auto_settle",

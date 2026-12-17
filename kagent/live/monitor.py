@@ -89,6 +89,9 @@ DEDUP_WINDOWS: dict[str, int] = {
     "PLAN_ENTRY": 10 * 60,
     # 等回踩提示：更长的静默期，避免"高于区间"时每轮都提醒
     "PLAN_WAIT_PULLBACK": 30 * 60,
+    # 候选雷达（L1，只读观察）：新进/进入买点区是提示，不是买入建议。
+    "CANDIDATE_NEW": 60 * 60,
+    "CANDIDATE_ENTER_ZONE": 15 * 60,
     "structure_alert": 15 * 60,   # 结构异动中等频率
     "flow_alert": 15 * 60,        # 资金背离中等频率
     "accelerate": 10 * 60,        # 加速趋势判断
@@ -851,6 +854,8 @@ _AGENT_OF_KIND = {
     "PLAN_BLOCKED": ("PlanAgent", "预案", "plan", "warn"),
     # 高于买点区间上沿：不追高，等回踩（中性提示，不弹窗）
     "PLAN_WAIT_PULLBACK": ("PlanAgent", "预案", "plan", "normal"),
+    "CANDIDATE_NEW": ("IntradaySentinel", "监控", "sentinel", "normal"),
+    "CANDIDATE_ENTER_ZONE": ("IntradaySentinel", "监控", "sentinel", "normal"),
     "T_OVERHEAT": ("TTradingAgent", "做T", "ttrade", "warn"),
     "T_OVERSOLD": ("TTradingAgent", "做T", "ttrade", "warn"),
     "BREADTH_COLLAPSE": ("ReviewAgent", "复盘", "review", "warn"),

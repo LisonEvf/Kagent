@@ -30,6 +30,8 @@ const KIND_LABEL: Record<string, string> = {
   price_break: '破位',
   main_flow_flip: '主力转向',
   stale: '数据陈旧',
+  CANDIDATE_NEW: '候选新进',
+  CANDIDATE_ENTER_ZONE: '候选进买点',
 }
 
 function fmt(ts: number, createdAt?: string): string {

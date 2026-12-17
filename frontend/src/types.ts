@@ -1142,6 +1142,74 @@ export interface PaperAccount {
   review: PaperReview
 }
 
+/** 入场模板候选雷达（L1，只读观察；不是买入建议） */
+export interface CandidateRadarItem {
+  code: string
+  name: string
+  kind: string
+  score: number
+  risk_reward: number
+  chg: number
+  close: number
+  entry: number
+  entry_zone: [number, number]
+  stop: number
+  target: number
+  zone_state: string
+  zone_label: string
+  tradable: boolean
+  actionability_label: string
+  blocked: boolean
+  blocked_reason: string
+  allocated: boolean
+  allocation_weight: number
+  first_seen: string
+  is_new_today: boolean
+  reasons: string[]
+}
+
+export interface CandidateRadarEvent {
+  at: string
+  kind: 'new' | 'entered_zone' | 'left_zone' | string
+  code: string
+  name: string
+  item_kind: string
+  zone_state: string
+  zone_label: string
+  close: number
+  blocked: boolean
+  message: string
+}
+
+export interface CandidateRadar {
+  day: string
+  observed_at: string
+  generated_at: string
+  phase: string
+  blocked: boolean
+  watch_only: boolean
+  blocked_reason: string
+  summary: {
+    n: number
+    n_in_zone: number
+    n_near_zone: number
+    n_new_today: number
+    n_untradable: number
+    n_allocated: number
+    allocated_weight: number
+    blocked: boolean
+    watch_only: boolean
+    playbook_action: string
+    action_label: string
+    max_total: number
+    headline: string
+  }
+  items: CandidateRadarItem[]
+  events: CandidateRadarEvent[]
+  baseline_only: boolean
+  note: string
+}
+
 export interface ActionPayload {
   as_of: string
   generated_at: string
@@ -1162,6 +1230,8 @@ export interface ActionPayload {
   gaps: string[]
   /** 策略层：今日决策卡（状态 → 打法 → 总仓 → 动作） */
   playbook?: Playbook
+  /** 入场模板候选雷达（L1，只读；独立于观察池/自选） */
+  candidate_radar?: CandidateRadar
 }
 
 
@@ -1993,3 +2063,4 @@ export type { Contract } from './types.gen'
 export interface IndexTickPoint { t: string; p: number; avg: number }
 export interface IndexTickItem { code: string; name: string; points: IndexTickPoint[] }
 export interface IndexTickResponse { ok: boolean; as_of: string; items: Record<string, IndexTickItem> }
+
