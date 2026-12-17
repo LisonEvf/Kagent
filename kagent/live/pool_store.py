@@ -10,8 +10,8 @@ import json
 import threading
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-DIR = ROOT / "data" / "settings" / "pool"
+from kagent.paths import data_root
+DIR = data_root() / "settings" / "pool"
 _LOCK = threading.RLock()
 
 

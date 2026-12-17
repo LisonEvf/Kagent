@@ -42,8 +42,8 @@ from opentdx import ADJUST, BOARD_TYPE, MARKET, PERIOD
 from kagent.live import pool_store
 from kagent.live.chips import chip_distribution
 
-ROOT = Path(__file__).resolve().parents[2]
-CACHE_DIR = ROOT / "data" / "cache" / "live"
+from kagent.paths import data_root
+CACHE_DIR = data_root() / "cache" / "live"
 
 # 风格切换需要跨快照的排名历史（按交易日隔离）
 _SHIFT_HISTORY: dict[str, list[list[str]]] = {}

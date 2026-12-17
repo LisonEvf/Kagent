@@ -36,8 +36,8 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_DIR = ROOT / "data" / "history"
+from kagent.paths import data_root
+DEFAULT_DIR = data_root() / "history"
 
 # 涨停池里连板高度上限（防止异常数据把 streak 撑爆）
 MAX_BOARDS = 20

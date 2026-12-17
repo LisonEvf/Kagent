@@ -33,9 +33,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_PATH = _ROOT / "data" / "settings" / "advisor.json"
-AUDIT_PATH = _ROOT / "data" / "settings" / "advisor_audit.jsonl"
+from kagent.paths import data_root
+DEFAULT_PATH = data_root() / "settings" / "advisor.json"
+AUDIT_PATH = data_root() / "settings" / "advisor_audit.jsonl"
 
 _LOCK = threading.RLock()
 

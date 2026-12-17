@@ -33,8 +33,8 @@ import os
 import threading
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_PATH = ROOT / "data" / "memory" / "human_decisions.jsonl"
+from kagent.paths import data_root
+DEFAULT_PATH = data_root() / "memory" / "human_decisions.jsonl"
 
 _LOCK = threading.RLock()
 MAX_TAIL = 500

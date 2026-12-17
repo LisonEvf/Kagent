@@ -21,8 +21,8 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-CACHE_DIR = ROOT / "data" / "cache" / "history"
+from kagent.paths import data_root
+CACHE_DIR = data_root() / "cache" / "history"
 _LOCK = threading.RLock()
 
 BARS_PER_TICKER = 120     # 缓存根数（足够回放 T+5 与近 20 日位置）

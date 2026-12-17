@@ -11,8 +11,8 @@ import re
 import threading
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-PATH = ROOT / "data" / "settings" / "holdings.json"
+from kagent.paths import data_root
+PATH = data_root() / "settings" / "holdings.json"
 _LOCK = threading.RLock()
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 

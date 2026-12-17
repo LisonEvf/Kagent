@@ -23,8 +23,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_PATH = ROOT / "data" / "memory" / "analysis_trace.jsonl"
+from kagent.paths import data_root
+DEFAULT_PATH = data_root() / "memory" / "analysis_trace.jsonl"
 
 _LOCK = threading.RLock()
 MAX_READ = 500          # 最多回读多少条（更早的视为已归档）

@@ -32,9 +32,9 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
-_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_PATH = _ROOT / "data" / "settings" / "factor_weights.json"
-AUDIT_PATH = _ROOT / "data" / "settings" / "factor_weight_audit.jsonl"
+from kagent.paths import data_root
+DEFAULT_PATH = data_root() / "settings" / "factor_weights.json"
+AUDIT_PATH = data_root() / "settings" / "factor_weight_audit.jsonl"
 
 _LOCK = threading.RLock()
 

@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
+from kagent.paths import data_root
 
 # 会话目录：优先环境变量；否则在仓库同级目录里找（.hermes 与本仓库同属 TRADE/）。
 # ⚠️ 不要把某个人的绝对路径写死在这里——既泄露目录结构，换台机器也必然失效。
@@ -49,7 +50,7 @@ def _default_sessions() -> Path:
 
 
 DEFAULT_SESSIONS = _default_sessions()
-INDEX_PATH = ROOT / "data" / "memory" / "hermes_index.json"
+INDEX_PATH = data_root() / "memory" / "hermes_index.json"
 
 _LOCK = threading.RLock()
 _index: dict[str, Any] | None = None

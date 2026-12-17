@@ -40,8 +40,8 @@ from typing import Any, Callable
 
 from kagent.rules.thresholds import threshold_config
 
-ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_PATH = ROOT / "data" / "settings" / "watchlist.json"
+from kagent.paths import data_root
+DEFAULT_PATH = data_root() / "settings" / "watchlist.json"
 
 _LOCK = threading.RLock()
 

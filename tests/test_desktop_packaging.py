@@ -330,3 +330,24 @@ def test_frozen_default_paths_are_not_cwd_relative(tmp_path, monkeypatch):
     importlib.reload(mh)
     assert Path(cal.CALENDAR_FILE).is_absolute()
     assert mh.JUDGEMENT_PATH.is_absolute()
+
+
+def test_no_data_paths_derived_from_dunder_file():
+    """模块里不能再有 ``Path(__file__)... / "data"`` 的常量。
+
+    冻结后 ``__file__`` 是 ``_internal/kagent/xxx.py``，parents[2] 就是
+    ``_internal`` —— 写进去的 holdings / watchlist / llm.json / cache 在升级
+    换 exe 时全丢（2026-12-18 打包实测：首启就往 ``_internal/data`` 写了 10MB）。
+    统一走 :func:`kagent.paths.data_root`（冻结态 → %LOCALAPPDATA%/Kagent/data）。
+    """
+    from pathlib import Path
+
+    root = Path(paths.REPO_ROOT) / "kagent"
+    offenders = []
+    for p in root.rglob("*.py"):
+        for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+            if "__file__" in line and "data" in line and "data_root" not in line:
+                offenders.append(f"{p.relative_to(root)}:{i}: {line.strip()}")
+    assert not offenders, "仍有 __file__ 推导的数据路径（冻结后会写进安装目录）：\n" + "\n".join(
+        offenders
+    )

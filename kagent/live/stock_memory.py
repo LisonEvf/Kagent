@@ -33,8 +33,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_PATH = ROOT / "data" / "memory" / "stock_analysis.jsonl"
+from kagent.paths import data_root
+DEFAULT_PATH = data_root() / "memory" / "stock_analysis.jsonl"
 
 _LOCK = threading.RLock()
 MAX_TAIL = 500

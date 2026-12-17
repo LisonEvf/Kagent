@@ -6,9 +6,11 @@ import json
 import logging
 from pathlib import Path
 
+from kagent.paths import data_root
+
 log = logging.getLogger(__name__)
 
-_DIR = Path(__file__).resolve().parents[2] / "data" / "history" / "theme_lines"
+_DIR = data_root() / "history" / "theme_lines"
 
 # 保留最近 N 个交易日的摘要，更早的滚动删除（无需定时任务，写入时顺手清理）
 KEEP_DAYS = 120

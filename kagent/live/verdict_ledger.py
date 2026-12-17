@@ -35,10 +35,10 @@ from typing import Any
 _LOCK = threading.RLock()
 
 # 归档路径：与其它记忆文件同目录（data/memory/），可用环境变量覆盖（测试用临时目录）
-_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_PATH = _ROOT / "data" / "memory" / "verdict_log.jsonl"
+from kagent.paths import data_root
+DEFAULT_PATH = data_root() / "memory" / "verdict_log.jsonl"
 #: 失效标注（append-only，不改写旧账）：测试夹具 / 坏数据 claim / 不可信样本。
-INVALID_PATH = _ROOT / "data" / "memory" / "verdict_invalid.jsonl"
+INVALID_PATH = data_root() / "memory" / "verdict_invalid.jsonl"
 
 # 记录类型
 KIND_SEAL = "seal"        # 结案（自动或人工）

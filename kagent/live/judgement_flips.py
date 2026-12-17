@@ -42,8 +42,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_PATH = _ROOT / "data" / "memory" / "flips.jsonl"
+from kagent.paths import data_root
+DEFAULT_PATH = data_root() / "memory" / "flips.jsonl"
 
 _LOCK = threading.RLock()
 

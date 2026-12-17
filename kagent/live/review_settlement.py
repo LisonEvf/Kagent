@@ -49,8 +49,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_PATH = _ROOT / "data" / "memory" / "review_settlement.jsonl"
+from kagent.paths import data_root
+DEFAULT_PATH = data_root() / "memory" / "review_settlement.jsonl"
 
 _LOCK = threading.RLock()
 

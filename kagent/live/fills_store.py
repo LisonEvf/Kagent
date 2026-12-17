@@ -25,8 +25,8 @@ import json
 import threading
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-PATH = ROOT / "data" / "settings" / "fills.json"
+from kagent.paths import data_root
+PATH = data_root() / "settings" / "fills.json"
 _LOCK = threading.RLock()
 
 # 允许的买卖方向（中英文都收，统一存成 buy/sell）

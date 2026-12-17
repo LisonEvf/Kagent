@@ -17,8 +17,8 @@ from types import SimpleNamespace
 
 from kagent.config import settings
 
-ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_PATH = ROOT / "data" / "settings" / "llm.json"
+from kagent.paths import data_root
+DEFAULT_PATH = data_root() / "settings" / "llm.json"
 _LOCK = threading.RLock()
 
 FIELDS = (
