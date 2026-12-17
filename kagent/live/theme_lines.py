@@ -131,7 +131,8 @@ class ThemeLine:
     members: list[Role] = field(default_factory=list)
     stability: float | None = 0.0  # 稳定性 0~1；None=历史不足/待确认
     stability_note: str = ""
-    leader_status: str = "unknown"  # ok / no_limit_up / unknown
+    # ok / no_limit_up / first_board_only（仅首板，不称龙头） / unknown
+    leader_status: str = "unknown"
     low_confidence: bool = False
 
     @property
@@ -328,17 +329,19 @@ def assign_roles(
 
     roles: dict[str, Role] = {}
 
-    # ① 线内龙头：**最高板的全部并列**（同板按首封时间→成交额排序）。
+    # ① 线内龙头：**实际连板≥2的最高板**，同板并列保留（同板按首封时间→成交额排序）。
+    # 首板不是连板：一条线最高只有 1 板时，不能把 10 只首板全叫「龙头」。
     # 没有涨停 / 连板事实不可确认 → 一个龙头都不造。
     leaders: list[dict] = []
     if ups:
-        from kagent.live.roles import is_leader_candidate
+        from kagent.live.roles import LEADER_MIN_BOARDS, is_leader_candidate
 
         eligible = [m for m in ups
-                    if is_leader_candidate(
+                    if m["boards"] >= LEADER_MIN_BOARDS
+                    and is_leader_candidate(
                         {**m, "amount": m.get("amount_yi", 0) * 1e8})]
         top_boards = max((m["boards"] for m in eligible), default=0)
-        if top_boards > 0:
+        if top_boards >= LEADER_MIN_BOARDS:
             leaders = [m for m in eligible if m["boards"] == top_boards]
             leaders.sort(key=lambda m: (
                 (0, m["first_seal"]) if m["first_seal"] else (1, ""),

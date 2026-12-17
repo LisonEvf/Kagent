@@ -396,7 +396,8 @@ def build_lines(
             roles=roles, members=all_members,
             stability=stability, stability_note=note,
             leader_status=("ok" if any(r.role == "龙头" for r in roles) else
-                           "no_limit_up" if not ups else "unknown"),
+                           "no_limit_up" if not ups else
+                           "first_board_only" if max_boards == 1 else "unknown"),
             low_confidence=bool(cohesion < tl.MIN_COHESION),
         )
         # 命名只给「够格当主线」的线，避免给碎片线也烧一次 LLM
@@ -618,6 +619,7 @@ def build_concept_lines(
             dec = tl.assign_roles(members, byc, all_boards, seal_map)
             roles = list(dec)
             leader_roles = [r for r in roles if r.role == "龙头"]
+            max_boards = max((r.boards for r in dec if r.is_limit_up), default=0)
             rep = roles[0].code if roles else str(members[0])
             if cohesion < tl.MIN_COHESION:
                 stability = None
@@ -663,13 +665,14 @@ def build_concept_lines(
                 "chg": round(chg, 2),
                 "limit_up_n": len(ups),
                 "amount_yi": round(amt, 2),
-                "max_boards": max((r.boards for r in dec if r.is_limit_up), default=0),
+                "max_boards": max_boards,
                 "cohesion": round(cohesion, 3),
                 "stability": round(stability, 3) if stability is not None else None,
                 "stability_note": stab_note,
                 "low_confidence": bool(cohesion < tl.MIN_COHESION),
                 "leader_status": ("ok" if leader_roles else
-                                  "no_limit_up" if not ups else "unknown"),
+                                  "no_limit_up" if not ups else
+                                  "first_board_only" if max_boards == 1 else "unknown"),
                 "roles": role_dicts,
                 "members": [m.to_dict() for m in members_all],
                 "leader": leader_dicts[0] if leader_dicts else None,

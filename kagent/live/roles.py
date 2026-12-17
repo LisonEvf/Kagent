@@ -46,9 +46,11 @@ FOLLOWER = "跟风"
 WATCH = "观察"
 
 ROLE_ORDER = {LEADER: 0, VANGUARD: 1, MAIN: 2, FOLLOWER: 3, WATCH: 4}
-ROLE_DEFINITION_VERSION = "strength-roles-v1"
+ROLE_DEFINITION_VERSION = "strength-roles-v1.1"
 ROLE_SCOPE_MARKET = "market_emotion"
 ROLE_SCOPE_LINE = "line"
+# 首板不是「连板」。最高板只有 1 板时不能把同板涨停全都叫龙头。
+LEADER_MIN_BOARDS = 2
 
 
 def _amount(row: dict) -> float:
@@ -138,7 +140,7 @@ def _eligible_limit_up(row: dict, boards_by_code: dict | None = None) -> tuple[b
             b = int(boards_by_code.get(code) or 0)
         except (TypeError, ValueError):
             b = 0
-    return (b > 0), b
+    return (b >= LEADER_MIN_BOARDS), b
 
 
 def is_leader_candidate(row: dict) -> bool:
@@ -161,7 +163,7 @@ def market_emotion_leaders(
     boards_by_code: dict | None = None,
     seal_by_code: dict | None = None,
 ) -> list[dict]:
-    """全市场**情绪龙头**：全部涨停池里实际连板最高，最高板全部并列。
+    """全市场**情绪龙头**：实际连板（≥2板）最高，最高板全部并列。
 
     规则合同见 ``docs/STRENGTH_ROLE_ONTOLOGY.md``。与旧 ``assign_roles`` 的局部池
     「取一个成交额最大」不同：这里没有成交额截断，也不用涨幅最高者冒充。
@@ -199,7 +201,7 @@ def market_emotion_leaders(
         d["role_scope"] = ROLE_SCOPE_MARKET
         d["role_label"] = "市场情绪龙头"
         d["role_reason"] = (
-            f"全市场可交易涨停池最高 {b} 连板"
+            f"全市场可交易涨停池最高 {b} 连板（≥{LEADER_MIN_BOARDS}板）"
             + (f"（{n} 只并列；同板按首封时间→成交额排序）" if n > 1 else "")
         )
         d["leader_rank"] = i
@@ -258,15 +260,16 @@ def assign_roles(
     rest = [d for d in items if not d["_up"]]
     roles: dict[int, tuple[str, str]] = {}
 
-    # ① 龙头：最高板全部并列。全市场观察池显式传 leader_codes；否则仅是局部池。
+    # ① 龙头：最高板≥2且并列保留。全市场观察池显式传 leader_codes；否则仅是局部池。
     explicit = leader_codes is not None
     allowed = {str(c) for c in (leader_codes or [])}
     leads: list[dict] = []
     if ups and explicit:
-        leads = [d for d in ups if str(d.get("code") or "") in allowed]
+        leads = [d for d in ups if str(d.get("code") or "") in allowed
+                 and _boards(d) >= LEADER_MIN_BOARDS]
     elif ups:
         top_boards = max((_boards(d) for d in ups), default=0)
-        if top_boards > 0:
+        if top_boards >= LEADER_MIN_BOARDS:
             leads = [d for d in ups if _boards(d) == top_boards]
             leads.sort(key=lambda d: (
                 _seal_rank(seal_of(d)), -_amount_yi(d), str(d.get("code") or "")
@@ -322,6 +325,7 @@ def assign_roles(
 __all__ = [
     "LEADER", "VANGUARD", "MAIN", "FOLLOWER", "WATCH", "ROLE_ORDER",
     "ROLE_DEFINITION_VERSION", "ROLE_SCOPE_MARKET", "ROLE_SCOPE_LINE",
+    "LEADER_MIN_BOARDS",
     "assign_roles", "market_emotion_leaders", "resolve_market_leaders",
     "is_leader_candidate",
 ]

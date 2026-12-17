@@ -59,6 +59,10 @@ def test_market_emotion_leaders_exclude_st_bj_and_untradable():
 def test_market_emotion_leaders_do_not_fabricate_without_limit_up_or_boards():
     assert roles.market_emotion_leaders([_row("A", "普通", chg=7.0)]) == []
     assert roles.market_emotion_leaders([_row("A", "涨停无连板", up=True)]) == []
+    # 首板不是连板：即使有多个 1 板，也不把“最高板并列”当成一堆龙头。
+    firsts = [_row("A", "首板甲", boards=1, up=True),
+              _row("B", "首板乙", boards=1, up=True)]
+    assert roles.market_emotion_leaders(firsts) == []
 
 
 def test_watchlist_uses_market_emotion_leader_not_amount_list_first():
@@ -115,6 +119,24 @@ def test_line_without_limit_up_does_not_invent_line_leader():
     got = tl.assign_roles(["A", "B"], rows, {}, {})
     assert all(r.role != "龙头" for r in got)
     assert next(r for r in got if r.role == "中军").code == "A"
+
+
+def test_first_board_only_line_does_not_call_all_limit_ups_leaders():
+    """最高只有 1 板时，该线没有龙头——不是 3 只首板都叫龙头。"""
+    rows = {
+        "A": {**_row("A", "首板甲", boards=1, up=True, amount=10.0,
+                     seal="09:35", chg=10.0), "amount": 10e8, "mv_yi": 10.0},
+        "B": {**_row("B", "首板乙", boards=1, up=True, amount=8.0,
+                     seal="09:31", chg=10.0), "amount": 8e8, "mv_yi": 10.0},
+        "C": {**_row("C", "首板丙", boards=1, up=True, amount=1.0,
+                     seal="10:00", chg=10.0), "amount": 1e8, "mv_yi": 10.0},
+    }
+    got = tl.assign_roles(["A", "B", "C"], rows,
+                          boards_by_code={"A": 1, "B": 1, "C": 1})
+    by = {r.code: r for r in got}
+    assert all(r.role != "龙头" for r in got)
+    assert by["B"].role == "先锋"   # 最早封板的首板，只做先锋
+    assert by["A"].role == by["C"].role == "跟风"
 
 
 def test_concept_line_uses_real_limit_price_keeps_all_roles_and_no_fake_stability(monkeypatch):

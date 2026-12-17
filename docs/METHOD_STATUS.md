@@ -14,7 +14,7 @@
 | `entry_setups` / `Setup.score` | H-007 已拒绝 | 入场模板 + score 排序；旧日志为 DEV 90 天/280 笔，mean IC −0.2322，t −3.08 | **rejected**，仅研究展示 | 否（默认 `KAGENT_SETUP_ALLOC_ENABLED=0`） |
 | `iv_evidence` 叠分 | W1 关闭 | 区间规则命中汇总；原方向表存在符号覆盖冲突 | 未过样本外验证；`KAGENT_IV_SCORE_ENABLED=0` 时连读都不读、也不给 score 加分 | 否 |
 | LLM 单票分析 | 研究观点 | LLM 的 structure/sentiment/plan 文本，单独账本，不参与规则分/仓位 | 另行评估（W6） | 否 |
-| 强势角色 / 题材线 / focus | W3 `strength-roles-v1` | 市场情绪龙头=全市场涨停池最高实际连板；线内龙头 scope=line；中军按成交额≥2亿；focus 只读排序 | 定义/契约单测，无独立 OOS | 否 |
+| 强势角色 / 题材线 / focus | W3 `strength-roles-v1.1`（D15-45 首板修订） | 市场情绪龙头=全市场涨停池**实际连板≥2**的最高板；线内龙头 scope=line；首板线只留先锋/跟风；中军按成交额≥2亿；focus 只读排序 | 定义/契约单测，无独立 OOS | 否 |
 | `market_read`（四维市场读数） | W4 `market-read-v1` | 宽度 / 情绪阶段 / 量能 / 主线+风格并列事实；无综合总分、`is_decision=false`，空数据=unknown | 仅规则描述；不是预测 | 否（唯一动作入口仍是 playbook） |
 | 情绪周期 `sentiment_cycle` | W4 | 三态 conditions；缺 seal=unavailable；无命中=unknown；`stage_level` 是标签序码不是概率 | 规则分类，未校准；不进仓位 | 否 |
 | 持仓止损/风险提醒 | 保留 | 由 holdings 与规则评估直接产生，不依赖上述新仓模型 | 规则提醒不等于收益承诺 | 仅提示；本轮未改 |

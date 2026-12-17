@@ -1276,6 +1276,7 @@ class LiveMarketService:
                 "version": _role_rules.ROLE_DEFINITION_VERSION,
                 "status": ("ok" if market_emotion_leaders else
                            "no_limit_up" if not any(r.get("is_limit_up") for r in rows) else
+                           "first_board_only" if _streak_max < 2 else
                            "unknown"),
                 "leaders_n": len(market_emotion_leaders),
             },

@@ -115,6 +115,7 @@ def test_missing_is_limit_up_field_falls_back_to_chg():
 
     不兜底的话，涨停股会被当成非涨停 → 角色全变成「中军/观察」，
     即「宁可全错也不退化」——这是实测撞到的。
+    D15-45 后这些 1 板票只做先锋/跟风，不再把首板叫龙头。
     """
     rows = [
         {"code": "300308", "name": "中际旭创", "chg": 19.98, "amount_yi": 300.0,
@@ -123,7 +124,8 @@ def test_missing_is_limit_up_field_falls_back_to_chg():
          "close": 226.84, "turnover": 6.0, "main_net_yi": 1.0, "boards": 1},
     ]
     out = roles_mod.assign_roles(rows)
-    assert any(r["role"] == "龙头" for r in out), "涨幅够涨停却没被认成涨停"
+    assert any(r["role"] == "先锋" for r in out), "涨幅够涨停却没被认成涨停"
+    assert all(r["role"] != "龙头" for r in out)
 
 
 def test_non_limit_up_large_gain_is_not_treated_as_limit_up():

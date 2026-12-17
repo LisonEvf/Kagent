@@ -2043,3 +2043,21 @@ D15-41 留下的 persistence 数据源缺口，通过补数据与统一细节口
 - **验证**：全量 6 个新进程 `400+400+400+400+400+398=2398 passed, 2 deselected`；
   `npm run typecheck`、`npm test`（27）、`npm run build` 通过。详见
   `docs/STRENGTH_W4_RESULTS.md`。W5 盘中同时点量能/LLM 账本等未做。
+
+## D15-45 强势角色 v1.1：首板不算龙头（2026-12-17 晚，用户指出）
+
+用户看到「怎么每条线都有多个龙头」。查 12-17 快照：18 条线中 5 条多龙头，最夸张
+CV-01 10 个、TL-01 11 个，原因是 W3 的「最高实际连板，全部并列」把最高板=1 的
+首板线也全员当龙头（不是每条，但同板 1 板的线都批量冒出 10+ 个；全市场共 34 个线内龙头）。
+
+- 修正语义：`LEADER_MIN_BOARDS=2`。市场情绪龙头与线内龙头都只在**实际连板 ≥2** 的
+  最高板里产生；最高仅首板 → 没有龙头（`leaders=[]`、`leader_status="first_board_only"`），
+  最早封板的首板只能做先锋、其余跟风/中军；≥2 板的最高板并列仍保留（同板首封→成交额→code 只排展示序）。
+- `role_definition_version` 升为 `strength-roles-v1.1`；改 `roles.py`（市场 + legacy 分支）、
+  `theme_lines.py`（线内）、`theme_lines_source.py`（两条 leader_status 路径）、snapshot meta；
+  更新 `STRENGTH_ROLE_ONTOLOGY.md` / `METHOD_STATUS.md`，W3 记录保留加后续修订注。
+- 重建实测：18 条线 → `ok` 7 条（6 条单龙头 + CV-07 思特奇/鸣志电器同 2 板并列）、
+  `first_board_only` 5 条、`no_limit_up` 6 条；线内龙头总数 34→8。
+  仅剩 CV-07 有 2 个并列（最高 2 板），不再有首板 10 个龙头；全市场情绪龙头仍首开股份 4 板。
+- 回归：新增首板线不批量造龙头/市场仅首板=[] 的测试，更新 W3 旧「boards=1 推断涨停也应是龙头」
+  断言；全量 6 个新进程 `400+400+400+400+400+399=2399 passed, 2 deselected`。

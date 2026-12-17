@@ -2,6 +2,9 @@
 
 日期：2026-12-17 · 范围：W3（统一龙头、题材线、focus）；**未做 W4+，未打开分配闸门/阈值未调**。
 
+> 后续修订：D15-45 把「最高板全部并列」收紧为**实际连板 ≥2 板**才可称龙头；最高仅首板的线
+> `leader_status="first_board_only"`、不再批量产生龙头。定义以 `STRENGTH_ROLE_ONTOLOGY.md` v1.1 为准。
+
 ## 1. 先定本体
 
 `docs/STRENGTH_ROLE_ONTOLOGY.md` 是 v1 合同（`role_definition_version="strength-roles-v1"`）：
