@@ -1010,7 +1010,7 @@ def _bootstrap(snap: dict, cards: list[dict] | None = None) -> dict:
         nmeta = {"provider": narrator.describe().get("provider", "offline"),
                  "model": narrator.describe().get("model", ""),
                  "reason": "pending" if narrator.enabled() else "offline"}
-    return {
+    payload = {
         "meta": {
             "source": snap["source"],
             "quality": "ok" if snap.get("quality") == "ok" else "degraded",
@@ -1077,6 +1077,16 @@ def _bootstrap(snap: dict, cards: list[dict] | None = None) -> dict:
             ],
         },
     }
+    # 聚焦观察：从观察名单里剔除封死涨停，只看「加速上涨 / 题材线引领」的标的。
+    # 只读派生（同一次快照算得出），失败不影响首屏；没有该字段时前端退化为不显示。
+    try:
+        from kagent.live import focus_watch
+
+        payload["focus"] = focus_watch.build_focus(snap, payload)
+    except Exception as exc:  # noqa: BLE001 - 聚焦是增强项，失败不拖垮 bootstrap
+        faults.record("api.bootstrap.focus", exc, kind="degraded")
+        payload["focus"] = {"as_of": as_of, "items": [], "summary": {"n": 0}, "note": "聚焦观察不可用"}
+    return payload
 
 
 # 矛盾发现的异步结果缓存：key(交易日+指纹) -> (ts, payload)
@@ -1821,6 +1831,19 @@ from kagent.live.api_portfolio_input import HoldingBody as HoldingBody  # noqa: 
 
 from kagent.live.api_portfolio_input import FillsBody as FillsBody  # noqa: F401
 
+def _attach_slot_conclusion(payload: dict, bootstrap_data: dict) -> None:
+    """把「时段结论」挂到 action payload（只读派生；失败记 faults，不抛）。"""
+    try:
+        from kagent.live import slot_conclusion
+
+        payload["slot_conclusion"] = slot_conclusion.build(payload, bootstrap_data)
+    except Exception as exc:  # noqa: BLE001 - 结论是增强项，失败不拦页面
+        from kagent.runtime import faults as _faults
+
+        _faults.record("api.action.slot_conclusion", exc, kind="degraded")
+        payload.pop("slot_conclusion", None)
+
+
 @router.get("/action")
 def action() -> dict:
     """今日行动台：时段清单 + 标的级计划 + 持仓卖出侧。交易时段 30s 缓存。
@@ -1853,6 +1876,9 @@ def action() -> dict:
     except Exception as exc:  # noqa: BLE001 - 雷达失败不能影响行动台
         from kagent.runtime import faults as _faults
         _faults.record("api.action.candidate_radar", exc, kind="degraded")
+    # 时段结论：把 playbook / 门控 / 结构·情绪·量能 事实写成「现在做什么 / 不做什么」
+    # 的一句结论（只读派生）。失败只记 faults，不影响行动台。
+    _attach_slot_conclusion(payload, data)
     _cache["action"] = (now, payload)
     return payload
 
@@ -2218,6 +2244,40 @@ def _stage_invalidate_stops(ctx: PulseContext) -> None:
             _entry_tracker.invalidate(str(a["code"]), a.get("title") or a["kind"])
 
 
+def _stage_watch_archive(ctx: PulseContext) -> None:
+    """阶段关注档案：把本脉冲看到的「关注标的」记进当日的分时段档案。
+
+    纯记录：只读 action() / bootstrap 的产物，不改任何判定、不产生告警。
+    时段切换时上一时段会被**冻结**（之后的新观察不再改写它）。
+    """
+    from kagent.live import watch_archive
+
+    # 测试模式（KAGENT_API_TEST_MODE=1）：测试夹具的日期（如 2026-11-27）绝不能
+    # 写进生产的 data/memory/watch_archive —— 那会伪造一份「当日档案」。
+    # 与每日快照 archive.save 同一口径：测试里不落盘。
+    if API_TEST_MODE:
+        return
+    data = action()
+    watch_archive.observe_from_payload(data, ctx.data, date=ctx.as_of,
+                                        now=datetime.now())
+
+
+def _stage_slot_conclusion(ctx: PulseContext) -> None:
+    """时段结论档案：把本脉冲的「现在做什么 / 不做什么」结论记进当日分时段档案。
+
+    纯记录：只读 action()（含 ``slot_conclusion``）+ bootstrap，不改任何判定、
+    不产生告警。时段切换时上一时段被**冻结**（之后的新观察不再改写它）。
+    """
+    from kagent.live import slot_conclusion
+
+    # 测试模式：与 watch_archive 同口径，夹具日期绝不能写进生产档案。
+    if API_TEST_MODE:
+        return
+    data = action()
+    slot_conclusion.observe_from_action(data, ctx.data, date=ctx.as_of,
+                                         now=datetime.now())
+
+
 def _stage_record_messages(ctx: PulseContext) -> None:
     _record_messages(ctx.alerts)
 
@@ -2263,6 +2323,13 @@ PULSE_STAGES: list[PulseStage] = [
     # 评估本身不吞异常：它是脉冲的核心产物，吞掉等于「今天没告警」的假象
     PulseStage("evaluate", _stage_evaluate, None),
     PulseStage("candidate_radar", _stage_candidate_radar, "api.pulse.candidate_radar",
+               fault_kind="degraded"),
+    # 阶段关注档案（只读记录）：必须在 candidate_radar 之后——要用本轮雷达快照；
+    # 在 invalidate_stops 之前/之后都行，它不读 ctx.alerts。
+    PulseStage("watch_archive", _stage_watch_archive, "api.pulse.watch_archive",
+               fault_kind="degraded"),
+    # 时段结论档案（只读记录）：与时段的「关注标的」档案同一套冻结语义。
+    PulseStage("slot_conclusion", _stage_slot_conclusion, "api.pulse.slot_conclusion",
                fault_kind="degraded"),
     PulseStage("invalidate_stops", _stage_invalidate_stops, None),
     PulseStage("record_messages", _stage_record_messages, None),

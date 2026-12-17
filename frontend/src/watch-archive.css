@@ -1,0 +1,166 @@
+/* 阶段关注档案（WatchArchivePanel）—— 弹层外壳复用 .vl-overlay/.vl-panel */
+
+.wa-panel { width: min(1280px, 96vw); height: min(88vh, 900px); max-height: 90vh; }
+
+.wa-date {
+  background: var(--panel2); color: var(--text);
+  border: 1px solid var(--line); border-radius: 6px;
+  padding: 4px 8px; font-size: 13px;
+}
+
+/* 时段页签 */
+.wa-slots {
+  display: flex; gap: 6px; overflow-x: auto;
+  padding: 8px 14px; border-bottom: 1px solid var(--line-soft);
+}
+.wa-slotbtn {
+  flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-start; gap: 1px;
+  min-width: 116px; padding: 6px 10px;
+  border: 1px solid var(--line-soft); border-radius: 8px;
+  background: transparent; color: var(--dim); cursor: pointer; text-align: left;
+}
+.wa-slotbtn b { font-size: 13px; color: var(--text); font-weight: 600; }
+.wa-slotbtn em { font-style: normal; font-size: 11.5px; color: var(--faint); }
+.wa-slotbtn .wa-slot-st { font-size: 11.5px; color: var(--faint); }
+.wa-slotbtn.frozen .wa-slot-st { color: var(--confirmed, var(--dim)); }
+.wa-slotbtn.live .wa-slot-st { color: var(--up, var(--dim)); }
+.wa-slotbtn.unobserved { opacity: .55; }
+.wa-slotbtn.on { border-color: var(--accent, var(--line)); background: var(--panel2); }
+
+/* 两栏主体 */
+.wa-body {
+  flex: 1; min-height: 0; display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr);
+}
+.wa-slotview, .wa-ledger { overflow-y: auto; min-height: 0; padding: 10px 14px; }
+.wa-ledger { border-left: 1px solid var(--line-soft); background: var(--panel2); }
+
+.wa-slot-head h4 { margin: 0 0 4px; font-size: 15px; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.wa-slot-time { font-weight: 400; font-size: 12px; }
+.wa-slot-meta { display: block; font-size: 12px; margin-bottom: 8px; }
+
+.wa-state { font-size: 11.5px; border-radius: 5px; padding: 1px 6px; border: 1px solid var(--line); color: var(--dim); font-weight: 500; }
+.wa-state.frozen { color: var(--confirmed, var(--dim)); border-color: currentColor; }
+.wa-state.live { color: var(--up, var(--dim)); border-color: currentColor; }
+.wa-state.unobserved { color: var(--faint); }
+
+.wa-count { font-size: 12px; margin-bottom: 6px; }
+.wa-empty { color: var(--dim); font-size: 13px; line-height: 1.6; padding: 10px 0; }
+
+.wa-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.wa-item { border: 1px solid var(--line-soft); border-radius: 8px; padding: 7px 10px; background: var(--panel); }
+.wa-item-head { display: flex; align-items: baseline; gap: 7px; flex-wrap: wrap; }
+.wa-kind { font-size: 11.5px; border-radius: 4px; padding: 1px 5px; border: 1px solid currentColor; color: var(--dim); }
+.wa-kind.k-plan { color: var(--up, var(--dim)); }
+.wa-kind.k-candidate { color: var(--dim); }
+.wa-kind.k-hold { color: var(--warn, var(--dim)); }
+.wa-code { font-size: 11.5px; color: var(--faint); font-family: var(--mono, monospace); }
+.wa-kinds { font-size: 11.5px; }
+.wa-gone { font-size: 11.5px; color: var(--falsified, var(--dim)); margin-left: auto; }
+
+.wa-why { margin: 4px 0 0; padding-left: 16px; font-size: 12.5px; color: var(--dim); line-height: 1.5; }
+.wa-why li { margin: 1px 0; }
+
+/* 当日曾经关注过 */
+.wa-ledger-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; font-size: 13px; }
+.wa-ledger-head .faint { font-size: 12px; margin-left: auto; }
+.wa-exit-reasons { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
+.wa-exit-chip { font-size: 11.5px; border: 1px solid var(--line-soft); border-radius: 4px; padding: 1px 5px; color: var(--dim); }
+
+.wa-led { border-bottom: 1px solid var(--line-soft); padding: 5px 0; }
+.wa-led > summary { list-style: none; cursor: pointer; display: flex; align-items: baseline; gap: 6px; font-size: 12.5px; }
+.wa-led > summary::-webkit-details-marker { display: none; }
+.wa-led-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+.wa-led-dot.on { background: var(--up, #22c55e); }
+.wa-led-dot.off { background: var(--faint); }
+.wa-led-state { font-size: 11.5px; }
+.wa-led-state.on { color: var(--up, var(--dim)); }
+.wa-led-state.off { color: var(--faint); }
+.wa-led-last { margin-left: auto; font-size: 11.5px; white-space: nowrap; }
+
+.wa-led-body { padding: 4px 0 4px 12px; }
+.wa-ep { margin-bottom: 5px; }
+.wa-ep-line { font-size: 12px; display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.wa-ep-tag { font-size: 11px; border-radius: 4px; padding: 0 5px; border: 1px solid currentColor; }
+.wa-ep-tag.in { color: var(--up, var(--dim)); }
+.wa-ep-tag.out { color: var(--falsified, var(--dim)); }
+
+.wa-foot { padding: 6px 14px; border-top: 1px solid var(--line-soft); font-size: 11.5px; }
+
+@media (max-width: 980px) {
+  .wa-body { grid-template-columns: 1fr; }
+  .wa-ledger { border-left: none; border-top: 1px solid var(--line-soft); }
+}
+
+/* 时段报告里的「该时段冻结的关注名单」（回看模式） */
+.wa-rev-note { font-size: 12px; margin: 2px 0 6px; }
+.wa-rev-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.wa-rev-item { border-top: 1px solid var(--line-soft); padding-top: 5px; }
+.wa-rev-item:first-child { border-top: none; padding-top: 0; }
+
+/* 聚焦观察（focus_watch）：剔除封死涨停，只看加速上涨 / 题材线引领 */
+.wa-focus { border-color: rgba(56, 189, 248, .45) !important; }
+.wa-focus-note { font-size: 12px; margin: 2px 0 6px; }
+.wa-focus-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.wa-focus-item { border-top: 1px solid var(--line-soft); padding-top: 5px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.wa-focus-item:first-child { border-top: none; padding-top: 0; }
+.wa-focus-item .wa-why { flex: 0 0 100%; margin-top: 0; }
+.wa-focus-signals { display: inline-flex; gap: 3px; }
+.wa-fs { font-size: 11px; border-radius: 4px; padding: 0 5px; border: 1px solid currentColor; white-space: nowrap; }
+.wa-fs.accel { color: var(--up, var(--dim)); }
+.wa-fs.lead { color: var(--warn, #f59e0b); }
+.wa-focus-chg { font-size: 12px; font-weight: 600; }
+.wa-focus-score { font-size: 11px; margin-left: auto; }
+.wa-focus-tag { font-size: 11px; border-radius: 4px; padding: 0 5px; border: 1px solid rgba(56, 189, 248, .55); color: #38bdf8; white-space: nowrap; }
+.wa-focus-toggle { margin-left: 8px; font-size: 11.5px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line-soft); background: transparent; color: var(--dim); cursor: pointer; }
+.wa-focus-toggle.on { color: #38bdf8; border-color: currentColor; }
+
+/* 关注卡片（聚焦关注 / 该时段关注名单 / 关注档案快照 共用；整卡可点 → 个股详情） */
+.wcards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 8px;
+  margin: 4px 0 8px;
+}
+.wcard {
+  display: flex; flex-direction: column; gap: 4px;
+  border: 1px solid var(--line-soft); border-radius: 8px;
+  padding: 7px 9px 6px; background: var(--panel);
+  transition: border-color .12s ease, background .12s ease;
+}
+.wcard.is-clickable { cursor: pointer; }
+.wcard.is-clickable:hover { border-color: var(--accent, #38bdf8); background: var(--panel2); }
+.wcard.is-clickable:focus-visible { outline: 2px solid var(--accent, #38bdf8); outline-offset: 1px; }
+.wcard.is-focus { border-color: rgba(56, 189, 248, .45); }
+.wcard-top { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; min-height: 18px; }
+.wcard-score { margin-left: auto; font-size: 11px; }
+.wcard-title { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.wcard-title b { font-size: 14px; color: var(--text); }
+.wcard-chg { margin-left: auto; font-size: 12.5px; font-weight: 600; font-family: var(--mono, monospace); }
+.wcard-chg.up { color: var(--up); }
+.wcard-chg.down { color: var(--down); }
+.wcard-why { list-style: none; margin: 2px 0 0; padding: 0; font-size: 11.5px; color: var(--dim); line-height: 1.45; }
+.wcard-why li { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.wcard-foot { display: flex; align-items: baseline; gap: 6px; margin-top: auto; font-size: 11px; }
+.wcard-kinds { font-size: 11px; }
+.wcard-go { margin-left: auto; color: var(--accent, #38bdf8); font-size: 11px; white-space: nowrap; opacity: .8; }
+.wcard.is-clickable:hover .wcard-go { opacity: 1; }
+.wcard .wa-gone { margin-left: 0; }
+.wa-tip { font-size: 11.5px; }
+
+/* 分组折叠：回踩确认 = 等待回踩确认的模板候选（常几十只）→ 默认折叠 */
+.wa-rev-groups { display: flex; flex-direction: column; gap: 4px; }
+.wa-rev-sub { font-size: 12px; margin-top: 4px; }
+.wa-fold { border: 1px solid var(--line-soft); border-radius: 8px; padding: 5px 8px; margin-top: 4px; background: var(--panel); }
+.wa-fold > summary { cursor: pointer; font-size: 12.5px; color: var(--text); list-style: none; }
+.wa-fold > summary::-webkit-details-marker { display: none; }
+.wa-fold > summary::before { content: '▸ '; color: var(--dim); }
+.wa-fold[open] > summary::before { content: '▾ '; }
+.wa-fold[open] > .wcards { margin-top: 8px; }
+
+/* ── D15-40：关注档案面板里嵌入选中的「时段结论」（冻结快照） ── */
+.wa-concl { margin: 4px 0 8px; }
+.wa-concl .sc-card { background: #0f1922; }
+.wa-concl .sc-headline { font-size: 14px; }
+.wa-concl .sc-cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.wa-concl-miss { font-size: 12px; padding: 3px 2px 6px; }

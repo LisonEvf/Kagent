@@ -25,6 +25,8 @@ EXPECTED_STAGES = [
     "action_prewarm",
     "evaluate",
     "candidate_radar",
+    "watch_archive",
+    "slot_conclusion",
     "invalidate_stops",
     "record_messages",
     "review_settle",

@@ -289,6 +289,14 @@ def create_app(store: MemoryStore, event_bus: EventBus,
     # 个股单票分析（P_STOCK_01）：一键分析 + 分析历史 + 自选持续观察
     app.include_router(stock_analysis_router)
     app.include_router(watch_router)
+    # 阶段关注档案：每个时段的「关注标的」冻结 + 进出场原因留痕（只读回看）
+    from kagent.live.api_watch_archive import router as watch_archive_router
+
+    app.include_router(watch_archive_router)
+    # 时段结论档案：每个时段「现在做什么/不做什么」的结论 + 冻结快照（只读回看）
+    from kagent.live.api_slot_conclusion import router as slot_conclusion_router
+
+    app.include_router(slot_conclusion_router)
     # 证伪档案：每条判断怎么结案的（只追加，可补录/修正）
     app.include_router(verdicts_router)
     # 复盘调权：归因 → 建议 → 人工确认 → 可回滚

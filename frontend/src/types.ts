@@ -595,6 +595,8 @@ export interface Bootstrap {
   verification: VerificationPlan
   timeline: TimelineNode[]
   risk: RiskBlock
+  /** 聚焦观察：剔除封死涨停后，只看加速上涨 / 题材线引领的标的（只读派生）。 */
+  focus?: FocusPayload
 }
 
 export interface KBar {
@@ -1232,6 +1234,8 @@ export interface ActionPayload {
   playbook?: Playbook
   /** 入场模板候选雷达（L1，只读；独立于观察池/自选） */
   candidate_radar?: CandidateRadar
+  /** 当前时段的结论（只读派生；回看时改读存档的冻结结论） */
+  slot_conclusion?: SlotConclusion | null
 }
 
 
@@ -2064,3 +2068,195 @@ export interface IndexTickPoint { t: string; p: number; avg: number }
 export interface IndexTickItem { code: string; name: string; points: IndexTickPoint[] }
 export interface IndexTickResponse { ok: boolean; as_of: string; items: Record<string, IndexTickItem> }
 
+// ───────── 阶段关注档案（/api/v2/watch-archive）─────────
+// 每个时段的「关注标的」在时段结束后冻结；进出留原因，供回看/反思。
+
+export interface WatchArchiveSnapshotItem {
+  code: string
+  name: string
+  kind: string
+  kinds: string[]
+  label: string
+  labels?: Record<string, string>
+  why: string[]
+  facts: Record<string, unknown>
+  state?: string
+  /** 是否属于「聚焦观察」（加速上涨 / 题材线引领，封死涨停为 false） */
+  focus?: boolean
+  focus_signals?: string[]
+  focus_why?: string[]
+  focus_score?: number
+}
+
+export interface WatchArchiveEpisode {
+  entered_at: string
+  entered_slot: string
+  entered_label: string
+  entered_why: string[]
+  exited_at: string | null
+  exited_slot: string | null
+  exit_reason: string | null
+  exit_reason_code: string | null
+  exit_reason_basis?: string
+  last_label?: string
+  last_state?: string
+}
+
+export interface WatchArchiveItem {
+  code: string
+  name: string
+  first_seen_at?: string
+  first_slot?: string
+  last_seen_at?: string
+  last_slot?: string
+  still_watched?: boolean
+  episodes: WatchArchiveEpisode[]
+  slots?: string[]
+}
+
+export interface WatchArchiveSlot {
+  id: string
+  label: string
+  time: string
+  state: 'live' | 'frozen' | 'unobserved'
+  opened_at?: string
+  first_observed_at?: string
+  last_observed_at?: string
+  frozen_at?: string | null
+  frozen_reason?: string | null
+  observations?: number
+  items: WatchArchiveSnapshotItem[]
+  summary?: { n: number; by_kind?: Record<string, number>; by_label?: Record<string, number> }
+}
+
+export interface WatchArchiveSummary {
+  date?: string
+  n_items: number
+  n_episodes: number
+  n_exited: number
+  n_still_watched: number
+  n_slots_observed: number
+  n_slots_frozen: number
+  exit_reason_counts: Record<string, number>
+  by_entered_label: Record<string, number>
+  note?: string
+}
+
+export interface WatchArchiveDay {
+  date: string
+  exists: boolean
+  slots: Record<string, WatchArchiveSlot>
+  slot_list: WatchArchiveSlot[]
+  slot_status: Array<{ id: string; label: string; time: string; state: string; n: number }>
+  items: Record<string, WatchArchiveItem>
+  events: Array<Record<string, unknown>>
+  summary: WatchArchiveSummary
+  current_slot?: string | null
+}
+
+export interface WatchArchiveDates {
+  dates: string[]
+  latest: string | null
+}
+
+// ───────── 时段结论（action.slot_conclusion / /api/v2/slot-conclusion）─────────
+// 当下结论：把 playbook / 门控 / 结构·情绪·量能 事实写成「现在做什么 / 不做什么」。
+// 每个时段结束后冻结存档，回看时读当时那份结论（不再看此刻的实时结论）。
+
+export interface SlotConclusionBasis {
+  k: string
+  v: string
+  note?: string
+}
+
+export interface SlotConclusion {
+  version?: number
+  slot: string
+  slot_label?: string
+  time?: string
+  date: string
+  at: string
+  /** 此刻可执行 / 下一交易日执行 */
+  scope?: string
+  trading?: boolean | null
+  verdict: string
+  /** attack | probe | confirm | hold | none | unknown */
+  tone: string
+  headline: string
+  /** 现在做 */
+  do: string[]
+  /** 现在不做 */
+  avoid: string[]
+  basis: SlotConclusionBasis[]
+  numbers?: Record<string, number | string | boolean | null>
+  note?: string
+}
+
+export interface SlotConclusionSlot {
+  id: string
+  label: string
+  time: string
+  state: 'live' | 'frozen' | 'unobserved'
+  opened_at?: string
+  first_observed_at?: string
+  last_observed_at?: string
+  frozen_at?: string | null
+  frozen_reason?: string | null
+  observations?: number
+  conclusion?: SlotConclusion | null
+  revisions?: Array<{ at: string; verdict: string; tone: string; headline: string }>
+}
+
+export interface SlotConclusionSlotStatus {
+  id: string
+  label: string
+  time: string
+  state: string
+  verdict?: string | null
+  headline?: string | null
+  frozen_at?: string | null
+}
+
+export interface SlotConclusionDay {
+  date: string
+  exists: boolean
+  slots: Record<string, SlotConclusionSlot>
+  slot_list: SlotConclusionSlot[]
+  slot_status: SlotConclusionSlotStatus[]
+  summary: {
+    n_slots_observed: number
+    n_slots_frozen: number
+    n_slots_live: number
+    by_slot: Record<string, string | null>
+  }
+}
+
+// ───────── 聚焦观察（bootstrap.focus，来自 kagent.live.focus_watch）─────────
+
+export interface FocusItem {
+  code: string
+  name: string
+  chg: number
+  close: number
+  /** 命中信号：accel=加速上涨，lead=题材线引领 */
+  signals: string[]
+  signal_labels: string[]
+  why: string[]
+  score: number
+  lines: Array<{ line_id: string; line_name: string; role: string; line_chg: number }>
+  facts: Record<string, number | boolean>
+}
+
+export interface FocusPayload {
+  as_of: string
+  items: FocusItem[]
+  summary: {
+    n: number
+    n_accel?: number
+    n_lead?: number
+    n_both?: number
+    n_scanned?: number
+    n_sealed_excluded?: number
+  }
+  note: string
+}

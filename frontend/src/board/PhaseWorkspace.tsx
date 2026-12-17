@@ -19,6 +19,7 @@ import type { Bootstrap } from '../types'
 import { PhaseReport } from './PhaseReport'
 import { ReviewReport } from './ReviewReport'
 import { PhaseJudgement } from './PhaseJudgement'
+import { useFocus } from './useFocus'
 import type { PhaseKey } from './usePhaseRecipe'
 
 export function PhaseWorkspace({
@@ -31,12 +32,20 @@ export function PhaseWorkspace({
   onEvidence: (j: import('../types').Judgement, tab?: import('../types').EvidenceTab) => void
 }) {
   const isReview = phase === 'close' || phase === 'offhours'
+  // 回看某个已结束时段时间节点时：上半区用「该时段冻结的关注档案 + 时段结论」
+  // （PhaseReport 里读 watch-archive / slot-conclusion），下半区是**此刻**的
+  // 「当前时段具体判断」——回看时不能混着显示，否则用户以为那也是当时冻结的。
+  // 回看时隐藏，返回实时恢复。
+  //
+  // 回看一律走 PhaseReport（含 close / 盘前节点）：ReviewReport 是「此刻的」复盘，
+  // 回看 close 时看的是当时冻结的时段结论，不能拿当前复盘顶替。
+  const reviewing = !!useFocus((s) => s.reviewKey)
 
   return (
     <div className="ws">
       {/* ── 上半区：随时段变化（复盘报告 / 时段报告） ── */}
       <section className="ws-top">
-        {isReview ? (
+        {isReview && !reviewing ? (
           <ReviewReport data={data} phase={phase} onEvidence={onEvidence} />
         ) : (
           <PhaseReport data={data} phase={phase} />
@@ -44,7 +53,7 @@ export function PhaseWorkspace({
       </section>
 
       {/* ── 下半区：当前时段的具体判断（持仓处置 / 建仓建议） ── */}
-      <PhaseJudgement data={data} phase={phase} />
+      {!reviewing && <PhaseJudgement data={data} phase={phase} />}
     </div>
   )
 }

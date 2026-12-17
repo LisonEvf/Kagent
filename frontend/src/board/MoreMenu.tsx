@@ -17,6 +17,7 @@ import { IconMore } from './Icons'
 
 export interface MoreActions {
   history: () => void
+  watchArchive: () => void
   review: () => void
   ivScan: () => void
   ivChart: () => void
@@ -131,6 +132,7 @@ export function MoreMenu({ actions }: { actions: MoreActions }) {
         <div ref={popRef} id="more-tools-menu" className="mm-pop" role="menu" aria-label="历史与工具" onKeyDown={onPopKeyDown}>
           <div className="mm-group" role="group" aria-label="回看">回看</div>
           {item('历史记忆', '回顾历史市场与判断（Ctrl+H）', actions.history, 'Ctrl+H')}
+          {item('关注档案', '每个时段的关注标的（冻结快照）+ 当时结论（做什么/不做什么）+ 为什么纳入 / 为什么退出', actions.watchArchive)}
           {item('历史复盘', '复核历史档案 → 判断今日延续还是变化', actions.review)}
           <div className="mm-group" role="group" aria-label="验证">验证</div>
           {item('区间扫描', '区间量价判断：全市场命中、按规则/标的可查', actions.ivScan)}

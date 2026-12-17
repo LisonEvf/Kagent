@@ -15,7 +15,7 @@
 
 import { useEffect, useState } from 'react'
 import { api } from '../api'
-import type { ActionPayload, Bootstrap, IndexQuote, IndexTickResponse, TradePlan } from '../types'
+import type { ActionPayload, Bootstrap, IndexQuote, IndexTickResponse, SlotConclusionDay, TradePlan, WatchArchiveSlot, WatchArchiveSnapshotItem } from '../types'
 import { pct, toneOf, yi } from '../format'
 import { useStore } from '../store/useStore'
 import { useStock } from './useStockCache'
@@ -23,6 +23,25 @@ import { Sparkline } from './Sparkline'
 import { PhaseExtras } from './PhaseExtras'
 import { SetupCandidates } from './SetupCandidates'
 import { RECIPES, type PhaseKey } from './usePhaseRecipe'
+import { useFocus } from './useFocus'
+import { WatchCard, kindsLabel, isPullbackWaiting } from '../components/WatchCard'
+import { SlotConclusionCard } from './SlotConclusion'
+
+/** 回看节点 id → 时段标签（与 watch_archive 的时段一致） */
+const REVIEW_LABEL: Record<string, string> = {
+  premarket: '盘前归因', auction: '竞价验证', open30: '开盘 30 分钟',
+  intraday: '盘中监控', t_window: '尾盘', close: '收盘复盘',
+}
+
+/** 回看时各时段的一句话目的（不拿 close 的 goal 去套盘前） */
+const REVIEW_GOAL: Record<string, string> = {
+  premarket: '盘前定调：看隔夜消息与竞价前的预案',
+  auction: '竞价验证：决定今天开不开仓、开多大',
+  open30: '开盘 30 分钟：验证抱团是否延续，决定加仓还是撤退',
+  intraday: '盘中监控：盯风格切换与持仓止损',
+  t_window: '尾盘收尾：决定留不留过夜',
+  close: '收盘复盘：复盘今天，改进明天',
+}
 
 /** phase → action.windows 的 id（offhours 归到 close） */
 const PHASE_WIN: Record<string, string> = {
@@ -82,9 +101,19 @@ function TargetCard({ code, kind, plan, hold, canOpenNow = true }: {
   const avg = pts.map((p) => p.avg)
   const name = plan?.name ?? hold?.name ?? detail?.name ?? code
   const chg = plan?.chg ?? (q ? q.chg : undefined)
+  const openDetail = () => useFocus.getState().openStock(code, name)
 
   return (
-    <div className={`tcard ${kind}`}>
+    <div
+      className={`tcard ${kind}`}
+      role="button"
+      tabIndex={0}
+      onClick={openDetail}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDetail() }
+      }}
+      title={`${name} ${code} · 点击进入个股详情`}
+    >
       <div className="tc-head">
         <span className="tc-name">{name}</span>
         <span className="tc-code">{code}</span>
@@ -149,6 +178,30 @@ function TargetCard({ code, kind, plan, hold, canOpenNow = true }: {
 export function PhaseReport({ data, phase }: { data: Bootstrap; phase: PhaseKey }) {
   const action: ActionPayload | null = useStore((s) => s.action)
   const tick = useIndexTick()
+  const reviewKey = useFocus((s) => s.reviewKey)
+  const reviewDay = useFocus((s) => s.reviewDay)
+  /** 回看模式：该时段冻结的关注档案（而不是此刻的实时名单）。 */
+  const [archSlot, setArchSlot] = useState<WatchArchiveSlot | null | undefined>(undefined)
+  useEffect(() => {
+    if (!reviewKey) { setArchSlot(undefined); return }
+    let alive = true
+    setArchSlot(undefined)
+    api.watchArchive(reviewDay || data.meta.trade_date)
+      .then((d) => { if (alive) setArchSlot(d.slots?.[reviewKey] ?? null) })
+      .catch(() => { if (alive) setArchSlot(null) })
+    return () => { alive = false }
+  }, [reviewKey, reviewDay, data.meta.trade_date])
+  /** 回看模式：该时段冻结的结论档案（不是此刻的 slot_conclusion）。 */
+  const [archConcl, setArchConcl] = useState<SlotConclusionDay | null | undefined>(undefined)
+  useEffect(() => {
+    if (!reviewKey) { setArchConcl(undefined); return }
+    let alive = true
+    setArchConcl(undefined)
+    api.slotConclusion(reviewDay || data.meta.trade_date)
+      .then((d) => { if (alive) setArchConcl(d) })
+      .catch(() => { if (alive) setArchConcl(null) })
+    return () => { alive = false }
+  }, [reviewKey, reviewDay, data.meta.trade_date])
   const b = data.market.breadth
   const liq = data.market.liquidity
   const win = (action?.windows ?? []).find((w) => w.id === PHASE_WIN[phase]) ?? action?.windows?.[0]
@@ -158,51 +211,226 @@ export function PhaseReport({ data, phase }: { data: Bootstrap; phase: PhaseKey 
   // 剧本不允许开仓（HOLD_ONLY / 预算 0）时，计划只能标「观察位」——
   // 不能继续拿 actionability 的「可买」当买入信号（D15-30）。
   const canOpenNow = pb ? (pb.can_open_new !== false && (pb.max_total ?? 0) > 0) : true
-  const label = RECIPES[phase]?.label ?? phase
+  const label = (reviewKey ? REVIEW_LABEL[reviewKey] : undefined) ?? RECIPES[phase]?.label ?? phase
   const indexes = data.market.indexes ?? []
   // 没有计划/持仓时：从观察池 L2 + 龙头里取几只当「现在盯这些」
   const fallback = [...(data.watchlist.L2 ?? []), ...(data.market.leaders ?? [])]
     .filter((x, i, a) => x.code && a.findIndex((y) => y.code === x.code) === i)
     .slice(0, 4)
+  // 回看档案：聚焦排最前；「回踩确认」是等回踩的模板候选（常几十只）→ 折叠成一组，
+  // 其余标签照常以卡片展示。全部卡片可点 → 个股详情（openStock 会自动清掉回看态）。
+  const revItems = archSlot?.items ?? []
+  const revFocus = revItems.filter((it) => it.focus)
+  const revRest = revItems.filter((it) => !it.focus)
+  const revPullback = revRest.filter((it) => isPullbackWaiting(it))
+  const revOther = revRest.filter((it) => !isPullbackWaiting(it))
+  const archiveCard = (it: WatchArchiveSnapshotItem) => {
+    const rawChg = it.facts?.chg
+    return (
+      <WatchCard
+        key={it.code}
+        code={it.code}
+        name={it.name}
+        label={it.label}
+        kinds={kindsLabel(it.kinds)}
+        chg={typeof rawChg === 'number' ? rawChg : null}
+        why={it.focus && it.focus_why?.length ? it.focus_why : it.why}
+        focus={it.focus}
+        focusSignals={it.focus_signals}
+        score={it.focus_score}
+        onClick={() => useFocus.getState().openStock(it.code, it.name)}
+      />
+    )
+  }
+
+  // 时段结论：实时读 action.slot_conclusion；回看读该时段冻结的存档（当时的那份）。
+  // 「三档预案」节点没有对应的时段档案，不套用这套结论。
+  const isSlotReview = !!reviewKey && reviewKey in REVIEW_LABEL
+  const liveConcl = reviewKey ? null : (action?.slot_conclusion ?? null)
+  const archSlotConcl = isSlotReview ? archConcl?.slots?.[reviewKey] : undefined
+  const shownConcl = isSlotReview ? (archSlotConcl?.conclusion ?? null) : liveConcl
+  // 回看时的目的 / 时间取该时段自己的（盘前映射 offhours 时不能套 close 的 goal/time）
+  const goalText = reviewKey
+    ? (REVIEW_GOAL[reviewKey] ?? win?.goal ?? data.phase.note)
+    : (win?.goal ?? data.phase.note)
+  const timeText = reviewKey
+    ? (archSlot?.time ?? archConcl?.slots?.[reviewKey]?.time ?? win?.time)
+    : win?.time
 
   return (
     <div className="phrep">
       <div className="phrep-head">
         <span className="phrep-tag">{label} · 阶段报告</span>
-        <b className="phrep-goal">{win?.goal ?? data.phase.note}</b>
-        <span className="faint">{win?.time}</span>
+        <b className="phrep-goal">{goalText}</b>
+        <span className="faint">{timeText}</span>
         <span className="grow" />
-        <span className="phrep-kv">涨 <b className="up">{b.up}</b> / 跌 <b className="down">{b.down}</b></span>
-        <span className="phrep-kv">涨停 <b className="up">{b.limit_up}</b> · 跌停 <b className="down">{b.limit_down}</b></span>
-        <span className="phrep-kv">成交 <b>{yi(liq?.amount_yi)}</b> · {liq?.ratio?.toFixed(2)}x</span>
+        {!reviewKey && (
+          <>
+            <span className="phrep-kv">涨 <b className="up">{b.up}</b> / 跌 <b className="down">{b.down}</b></span>
+            <span className="phrep-kv">涨停 <b className="up">{b.limit_up}</b> · 跌停 <b className="down">{b.limit_down}</b></span>
+            <span className="phrep-kv">成交 <b>{yi(liq?.amount_yi)}</b> · {liq?.ratio?.toFixed(2)}x</span>
+          </>
+        )}
+        {reviewKey && shownConcl?.numbers && (
+          <>
+            <span className="phrep-kv">当时 涨 <b className="up">{shownConcl.numbers.up ?? '—'}</b> / 跌 <b className="down">{shownConcl.numbers.down ?? '—'}</b></span>
+            <span className="phrep-kv">涨停 <b className="up">{shownConcl.numbers.limit_up ?? '—'}</b> · 跌停 <b className="down">{shownConcl.numbers.limit_down ?? '—'}</b></span>
+            <span className="phrep-kv">
+              成交 <b>{shownConcl.numbers.liquidity_amount_yi != null ? yi(Number(shownConcl.numbers.liquidity_amount_yi)) : '—'}</b>
+              {' · '}{shownConcl.numbers.liquidity_ratio != null ? Number(shownConcl.numbers.liquidity_ratio).toFixed(2) : '—'}x
+            </span>
+          </>
+        )}
       </div>
 
-      <div className="phrep-cols">
-        <div className="phrep-do">
-          <h5><i className="pdot do" />现在做什么</h5>
-          <ul>{(win?.do ?? []).map((d) => <li key={d}>{d}</li>)}</ul>
-          <h5><i className="pdot no" />现在不做什么</h5>
-          <ul className="avoid">{(win?.avoid ?? []).map((d) => <li key={d}>{d}</li>)}</ul>
+      {/* 时段结论：结合当下 playbook / 门控 / 结构·情绪·量能 的「现在做什么/不做什么」。
+          回看时只显示该时段冻结的结论，不回退到此刻的实时结论。 */}
+      {shownConcl && (
+        <SlotConclusionCard
+          conclusion={shownConcl}
+          archive={archSlotConcl ?? null}
+          review={!!reviewKey}
+        />
+      )}
+      {reviewKey && !isSlotReview && (
+        <div className="sc-empty faint">「三档预案」不属于时段结论档案（只存档 6 个时段），此处不显示实时结论。</div>
+      )}
+      {isSlotReview && archConcl === undefined && (
+        <div className="sc-empty faint">读取该时段结论档案…</div>
+      )}
+      {isSlotReview && archConcl === null && (
+        <div className="sc-empty faint">该日没有时段结论档案（或读取失败）——不会用此刻的结论代替当时。</div>
+      )}
+      {isSlotReview && archConcl && !archConcl.exists && (
+        <div className="sc-empty faint">该日没有时段结论档案（当天没有被观测 / 早于「时段结论」上线）。</div>
+      )}
+      {isSlotReview && archConcl && archConcl.exists && !shownConcl && (
+        <div className="sc-empty faint">
+          该时段没有存档结论：当时这个时段没有被观测（或早于「时段结论」上线）。不会用「此刻」的结论冒充当时。
         </div>
-        <div className="phrep-look">
-          <h5>关键读数 · 对照目标</h5>
-          {(win?.look ?? []).map((l) => (
-            <div className="lookrow" key={l.k}>
-              <span className="lk">{l.k}</span>
-              <b className="lv">{l.v}</b>
-              <span className="lt">{l.target}</span>
+      )}
+
+      {!reviewKey && (
+        <div className="phrep-cols">
+          <details className="phrep-do sc-rules">
+            <summary>
+              时段规则底稿 <span className="faint">· 通用阈值清单，仅对照（按上面的结论执行）</span>
+            </summary>
+            <h5><i className="pdot do" />规则清单 · 该做什么</h5>
+            <ul>{(win?.do ?? []).map((d) => <li key={d}>{d}</li>)}</ul>
+            <h5><i className="pdot no" />规则清单 · 不做什么</h5>
+            <ul className="avoid">{(win?.avoid ?? []).map((d) => <li key={d}>{d}</li>)}</ul>
+          </details>
+          <div className="phrep-look">
+            <h5>关键读数 · 对照目标</h5>
+            {(win?.look ?? []).map((l) => (
+              <div className="lookrow" key={l.k}>
+                <span className="lk">{l.k}</span>
+                <b className="lv">{l.v}</b>
+                <span className="lt">{l.target}</span>
+              </div>
+            ))}
+            {(!win || (win.look ?? []).length === 0) && <div className="cmp-empty">该时段暂无关键读数</div>}
+            <div className="lookrow faint">
+              <span className="lk">宽度</span>
+              <b className="lv">上涨 {Math.round((b.up_ratio ?? 0) * 100)}% · 中位 {pct(b.median)}</b>
+              <span className="lt">炸板率 {b.fail_rate != null ? `${Math.round(b.fail_rate * 100)}%` : '—'}</span>
             </div>
-          ))}
-          {(!win || (win.look ?? []).length === 0) && <div className="cmp-empty">该时段暂无关键读数</div>}
-          <div className="lookrow faint">
-            <span className="lk">宽度</span>
-            <b className="lv">上涨 {Math.round((b.up_ratio ?? 0) * 100)}% · 中位 {pct(b.median)}</b>
-            <span className="lt">炸板率 {b.fail_rate != null ? `${Math.round(b.fail_rate * 100)}%` : '—'}</span>
           </div>
         </div>
-      </div>
+      )}
 
-      {(holdings.length > 0 || plans.length > 0 || fallback.length > 0) && (
+      {/* 聚焦观察：剔除封死涨停，只看加速上涨 / 题材线引领的标的（只读派生） */}
+      {!reviewKey && data.focus && (
+        <div className="phrep-targets wa-focus" aria-label="聚焦关注">
+          <h5>
+            聚焦关注
+            <span className="faint">封死涨停不进聚焦 · 只看加速上涨 / 题材线引领</span>
+          </h5>
+          <div className="wa-focus-note faint">
+            观察名单 {data.focus.summary?.n_scanned ?? 0} 只 · 封死涨停剔除{' '}
+            {data.focus.summary?.n_sealed_excluded ?? 0} 只 · 聚焦 {data.focus.summary?.n ?? 0} 只
+            （加速 {data.focus.summary?.n_accel ?? 0} · 引领 {data.focus.summary?.n_lead ?? 0}）
+          </div>
+          {(data.focus.items?.length ?? 0) === 0 ? (
+            <div className="cmp-empty">此刻没有满足「加速上涨 / 题材线引领」的观察标的。</div>
+          ) : (
+            <div className="wcards">
+              {data.focus.items.map((f) => (
+                <WatchCard
+                  key={f.code}
+                  code={f.code}
+                  name={f.name}
+                  chg={f.chg}
+                  why={f.why}
+                  focus
+                  focusSignals={f.signals}
+                  score={f.score}
+                  onClick={() => useFocus.getState().openStock(f.code, f.name)}
+                />
+              ))}
+            </div>
+          )}
+          <div className="faint wa-focus-note">{data.focus.note}</div>
+        </div>
+      )}
+
+      {reviewKey && (
+        <div className="phrep-targets wa-rev-arch" aria-label="该时段冻结的关注名单">
+          <h5>
+            该时段的关注名单
+            <span className="faint">
+              {archSlot === undefined
+                ? '读取关注档案…'
+                : archSlot === null
+                  ? '该时段没有关注档案'
+                  : archSlot.state === 'frozen'
+                    ? `已冻结 ${archSlot.frozen_at ? String(archSlot.frozen_at).slice(11, 16) : ''} · ${archSlot.items?.length ?? 0} 只 · 当时冻结的那一份`
+                    : `进行中 · 尚未冻结 · ${archSlot.items?.length ?? 0} 只 · 时段结束后自动固定`}
+            </span>
+          </h5>
+          {archSlot && (
+            <div className="wa-rev-note faint">
+              {archSlot.state === 'frozen'
+                ? <>回看用<b>冻结快照</b>，不随新观察变化。实时名单请点「返回实时」。</>
+                : <>当前时段还在进行：这份名单<b>尚未冻结</b>，会随观察更新；时段结束后固定。</>}
+            </div>
+          )}
+          {archSlot && (archSlot.items?.length ?? 0) === 0 && (
+            <div className="cmp-empty">这个时段当时没有关注标的。</div>
+          )}
+          {archSlot && (archSlot.items?.length ?? 0) > 0 && (
+            <div className="wa-rev-groups">
+              {revFocus.length > 0 && (
+                <>
+                  <div className="wa-rev-sub faint">聚焦 · 加速 / 题材线引领 {revFocus.length} 只</div>
+                  <div className="wcards">{revFocus.map(archiveCard)}</div>
+                </>
+              )}
+              {revOther.length > 0 && (
+                <>
+                  <div className="wa-rev-sub faint">其他关注 {revOther.length} 只</div>
+                  <div className="wcards">{revOther.map(archiveCard)}</div>
+                </>
+              )}
+              {revPullback.length > 0 && (
+                <details className="wa-fold" key={`pb-${reviewKey}`}>
+                  <summary>
+                    回踩确认（等待回踩确认）· {revPullback.length} 只
+                    <span className="faint"> · 点击展开/收起</span>
+                  </summary>
+                  <div className="wcards">{revPullback.map(archiveCard)}</div>
+                </details>
+              )}
+            </div>
+          )}
+          {archSlot === null && (
+            <div className="cmp-empty">该时段没有被观测过，所以没有保留下来的关注名单（没观测 ≠ 没有关注标的）。</div>
+          )}
+        </div>
+      )}
+
+      {!reviewKey && (holdings.length > 0 || plans.length > 0 || fallback.length > 0) && (
         <div className="phrep-targets">
           <h5>现在盯这些标的 <span className="faint">分时缩略图 + 关键点位</span></h5>
           <div className="phrep-grid">
@@ -224,7 +452,7 @@ export function PhaseReport({ data, phase }: { data: Bootstrap; phase: PhaseKey 
       )}
 
       {/* D15-30：入场模板命中 / 同主线候选（所有时段可见；仅候选，待盘中确认） */}
-      <SetupCandidates action={action} limit={6} />
+      {!reviewKey && <SetupCandidates action={action} limit={6} />}
 
       <div className="phrep-index">
         <h5>大盘分时 <span className="faint">点击板块/个股区看个股分时；指数缩略图 60s 刷新</span></h5>
@@ -233,7 +461,7 @@ export function PhaseReport({ data, phase }: { data: Bootstrap; phase: PhaseKey 
         </div>
       </div>
 
-      {phase === 'auction' && <PhaseExtras data={data} phase={phase} />}
+      {!reviewKey && phase === 'auction' && <PhaseExtras data={data} phase={phase} />}
     </div>
   )
 }

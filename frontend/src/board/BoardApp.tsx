@@ -44,6 +44,7 @@ import { AttentionModal } from '../components/AttentionModal'
 import { LlmSettings } from '../components/LlmSettings'
 import { HistoryPage } from '../components/HistoryPage'
 import { AlertHistory } from '../components/AlertHistory'
+import { WatchArchivePanel } from '../components/WatchArchivePanel'
 import { VerdictLedger } from '../components/VerdictLedger'
 import { WeightPanel } from '../components/WeightPanel'
 import { AdvisorPanel } from '../components/AdvisorPanel'
@@ -160,6 +161,7 @@ export default function App() {
   /** 无焦点敲数字唤起搜索时带进弹层的首字；点「搜索」按钮时清空 */
   const [searchSeed, setSearchSeed] = useState('')
   const [showHistory, setShowHistory] = useState(false)
+  const [showWatchArchive, setShowWatchArchive] = useState(false)
   const [showLedger, setShowLedger] = useState(false)
   const [showWeights, setShowWeights] = useState(false)
   const [showAdvisors, setShowAdvisors] = useState(false)
@@ -419,6 +421,7 @@ export default function App() {
         barRef={barRef}
         more={{
           history: () => setShowHistory(true),
+          watchArchive: () => setShowWatchArchive(true),
           review: () => setShowReview(true),
           ivScan: () => setShowIvScan(true),
           ivChart: () => { setIvChartCode(''); setShowIvChart(true) },
@@ -578,6 +581,15 @@ export default function App() {
 
       {/* ─────── 浮层（暂时沿用旧组件，PR2–PR5 逐个迁走） ─────── */}
       {showLedger && <VerdictLedger onClose={() => setShowLedger(false)} />}
+        {showWatchArchive && (
+          <WatchArchivePanel
+            onClose={() => setShowWatchArchive(false)}
+            onOpenStock={(code, name) => {
+              setShowWatchArchive(false)
+              openInStage(code, name)
+            }}
+          />
+        )}
       {showWeights && <WeightPanel onClose={() => setShowWeights(false)} />}
       {showAdvisors && <AdvisorPanel onClose={() => setShowAdvisors(false)} />}
       {showReview && <ReviewPanel onClose={() => setShowReview(false)} />}

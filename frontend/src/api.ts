@@ -1,6 +1,6 @@
 /** 后端 API 客户端（/api/v2，经 Vite proxy 到 FastAPI）。 */
 
-import type { ActionPayload, AnalysisState, AuctionPayload, Bootstrap, DecisionAction, FillsResponse, HistoryDayDetail, HistoryStats, HistoryTimeline, Judgement, MarketSlice, PaperAccount, AnalysisSummary, AnalysisTrace, StockAnalysis, StockAnalysisJob, StockAnalysisLatest, StockDetail, TickPayload, IndexTickResponse, TradeTypesPayload, WatchList, IvDayResponse, IvStockResponse, IvStatusResponse, IvScanMetaResponse, IvChartResponse, IvInferResponse, VolStructureResponse } from './types'
+import type { ActionPayload, AnalysisState, AuctionPayload, Bootstrap, DecisionAction, FillsResponse, HistoryDayDetail, HistoryStats, HistoryTimeline, Judgement, MarketSlice, PaperAccount, AnalysisSummary, AnalysisTrace, StockAnalysis, StockAnalysisJob, StockAnalysisLatest, StockDetail, TickPayload, IndexTickResponse, TradeTypesPayload, WatchList, IvDayResponse, IvStockResponse, IvStatusResponse, IvScanMetaResponse, IvChartResponse, IvInferResponse, VolStructureResponse, WatchArchiveDay, WatchArchiveDates, SlotConclusionDay } from './types'
 
 const TIMEOUT_MS = 20000
 // 个股分析相关请求走更长的超时：它们是**轮询**而不是长调用，
@@ -1002,5 +1002,27 @@ export const api = {
     coverage_note?: string
   }> {
     return request(`/api/v2/iv/chart/${encodeURIComponent(code)}/days?limit=${limit}`)
+  },
+
+  /** 阶段关注档案：某日分时段冻结的关注名单 + 当日曾关注名单（含进退原因） */
+  watchArchive(date?: string): Promise<WatchArchiveDay> {
+    const q = date ? `?date=${encodeURIComponent(date)}` : ''
+    return request<WatchArchiveDay>(`/api/v2/watch-archive${q}`)
+  },
+
+  /** 有档案的日期（最近优先） */
+  watchArchiveDates(): Promise<WatchArchiveDates> {
+    return request<WatchArchiveDates>('/api/v2/watch-archive/dates')
+  },
+
+  /** 时段结论档案：某日分时段冻结的「现在做什么 / 不做什么」结论 */
+  slotConclusion(date?: string): Promise<SlotConclusionDay> {
+    const q = date ? `?date=${encodeURIComponent(date)}` : ''
+    return request<SlotConclusionDay>(`/api/v2/slot-conclusion${q}`)
+  },
+
+  /** 有时段结论档案的日期（最近优先） */
+  slotConclusionDates(): Promise<{ dates: string[]; latest: string | null }> {
+    return request('/api/v2/slot-conclusion/dates')
   },
 }

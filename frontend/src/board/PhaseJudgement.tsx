@@ -89,7 +89,9 @@ export function PhaseJudgement({ data, phase }: {
     })
   }
 
-  const constraint = (win?.do ?? []).slice(0, 2)
+  // 时段结论（slot_conclusion）优先：它是结合当下 playbook / 门控 / 量能的结论，
+  // 比 action.windows 的通用规则清单更贴近「此刻该做什么」。
+  const constraint = (action?.slot_conclusion?.do ?? win?.do ?? []).slice(0, 2)
 
   return (
     <section className="pjudge">
@@ -150,7 +152,7 @@ export function PhaseJudgement({ data, phase }: {
 
       {rows.length > 0 && constraint.length > 0 && (
         <div className="pj-constraint">
-          <span className="k">本时段约束</span>
+          <span className="k">本时段结论</span>
           {constraint.map((c) => <span className="c" key={c}>· {c}</span>)}
         </div>
       )}

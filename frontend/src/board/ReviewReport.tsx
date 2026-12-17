@@ -19,6 +19,8 @@ import { pct, yi } from '../format'
 import { actionWord } from './judgeWords'
 import { PhaseExtras } from './PhaseExtras'
 import { MinuteReview } from './MinuteReview'
+import { useStore } from '../store/useStore'
+import { SlotConclusionCard } from './SlotConclusion'
 import type { PhaseKey } from './usePhaseRecipe'
 
 const STATUS_LABEL: Record<string, string> = {
@@ -54,6 +56,8 @@ export function ReviewReport({
   // undefined = 还没手动点过（跟随数据第一条）；null = 用户把第一条也收起了。
   const [openId, setOpenId] = useState<string | null | undefined>(undefined)
   const [showAllSettles, setShowAllSettles] = useState(false)
+  // 复盘阶段（收盘 / 盘前）的时段结论：同样是「现在做什么 / 不做什么」的结论化提示。
+  const action = useStore((s) => s.action)
 
   useEffect(() => {
     let alive = true
@@ -93,6 +97,9 @@ export function ReviewReport({
           </div>
         ) : null}
       </div>
+
+      {/* ①.2 时段结论：收盘 / 盘前的「现在做什么 / 不做什么」（实时结论，时段结束冻结） */}
+      {action?.slot_conclusion && <SlotConclusionCard conclusion={action.slot_conclusion} />}
 
       <div className="rv-tiles">
         <div className="rv-tile"><span className="k">涨停 / 跌停</span><b><span className="up">{b.limit_up}</span> / <span className="down">{b.limit_down}</span></b></div>

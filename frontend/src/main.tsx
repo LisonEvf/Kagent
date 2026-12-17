@@ -7,6 +7,7 @@ import './theme-v5.css'
 import './theme-v6.css'
 import './minute-review.css'
 import './volume-structure.css'
+import './watch-archive.css'
 import App from './board/BoardApp.tsx'
 
 createRoot(document.getElementById('root')!).render(
