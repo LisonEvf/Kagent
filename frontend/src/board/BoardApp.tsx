@@ -157,6 +157,8 @@ export default function App() {
   }
   const [showAlertHistory, setShowAlertHistory] = useState(false)
   const [showSearch, setShowSearch] = useState(false)
+  /** 无焦点敲数字唤起搜索时带进弹层的首字；点「搜索」按钮时清空 */
+  const [searchSeed, setSearchSeed] = useState('')
   const [showHistory, setShowHistory] = useState(false)
   const [showLedger, setShowLedger] = useState(false)
   const [showWeights, setShowWeights] = useState(false)
@@ -327,14 +329,27 @@ export default function App() {
         setShowHistory(true)
       }
       if (e.key === 'Escape') {
+        // 搜索浮层自己会按 Esc 关闭；别让同一按再触发「退出个股」把下层也掀了
+        if (showSearch) return
         const st = useFocus.getState()
         if (st.mode === 'stock') { st.showBoard(); return }
         setShowHistory(false)
       }
+      // 光标不在任何输入框里时直接敲数字 → 唤起全市场搜索浮层，数字自动带进去。
+      // 这是行情软件的「直接输代码」习惯；正在输入时绝不抢（input/textarea/select/可编辑区）。
+      if (!mod && !e.altKey && !e.isComposing && !showSearch && /^[0-9]$/.test(e.key)) {
+        const el = e.target instanceof HTMLElement ? e.target : null
+        const typing = Boolean(el && (el.isContentEditable || el.closest('input, textarea, select, [contenteditable]')))
+        if (!typing) {
+          e.preventDefault()
+          setSearchSeed(e.key)
+          setShowSearch(true)
+        }
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [openSettings])
+  }, [openSettings, showSearch])
 
   useEffect(() => {
     const mq = window.matchMedia('(max-width: 1439px)')
@@ -399,7 +414,7 @@ export default function App() {
         onOpenSettings={() => void openSettings()}
         onOpenAlerts={() => setShowAlertHistory(true)}
         unseenAlerts={unseenAlerts}
-        onOpenSearch={() => setShowSearch(true)}
+        onOpenSearch={() => { setSearchSeed(''); setShowSearch(true) }}
         desktop={desktop}
         barRef={barRef}
         more={{
@@ -639,7 +654,11 @@ export default function App() {
       )}
 
       {showSearch && (
-        <StockSearch onClose={() => setShowSearch(false)} onPick={(c, n) => { setShowSearch(false); openInStage(c, n) }} />
+        <StockSearch
+          initialQuery={searchSeed}
+          onClose={() => setShowSearch(false)}
+          onPick={(c, n) => { setShowSearch(false); openInStage(c, n) }}
+        />
       )}
 
       {toast && <div className="toast" onClick={clearToast}>{toast}</div>}

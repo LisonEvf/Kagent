@@ -15,13 +15,19 @@
  * - **Esc 关闭**：统一在这里挂，避免每个弹窗各写一份且容易漏。
  */
 
-import { useEffect, type RefObject } from 'react'
+import { useEffect, useRef, type RefObject } from 'react'
 
 export function useDismiss(
   ref: RefObject<HTMLElement | null>,
   onClose: () => void,
   enabled = true,
 ) {
+  // onClose 多是父级的 inline 箭头；若把它放进 effect 依赖，看板每秒几次
+  // 重渲染就会不停 detach/attach 监听，恰好按 Esc 时可能落在空档里。
+  // 用 ref 取最新回调，监听只随 ref/enabled 挂一次。
+  const closeRef = useRef(onClose)
+  useEffect(() => { closeRef.current = onClose })
+
   useEffect(() => {
     if (!enabled) return
     const el = ref.current
@@ -38,7 +44,7 @@ export function useDismiss(
     const onClick = (e: MouseEvent) => {
       if (e.target === el && downOnOverlay) {
         e.stopPropagation()
-        onClose()
+        closeRef.current()
       }
       downOnOverlay = false
     }
@@ -46,7 +52,7 @@ export function useDismiss(
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation()
-        onClose()
+        closeRef.current()
       }
     }
 
@@ -58,5 +64,5 @@ export function useDismiss(
       el.removeEventListener('click', onClick)
       window.removeEventListener('keydown', onKey)
     }
-  }, [ref, onClose, enabled])
+  }, [ref, enabled])
 }

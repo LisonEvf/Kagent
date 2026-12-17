@@ -6,6 +6,9 @@
  *
  * 新版直接调 `/api/v2/search`（后端用快照里全 A 5579 只的 code/name 匹配），
  * 200ms 防抖；↑↓ 选择、Enter 打开首条、Esc 关闭。
+ *
+ * 光标不在输入框时直接在页面上敲数字，也会唤起本浮层（BoardApp 全局监听）：
+ * 敲下的首字经 initialQuery 带入，输入框自动聚焦，后续数字照常敲进来。
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -25,11 +28,13 @@ interface Hit {
   kind?: 'stock' | 'etf'
 }
 
-export function StockSearch({ onPick, onClose }: {
+export function StockSearch({ initialQuery = '', onPick, onClose }: {
+  /** 无焦点直接敲数字时带进来的首字（光标停在末尾，继续敲即可） */
+  initialQuery?: string
   onPick: (code: string, name: string) => void
   onClose: () => void
 }) {
-  const [q, setQ] = useState('')
+  const [q, setQ] = useState(initialQuery)
   const [hits, setHits] = useState<Hit[]>([])
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(false)
@@ -39,7 +44,13 @@ export function StockSearch({ onPick, onClose }: {
   const panelRef = useRef<HTMLDivElement | null>(null)
   useDismiss(panelRef, onClose)
 
-  useEffect(() => { inputRef.current?.focus() }, [])
+  useEffect(() => {
+    const el = inputRef.current
+    if (!el) return
+    el.focus()
+    // 带进来的数字是「已经敲下的那一个字」，光标必须接在它后面
+    if (el.value) el.setSelectionRange(el.value.length, el.value.length)
+  }, [])
 
   // 200ms 防抖查询（每次输入都打接口会抖）
   useEffect(() => {
