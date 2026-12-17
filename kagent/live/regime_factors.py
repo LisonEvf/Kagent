@@ -68,8 +68,16 @@ def consecutive_limit_ups(bars: list[float], code: str, name: str) -> int:
     """
     from kagent.strategy.regime_measure import trailing_limit_up_count
 
-    return trailing_limit_up_count(
-        bars, lambda prev, cur: is_limit_up_close(code, name, prev, cur))
+    # 与 history_dataset.streak_max / 快照 ``is_limit_up`` 共用 data.limit_rules：
+    # actionability.is_limit_up_close 的容差/护栏不同，全历史对照有 38 天连板不一致
+    # （尤其 ST、20cm、复权价的 1~3 分钱差）。「是不是涨停」只认这一张表。
+    from kagent.data.limit_rules import is_limit_up
+
+    def _is_limit(prev: float, cur: float) -> bool:
+        chg = (cur / prev - 1) * 100 if prev else 0.0
+        return is_limit_up(code, name, chg, pre_close=prev, close=cur)
+
+    return trailing_limit_up_count(bars, _is_limit)
 
 
 def max_streak_detail(rows: list[dict], client, sample: int | None = None) -> dict:
@@ -90,7 +98,9 @@ def max_streak_detail(rows: list[dict], client, sample: int | None = None) -> di
     for r in pool:
         code = bare_code(str(r["code"]))
         try:
-            kl = client.stock_kline(market_of(code), code, PERIOD.DAILY, start=0, count=15)
+            # 15 根只够数 14 连板；真实历史里出现过 18 连板，live 会被截在 14
+            # （W2 全历史对照 2026-01-20~23 实锤）。必须比 history 的 MAX_BOARDS=20 更宽。
+            kl = client.stock_kline(market_of(code), code, PERIOD.DAILY, start=0, count=60)
         except Exception as exc:  # noqa: BLE001 - 单只失败不影响整体
             from kagent.runtime import faults as _faults
             _faults.record('silent.live.regime_factors:111', exc, kind="degraded")
@@ -145,7 +155,9 @@ def concept_persistence(snap: dict, client, top_n: int = PERSIST_TOP_N,
             boards.append((code, str(c.get("name") or ""), float(c.get("chg") or 0.0)))
     if len(boards) < 10:
         return None
-    boards.sort(key=lambda t: -t[2])
+    # 同步固定并列名次的次序（否则 live 的浮点噪声 / history 的字典序会让
+    # top40 或 top20% 的边界票在不同进程里换人，W2 全历史对照实测 21 天漂移）。
+    boards.sort(key=lambda t: (-t[2], t[0]))
     sample_boards = boards[:sample]
     today_top = {b[0] for b in sample_boards[:top_n]}
 
@@ -191,7 +203,9 @@ def concept_persistence(snap: dict, client, top_n: int = PERSIST_TOP_N,
             p0 = float(ks[i - 1].get("close") or 0)
             p1 = float(ks[i].get("close") or 0)
             day = _kdate(ks[i]) or f"#{i}"
-            rows[day] = (p1 / p0 - 1) * 100 if p0 else 0.0
+            # 与官方历史 series 同一精度（2 位）；同时去掉 2.7399999999 这类
+            # 浮点噪声造成的“伪并列”，并列由 code 决定。
+            rows[day] = round((p1 / p0 - 1) * 100, 2) if p0 else 0.0
         daily[code] = rows
     if len(daily) < 10:
         return None
@@ -206,7 +220,7 @@ def concept_persistence(snap: dict, client, top_n: int = PERSIST_TOP_N,
         day_vals = [(code, rows[d]) for code, rows in daily.items() if d in rows]
         if not day_vals:
             continue
-        ranked = sorted(day_vals, key=lambda kv: -kv[1])
+        ranked = sorted(day_vals, key=lambda kv: (-kv[1], kv[0]))
         cut = max(1, int(len(ranked) * PERSIST_TOP_PCT))
         strong = {code for code, _ in ranked[:cut]}
         for code in today_top:
@@ -217,7 +231,8 @@ def concept_persistence(snap: dict, client, top_n: int = PERSIST_TOP_N,
                 hits += 1
     if total == 0:
         return None
-    return round(hits / total, 3)
+    # 与 history_dataset.persist_ratio 同一精度（4 位），便于逐位对照。
+    return round(hits / total, 4)
 
 
 # ---------------------------------------------------------------- 集中度（真实成分）

@@ -1,7 +1,7 @@
 # Kagent 强弱体系修正计划与落实步骤
 
 > 状态：2026-12-17 用户已确认「按推荐」。**W0–W2 已执行，W3+ 未开始。**
-> 实际结果、测试与未闭环项见 [STRENGTH_W2_RESULTS.md](STRENGTH_W2_RESULTS.md)；
+> 实际结果、测试与剩余边界见 [STRENGTH_W2_RESULTS.md](STRENGTH_W2_RESULTS.md)；
 > 方法证据等级见 [METHOD_STATUS.md](METHOD_STATUS.md)。审计依据：[STRENGTH_REVIEW.md](STRENGTH_REVIEW.md)（2026-12-17）。
 > 需求依据：除当前对话外，还读了 `~/.dsh/sessions/...Kagent--/` 的 77 个会话档案（44 个主会话、33 个子会话），按时间去重归纳了其中的用户消息与子代理任务文本。本文引用的是**人类直接提出的要求**，不是子代理的任务措辞。
 
@@ -161,12 +161,12 @@
   - [x] `streak_max` 缺日 K 时返回 `streak_coverage`，部分样本在 warnings 明示，不再静默当完美覆盖。
   - [x] `factor_streak` 的注释、阈值和测试统一到同一单位（函数体不变，输入改为实际连板数）。
 - [x] **`dominance` 统一分母为「涨停池 ∪ 当日涨幅前 50（去重）」的候选池**；实盘从 `_rows` 计算，不再用全 A 成交额作分母。共用 `regime_measure.dominance_from_rows`。
-- [x] **`concept_persistence` 改为时间正序；只回看前 5 个已完成交易日，不含今日**；实盘与 `history_dataset.persist_ratio` 用同一窗口 + top40 抽样。**遗留：历史 board_series 是成分股等权代理，live 是官方板块指数，数据源未同源（见结果文档）**。
+- [x] **`concept_persistence` 改为时间正序；只回看前 5 个已完成交易日，不含今日**；实盘与 `history_dataset.persist_ratio` 用同一窗口 + top40 抽样；**补官方概念指数历史 `board_kline.json` 后数据同源**（`--all` 256/256日一致）。
   - 增加「同一输入：live 计算 = 历史数据集计算」的 parity 测试。
   - 新增合成单测（取 `top_n=1`）：一个每天 +10% 的强概念应得到 1.00，不得 0.0。默认 `top_n=8` 时有零涨幅并列样本进入分母，不能拿 0.25 当反例。
 - [x] `regime` 输出加 `method_version`、`input_digest`（原始因子值 SHA1 前16）、`streak_coverage`。
 - [x] 建 `tests/test_regime_parity.py`（合成/同数据对照）+ `scripts/check_regime_parity.py` 真实三日；已覆盖 streak/dominance 逐位一致、persistence 同序列一致；未宣称 persistence 跨源一致。
-- [ ] W2 未完全通过：persistence 数据源代理未同源，因此不设 `REGIME_MATH_PARITY=ok`、不恢复自动分配；shadow 仅做了同数据对照（W8 另做）。**这不等于恢复自动进入仓位**。
+- [x] W2 三项数值口径验收通过（官方数据、256/256日；见结果文档）；**仍不恢复自动分配**（`REGIME_TRUSTED=0`，要等 W8 的 OOS/逐笔人工确认）。一日 shadow 用「旧值→新值」基线对照记录，不冒充实盘影子运行。
 
 **影响：** `regime` 数值必然变化。当前快照中 4→3 的连板差、`dominance=0.0065`、倒序的 `persistence=0.125` 都会变；可能更积极也可能更保守。**这些新数值仍不是已验证收益**，只是终于和回测同一口径。日志里保留旧值，便于回答「为什么昨天仓位是 8.7%」。
 

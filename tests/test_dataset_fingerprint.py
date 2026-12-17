@@ -44,6 +44,16 @@ def test_fingerprint_covers_names_and_meta(tmp_path):
     assert hd.fingerprint(base) != b
 
 
+def test_fingerprint_covers_official_board_index(tmp_path):
+    """W2：persistence 改用官方概念指数历史后，指纹必须能区分这份输入。"""
+    base = _mini_dataset(tmp_path / "ds")
+    before = hd.fingerprint(base)
+    (base / "board_kline.json").write_text(json.dumps({"boards": {
+        "880001": {"bars": [["2026-12-10", 100], ["2026-12-11", 110]]}
+    }}), encoding="utf-8")
+    assert hd.fingerprint(base) != before
+
+
 def test_load_attaches_fingerprint_and_describe_exposes_it(tmp_path):
     base = _mini_dataset(tmp_path / "ds")
     ds = hd.load(base)

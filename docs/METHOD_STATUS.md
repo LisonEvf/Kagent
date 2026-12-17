@@ -7,9 +7,9 @@
 | 方法 / 来源 | 当前版本 | 口径 | 证据等级 | 自动进新仓/模拟？ |
 |---|---|---|---|---|
 | live / backtest 市场状态 | `regime-v2.0` | 四因子：persistence / concentration / streak_max / dominance；W2 统一后 `classify_regime` 共用一个入口 | **未过预注册 OOS**；仅做过口径一致性与合成/历史单测 | 否（默认 `KAGENT_REGIME_TRUSTED=0`） |
-| `streak_max` | W2·1基 | 涨停池日 K 的全量扫描，**首板=1、二板=2**；无涨停=0；全取数失败=`None`；覆盖不足写入 warnings | 与 `history_dataset.streak_max` 在 2026-12-11/14/15 三个真实日逐日一致 | 否 |
-| `dominance` | W2·候选池 | top3 成交额 ÷（**涨停池 ∪ 当日涨幅前50**），双方共用 `regime_measure.dominance_from_rows`；不再除以全 A | 同上三个真实日一致（0.1556 / 0.2451 / None） | 否 |
-| `persist_ratio` / `concept_persistence` | W2·同序列 | 时间正序；只回看 as_of 前 5 个交易日；先取今日涨幅前40，前20%记强；双方算法同序列时一致 | 逻辑一致；**数据源仍不完全同源**：历史侧是成分股等权代理，live 是官方板块指数日K → 不宣称实盘=回测 | 否 |
+| `streak_max` | W2·1基 | 涨停池日 K 的全量扫描，**首板=1、二板=2**；无涨停=0；全取数失败=`None`；取60根（原15根会截断18连板）；涨停判定与 history 共用 `data.limit_rules.is_limit_up` | `--all` 256个可用历史日逐日一致（含 2026-01-20~23 的15~18连板） | 否 |
+| `dominance` | W2·候选池 | top3 成交额 ÷（**涨停池 ∪ 当日涨幅前50**），双方共用 `regime_measure.dominance_from_rows`；不再除以全 A | `--all` 256/256一致；12-17快照 0.0065→0.1999，因子仍 −1（0.1999略低于0.20） | 否 |
+| `persist_ratio` / `concept_persistence` | W2·官方指数 | 时间正序；只回看 as_of 前 5 个交易日；先取今日涨幅前40，前20%记强；统一round2/并列code/短历史门槛 | **已同源闭环**：`board_kline.json` 官方概念指数（269个）与 live `stock_kline` 同一收盘口径；`--all` 256/256一致；另直接核对325/325历史日一致 | 否 |
 | `concentration`（涨停概念集中度） | 旧版，未改 | 涨停股落在同一概念并集的比例；本次不改 | **未验证** | 否 |
 | `entry_setups` / `Setup.score` | H-007 已拒绝 | 入场模板 + score 排序；旧日志为 DEV 90 天/280 笔，mean IC −0.2322，t −3.08 | **rejected**，仅研究展示 | 否（默认 `KAGENT_SETUP_ALLOC_ENABLED=0`） |
 | `iv_evidence` 叠分 | W1 关闭 | 区间规则命中汇总；原方向表存在符号覆盖冲突 | 未过样本外验证；`KAGENT_IV_SCORE_ENABLED=0` 时连读都不读、也不给 score 加分 | 否 |
@@ -31,11 +31,13 @@
 - 恢复自动分配必须**显式**打开 `KAGENT_ALLOC_AUTOMATION=1` 与 `KAGENT_REGIME_TRUSTED=1`；
   W2 通过本身不等于可自动开仓，W8 的预注册 OOS 或逐笔人工确认仍是门槛。
 
-## 已知未闭环（所以仍保持安全闸门）
+## 已知边界（所以仍保持安全闸门）
 
-1. **persistence 的数据源差异**：历史数据集 `board_series` 是成分股等权、且 `ds.boards`
-   是当前快照；live 用官方板块指数日 K。相同序列下两套算法已一致，但不能据此宣称实盘/回测数值相同。
+1. **官方数据是本地数据、不是代码**：`data/history/board_kline.json` 被 gitignore；新机器/重建历史
+   数据集后要先运行 `python -X utf8 -m scripts.build_board_index_history`。没有该文件时
+   `board_series` 回退等权代理，`scripts.check_regime_parity` 会退出1、不冒充 parity。
 2. `KAGENT_STRENGTH_SHADOW` 目前只是登记开关，尚未写独立影子日志（原计划把新算法影子
    运行放到 W8；在 W2 只做了同数据对照脚本 `scripts/check_regime_parity.py`）。
 3. W3+ 的龙头/题材线/focus/情绪/量能/LLM 账本不改；审计中列出的这些项仍为已知问题。
-
+4. 本次只证明三项 regime 因子在历史数据上同源；concentration 的 live 成员口径与历史合成
+   权重还没做 parity，仍按未验证留在研究层。

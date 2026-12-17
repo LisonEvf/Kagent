@@ -47,7 +47,7 @@
 |---|---|---|
 | `streak_max` | 全量扫描返回值从 `连板数−1` 改为 **1 基实际连板数**；`max_streak_detail` 给出 total/fetched/coverage；无涨停=0，取数全失败=None | `max_streak_detail` 错误时 `None`；`classify_regime` warnings 写覆盖不足；`tests/test_regime_parity.py` 与真实三日脚本 |
 | `dominance` | 新增纯函数 `regime_measure.dominance_from_rows`；live/history 都使用「top3 成交额 ÷（涨停池 ∪ 涨幅前50）」，分母不再用全A | 同快照 2026-12-17：0.0065 → **0.1999**（69候选、432.08亿、top3 86.37亿）；真实三日逐位相等 |
-| `concept_persistence` | 去掉 `reversed`；按日期只取 as_of 之前；回看 5 日；先取今日涨幅前40（live 快照新增 `_concepts_all` 保留完整样本，不再用 UI 的14条）；history `persist_ratio` 同步 top40 抽样、`[:i]` 不含当日 | 合成：10个概念一个每日+10%，`top_n=1` → 1.0（旧函数0.0）；真实三日同序列对照一致 |
+| `concept_persistence` | 去掉 `reversed`；按日期只取 as_of 之前；回看 5 日；先取今日涨幅前40（live 快照新增 `_concepts_all` 保留完整样本，不再用 UI 的14条）；history `persist_ratio` 同步 top40 抽样、`[:i]` 不含当日、与 live 相同的历史长度门槛 | 合成：10个概念一个每日+10%，`top_n=1` → 1.0（旧函数0.0）；新增官方概念指数历史后 **256个可回测日逐日逐位一致** |
 
 附带可追溯字段：`Regime.method_version="regime-v2.0"`，`factors.input_digest`（原始因子值的
 SHA1 前16位），`factors.streak_coverage`，缓存键加版本前缀避免旧进程复用 W1 的旧值。
@@ -61,41 +61,57 @@ streak（3→4）和 dominance（0.0065→0.1999）代回 `classify_regime`：
 - dominance 原始值变了，但 0.1999 仍在 `DOMINANCE_WEAK=0.20` 的下方（紧贴阈值），
   dominance 因子仍为 −1.0；**这不是「因子变强」**。
 - streak factor 0.6→1.0，权重0.20，贡献 +0.08；正好是连板单位修正的预期影响。
-- persistence 的新值尚未重新抓官方板块 K（盘中/服务未跑），所以上面的分数**不是最终的新
-  live regime 读数**；只用于验证「修三项会改哪些字段」。且即使对齐，也仍不自动进仓位。
+- 复算 12-17 官方概念指数 persistence=0.175（旧代理是0.125），factor 仍 −1；把四项正式值
+  代回，状态 **TREND**、score −0.00、confidence 0.525、max_total 0.25。相比改造前的
+  −0.08/.585 只因 streak 修正 +0.08。仍不自动进仓位。
 
 ### 真实数据对照（`python -X utf8 -m scripts.check_regime_parity`）
 
-| 日期 | streak hist/live | dominance hist/live | persistence hist/live（同一 board_series） |
+| 日期 | streak hist/live | dominance hist/live | persistence hist/live（官方板块指数） |
 |---|---:|---:|---:|
-| 2026-12-11 | 5 / 5 | 0.1556 / 0.1556 | 0.475 / 0.475 |
-| 2026-12-14 | 6 / 6 | 0.2451 / 0.2451 | 0.225 / 0.225 |
-| 2026-12-15 | 0 / 0 | None / None | 0.200 / 0.200 |
+| 2026-12-11 | 5 / 5 | 0.1556 / 0.1556 | 0.425 / 0.425 |
+| 2026-12-14 | 6 / 6 | 0.2451 / 0.2451 | 0.250 / 0.250 |
+| 2026-12-15 | 0 / 0 | None / None | 0.375 / 0.375 |
 
-脚本 exit=0（以上这三项同数据算法均相等）。
+脚本 exit=0（以上三项逐位相等）。
 
-**必须保留的限制**：真实三日验证中 persistence 的 live 输入是由历史 `board_series` 重建的
-同一序列，不是官方板块指数日 K。当前历史数据没有官方板块指数日 K；历史 `board_series` 是
-成分股等权且使用当前 `ds.boards`，live 用官方板块指数。故只能宣称「同序列下算法一致」，
-不能宣称「实盘数值=回测数值」。因此 `REGIME_TRUSTED` 默认仍为 0、自动分配仍关闭；如果
-要彻底关闭这条口径，需补官方板块指数历史（或明确剔除 persistence 因子），这是 W2 的
-未闭环项，不能用「all_equal=true」掩盖。
+### 数据源收口：官方概念指数历史
+
+原审计的 persistence 同源缺口已补上：
+
+- `scripts/build_board_index_history.py` 从 opentdx `BOARD_TYPE.GN`（269个概念）拉
+  `stock_kline` 日K，落 `data/history/board_kline.json`（本地 gitignore 数据，约3.7MB）。
+  **不是**把等权代理当官方数据。
+- `history_dataset.Dataset.source_dir` 记数据目录；`official_board_series(ds)` 优先读
+  `<source_dir>/board_kline.json`，`board_series(ds)` 用它；没有该文件时才回退旧等权代理。
+  `fingerprint()` 把 `board_kline.json` 纳入哈希。
+- 全历史调试又抓到3处“小口径”并修掉，否则3日样本无法覆盖：
+  - live `consecutive_limit_ups` 也改用 `data.limit_rules.is_limit_up`（原来用
+    `actionability.is_limit_up_close`，容差/护栏不同；旧下历史38天连板不一致）；
+  - live 数连板原来只取15根K线，**18连板会截在14**；改取60根（2026-01-20~23 修复）；
+  - 收益统一 round2、并列按 code 升序、短历史门槛一致；否则边界票随机漂移。
+- `python -X utf8 -m scripts.check_regime_parity --all` → **256/256 日三项全等**
+  （`build_days` 只保留 breadth.n≥100 的256天；另行直接核对325天 persistence 为325/325）。
+  脚本在缺 `board_kline.json` 时退出1，不会再把等权代理冒充 parity。
+
+**边界仍在**：同源只解决“三项因子算术一致”，不等于 OOS 有效；`REGIME_TRUSTED` 仍默认0、
+自动分配仍关闭。W3+ 的 concentration 是另一条取数链，本 W2 未声称其已与历史浓度同源。
 
 ## 测试
 
-- 定向：`python -m pytest -q tests/test_strength_guardrails.py tests/test_regime_parity.py tests/test_candidate_execution_l2.py tests/test_streak_and_limit_price.py tests/test_history_dataset.py tests/test_strategy.py tests/test_iv_evidence.py tests/test_buyable_funnel_wiring.py` → **156 passed, 1 deselected**。
+- 定向（guard / parity / 历史数据集 / backtest / strategy / setup）：**179 passed, 1 deselected**。
 - 全量：单进程跑到 15% 后复现了项目已知的 Windows `access violation`（日志 `var/pytest_w1w2_final.log`），
   与本次改动无关；按文件分 4 个独立进程重跑，全部通过：
-  - chunk1 588 passed（235.90s）
-  - chunk2 588 passed, 2 deselected（109.30s）
-  - chunk3 586 passed（10.34s）
-  - chunk4 606 passed（29.28s）
-  - 合计 **2368 passed, 2 deselected**（收集 2370，2 个既有 deselected）。
-- `python -X utf8 -m scripts.check_regime_parity` → exit 0；以下为该脚本最终的逐日输出。
+  - chunk1 589 passed（242.17s）
+  - chunk2 588 passed, 2 deselected（111.99s）
+  - chunk3 588 passed（12.01s）
+  - chunk4 606 passed（29.04s）
+  - 合计 **2371 passed, 2 deselected**（收集 2373，2 个既有 deselected）。
+- `python -X utf8 -m scripts.check_regime_parity` → exit 0；`--all` → 256/256 日全等。
 
 ## 没有做什么
 
 - 没有做 W3（`leaders` 语义、题材线/focus）、W4（structure/sentiment）、W5（量能同刻基线）、
   W6（LLM 研究视图）、W7（UI/文档全量）、W8（shadow/OOS）。
 - 没有调任何阈值、没有把 `REGIME_TRUSTED`/`ALLOC_AUTOMATION` 默认打开。
-- 没有提交/推送远端；本地只打了标签并提交了 W0 文档（见 git log）。
+- 未推送远端；本地有 W0 文档提交与 W0–W2 首轮实现提交，最终收口见 git log。

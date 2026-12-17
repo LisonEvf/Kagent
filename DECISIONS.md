@@ -1949,7 +1949,7 @@ D15-35 的 L2 把 top setup 并入策略池时，setup 的 `kelly/size` 还是�
   - 真实 3 日脚本（`scripts/check_regime_parity.py`）：12-11/14/15 的 streak=5/6/0、
     dominance=.1556/.2451/None 双方一致；persistence 在**同一 board_series** 下
     .475/.225/.200 一致。
-- **未闭环，未宣称 `REGIME_MATH_PARITY=ok`**：history board_series 是「成分股等权、当前
+- **当时未闭环，未宣称 `REGIME_MATH_PARITY=ok`（已在 D15-42 用官方指数补上）**：history board_series 是「成分股等权、当前
   成员」代理，live 是「官方板块指数日K」，数据源不同源；因此 `REGIME_TRUSTED` 仍默认0，
   自动分配仍关闭。影子对照仅证明修三项会改哪些字段：暂固定 persistence=.125/concentration=.6
   时 score −.08→−.00、confidence .585→.525、仍 TREND；这不是最终新 live 读数。
@@ -1957,3 +1957,27 @@ D15-35 的 L2 把 top setup 并入策略池时，setup 的 `kelly/size` 还是�
   全量单进程在15%复现已知 Windows access violation，改4个新进程分块
   588+588+586+606 = **2368 passed, 2 deselected**。文档：
   `docs/STRENGTH_W2_RESULTS.md`、`docs/METHOD_STATUS.md`。
+
+## D15-42 强弱 v2 W2 收口：persistence 改官方概念指数历史，三项全历史同源（2026-12-17 晚）
+
+D15-41 留下的 persistence 数据源缺口，通过补数据与统一细节口径关闭，不改任何阈值。
+
+- 新增 `scripts/build_board_index_history.py`：opentdx `BOARD_TYPE.GN` 269个概念的
+  `stock_kline` 日K，落 `data/history/board_kline.json`（gitignored，约3.7MB；存 raw close，
+  不能先 round4，否则收益再到 round2 会出现边界误差）。
+- `history_dataset` 加 `Dataset.source_dir`；`official_board_series(ds)` 优先读
+  `<source_dir>/board_kline.json`；`board_series(ds)` 优先官方、缺文件才回退旧等权代理。
+  `fingerprint()` 覆盖 `board_kline.json`。
+- 全历史对照（非3日样）又暴露并按同源方向修掉：live `consecutive_limit_ups` 的涨停判定
+  改用与 history/快照相同的 `data.limit_rules.is_limit_up`（原 `actionability.is_limit_up_close`
+  容差不同，38天不一致）；live 连板取K由15根改60根（15根只能数到14，18连板被截；
+  2026-01-20~23 实锤）；日收益 round2、并列按 code、短历史门槛与 live 删除规则一致；
+  `rows_for` 校验时模拟 live 行集需排除无昨收的票，与 history 的 dominance 同候选池。
+- `scripts.check_regime_parity --all`：**256/256个可回测日** streak/dominance/persistence
+  三项逐位一致（`build_days` 只保留 breadth.n≥100）；另直接对325个交易日 persistence
+  核对 **325/325**。缺少 `board_kline.json` 时脚本退出1，不把等权代理冒充 parity。
+- 12-17 快照用官方值复算 persistence=0.175（旧代理0.125，factor仍 −1）；四项修正后的
+  研究态 `TREND / score −0.00 / confidence 0.525 / max_total 0.25`；自动分配仍关闭。
+- 验证：定向179 passed,1 deselected；4个新进程全量 589+588+588+606=**2371 passed,2 deselected**；
+  `check_regime_parity` / `--all` exit0。文档：`docs/STRENGTH_W2_RESULTS.md`、
+  `docs/METHOD_STATUS.md`。仍未打开 `REGIME_TRUSTED` / `ALLOC_AUTOMATION`，未做 W3+。

@@ -60,6 +60,9 @@ class Dataset:
     _dates: dict[str, list[str]] | None = None
     #: D15-16：数据集指纹（全部输入文件的 sha256 前 16 位）。见 :func:`fingerprint`。
     fingerprint: str = ""
+    #: 数据集目录。设了且存在 ``board_kline.json`` 时，persistence 用官方概念指数
+    #: 历史（与 live 的官方板块指数日 K 同源），否则回退到旧等权成员代理。
+    source_dir: str = ""
 
     def dates_of(self, code: str) -> list[str]:
         """该股的日期数组（惰性缓存，避免在循环里反复重建）。"""
@@ -220,7 +223,8 @@ def load(data_dir: Path | str | None = None) -> Dataset:
         meta = {**meta, "shares_n": len(shares)}
 
     return Dataset(klines=klines, boards=boards, names=names, meta=meta,
-                   shares=shares, fingerprint=fingerprint(base))
+                   shares=shares, fingerprint=fingerprint(base),
+                   source_dir=str(base.resolve()))
 
 
 def fingerprint(data_dir: Path | str | None = None) -> str:
@@ -230,11 +234,13 @@ def fingerprint(data_dir: Path | str | None = None) -> str:
     连「这份数字是哪份数据算的」都说不清。任何回测报告必须带这个指纹：
     同一份数据 → 同一个指纹；换一天数据 → 指纹变。
 
-    覆盖：``kline/*.jsonl``（按文件名排序）+ boards/names/shares/meta。
+    覆盖：``kline/*.jsonl``（按文件名排序）+ boards/names/shares/meta
+    + ``board_kline.json``（若有，W2 的 persistence 同源数据）。
     """
     base = Path(data_dir) if data_dir else DEFAULT_DIR
     h = hashlib.sha256()
-    for name in ("boards.json", "names.json", "shares.json", "meta.json"):
+    for name in ("boards.json", "names.json", "shares.json", "meta.json",
+                 "board_kline.json"):
         p = base / name
         if p.exists():
             h.update(name.encode("utf-8"))
@@ -438,11 +444,56 @@ def concentration(ds: Dataset, pool: list[dict]) -> float | None:
 _MIN_BOARD_MEMBERS = 5      # 板块至少要有这么多只样本，避免 1~2 只票合成出假板块
 
 
+def official_board_series(ds: Dataset) -> dict[str, list[tuple[str, float]]]:
+    """官方**概念指数**日收益序列（与 live 的 ``snap.concepts`` 同源）。
+
+    读 ``<source_dir>/board_kline.json``（由 ``scripts.build_board_index_history``
+    从 opentdx ``BOARD_TYPE.GN`` 的 ``stock_kline`` 拉取）。只有数据集目录里
+    确实带了这份文件才走这里；否则返回空 dict，调用方回退旧等权代理。
+
+    日涨幅按官方指数收盘价逐日算，并四舍五入到 2 位，与 live
+    ``board_rows`` 的 ``(price/pre_close-1)*100`` 完全一致。
+    """
+    if not ds.source_dir:
+        return {}
+    path = Path(ds.source_dir) / "board_kline.json"
+    if not path.exists():
+        return {}
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    boards = doc.get("boards") if isinstance(doc, dict) else doc
+    if not isinstance(boards, dict):
+        return {}
+    out: dict[str, list[tuple[str, float]]] = {}
+    for sym, payload in boards.items():
+        bars = (payload or {}).get("bars") if isinstance(payload, dict) else payload
+        if not isinstance(bars, list) or len(bars) < 2:
+            continue
+        pts: list[tuple[str, float]] = []
+        for i in range(1, len(bars)):
+            try:
+                prev = float(bars[i - 1][1])
+                cur = float(bars[i][1])
+                day = str(bars[i][0])[:10]
+            except (TypeError, ValueError, IndexError):
+                continue
+            if prev > 0 and cur > 0:
+                pts.append((day, round((cur / prev - 1) * 100, 2)))
+        if pts:
+            out[str(sym)] = pts
+    return out
+
+
 def board_series(ds: Dataset) -> dict[str, list[tuple[str, float]]]:
-    """按板块归属合成**板块日收益序列**（成分股等权）。
+    """板块日收益序列：优先官方概念指数历史，没有才回退成分股等权代理。
 
     :return: ``{board_symbol: [(date, chg_pct), ...]}``，按日期升序
     """
+    official = official_board_series(ds)
+    if official:
+        return official
     if not ds.boards:
         return {}
     # board_symbol -> {date: [chgs]}
@@ -513,11 +564,19 @@ def persist_ratio(series: dict[str, list[tuple[str, float]]], date: str,
     if len(hist) < 3:
         return None
 
-    today_all = sorted(by_date[date].items(), key=lambda kv: -kv[1])
-    today = today_all[:sample]
+    today_all = sorted(by_date[date].items(), key=lambda kv: (-kv[1], kv[0]))
+    raw_today = today_all[:sample]
+    # live 要求 as_of 之前至少有 days+1 根 K（含 base 日）才够算 days 个收益；
+    # history 的 series 只有相邻收盘算出的「收益点」，等价条件是有 >=days 个收益点。
+    # 否则「分母」会多算边角（真实全历史曾差3天）。
+    eligible = {s for s, _ in raw_today
+                if sum(1 for d, _ in series[s] if d < date) >= days}
+    sampled = {s for s, _ in raw_today if s in eligible}
+    if len(sampled) < 10:
+        return None
     # live 的 ``_concepts_all`` 也只取今日涨幅前 40；样本外概念不再参与排名。
-    sampled = {s for s, _ in today}
-    today_top = {s for s, _ in today[:top_n]}
+    # 但 today_top 仍从原始 top40 里取前 N（与 live 一样）；短历史票在下面逐日 skip。
+    today_top = {s for s, _ in raw_today[:top_n]}
 
     hits = total = 0
     for d in hist:
@@ -525,11 +584,11 @@ def persist_ratio(series: dict[str, list[tuple[str, float]]], date: str,
         row_sample = [(s, v) for s, v in row.items() if s in sampled]
         if not row_sample:
             continue
-        ranked = sorted(row_sample, key=lambda kv: -kv[1])
+        ranked = sorted(row_sample, key=lambda kv: (-kv[1], kv[0]))
         cut = max(1, int(len(ranked) * top_pct))
         strong = {s for s, _ in ranked[:cut]}
         for sym in today_top:
-            if sym not in row:
+            if sym not in sampled or sym not in row:
                 continue
             total += 1
             if sym in strong:

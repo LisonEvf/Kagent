@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from kagent.live import regime_factors as rf
 from kagent.strategy import history_dataset as hd
 from kagent.strategy import regime_measure as rm
@@ -83,6 +85,29 @@ def test_dominance_same_snapshot_scale_not_all_a_amount():
         {"code": "600006", "chg": 5.0, "amount": 1e8, "is_limit_up": False},
     ]
     assert rf.dominance({"_rows": rows}, rows) == 0.9
+
+
+def test_board_series_prefers_official_concept_index_history(tmp_path):
+    """有 board_kline.json 时，persistence 用官方概念指数，不再用等权成员代理。"""
+    (tmp_path / "board_kline.json").write_text(json.dumps({
+        "source": "opentdx BOARD_TYPE.GN", "boards": {
+            "880001": {"name": "甲", "bars": [["2026-12-10", 100.0],
+                                               ["2026-12-11", 110.0]]},
+            "880002": {"name": "乙", "bars": [["2026-12-10", 100.0],
+                                               ["2026-12-11", 102.0]]},
+        }}, ensure_ascii=False), encoding="utf-8")
+    ds = hd.Dataset(klines={}, source_dir=str(tmp_path))
+    assert hd.official_board_series(ds) == {
+        "880001": [("2026-12-11", 10.0)],
+        "880002": [("2026-12-11", 2.0)],
+    }
+    assert hd.board_series(ds) == hd.official_board_series(ds)
+
+
+def test_board_series_falls_back_when_official_history_is_absent(tmp_path):
+    ds = hd.Dataset(klines={}, source_dir=str(tmp_path))
+    assert hd.official_board_series(ds) == {}
+    assert hd.board_series(ds) == {}
 
 
 def _synthetic_series(strong_code: str, today_big: str | None = None) -> dict[str, list[dict]]:

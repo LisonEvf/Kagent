@@ -935,7 +935,9 @@ class LiveMarketService:
                     "lead_name": str(b.get("symbol_name") or ""),
                     "lead_chg": _round(_f(b.get("symbol_rise_speed")), 2),
                 })
-            out.sort(key=lambda x: x["chg"], reverse=True)
+            # 并列时按代码，和 history_dataset.persist_ratio 的排序规则一致；
+            # 否则 top40 边界票会因 provider 返回顺序不同而造成 parity 漂移。
+            out.sort(key=lambda x: (-x["chg"], x["code"]))
             return out
 
         concepts = board_rows(BOARD_TYPE.GN)
