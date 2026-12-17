@@ -1423,7 +1423,7 @@ append-only、changed≠wrong_judgement、不在 325 日上反复调参。
 
 用户「开始修接线 / 继续修接线」。只改接线，**不动任何策略阈值**
 （`selection` / `entry_setups` 的数值一个没改）。依据是只读评估
-`var/analysis/BUYABLE_TARGET_FUNNEL_20261216.md`；那一次的教训是：
+当天的可买标的漏斗评估（过程报告已清理）；那一次的教训是：
 **不是没标的，是 194 个全市场模板命中被截断/互相打架的预筛吞成 2 个。**
 
 ### 1）改了五处
@@ -1535,3 +1535,384 @@ v6 看板把旧 `ActionDesk` 从主界面移走后，**「录入持仓 / 删除�
 持仓带消失，toast 提示；临时录入 000001 → 再删除，验证新增与删除通路。tsc 通过、
 `npm run build` 通过、`pytest tests/test_action.py` 20 passed；Playwright 在 390 / 1366
 两个宽度确认弹层可见、无横向溢出、Esc 可关、无 console/page error。
+
+## D15-32 5 分钟量能结构 v1 pilot：拆开「绝对放量 / 相对占优」，pilot 未通过
+
+用户「立即开始」推进 D15-31 之后的量能结构落地计划（过程文档已清理）。
+本轮只做 M1（规则）+ M2（pilot 评估），**不接 action / alert / allocations / 纸面**。
+
+### v1 改了什么（`volstruct-v1-pilot`）
+
+- `volume_regime`：`absolute_expansion`（`up.z≥0.5` 或 `up.rel≥1.0`）/
+  `relative_only`（`up.z<0 且 down.z<0`，两边都缩量）/ `mixed` / `unknown`。
+- `up_efficiency` / `down_efficiency`：`sum(leg |ret%|)×100 ÷ side.rel`；
+  `trend_context`：由 `position.trend/phase` 派生（`low_downtrend_late` 等）。
+- `low + 下跌趋势` → `low_downtrend_rebound`（先看止跌，不再叫承接）；
+  `low + 强收 + ratio≥1.25 + relative_only` → `low_relative_only`（neutral）；
+  只有 `absolute_expansion` 且 `up_efficiency ≥ down_efficiency` 才 `low_absorb_candidate`；
+  `up_efficiency < down_efficiency` → `low_eff_weak`。
+- `high_distribution` 需要下跌段绝对放量或效率弱确认，否则 `high_weak_balanced` neutral。
+- `mid_push/mid_fade` 等保留 v0 规则。`tests/test_volume_structure.py` 16 passed；
+  mid bug 修复保留。
+
+### pilot 结果（`scripts/eval_volstructure.py`）
+
+样本：本地分钟 2026-11-17 ~ 12-16；**16 个信号日**（11-24~12-15，12-16 只做次日收益），
+**89,251 个股票日 / 89,242 个有前向收益**；前向收益用下一交易日分钟价
+（`next_open=09:30`、`next_close=15:00`、MFE/MAE 相对 next_open），对照同日全市场等权，
+按日聚类 bootstrap 2,000 次（完整过程报告已清理，关键数字见上表）。
+
+| 组 | n | 日均超额 | 日聚类 95% CI | 胜率 |
+|---|---:|---:|---|---:|
+| `low_absorb_candidate` | 551 | +0.25% | [−0.39, +0.99] | 55.7% |
+| `high_distribution` | 286 | −0.40% | [−1.48, +0.58] | 46.9% |
+| `low_relative_only` | 634 | −0.20% | [−0.59, +0.22] | 46.5% |
+| `low_downtrend_rebound` | 56,649 | +0.01% | [−0.12, +0.12] | 52.8% |
+| `mid_push` | 3,126 | −0.18% | [−0.71, +0.35] | 49.0% |
+
+**结论：没有分支通过预写判据（所有 CI 跨 0）**；`low_absorb` / `high_distribution`
+只有方向线索，不能升级。附带发现：v0 旧「低位量速占优」口径在 16 日有 11,403 只，
+原始日均收益 +0.51% 但**日均超额 −0.04%** → 看起来的正收益主要是市场 beta，不是 alpha。
+v1 把它收窄到 551 只，并把相对占优/下跌趋势拆成 neutral，这一步在口径上是必要的。
+半样本进一步泼冷水：`low_absorb_candidate` 前 8 日 +0.70%（胜率 66.5%）→ 后 8 日
++0.005%（胜率 50.8%），方向线索基本消失；`high_distribution` 两半 −0.42%/−0.19%
+（方向稳但 CI 跨 0）；`mid_push` 两半 −0.26%/−0.27%（v0 positive 语义不成立）。
+
+### 决策 / 仍欠
+
+- 保持 `volstruct-v1-pilot` + **display-only**；不改阈值、不进仓位/告警/纸面。
+- **M4a 已做**（display-only）：面板显示 `量能形态 / 趋势语境 / 效率`；点击涨跌段
+  高亮对应量能柱；`SetupCandidates` 每行「量能结构」直达个股页该页签；
+  面板内新增「5 分钟价格路径与涨跌段」SVG（涨跌段底纹、点击联动、VWAP 虚线参考）
+  （Playwright：光库科技 24 段、点击后 band/行/量能柱高亮、无 console error）。
+  尚未做：独立证伪线/验证页/候选冲突 chip。
+- **验证**：全量 pytest **2256 passed, 2 deselected**（373.70s）；前端 `tsc -b --noEmit`
+  + `npm run build` 通过、`npm test` 27/27；`tests/test_volume_structure.py` 16 passed；
+  批量脚本抽样 12 只与生产 `build_volume_structure` 的 summary/标签零差异。
+- **M3 未做**：扩分钟历史到 60+ 日、时间 OOS 预注册后再看；当前 16 天只算 pilot。
+- 下一步按计划：探 `stock_tick_chart` 历史回补（`IV_HDAYS_REQUIRED`）→ 已验证可拉更早
+  （`000001` 的 11-10 / 10-20 各 240 行）；全市场 60 日约 21 万增量请求 ≈ 3.9h+，需盘后分批；
+  若不足就每日落盘滚动积累；然后 OOS；OOS 不过就不升级。
+- **M3 预注册（2026-12-16 21:55，写于回补未完成时，之后不得回改）**：
+  已把 `IV_HDAYS_REQUIRED=60` 交给后端启动回补（缺 39 日 09-14~11-16）；
+  未看过的历史测试窗口 = 最早有足够基线的 2026-09-21 ~ 2026-11-20（38 个信号日；
+  原写 11-21 为非交易日笔误），
+  `11-24~12-15` 只作 pilot。主假设只留两个：
+  **H-VS-01** `low_absorb_candidate` 次日 open→close 相对市场等权超额 > 0；
+  **H-VS-02** `high_distribution` 同口径超额 < 0。
+  通过判据：日聚类 bootstrap 95% CI 排除 0、n≥300 股票日且≥20 交易日、扣 0.41% 成本后
+  正向 mean net>0 / 负向 mean net<0、前后半段同向且删最好/最坏一天仍同向；
+  其余 key 仅 exploratory（BH-FDR）。任一主假设不过 → 保持 pilot + display-only，记负结果。
+- **M3 执行状态（2026-12-16 21:55）**：回补 worker 已运行，`coverage 21/60`、缺 39 日，
+  首日 `2026-09-14` 已拉 1,600+/5,581、约 10.7 QPS，**ETA 约 5.6h**。
+  已启动后台 waiter（job `pwsh-76078cd7b51746db`）：
+  等 `backfill.running=false 且 missing_hdays 为空` 后自动执行
+  `eval_volstructure --from 2026-09-21 --to 2026-11-21 --phase test` →
+  holdout 评估（过程报告已清理）。**回补完成前不跑测试窗口**；
+  中途重启会丢 env 且 waiter 会因 backend 重启暂时 poll 失败（后台 job 仍会重试）。
+- **2026-12-16 23:06 回补中断与修复**：回补跑到 `coverage 29/60`、`2026-09-24`
+  flush 时 `tmp.replace(p)` 报 `WinError 5 拒绝访问`（目标 parquet 被杀软/索引器短暂占用），
+  `_run` 没有单日兜底 → worker 退出、waiter exit 2。已改 `ivchannel/backfill.py`：
+  `tmp.replace` 对 `PermissionError` 退避重试 6 次；`_run` 按日 try/except，失败日
+  记下并在全部跑完后重试一轮。`tests/test_ivchannel.py + test_volume_structure.py`
+  77 passed / 1 deselected。23:08 带 `IV_HDAYS_REQUIRED=60` 重启，coverage 29/60 续补；
+  新 waiter job `pwsh-b2fa35e9774a45d5` 已启动（同一脚本，`var/wait_holdout.log`）。
+- **2026-12-17 02:30 第二次中断**：回补已推进到 `coverage 52/60`（09-14..11-04 完成，
+  11-05 拉到 3,736/5,581 时后端进程消失；`logs/backend-20261216-230842.log` 无异常，
+  waiter 从 02:30:31 起持续 `WinError 10061` 到 07:09 截止，exit 3）。数据文件 54 个，
+  仍缺 8 日（11-05 ~ 11-16）。**07:10 已带 `IV_HDAYS_REQUIRED=60` 重启后端续补**
+  （coverage 52/60、current 11-05、running=true），新 waiter job
+  `pwsh-199b987373b24a3d` 已启动；剩余 8 日预计约 1–1.2h（若不再中断）。
+
+### M3 测试结果（2026-12-17 09:31；回补完成，61 日文件）
+
+回补最终完成：`data/intraday` 61 日（2026-09-14 ~ 12-16），coverage 后续为 `ok`。
+waiter exit 0 → 自动生成 holdout 评估（过程报告已清理）：
+**38 个信号日（2026-09-21 ~ 11-20）、211,527 个股票日 / 211,504 个有前向收益**；
+前向收益仍用次日分钟 `open→close`、对照同日全市场等权，日聚类 bootstrap。
+
+- **H-VS-01 `low_absorb_candidate`（预期超额>0）：FAIL**。n=1,518 / 38 日；
+  日均超额 **−0.03%**，95% CI **[−0.45, +0.38]**，胜率 46.2%，日均净收益 −0.58%；
+  前半 +0.24% / 后半 −0.30%。pilot 的 +0.25% 微弱正向未复现。
+- **H-VS-02 `high_distribution`（预期超额<0）：FAIL——方向相反**。n=880 / 38 日；
+  日均超额 **+0.50%**，95% CI **[+0.04, +0.96]**，胜率 45.7%，日均净收益 −0.05%；
+  前半 +0.60% / 后半 +0.40%。正向显著但**不允许事后翻面当反向信号**；
+  若要研究「高位放量滞涨反而强」，必须另立假设、重新预注册。
+- 其余 key 仅 exploratory；`low_eff_weak` +0.27% CI [−0.11,+0.64] 等也未过。
+  v0 旧低位正向口径 n=19,840，日均超额 +0.07%（仍只是 beta）。
+- **决策：两个主假设均不通过 → v1 保持 `volstruct-v1-pilot` + display-only，
+  不进入 action / alert / allocations / 纸面，不改阈值；M5 不做。**
+  下一步若继续：只能提出新假设 + 等未来数据做真正 OOS，不能拿这 38 日调参。
+
+## D15-33 无焦点直接敲数字 → 唤起悬浮搜索窗（2026-12-17 上午）
+
+用户「支持一下直接输入代码查询标的」。第一版做成顶栏常驻「代码直达」输入框，被否：
+「回退，不是这样，当光标没有focus时，如果直接输入数字，应当唤起之前的悬浮搜索窗口」。
+→ 顶栏输入框 / 常驻样式 / 后端 search 改动**全部回退**（不改接口），只做「无焦点
+键入数字唤起原 StockSearch 浮层」。
+
+- `BoardApp` 全局 keydown：target 不在 input / textarea / select / contenteditable，
+  无 Ctrl/⌘/Alt，不在 IME 组合，且搜索浮层未开时，按 `0-9` → `preventDefault()`
+  + `setSearchSeed(e.key)` + `setShowSearch(true)`。首字作为 StockSearch 的
+  `initialQuery` 带入；输入框挂载即聚焦且光标在末尾，后续数字照常进入同一输入框
+  （连打 `300308` 得到完整值）。点「搜索」按钮打开时 seed 清空，行为不变。
+- `StockSearch` 新增 `initialQuery` prop：只作首值 + 光标置尾，不改搜索 / 选择逻辑。
+- 顺带修 `useDismiss`：`onClose` 改存 ref，window keydown 监听不再随看板重渲染反复
+  detach/attach（此后按 Esc 不会落在空档）；搜索浮层打开时 BoardApp 的 Esc 不再
+  同时把个股页退回看板 —— Esc 只关浮层。
+- 验证（Playwright 1600×1000）：body 无焦点 `type('300308')` → `.searchwrap` 出现、
+  input=`300308`、焦点在搜索框 → 结果中际旭创 → Enter 开个股；个股页无焦点敲 `600519`
+  同样唤起；搜索框 / Ctrl+K 分时分析输入框有焦点时敲数字不触发（searchwrap=0）；
+  Esc 后 searchwrap=0 且 stockpage=1；0 console error；快速连打 6 位值完整。
+  顶栏回退后 `scrollWidth-clientWidth=0`。
+- `npm run typecheck` / `npm run build` 通过；`npm test` **27/27**。
+
+## D15-33 修复 `action.summary` 与 `playbook` 不同步（2026-12-17 10:30）
+
+盘中查「是否有强烈建议建仓」时，实测 `/api/v2/action` 的旧 `summary` 仍写
+`stance=按计划执行、executable=3、max_new_positions=2、max_total=0.6`，
+而 `playbook` 已是 `NO_TRADE`、`max_total=0`、`allocations=[]`、`new_positions=0`；
+当前 v6 UI 以 playbook 为准（显示持币观望/0%），但旧 ActionDesk / 外部读 summary 会被误导。
+
+- 改 `live/api.py::attach_strategy`：`payload["playbook"]` 生成后，把旧的
+  `summary.stance / max_total / max_new_positions / executable / headline` 统一以
+  playbook 为准（`executable` 用实际 `allocations` 数，不用「此刻可成交」的 plan 数，
+  否则出现 1 只可执行 / 0 只新开）。
+- 验证：重启后 `/api/v2/action`（10:32）summary =
+  `{stance:'不开新仓', executable:0, max_new_positions:0, max_total:0.0,
+  headline:'震荡 · 同步性居中：不开新仓（市场状态或门控不允许）'}`，与 playbook 一致；
+  `tests/test_action.py + test_live_v2.py + test_strategy.py` 107 passed。
+- 当时 UI 仍只有「持币观望 / 仓位 0% / 上限 0% / 不新开」，无「强烈建议 / 建议建仓 /
+  可买」字样；setup 候选全部 `watch_only`（观察）。
+
+## D15-34 入场模板候选雷达（L1，只读观察；2026-12-17 12:40）
+
+需求：用户问「如果需要，可否主动发现应该建仓的标的」，随后说「开始实现」。
+先做 **L1 候选雷达**，不碰 `allocations` / 纸面 / 下单，不新增「强烈建议」档位。
+
+- 新模块 `kagent/live/candidate_radar.py`：
+  - 读 `playbook.alternatives.setups.items`；每只给 `zone_state`（`in_zone` /
+    `near_zone` / `above_zone` / `below_zone` / `below_stop` / `untradable`）+ `blocked` /
+    `blocked_reason`；**独立于观察池/自选**（不写 `watchlist.json`）。
+  - 跨脉冲比较：首轮/新交易日只建基线（不补发 31 只假新进）；之后 `new` / `entered_zone` /
+    `left_zone`；`CANDIDATE_NEW`（60min）/ `CANDIDATE_ENTER_ZONE`（15min）为
+    **info + need_confirm=False**，不弹关注窗、不叫可买；`why` 写明「仅观察，不可买」或
+    「仍需盘中 7 闸确认」；事件环 60 条；内存状态，重启重建基线。
+  - **不改** `allocations` / `paper` / 原有 monitor 的 entry_gate 链路；候选仍只在
+    `can_open_new && max_total>0` 时由 `_stage_action_prewarm` 取 top N 进监控。
+- 接线：
+  - `api.py`：`action()` 附加 `candidate_radar` 纯快照；新 `GET /api/v2/candidate-radar`；
+    `PULSE_STAGES` 在 `evaluate` 后新增 `candidate_radar` 阶段（fault_scope 记 degraded）。
+  - `monitor.py`：DEDUP_WINDOWS + `_AGENT_OF_KIND` 新增两类；`AlertHistory.tsx` 加中文标签。
+  - `SetupCandidates.tsx`：标题「入场模板候选 · 雷达」；`radarbar`（N 只模板候选、X 只在
+    买点区、剧本禁止→全部仅观察、观察时间、首轮基线、最近事件）；每行 `买点区内/…/
+    剧本禁止/新进` 标签；CSS 追加 `theme-v6.css`。
+- 实测（2026-12-17 12:38，午休）：action 31 只候选（16 中军 + 15 回踩），
+  **31 只全在买点区**（entry_zone 由当前价附近生成），`blocked=true`、`NO_TRADE`、
+  `max_total=0`；`/api/v2/candidate-radar` 正常；UI `.radarbar` 与标签正常，无 console error；
+  截图 `var/ui-radar-20261217-1238.png`。
+- 测试：`tests/test_candidate_radar.py` **6 passed**；`test_pulse_stages + test_candidate_radar +
+  test_action + test_live_v2 + test_strategy` **123 passed**；前端 `tsc -b --noEmit` +
+  `npm run build` 通过、`npm test` **27/27**；全量 pytest（停服务后）**2262 passed, 2 deselected**
+  （387.98s；首次与在线服务并跑时一次 Windows access violation 崩溃，停服务后重跑全绿）。
+- 已知限制：仍是热门前二概念成员（非全市场）；未进 allocations/纸面；L2 可执行链路与
+  「强烈建议」都未做；v1 量能结构 holdout 失败、模板无正 OOS 证据，不能叫强烈建议。
+
+## D15-35 L2：剧本允许时把 top 可成交 setup 并入 plans / allocations（2026-12-17 下午）
+
+接续 D15-34 的 L1 只读雷达。L1 只追踪候选，不用来开仓；本轮补 L2 的第一段：
+**只有市场状态与判断门控都允许、且预算>0 时**，让 top 可成交模板候选进入原有策略计划池。
+
+- `kagent/live/api.py`：
+  - 新常量 `SETUP_PLAN_MAX=10`；新 `_setup_strategy_plans(plans, alternatives, *, max_total,
+    max_new, single_pct, limit)`：从 `alternatives.setups.items` 取 `actionability.tradable`
+    的候选，按 score 顺序（去重、最多 10 只），生成 `_setup_plans_from_payload` 同形 plan；
+    `kelly/size` 暂用单票预算上限 `single_pct`（不是独立凯利）。
+  - `attach_strategy`：`gate_obj` / `alternatives` 算完后，若 `regime.can_open_new` 且
+    `gate.factor>0` 且 `regime.max_total*factor>0`，将 setup plans append 到 `plans`
+    （**龙头 plans 在前，setup 在后**），再交给原 `build_playbook` 做 `max_new`/凯利归一化/
+    板块上限，决定谁真正拿 `allocations`；`payload["plans"]` 写回（空列表时也写回）。
+  - 保护：`NO_TRADE` / `gate.factor=0` / 预算 0 时**不追加**，行为与之前一致；
+    过滤不可成交 setup；不改变 head 计划的优先级；不新增「强烈建议」档位。
+  - 下游：`_stage_action_prewarm` 本来就 `ctx.plans=data["plans"]` + top setup，因此 setup 会走
+    `entry_gate` 7 闸；`_paper_inputs` 读 `data["plans"]`，因此纸面也看得到。
+- 验证：
+  - 新 `tests/test_candidate_execution_l2.py` **3 passed**（过滤/去重/上限；结构市允许时
+    plans 追加 2 只 setup 且 allocations 恰为它们、sum weight ≤ max_total；`can_open_new=false`
+    时不追加、allocations=[]、watch_only=true）。
+  - 相关测试 `candidate_execution_l2 + candidate_radar + buyable_funnel_wiring + action +
+    live_v2 + strategy + pulse_stages` → **139 passed**。
+  - 全量 pytest（停服务后）→ **2265 passed, 2 deselected**（308.95s）；前端此前 `npm test`
+    27/27、`tsc`/`build` 通过。
+  - 当前 2026-12-17 实际仍 `NO_TRADE`，live 不触发 L2；L2 由合成 regime/gate 单测验证。
+- 仍缺：`setup` 无独立凯利；扫描仍热门前二；模板无正 OOS 证据；不能叫强烈建议。
+- 附：L1 午盘实测（13:03–13:06）已产生 8 条 `CANDIDATE_NEW` info 告警，含 `why=仅观察，不可买`，
+  证明主动发现链路在 live 工作；`config` 目前 13:06 候选 29 只全 in_zone/blocked。
+
+### D15-35 补：候选雷达显示真实 allocation（2026-12-17 13:20）
+
+- `candidate_radar._decorate_allocations(payload, items)`：从 `playbook.allocations` 标
+  `allocated` / `allocation_weight`；`summary.n_allocated` / `allocated_weight`；UI 行加
+  「已分配 X%」标签、radarbar 显示「已分配 N 只 / 总权重 X%」。今日 `NO_TRADE` 时仍全部
+  `allocated=false`，不会把候选误显示为已分配。
+- 测试：`tests/test_candidate_radar.py` **7 passed**；`candidate_radar + candidate_execution_l2`
+  **10 passed**；`tsc -b --noEmit` + `npm run build` 通过；Playwright 实测 36 只候选、
+  `.radarbar` 显示「仅观察，不可买 / 首轮基线」，无 console error；
+  截图 `var/ui-radar-l2-20261217-1319.png`。
+- 最终全量 pytest（停服务后）：**2266 passed, 2 deselected**（327.30s）。
+
+## D15-36 setup 独立凯利（2026-12-17 下午，接 D15-35）
+
+D15-35 的 L2 把 top setup 并入策略池时，setup 的 `kelly/size` 还是写死的单票预算上限
+`single_pct` —— 止损 4% 和止损 20% 拿同样仓位，不是真凯利。本轮补上：
+
+- `kagent/live/api.py` 新增 `_apply_setup_kelly(plans, *, p_win, samples, kelly_b,
+  regime_budget, confidence)`：
+  - 与龙头 plan 同一份 `kelly.compute` 口径（同 `p_win/samples/kelly_b`、`cap=0.20`、
+    `regime_budget=rg.max_total`、`confidence=rg.confidence`）；
+  - 用 setup 自己的止损幅度 `abs(stop.pct)/100`（缺失/过小回退 `max_stop_pct`，再退 8%）；
+  - 写回 `p["kelly"]` 与 `p["size"]={"pct": kelly.pct}`，`reasons` 追加
+    「入场模板候选：按同口径凯利独立计算（非单票上限）」。
+  - `attach_strategy` 在 `_setup_strategy_plans` 后、`plans.extend` 前调用；仍只在
+    `can_open_new && gate.factor>0 && budget>0` 的路径里。
+- 测试：`tests/test_candidate_execution_l2.py` 新增
+  `test_apply_setup_kelly_uses_stop_width_and_regime_budget`：窄止损(-4%) vs 宽止损(-20%)
+  凯利仓位不同（窄 > 宽）、`size.pct == kelly.pct`、不再等于写死 0.1、binding 非
+  `setup_budget`；L2 + radar 共 **11 passed**；相关测试合计 **141 passed**；
+  全量 pytest（停服务后）**2267 passed, 2 deselected**（459.99s）。
+- 仍不是「独立胜率」：`p_win/samples` 沿用龙头同一份历史样本；模板自身没有正 OOS 证据，
+  不能叫强烈建议。
+
+## D15-37 阶段关注档案：时段关注标的冻结 + 进出场原因（2026-12-17 下午）
+
+用户原话：「各个时间段关注的标的——比如建仓观察，在时间段过了之后要固定，而不是
+跟着新的观察持续变化，需要在过后回来回顾；曾经观察过的也要记录为什么纳入关注、
+为什么退出关注」。
+
+- `kagent/live/watch_archive.py`（新）：按日 `data/memory/watch_archive/<date>.json`。
+  6 个时段（与 `api._timeline` 节点 id 一致：premarket/auction/open30/intraday/
+  t_window/close，`slot_of` 走 `session_phase()` 同一口径）。
+  - **冻结**：时段切换（或读到已过 end 的 live 时段）→ `state=frozen` + `frozen_at`；
+    **已 frozen 的时段再观察直接 `ignored=True`，不改名单/不改 frozen_at**（`slot_changed`
+    /`slot_expired` 两种原因）。
+  - **关注标的**4 类来源合并按 code 去重：`plan`（action.plans，建仓观察/建仓建议）、
+    `hold`、`candidate`（candidate_radar.items）、`pool`（watchlist.L2 + market.leaders）；
+    每条带 `why`（如计划立场/stance_reason、不可成交依据、模板理由、角色理由）。
+  - **进出账本**：`items[code].episodes[]`；进入记 `entered_why`；退出记 `exit_reason`+
+    `exit_reason_code`（`left_zone` 来自雷达事件 message；`removed_from_radar` /
+    `dropped_from_plan` / `dropped_from_holding` / `dropped_from_pool` / `dropped`）；
+    状态变化只记 `change` 事件、不拆 episode；重新进入开新 episode。
+  - 三态 `live | frozen | unobserved`：没跑过的时段是 `unobserved`，**不当成「关注 0 只」**。
+- 写入：`api.PULSE_STAGES` 新增 `watch_archive`（在 `candidate_radar` 后）→
+  `_stage_watch_archive`。`API_TEST_MODE=1`（conftest 默认）不落盘——实测 fixture 日期
+  2026-11-27 曾写进真实档案，已删并加门；`test_stage_is_noop_in_api_test_mode` 守着。
+- 读：`GET /api/v2/watch-archive?date=` / `/watch-archive/dates`（`api_watch_archive.py`）。
+- 前端：MoreMenu「回看 → 关注档案」→ `WatchArchivePanel`（时段页签 + 冻结快照 + 当日
+  曾关注/退出原因）；点时间轴节点回看时 `PhaseReport` 改读该时段冻结快照，并隐藏
+  「当前时段具体判断」（避免与此刻的名单混淆）。
+- 测试：`tests/test_watch_archive.py` 30 例；`test_watch_archive + test_pulse_stages +
+  test_silent_faults` 48 passed；全量 **2297 passed, 2 deselected**（344.43s）；
+  `tsc -b --noEmit` + `npm run build` 通过；Playwright 实测弹窗渲染，0 console error。
+- 文档：`docs/WATCH_ARCHIVE.md`。
+
+## D15-38 聚焦观察：剔除封死涨停，只看加速上涨 / 题材线引领（2026-12-17 下午）
+
+用户反馈：「目前对封死涨停板的标的关注过多，应当聚焦观察名单中的加速上涨或者
+对其题材线表现出引领作用的标的」。
+
+- `kagent/live/focus_watch.py`（新）`build_focus(snap, bootstrap)`：只读派生，
+  不改剧本/风控/告警，输出 `bootstrap.focus = {as_of, items, summary, note}`。
+  - 扫描范围（观察名单）：`watchlist.L2` + `snap.leaders` + `theme_lines.lines[].roles`
+    的龙头/先锋/中军（今日 `n_scanned` ≈ 29~32）。
+  - **封死涨停（`is_limit_up`）直接不进聚焦**（`n_sealed_excluded` 计数）；仍在
+    观察池 / 关注档案 / 候选雷达里，只是不占聚焦位。
+  - **加速上涨 `accel`**：`chg ≥ 3.0` 且 `vol_ratio ≥ 1.3` 且 `close/high ≥ 0.97`
+    且 `chg − chg_5d/5 ≥ 1.5`（今日比近 5 日更猛）。
+  - **题材线引领 `lead`**：在所属线 `roles` 中是 龙头/先锋/中军，且该线够强
+    （`line.chg ≥ 3.0` 或 `heat_trend == "up"`）。跟风/成员不算。
+  - 双信号优先；`score = 50*accel + 40*lead + min(chg,20)`，取前 12。
+- 接入：`api._bootstrap` 末尾 `payload["focus"] = focus_watch.build_focus(snap, payload)`
+  （失败记 `api.bootstrap.focus`，不拖垮首屏）。`watch_archive.build_watch_items`
+  把 `bootstrap.focus` 命中标到条目：`focus/focus_signals/focus_why/focus_score`，
+  `state` 含 `focus|watch`；`slots[*].summary.n_focus`。
+- 前端：时段报告新增「聚焦关注」块（只数 / 剔除多少封死涨停 / 信号标签+理由）；
+  WatchArchivePanel 条目带「聚焦 · 加速/引领」标签、聚焦排前、「只看聚焦」开关；
+  时间轴回看冻结名单同样按聚焦排前+标签。
+- 实测：`bootstrap.focus` 12 只（加速 7 · 引领 11 · 双信号 6 · 封死涨停剔除 12）；
+  档案 t_window 76 条里 3 条命中 focus（扫描范围大于档案 watch 集合，见文档）。
+- 测试：`tests/test_focus_watch.py` 19 例；相关 167 passed；全量
+  **2316 passed, 2 deselected**（513.69s）；`tsc -b --noEmit` 通过；
+  Playwright 实测「聚焦关注」12 条 + 档案 focus 标签 3 条 + 只看聚焦过滤，0 console error。
+- 文档：`docs/FOCUS_WATCH.md`。
+
+## D15-39 关注名单卡片化 + 点击进个股 + 回踩确认折叠（2026-12-17 下午）
+
+用户反馈：「优化显示，尽量以卡片展示，可以点击直接进入个股详情，等待回踩确认的
+要支持折叠」。
+
+- 新增 `frontend/src/components/WatchCard.tsx`（共享卡片）：名字/代码/涨跌/标签
+  （聚焦·加速/引领、评分）、前两条 why（`title` 放全文）、kinds、已退出状态；
+  整卡 `role=button` + Enter/Space → `useFocus.getState().openStock(code, name)`。
+- 三处名单改成卡片网格 `.wcards`：时段报告「聚焦关注」、回看「该时段的关注名单」、
+  关注档案弹层快照；档案弹层 `WatchArchivePanel` 新增 `onOpenStock` prop
+  （BoardApp 传：先关弹层 → `openInStage`），「现在盯这些标的」的 `TargetCard`
+  也接了点击。
+- **回踩确认折叠**：档案/回看名单分三组「聚焦 → 其他关注 → 回踩确认（等待回踩确认）」；
+  回踩确认 = `label=='回踩确认'` 或 `facts.zone_state=='above_zone'`（等回踩），
+  收进 `<details class="wa-fold">` 默认折叠（今天 87/107 只，折叠后一屏只余 4 聚焦 +
+  17 其他）。`isPullbackWaiting()` 在 WatchCard.tsx 里，两处共用。
+- 验证：`tsc -b --noEmit`、`npm run build` 通过；Playwright 实测——
+  聚焦块 12 张卡、档案 107 张卡（回踩确认 85 只折叠、点开正常）、回看名单 108 张卡
+  （87 只折叠）、点卡片进个股（stockmode 出现、弹层关闭），0 console error。
+  后端未改（上次全量 2316 passed 仍有效）。
+
+## D15-40 时段结论：把「现在做什么/不做什么」从规则清单变成结论并冻结存档（2026-12-17 下午）
+
+用户原话：「目前项目各个时间段的现在做什么不做什么还是太规则化了，可以结合当下市场情况
+和判断进一步结论化提示，而且要存档，过后回到这个时间段可以看到当时的结论」。
+
+- 新增 `kagent/live/slot_conclusion.py`：`build(payload, bootstrap)` 只读已有
+  playbook（action / max_total / new_positions / allocations / blocked / gate / regime）
+  + plans / holdings + market（structure / sentiment / breadth / liquidity / size_bias）
+  → `verdict` + `tone` + `headline` + `do`（现在做） + `avoid`（现在不做） +
+  `basis`（依据：结构/情绪/量能/宽度/状态/门控/仓位/计划/持仓） + `numbers` + `scope`。
+  - 6 时段专属提示：auction 读 `breadth.open_ratio`、open30 读 `fail_rate`、
+    intraday 读 `size_bias` / `liquidity.ratio`、t_window 尾盘平 T、close 明说
+    「现在不能下单、是下一交易日计划」；不调 LLM；缺 playbook → `数据不足`（不编造）。
+  - 实测 2026-12-17 收盘：`只做确认` / 「撤退 · 退潮 · 量能 0.89x → 只做确认：
+    总仓 ≤9%，最多 1 只（≤6.1%/只），不到买点不动手」/ 首笔只给光库科技
+    207.37–214.66 止损 186.31 6.1% / 不接封死电科网安、广和通。
+- 存档（`data/memory/slot_conclusion/<date>.json`，`KAGENT_SLOT_CONCLUSION_DIR` 可覆盖）：
+  与 watch_archive 同 6 时段 / 同 `slot_of` 口径。live 每次脉冲更新 conclusion，
+  verdict/headline/tone 变了才追加摘要式 `revisions`（上限 40）；时段切换（slot_changed）
+  或到点（slot_expired，读时自愈）→ `state=frozen`，**冻结后观察被忽略、不再改写**。
+  迟到旧时段的观察不冻结当前 live 时段（在冻结判断前置）。未观测=unobserved，
+  不出现在 `slots`、不伪造空结论。
+- 接线：`api.PULSE_STAGES` 在 `watch_archive` 后新增 `slot_conclusion`
+  （`_stage_slot_conclusion`，API_TEST_MODE 不落盘，fault_scope
+  `api.pulse.slot_conclusion`）；`/api/v2/action` 挂 `slot_conclusion` 实时结论
+  （`_attach_slot_conclusion`，失败记 `api.action.slot_conclusion` 不影响行动台）；
+  新只读路由 `GET /api/v2/slot-conclusion?date=` / `/slot-conclusion/dates`
+  （`kagent/live/api_slot_conclusion.py`，app.py 注册）。
+- 前端：新 `SlotConclusion.tsx` 结论卡（verdict 徽标 + headline + 现在做/现在不做
+  两栏 + 依据条 + 存档时间）。`PhaseReport` 头部下先显示结论卡；原来的
+  `windows.do/avoid` 通用规则清单收进默认折叠的 `<details class="sc-rules">`
+  「时段规则底稿」；回看只显示该时段冻结结论，不再显示此刻的关键读数/规则底稿，
+  头部读数用冻结结论 numbers（标「当时」）；无存档 → 如实说没有、不回退实时。
+  `PhaseWorkspace` 回看一律走 PhaseReport（含 close / 盘前；原来回看 close 会进
+  「此刻的」ReviewReport 看不到存档）；实时 close/盘前在 ReviewReport 头部下显示结论卡；
+  `PhaseJudgement` 的本时段约束改读 `slot_conclusion.do`（旧 windows.do 兜底）。
+  「更多 → 关注档案」弹层（`WatchArchivePanel`）选中时段上方也嵌入同日该时段结论
+  （review 冻结态）；可切日期看更早存档。
+- 测试：`tests/test_slot_conclusion.py` 35 例（结论化 / 存档冻结 / 接线 / API）；
+  `tsc -b --noEmit`、`npm test`（27）、`npm run build` 通过。
+- 实测（2026-12-17 收盘，Playwright）：实时 close 结论卡（ReviewReport 头部下）、
+  时间轴点 auction → 「该时段没有存档结论」如实提示；route mock 一份 auction frozen
+  → 显示「该时段结论 / 已冻结 09:30」且 do/avoid/basis 是当时那份；关注档案弹层里
+  嵌入 close 结论；mock 盘中 phase → PhaseReport 实时结论卡 + 规则底稿默认折叠；
+  0 console error。截图 `var/ui-slotconcl-*.png`。
+- 全量 pytest：单进程两次在别的测试遗留的后台线程里 access violation 崩
+  （ivchannel snapshot / watchlist analyze / pydantic 栈，非本改动代码）；改按字母
+  4 个 chunk（各新进程）全绿：483 + 591 + 642 + 635 = **2351 passed, 2 deselected**
+  （比上次 2316 多 35 = 新增 test_slot_conclusion）。
+- 文档：`docs/SLOT_CONCLUSION.md`。
