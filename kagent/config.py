@@ -6,7 +6,10 @@ plan §0 硬边界在此落地：LLM 仅文本生成、不接券商下单 API、
 
 from __future__ import annotations
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from kagent.paths import data_root
 
 
 class Settings(BaseSettings):
@@ -93,7 +96,12 @@ class Settings(BaseSettings):
     sector_inflow_warn: float = 1e8
 
     # ---- 度量层（Area 3 校准器持久化路径）----
-    calibration_store_path: str = "data/calibration.json"
+    # 默认按 data_root() 解析成绝对路径：冻结态是
+    # %LOCALAPPDATA%/Kagent/data/calibration.json，不能是相对 CWD 的
+    # "data/calibration.json"（从任意目录启动 exe 时会写到别处 / 只读目录）。
+    calibration_store_path: str = Field(
+        default_factory=lambda: str(data_root() / "calibration.json")
+    )
 
 
 settings = Settings()

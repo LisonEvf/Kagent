@@ -36,6 +36,8 @@ import os
 from datetime import date, datetime, timedelta
 from functools import lru_cache
 
+from kagent.paths import data_root
+
 # ---------------------------------------------------------------- 法定休市日
 # 按国务院办公厅节假日安排整理（A 股：周末一律休市，另加下列工作日休市）。
 # 每年年底更新一次即可；缺失年份自动降级为「只跳周末」。
@@ -75,7 +77,7 @@ HOLIDAYS: frozenset[str] = frozenset({
 COVERED_YEARS: frozenset[int] = frozenset({2025, 2026, 2027})
 
 # 外部补录文件（每行一个 YYYY-MM-DD，'#' 起注释）；缺失不影响运行
-CALENDAR_FILE = os.environ.get("KAGENT_MARKET_CALENDAR", "data/market_calendar.txt")
+CALENDAR_FILE = os.environ.get("KAGENT_MARKET_CALENDAR") or str(data_root() / "market_calendar.txt")
 
 
 def _parse(d: date | datetime | str) -> date:

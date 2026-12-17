@@ -36,6 +36,7 @@ from pathlib import Path
 
 from kagent.strategy import history_data as hd
 from kagent.strategy import history_stats, ledger
+from kagent.paths import data_root
 
 INDEX_CODES = {
     "sh": "000001", "sz": "399001", "cyb": "399006",
@@ -46,7 +47,8 @@ INDEX_LABEL = {
     "kc50": "科创50", "zz1000": "中证1000", "sz50": "上证50",
 }
 
-JUDGEMENT_PATH = Path("data/memory/judgement_history.jsonl")
+# 绝对路径：冻结态走 %LOCALAPPDATA%/Kagent/data，不能依赖启动时的 CWD。
+JUDGEMENT_PATH = data_root() / "memory" / "judgement_history.jsonl"
 MAX_DAYS = 120
 
 

@@ -291,3 +291,42 @@ def test_drag_start_reports_scale(monkeypatch):
         assert desktop._device_scale() == 1.25
     finally:
         desktop._HWND[0] = None
+
+
+def test_frozen_default_paths_are_not_cwd_relative(tmp_path, monkeypatch):
+    """冻结态的默认落盘路径必须跟着 data_root() 走，不能相对 CWD。
+
+    2026-12-18 打包实测：从仓库根目录启动 exe 时，校准样本写进了仓库的
+    ``data/calibration.json``（mtime 跟着 exe 启动变），而不是
+    ``%LOCALAPPDATA%/Kagent/data`` —— 换成桌面快捷方式启动就会写到
+    安装目录或别处。这三个默认值是桌面化时漏掉的。
+    """
+    import importlib
+    from pathlib import Path
+
+    from kagent.config import Settings
+    from kagent.data import calendar as cal
+    from kagent.memory import history as mh
+
+    with monkeypatch.context() as m:
+        for k in ("KAGENT_DATA_ROOT", "KAGENT_DATA_DIR", "OPENTDX_DATA", "CALIBRATION_STORE_PATH"):
+            m.delenv(k, raising=False)
+        m.setenv("LOCALAPPDATA", str(tmp_path))
+        m.setattr(sys, "frozen", True, raising=False)
+
+        # 每次构造 Settings 都按当时的 data_root() 解析（default_factory）
+        s = Settings(_env_file=None)
+        assert Path(s.calibration_store_path) == tmp_path / "Kagent" / "data" / "calibration.json"
+
+        importlib.reload(cal)
+        importlib.reload(mh)
+        assert Path(cal.CALENDAR_FILE) == tmp_path / "Kagent" / "data" / "market_calendar.txt"
+        assert mh.JUDGEMENT_PATH == (
+            tmp_path / "Kagent" / "data" / "memory" / "judgement_history.jsonl"
+        )
+
+    # 退出冻结态上下文后把模块级常量 reload 回源码态，别污染后面的用例
+    importlib.reload(cal)
+    importlib.reload(mh)
+    assert Path(cal.CALENDAR_FILE).is_absolute()
+    assert mh.JUDGEMENT_PATH.is_absolute()
