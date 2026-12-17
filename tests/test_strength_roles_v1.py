@@ -90,7 +90,7 @@ def test_watchlist_uses_market_emotion_leader_not_amount_list_first():
 # ---------------------------------------------------------------- 线内角色
 
 
-def test_line_roles_have_multiple_leaders_and_main_is_amount_not_market_cap():
+def test_line_has_single_leader_with_followthrough_and_main_is_amount_not_market_cap():
     rows = {
         "A": {**_row("A", "早封三板", boards=3, up=True, amount=5.0,
                      seal="09:31", chg=10.0), "amount": 5e8, "mv_yi": 1.0},
@@ -100,15 +100,19 @@ def test_line_roles_have_multiple_leaders_and_main_is_amount_not_market_cap():
               "amount": 100e8, "mv_yi": 5000.0},
         "D": {**_row("D", "小市值高成交", amount=50.0, chg=2.0, close=9.0),
               "amount": 50e8, "mv_yi": 20.0},
+        "E": {**_row("E", "跟风首板", boards=1, up=True, amount=2.0,
+                     seal="10:30", chg=10.0), "amount": 2e8, "mv_yi": 1.0},
     }
-    roles_ = tl.assign_roles(["A", "B", "C", "D"], rows,
-                             boards_by_code={"A": 3, "B": 3})
+    roles_ = tl.assign_roles(["A", "B", "C", "D", "E"], rows,
+                             boards_by_code={"A": 3, "B": 3, "E": 1})
     by = {r.code: r for r in roles_}
-    assert all(by[c].role == "龙头" for c in ("A", "B"))
+    leaders = [r.code for r in roles_ if r.role == "龙头"]
+    assert leaders == ["A"], "同板只取首封最早的一只，题材内不搞多龙头"
+    assert by["B"].role != "龙头"
     assert by["C"].role == "中军", "中军必须按成交额，不是市值"
-    assert len({r.role for r in roles_ if r.code in ("A", "B", "C")}) == 2
     assert all(r.reason for r in roles_)
-    assert "3 连板" in by["A"].reason and "并列" in by["A"].reason
+    assert "3 连板" in by["A"].reason and "首封最早" in by["A"].reason
+    assert "涨停 3 家" in by["A"].reason
 
 
 def test_line_without_limit_up_does_not_invent_line_leader():
@@ -139,6 +143,19 @@ def test_first_board_only_line_does_not_call_all_limit_ups_leaders():
     assert by["A"].role == by["C"].role == "跟风"
 
 
+def test_two_limit_up_line_has_no_leader_even_with_high_board():
+    """有带动效应才算龙：线内仅 2 只涨停，不足以确认带动，不设龙头。"""
+    rows = {
+        "A": {**_row("A", "二板", boards=2, up=True, amount=10.0,
+                     seal="09:35", chg=10.0), "amount": 10e8, "mv_yi": 10.0},
+        "B": {**_row("B", "首板", boards=1, up=True, amount=8.0,
+                     seal="09:31", chg=10.0), "amount": 8e8, "mv_yi": 10.0},
+    }
+    got = tl.assign_roles(["A", "B"], rows, boards_by_code={"A": 2, "B": 1})
+    assert all(r.role != "龙头" for r in got)
+    assert next(r for r in got if r.role == "先锋").code == "B"
+
+
 def test_concept_line_uses_real_limit_price_keeps_all_roles_and_no_fake_stability(monkeypatch):
     from kagent.live import theme_lines_source as src
 
@@ -150,6 +167,9 @@ def test_concept_line_uses_real_limit_price_keeps_all_roles_and_no_fake_stabilit
          "boards": 2, "first_seal": "09:30"},
         {"code": "600003", "name": "真首板", "close": 11.0, "high": 11.0,
          "pre_close": 10.0, "buy_price_limit": 11.0, "amount": 2e8, "chg": 10.0,
+         "boards": 1},
+        {"code": "600005", "name": "真首板跟风", "close": 11.0, "high": 11.0,
+         "pre_close": 10.0, "buy_price_limit": 11.0, "amount": 1.5e8, "chg": 10.0,
          "boards": 1},
         {"code": "600004", "name": "线内中军", "close": 10.2, "high": 10.3,
          "pre_close": 10.0, "buy_price_limit": 11.0, "amount": 10e8, "chg": 2.0,
@@ -164,7 +184,8 @@ def test_concept_line_uses_real_limit_price_keeps_all_roles_and_no_fake_stabilit
     monkeypatch.setattr(src, "_fetch_returns",
                         lambda svc, codes, window: {c: [0.01, 0.02, 0.03] for c in codes})
     monkeypatch.setattr(src.tl, "cluster_codes",
-                        lambda *a, **k: [(["600001", "600002", "600003", "600004"], 0.30)])
+                        lambda *a, **k: [(["600001", "600002", "600003",
+                                          "600004", "600005"], 0.30)])
     out = src.build_concept_lines(_Svc(), [{"name": "测试概念", "code": "880001"}],
                                   window=30, min_size=2)
     line = out["lines"][0]

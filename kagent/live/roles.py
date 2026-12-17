@@ -46,7 +46,7 @@ FOLLOWER = "跟风"
 WATCH = "观察"
 
 ROLE_ORDER = {LEADER: 0, VANGUARD: 1, MAIN: 2, FOLLOWER: 3, WATCH: 4}
-ROLE_DEFINITION_VERSION = "strength-roles-v1.1"
+ROLE_DEFINITION_VERSION = "strength-roles-v1.2"
 ROLE_SCOPE_MARKET = "market_emotion"
 ROLE_SCOPE_LINE = "line"
 # 首板不是「连板」。最高板只有 1 板时不能把同板涨停全都叫龙头。

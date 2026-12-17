@@ -397,7 +397,9 @@ def build_lines(
             stability=stability, stability_note=note,
             leader_status=("ok" if any(r.role == "龙头" for r in roles) else
                            "no_limit_up" if not ups else
-                           "first_board_only" if max_boards == 1 else "unknown"),
+                           "first_board_only" if max_boards == 1 else
+                           "insufficient_followthrough"
+                           if len(ups) < tl.LINE_LEADER_MIN_LIMIT_UPS else "unknown"),
             low_confidence=bool(cohesion < tl.MIN_COHESION),
         )
         # 命名只给「够格当主线」的线，避免给碎片线也烧一次 LLM
@@ -672,7 +674,9 @@ def build_concept_lines(
                 "low_confidence": bool(cohesion < tl.MIN_COHESION),
                 "leader_status": ("ok" if leader_roles else
                                   "no_limit_up" if not ups else
-                                  "first_board_only" if max_boards == 1 else "unknown"),
+                                  "first_board_only" if max_boards == 1 else
+                                  "insufficient_followthrough"
+                                  if len(ups) < tl.LINE_LEADER_MIN_LIMIT_UPS else "unknown"),
                 "roles": role_dicts,
                 "members": [m.to_dict() for m in members_all],
                 "leader": leader_dicts[0] if leader_dicts else None,

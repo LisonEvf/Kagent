@@ -78,6 +78,9 @@ MIN_COHESION = 0.45
 #: 线内中军的最低成交额（亿元）。中军 = 线内未涨停且成交额最大的成员，
 #: 但这个「最大」必须达标；否则宁可不设。与中军蓄势模板的 2 亿门槛同量级。
 MAIN_MIN_AMOUNT_YI = 2.0
+# 带动效应最低门槛：线内至少 3 只涨停（龙头 + ≥2 只同排/跟风）。
+# 只有 1–2 只涨停的线，没有「带动」可确认，不设龙头。
+LINE_LEADER_MIN_LIMIT_UPS = 3
 
 # 聚类窗口（交易日）
 WINDOW = 90
@@ -131,7 +134,8 @@ class ThemeLine:
     members: list[Role] = field(default_factory=list)
     stability: float | None = 0.0  # 稳定性 0~1；None=历史不足/待确认
     stability_note: str = ""
-    # ok / no_limit_up / first_board_only（仅首板，不称龙头） / unknown
+    # ok / no_limit_up / first_board_only（仅首板） /
+    # insufficient_followthrough（涨停不足3只，无带动）/ unknown
     leader_status: str = "unknown"
     low_confidence: bool = False
 
@@ -329,9 +333,9 @@ def assign_roles(
 
     roles: dict[str, Role] = {}
 
-    # ① 线内龙头：**实际连板≥2的最高板**，同板并列保留（同板按首封时间→成交额排序）。
-    # 首板不是连板：一条线最高只有 1 板时，不能把 10 只首板全叫「龙头」。
-    # 没有涨停 / 连板事实不可确认 → 一个龙头都不造。
+    # ① 线内龙头：**实际连板≥2**的最高板中，**只取一只**（同板最早封板→成交额→code）。
+    # 还需要「带动效应」：线内至少 3 只涨停（龙头 + 至少 2 只同排/跟风）。
+    # 首板不是连板：最高只有 1 板时不设龙头；1–2 只涨停也不叫龙头。
     leaders: list[dict] = []
     if ups:
         from kagent.live.roles import LEADER_MIN_BOARDS, is_leader_candidate
@@ -341,19 +345,23 @@ def assign_roles(
                     and is_leader_candidate(
                         {**m, "amount": m.get("amount_yi", 0) * 1e8})]
         top_boards = max((m["boards"] for m in eligible), default=0)
-        if top_boards >= LEADER_MIN_BOARDS:
-            leaders = [m for m in eligible if m["boards"] == top_boards]
-            leaders.sort(key=lambda m: (
+        if top_boards >= LEADER_MIN_BOARDS and len(ups) >= LINE_LEADER_MIN_LIMIT_UPS:
+            ranked = [m for m in eligible if m["boards"] == top_boards]
+            ranked.sort(key=lambda m: (
                 (0, m["first_seal"]) if m["first_seal"] else (1, ""),
                 -m["amount_yi"], m["code"],
             ))
+            # 每个题材只能有一个龙头：同为最高板时，只取最先封板那只；
+            # 不能因为同板并列就把整条线都标成龙头。
+            leaders = ranked[:1]
             for m in leaders:
-                n_note = f"，{len(leaders)} 只并列" if len(leaders) > 1 else ""
+                n_note = (f"，同板 {len(ranked)} 只中首封最早" if len(ranked) > 1 else "")
                 roles[m["code"]] = Role(
                     code=m["code"], name=m["name"], role="龙头",
                     chg=m["chg"], amount_yi=m["amount_yi"], boards=m["boards"],
                     is_limit_up=True, mv_yi=m["mv_yi"], first_seal=m["first_seal"],
-                    reason=f"本线最高 {m['boards']} 连板{n_note}（同板按首封时间→成交额排序）",
+                    reason=(f"本线最高 {m['boards']} 连板{n_note}；"
+                            f"线内涨停 {len(ups)} 家（≥{LINE_LEADER_MIN_LIMIT_UPS}，按首封→成交额取首只）"),
                 )
 
     # ② 先锋：最早封板的非龙头（封板时间缺失时取涨幅次高）

@@ -42,8 +42,10 @@ def test_seal_time_from_row_is_used_when_map_is_empty():
         "600001": _row("600001", "甲", chg=10.0, amount=3e8, is_up=True, seal="09:31"),
         "600002": _row("600002", "乙", chg=10.0, amount=2e8, is_up=True,
                        boards=2, seal="10:15"),
+        "600003": _row("600003", "丙", chg=10.0, amount=1e8, is_up=True,
+                       boards=1, seal="09:40"),
     }
-    roles = tl.assign_roles(["600001", "600002"], rows, {}, {})
+    roles = tl.assign_roles(["600001", "600002", "600003"], rows, {}, {})
     by_code = {r.code: r for r in roles}
     assert by_role_leader(roles) == "600002"       # 2 连板压过成交额
     assert by_code["600001"].role == "先锋"
@@ -100,6 +102,9 @@ def test_concept_line_uses_rule_roles(monkeypatch):
         {"code": "600002", "name": "二连", "close": 11.0, "high": 11.0,
          "pre_close": 10.0, "amount": 2e8, "mv_yi": 60.0, "is_limit_up": True,
          "boards": 2, "first_seal": "09:30"},
+        {"code": "600003", "name": "首板跟风", "close": 11.0, "high": 11.0,
+         "pre_close": 10.0, "amount": 1e8, "mv_yi": 20.0, "is_limit_up": True,
+         "boards": 1, "first_seal": "09:40"},
     ]
 
     class _Svc:
@@ -109,7 +114,7 @@ def test_concept_line_uses_rule_roles(monkeypatch):
     monkeypatch.setattr(src, "_fetch_returns",
                         lambda svc, codes, window: {c: [0.01, 0.02, 0.03] for c in codes})
     monkeypatch.setattr(src.tl, "cluster_codes",
-                        lambda *a, **k: [(["600001", "600002"], 0.3)])
+                        lambda *a, **k: [(["600001", "600002", "600003"], 0.3)])
 
     out = src.build_concept_lines(
         _Svc(), [{"name": "测试概念", "code": "880001"}], window=30, min_size=2)

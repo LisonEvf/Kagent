@@ -38,24 +38,29 @@ def test_leader_is_highest_boards_not_first_in_list():
         "600001": _row("600001", "大票首板", 10.0, 50, is_up=True, mv_yi=900),
         "600002": _row("600002", "小票五板", 10.0, 5, is_up=True, mv_yi=100),
         "600003": _row("600003", "中军", 3.0, 20, is_up=False, mv_yi=800),
+        "600004": _row("600004", "跟风首板", 10.0, 1, is_up=True),
     }
-    roles = tl.assign_roles(["600001", "600002", "600003"], rows,
-                            boards_by_code={"600001": 1, "600002": 5})
+    roles = tl.assign_roles(["600001", "600002", "600003", "600004"], rows,
+                            boards_by_code={"600001": 1, "600002": 5, "600004": 1})
     leader = next(r for r in roles if r.role == "龙头")
     assert leader.code == "600002", "连板最高的才是龙头"
     assert "5 连板" in leader.reason
 
 
-def test_leader_tie_keeps_both_and_orders_by_amount_when_seal_missing():
-    """连板数相同时都保留为龙头；无首封时只按成交额决定展示顺序。"""
+def test_leader_tie_takes_one_earliest_sealed_highest():
+    """同一最高板只留一只；封板早的优先，不能整条线都叫龙头。"""
     rows = {
-        "600001": _row("600001", "A", 10.0, 30, is_up=True),
-        "600002": _row("600002", "B", 10.0, 10, is_up=True),
+        "600001": _row("600001", "A 晚封", 10.0, 30, is_up=True),
+        "600002": _row("600002", "B 早封", 10.0, 10, is_up=True),
+        "600003": _row("600003", "C 跟风", 10.0, 5, is_up=True),
     }
-    roles = tl.assign_roles(["600001", "600002"], rows,
-                            boards_by_code={"600001": 3, "600002": 3})
+    roles = tl.assign_roles(["600001", "600002", "600003"], rows,
+                            boards_by_code={"600001": 3, "600002": 3, "600003": 1},
+                            seal_by_code={"600001": "10:00", "600002": "09:30",
+                                          "600003": "09:40"})
     leaders = [r for r in roles if r.role == "龙头"]
-    assert [r.code for r in leaders] == ["600001", "600002"]
+    assert [r.code for r in leaders] == ["600002"]
+    assert "同板 2 只中首封最早" in leaders[0].reason
 
 
 def test_pioneer_is_earliest_seal():
@@ -143,14 +148,17 @@ def test_multiple_lines_have_independent_leaders():
     chip = {
         "688001": _row("688001", "芯片龙头", 10.0, 50, is_up=True),
         "688002": _row("688002", "芯片跟风", 10.0, 10, is_up=True),
+        "688003": _row("688003", "芯片后排", 10.0, 5, is_up=True),
     }
     robot = {
         "300001": _row("300001", "机器人龙头", 10.0, 30, is_up=True),
         "688001": _row("688001", "芯片龙头", 4.0, 50, is_up=True),
+        "300002": _row("300002", "机器人跟风", 9.9, 5, is_up=True),
     }
-    r1 = tl.assign_roles(["688001", "688002"], chip, boards_by_code={"688001": 4, "688002": 1})
-    r2 = tl.assign_roles(["300001", "688001"], robot,
-                         boards_by_code={"300001": 1, "688001": 4})
+    r1 = tl.assign_roles(["688001", "688002", "688003"], chip,
+                         boards_by_code={"688001": 4, "688002": 1, "688003": 1})
+    r2 = tl.assign_roles(["300001", "688001", "300002"], robot,
+                         boards_by_code={"300001": 1, "688001": 4, "300002": 1})
     assert next(r for r in r1 if r.role == "龙头").code == "688001"
     # 在机器人线里它连板更高，仍是龙头；若换成别的高连板票则会让位
     assert next(r for r in r2 if r.role == "龙头").code == "688001"
@@ -164,11 +172,12 @@ def test_role_does_not_depend_on_input_order():
         "600001": _row("600001", "龙头", 10.0, 50, is_up=True),
         "600002": _row("600002", "先锋", 10.0, 10, is_up=True),
         "600003": _row("600003", "中军", 2.0, 20, mv_yi=900),
+        "600004": _row("600004", "跟风", 10.0, 5, is_up=True),
     }
-    boards = {"600001": 3}
-    a = {r.code: r.role for r in tl.assign_roles(["600001", "600002", "600003"], rows, boards)}
-    b = {r.code: r.role for r in tl.assign_roles(["600003", "600002", "600001"], rows, boards)}
-    c = {r.code: r.role for r in tl.assign_roles(["600002", "600001", "600003"], rows, boards)}
+    boards = {"600001": 3, "600002": 1, "600004": 1}
+    a = {r.code: r.role for r in tl.assign_roles(["600001", "600002", "600003", "600004"], rows, boards)}
+    b = {r.code: r.role for r in tl.assign_roles(["600003", "600002", "600001", "600004"], rows, boards)}
+    c = {r.code: r.role for r in tl.assign_roles(["600002", "600001", "600003", "600004"], rows, boards)}
     assert a == b == c
 
 

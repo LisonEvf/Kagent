@@ -100,7 +100,7 @@
   stage_level、缺 seal 的 overheat unavailable；`test_structure_attribution.py` 更新为 RuleEngine
   来源与 legacy alias；`test_live_v2`/`test_slot_conclusion`/`test_self_context`/`test_paper`
   更新 confidence/score/old default 文案断言的兼容变化。
-- 全量（最新工作树，含 D15-45 首板修订，6 个全新进程分块）：`400 + 400 + 400 + 400 + 400 + 399 = 2399 passed, 2 deselected`。
+- 全量（最新工作树，含 D15-46 角色修订，6 个全新进程分块）：`400 + 400 + 400 + 400 + 400 + 400 = 2400 passed, 2 deselected`。
   中途两处失败（types 生成、旧默认混沌断言）已修并重跑对应块均过（0 failed）。
 - 前端：`npm run typecheck` 通过、`npm test` 27 passed、`npm run build` 通过。
 
