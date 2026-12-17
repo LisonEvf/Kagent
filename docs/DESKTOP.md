@@ -117,6 +117,8 @@ $env:KAGENT_DATA_DIR = "D:\KagentData"
 | 关窗后进程残留 | 后端线程里的 APScheduler 拖住解释器退出 | `closed` 事件里 `os._exit(0)` |
 | 脚本在 Windows PowerShell 5.1 下乱码报错 | 无 BOM 的 UTF-8 被按 GBK 读，中文注释把语法吃掉 | `build_win.ps1` 存成 **UTF-8 with BOM** |
 | Night Ledger v6 改版后窗口按钮被挤出 / 折行 | 1024–1180 顶栏折行，三枚按钮掉到第二行被决策带盖住；1181–1311、1500–1638 右侧被裁，最小化/关闭点不到 | 桌面样式收归 `desktop.css` 且最后 import：顶栏恒 48px 单行；宽度守卫提前 146px 并逐级收起来源/风控/仓位；`npm run check:desktop` 量 10 档宽度 |
+| 打包版后端起不来：`ModuleNotFoundError: opentdx_protocol` | 窗口能开，日志里只有一条 import traceback。opentdx 12-15 把协议实现拆成了独立包，`opentdx.*` 兼容层是 `import *`，PyInstaller 不跟 | `kagent.spec` 里 `collect_all("opentdx_protocol")`（旧 opentdx 没有此包时 try/except 跳过） |
+| 首启后 `_internal\data` 多出 10 MB | 冻结态把 cache/live、cache/history、settings、holdings 等写进安装目录（升级换 exe 即丢）；`data_root()` 没覆盖到 | 18 个模块的 `Path(__file__).parents[2] / "data"` → `data_root()`；`calibration_store_path` / `JUDGEMENT_PATH` / `CALENDAR_FILE` 三个 CWD 相对默认值也改绝对；`test_desktop_packaging.py` 钉死 |
 
 ### 拖动窗口是怎么做的
 
@@ -160,10 +162,12 @@ Night Ledger v6 把顶栏改成 48px 并重写了窄屏换行；桌面顶栏多 
 
 打包不只是加一个 spec 文件，因为源码里有几处默认假设「我在源码树里跑」：
 
-1. **数据路径统一走 `kagent/paths.py`**。原本 14 个模块各自用 `Path(__file__).parents[2] / "data"`，
-   冻结后这些路径会指到解包临时目录；另有 6 处写成 `Path("data/...")`（相对**工作目录**），
-   会按「从哪里启动」把数据散落到不同地方。现在统一成 `data_dir()`：源码态仍指仓库 `data/`，
+1. **数据路径统一走 `kagent/paths.py::data_root()`**：源码态指仓库 `data/`，
    冻结态指 `%LOCALAPPDATA%/Kagent/data`，且返回值保证是绝对路径。
+   2026-12-18 打包实测又补掉两类漏网：`settings.calibration_store_path`、
+   `memory.history.JUDGEMENT_PATH`、`data.calendar.CALENDAR_FILE` 三个相对 CWD 的默认值，
+   以及 18 个模块仍在用的 `Path(__file__).parents[2] / "data"`（冻结后写 `_internal/data`，
+   升级即丢）。`tests/test_desktop_packaging.py` 的冻结态默认路径断言 + 静态扫描钉死。
 2. **后端学会托管前端**（`kagent/api/app.py` 的 `frontend_dist()` / `_mount_frontend()`）。
    以前前端只能靠 Vite 提供；桌面版只有一个端口，必须由后端把 `web/` 发出去。
    源码开发时**不启用**（避免读到陈旧的 `frontend/dist`）。
@@ -181,11 +185,12 @@ Night Ledger v6 把顶栏改成 48px 并重写了窄屏换行；桌面顶栏多 
 
 | 项 | 值 |
 |---|---|
-| 构建时间 | 2026-12-15 12:47 |
-| 源码版本 | `33fd4ae`（main，D15-14 修复后；含 types.gen.ts 的 `IvRuleHit` 改名） |
-| `Kagent.exe` sha256 | `FB9A6D1F5FF9A790333C1566A6EA423ECF016E1548F4E98463698074369D5E4D` |
-| `Kagent.exe` 大小 | 27,128,795 bytes（整套 `dist/Kagent` 87.1 MB） |
-| 构建命令 | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_win.ps1 -SkipInstall` |
-| 冒烟 | 前端产物 `_internal/web` 在包、opentdx 37 文件、WebView2 绑定在包 |
+| 构建时间 | 2026-12-18 01:04 |
+| 源码版本 | `341e927`（`feat/win-desktop-package`，基于 main `0c7c913`；v6 窗口按钮适配 + opentdx_protocol 打包 + 冻结态数据路径） |
+| `Kagent.exe` sha256 | `576FA5FA877281F90E307DF6CF66F2B6F61B8FB74FDD999023EF3932EDD73EB5` |
+| `Kagent.exe` 大小 | 27,857,861 bytes（整套 `dist/Kagent` 88.2 MB） |
+| `Kagent-win64.zip` | 59,310,275 bytes；sha256 `73BB4A6445A87A1D7B649A26DA63552608C0322ACF7771301339FA3A0CF6D322` |
+| 构建命令 | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_win.ps1 -Clean -Zip -SkipInstall` |
+| 冒烟 | 前端产物 `_internal/web` 在包、opentdx 37 文件、WebView2 绑定在包；真 exe 启动后动态端口 `/health` 200、`window attached hwnd=...`、数据写 `%LOCALAPPDATA%\Kagent\data`（`_internal\data` 只剩 fixtures）；WebView2 CDP 实测最小化(`IsIconic`)、最大化/还原、双击顶栏、1024 宽度三按钮命中、关闭退出 |
 
-**上一版 exe 是 2026-12-08 06:11 的**（落后 82 个提交，且没有 sha）。本版由 D15-14 重建。
+**上一版 exe 是 2026-12-15 12:47 的**（`33fd4ae`，sha256 `FB9A…D5E4D`）。本版在其上重建。
