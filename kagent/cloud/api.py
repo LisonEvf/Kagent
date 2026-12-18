@@ -59,6 +59,23 @@ class AdminLlmConfigBody(BaseModel):
     gateway_token: str = ""
 
 
+class AdminLlmSourceBody(BaseModel):
+    """管理台一条上游 LLM 来源。空 api_key/gateway_token 在编辑时表示保持旧值。"""
+
+    name: str = Field(default="", max_length=80)
+    provider: str = Field(default="openai", max_length=20)
+    base_url: str = Field(default="", max_length=500)
+    api_key: str = Field(default="", max_length=5000)
+    clear_api_key: bool = False
+    model: str = Field(default="", max_length=160)
+    gateway_url: str = Field(default="", max_length=500)
+    gateway_token: str = Field(default="", max_length=5000)
+    clear_gateway_token: bool = False
+    timeout_s: float | None = None
+    enabled: bool = True
+    priority: int | None = None
+
+
 def _store(request: Request):
     return request.app.state.cloud_store
 
@@ -115,13 +132,22 @@ def activate(body: ActivateBody, request: Request, response: Response) -> dict:
         path="/",
         secure=request.url.scheme == "https",
     )
-    # 客户端启动时要拿它作为本地 LLM provider 的 model（上游配置由服务端管理）。
+    # 客户端只凭机器码换 token；模型/上游由云端多源路由决定，客户端不配置。
+    llm_model, llm_provider = "", ""
     try:
-        from kagent.llm import settings_store
+        rows = store.list_llm_sources()
+        if rows:
+            enabled = [r for r in rows if int(r.get("enabled") or 0)]
+            if enabled:
+                llm_model = str(enabled[0].get("model") or "")
+            llm_provider = "relay"
+        else:
+            # 尚未建 sources 表数据：兼容旧单源配置。
+            from kagent.llm import settings_store
 
-        _llm = settings_store.effective()
-        llm_model = str(getattr(_llm, "llm_model", "") or "")
-        llm_provider = str(getattr(_llm, "llm_provider", "") or "")
+            _llm = settings_store.effective()
+            llm_model = str(getattr(_llm, "llm_model", "") or "")
+            llm_provider = str(getattr(_llm, "llm_provider", "") or "")
     except Exception:  # noqa: BLE001
         llm_model, llm_provider = "", ""
 
@@ -247,6 +273,14 @@ def admin_overview(request: Request) -> dict:
     except (TypeError, ValueError):
         limit = 0
     snap["llm"]["max_concurrency"] = limit
+    try:
+        from .llm_sources import public_source
+
+        snap["llm"]["sources"] = [public_source(r) for r in store.list_llm_sources()]
+        snap["llm"]["routing"] = "priority_failover"
+    except Exception:  # noqa: BLE001 - overview 不因源列表异常而整体失败
+        LOGGER.exception("admin overview: read llm sources failed")
+        snap["llm"]["sources"] = []
     snap["summary"] = store.stats_summary()
     snap["server"] = cloud_metrics.runtime_info(m.started_at)
     try:
@@ -298,6 +332,76 @@ def admin_llm_config(body: AdminLlmConfigBody, request: Request) -> dict:
         "config": settings_store.public_config(),
         "effective": {k: merged.get(k) for k in ("llm_provider", "llm_base_url", "llm_model")},
     }
+
+
+@router.get("/admin/llm/sources")
+def admin_llm_sources(request: Request) -> dict:
+    """多源上游 LLM 列表（按 priority 升序；key 已掩码）。"""
+    _require_admin(request)
+    from .llm_sources import public_source
+
+    store = _store(request)
+    return {
+        "ok": True,
+        "routing": "priority_failover",
+        "sources": [public_source(r) for r in store.list_llm_sources()],
+    }
+
+
+@router.post("/admin/llm/sources")
+def admin_llm_source_create(body: AdminLlmSourceBody, request: Request) -> dict:
+    """添加一条上游 LLM 来源。"""
+    _require_admin(request)
+    from .llm_sources import normalize_source_payload, public_source
+
+    store = _store(request)
+    payload = body.model_dump()
+    if body.priority is None:
+        existing = store.list_llm_sources()
+        payload["priority"] = (max((int(r.get("priority") or 0) for r in existing), default=0) + 10)
+    try:
+        fields = normalize_source_payload(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if any(str(r.get("name") or "").strip().lower() == fields["name"].lower()
+           for r in store.list_llm_sources()):
+        raise HTTPException(status_code=400, detail="已有同名上游来源")
+    row = store.create_llm_source(**fields)
+    return {"ok": True, "source": public_source(row)}
+
+
+@router.put("/admin/llm/sources/{source_id}")
+def admin_llm_source_update(source_id: int, body: AdminLlmSourceBody, request: Request) -> dict:
+    """编辑上游来源；空 api_key / gateway_token 表示保持原值。"""
+    _require_admin(request)
+    from .llm_sources import normalize_source_payload, public_source
+
+    store = _store(request)
+    existing = store.get_llm_source(source_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="上游 LLM 来源不存在")
+    try:
+        fields = normalize_source_payload(body.model_dump(), existing=existing)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    for r in store.list_llm_sources():
+        if int(r.get("id") or 0) != source_id and (
+            str(r.get("name") or "").strip().lower() == fields["name"].lower()
+        ):
+            raise HTTPException(status_code=400, detail="已有同名上游来源")
+    row = store.update_llm_source(source_id, **fields)
+    if row is None:
+        raise HTTPException(status_code=404, detail="上游 LLM 来源不存在")
+    return {"ok": True, "source": public_source(row)}
+
+
+@router.delete("/admin/llm/sources/{source_id}")
+def admin_llm_source_delete(source_id: int, request: Request) -> dict:
+    _require_admin(request)
+    store = _store(request)
+    if not store.delete_llm_source(source_id):
+        raise HTTPException(status_code=404, detail="上游 LLM 来源不存在")
+    return {"ok": True, "deleted": source_id}
 
 
 @router.get("/admin/ledger")

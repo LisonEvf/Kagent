@@ -72,7 +72,9 @@ python run_backend.py 8000
 cd frontend && npm install && npm run dev
 ```
 
-**默认零配置**：不接 LLM 也有完整流程。想换成自己的模型，在界面里按 `Ctrl+,` 打开「模型接入」即可。
+**默认零配置**：不接 LLM 也有完整流程。前端不再配置模型：桌面客户端用机器码激活后，
+LLM 请求直接走云网关的中转；管理员在 `/admin → 上游 LLM 负载` 维护多条上游来源（按优先级 failover）。
+源码直跑时，`llm_sources` 为空仍兜底旧 `KAGENT_LLM_SETTINGS` 单源配置。
 
 ## 边界
 

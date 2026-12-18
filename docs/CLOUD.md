@@ -60,7 +60,7 @@ python -m kagent.cloud --host 0.0.0.0 --port 8080
 | `--db` / `KAGENT_CLOUD_DB` | SQLite 账本路径；默认 `<var_dir>/cloud/cloud.db` |
 | `KAGENT_CLOUD_SECRET` | 会话 token / cookie 的 HMAC secret（不设则首启随机生成并存 meta） |
 | `KAGENT_CLOUD_ADMIN_KEY` | 管理员接口密钥。不设时 `python -m kagent.cloud` 自动生成本次运行的随机密钥并打印到日志（不落盘）；不经 `__main__` 直接装配 app 且不设时，管理员接口仍返回 503 |
-| `KAGENT_LLM_SETTINGS` | 服务端上游 LLM 配置（默认 `<data_root>/settings/llm.json`） |
+| `KAGENT_LLM_SETTINGS` | 旧单源 LLM 配置（默认 `<data_root>/settings/llm.json`）；`llm_sources` 表为空且旧配置有效时首启自动迁移成一条来源 |
 | `--web-dist` | 已弃用（兼容保留；主前端不再从云端加载） |
 
 探活：`GET /health`（不需要会话）；`GET /cloud/v1/pricing`（公开）。
@@ -86,14 +86,39 @@ python -m kagent.cloud --host 0.0.0.0 --port 8080
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/api/llm/v1/chat/completions` | OpenAI 兼容 chat/completions；**上游 model 以服务端管理台为准**，请求里的 model 被忽略。返回 `choices[0].message` 与 `usage`。余额不足 402 / 并发已满 429 / 上游失败 502 |
-| GET | `/api/llm/v1/models` | 列服务端上游可用模型 |
+| POST | `/api/llm/v1/chat/completions` | OpenAI 兼容 chat/completions；**上游 model / 来源以服务端多源路由为准**，请求里的 model 被忽略。返回 `choices[0].message`、`usage` 与 `x_kagent_source`。余额不足 402 / 并发已满 429 / 全部来源失败 502 / 无启用来源 503 |
+| GET | `/api/llm/v1/models` | 合并所有启用来源的可用模型 |
 | GET | `/api/llm/v1/info` | 返回 provider / model / max_tokens（无 key） |
 | POST | `/api/stream` | 兼容旧 `LLMClient` / `StreamProxyClient` 的 pi-ai SSE：`{model, context, options}` → 单块 `assistant` 事件；同一上游、同一计费 |
 
 鉴权：`Authorization: Bearer <机器会话 token>`，或激活时下发的 `kagent_cloud` cookie。
-客户端永远拿不到上游 LLM API key——真 key 只存在云服务器里的 `settings_store`（管理员
-在 `/admin → 上游 LLM 负载 → 配置上游` 修改）。
+客户端永远拿不到上游 LLM API key——真 key 只存在云服务器（`llm_sources` 表 / 旧
+`settings_store`）；管理员在 `/admin → 上游 LLM 负载` 管理多源上游。
+
+### 多源上游 LLM（中转站）
+
+管理台可配置任意多条上游来源（`llm_sources` 表，SQLite 持久化）：
+
+- 字段：`name`、`provider`（`openai` OpenAI 兼容 / `gateway` pi-ai SSE）、`base_url` + `api_key`（openai）
+  或 `gateway_url` + `gateway_token`（gateway）、`model`、`timeout_s`、`enabled`、`priority`
+- **优先级 failover**：按 `priority` 升序（数字小先试）逐条尝试；某条构建失败、网络错误、
+  HTTP 4xx/5xx、超时或返回异常 → 自动换下一条；只有**成功那一次**的 usage 扣机器 Token。
+- 余额不足 (402) / 网关并发上限 (429) 是机器/网关级配额，立即返回，不会到别的来源重试。
+- 全部启用来源都失败 → **502**，detail 带每一条来源的名称与错误；没有启用来源 → **503**。
+- `/api/llm/v1/models` 会把多条来源的模型 id 合并去重（单条不支持 /models 不影响其他）。
+- metrics 的 LLM 行与 `usage_events.source` 记来源名；管理台「上游 LLM 负载」表中
+  Provider 列显示 `provider · 来源名`，可区分同名 provider 的不同上游。
+- 旧 `settings_store` 单源配置只在 `llm_sources` 表为空时兜底；首启 `create_cloud_app()`
+  会把有效旧配置自动迁移成 priority=100 的一条「默认上游（旧配置迁移）」。
+
+来源 CRUD（管理员，`X-Kagent-Admin-Key`）：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/cloud/v1/admin/llm/sources` | 列表（按 priority；key 掩码） |
+| POST | `/cloud/v1/admin/llm/sources` | 新增来源；`priority` 缺省 = 当前最大值+10 |
+| PUT | `/cloud/v1/admin/llm/sources/{id}` | 编辑；`api_key` / `gateway_token` 留空 = 保持旧值；`clear_*` 清空 |
+| DELETE | `/cloud/v1/admin/llm/sources/{id}` | 删除来源 |
 
 ### 机器 / 充值控制面
 
@@ -106,10 +131,10 @@ python -m kagent.cloud --host 0.0.0.0 --port 8080
 | POST | `/cloud/v1/admin/recharge` | 管理员按机器码加额（机器不存在自动建档） |
 | POST/GET | `/cloud/v1/admin/codes` | 生成 / 列一次性充值码 |
 | GET | `/cloud/v1/admin/machines` | 机器、余额、最近活动 |
-| GET | `/cloud/v1/admin/overview` | 管理台总览：`connections` / `requests` / `system` / `llm` / `series` / `summary` / `upstream` / `server` |
+| GET | `/cloud/v1/admin/overview` | 管理台总览：`connections` / `requests` / `system` / `llm`（含 `sources`）/ `series` / `summary` / `upstream`（旧单源）/ `server` |
 | GET | `/cloud/v1/admin/ledger?machine_code=&limit=100` | 充值 / 消费流水（留空 = 全机器） |
 | POST | `/cloud/v1/admin/llm/concurrency` | `{max_concurrency: 0..1000}` 上游并发上限；0 = 不限 |
-| PUT | `/cloud/v1/admin/llm/config` | 改服务端上游 LLM 配置并热切换 |
+| PUT | `/cloud/v1/admin/llm/config` | **旧单源兼容**：改 `settings_store`（仅在 `llm_sources` 为空时生效；新界面不再使用） |
 
 管理员接口要带 `X-Kagent-Admin-Key: <KAGENT_CLOUD_ADMIN_KEY>`。
 
@@ -124,9 +149,9 @@ python -m kagent.cloud --host 0.0.0.0 --port 8080
 - **系统负载**：CPU / 系统内存 / 进程内存条，运行时长、进程 CPU、load avg、线程 / PID。
 - **连接**：在线机器列表、按请求分类（页面 / 静态 / API / 账户 / 管理…），最近请求明细。
   （精简云网关不再托管个人 SSE，`active_sse` 通常为 0。）
-- **上游 LLM 负载**：在途、调用 / 成功率、平均 / P95 延迟、Token，按 `(provider,model)`
-  分组；可配置上游 provider / base_url / model / API key（留空保持、可清空）并热切换；
-  可设**并发上限**（0 不限，超限的新 LLM 调用直接拒绝、不排队）。
+- **上游 LLM 负载**：在途、调用 / 成功率、平均 / P95 延迟、Token，按 `(provider, model, source)`
+  分组；**「添加上游来源」**可增 / 改 / 停用 / 删除多条 OpenAI 兼容或 gateway 上游（key 掩码、
+  留空保持、可清空）；可设**并发上限**（0 不限，超限的新 LLM 调用直接拒绝、不排队）。
 - **充值管理**：机器列表 + 搜索、按机器码充值、流水、汇总。
 - **充值码**：按 Token 数 / 张数生成一次性充值码（≤200 张）、复制、使用状态。
 - **最近请求** 明细（折叠）。

@@ -197,9 +197,11 @@ class CloudMetrics:
 
     # ------------------------------------------------------------------- LLM
 
-    def llm_begin(self, provider: str, model: str, *, limit: int = 0) -> dict[str, Any] | None:
+    def llm_begin(
+        self, provider: str, model: str, *, limit: int = 0, source: str = ""
+    ) -> dict[str, Any] | None:
         """占用一个 LLM 并发槽。``limit > 0`` 且已满时返回 ``None``（不计数）。"""
-        key = (provider or "unknown", model or "unknown")
+        key = (provider or "unknown", model or "unknown", str(source or ""))
         now = time.time()
         with self._lock:
             if limit > 0 and self._llm_active >= limit:
@@ -211,6 +213,7 @@ class CloudMetrics:
                 st = {
                     "provider": key[0],
                     "model": key[1],
+                    "source": key[2],
                     "active": 0,
                     "calls": 0,
                     "success": 0,
@@ -276,6 +279,7 @@ class CloudMetrics:
                     "ts": _iso(now),
                     "provider": key[0],
                     "model": key[1],
+                    "source": key[2] if len(key) > 2 else "",
                     "message": (error or "未知错误")[:240],
                 }
             bucket = self._bucket(now)
@@ -326,6 +330,7 @@ class CloudMetrics:
                 by_key.append({
                     "provider": st["provider"],
                     "model": st["model"],
+                    "source": st.get("source", ""),
                     "active": int(st["active"]),
                     "calls": int(st["calls"]),
                     "success": int(st["success"]),
@@ -340,7 +345,7 @@ class CloudMetrics:
                     "last_error": st["last_error"],
                     "last_error_at": st["last_error_at"],
                 })
-            by_key.sort(key=lambda x: (-x["active"], -x["calls"], x["provider"], x["model"]))
+            by_key.sort(key=lambda x: (-x["active"], -x["calls"], x["provider"], x["model"], x.get("source", "")))
 
             now_bucket = int(now // self.bucket_s) * int(self.bucket_s)
             series = []

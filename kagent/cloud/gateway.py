@@ -104,7 +104,14 @@ def create_cloud_app(*, serve_frontend: bool = True):
     def health() -> dict:
         return {"ok": True, "service": "kagent-cloud"}
 
-    install_cloud(app)
+    store = install_cloud(app)
+    try:
+        from .llm_sources import seed_sources_from_legacy
+
+        if seed_sources_from_legacy(store):
+            LOGGER.info("已将旧单源 LLM 配置迁移为第一条上游来源")
+    except Exception:  # noqa: BLE001 - 迁移失败不阻止网关启动
+        LOGGER.exception("seed LLM sources from legacy config failed")
     install_market_routes(app)
     app.include_router(llm_proxy_router)
     app.include_router(llm_legacy_router)

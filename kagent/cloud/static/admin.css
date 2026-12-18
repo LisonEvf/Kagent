@@ -101,6 +101,9 @@ code { color: var(--accent); }
 .btn-primary:hover:not(:disabled) { background: rgba(120, 184, 255, 0.25); border-color: rgba(120, 184, 255, 0.7); }
 .btn-ghost { background: transparent; color: var(--muted); }
 .btn-danger { border-color: rgba(255, 139, 125, 0.3); color: var(--danger); }
+.btn-small { min-height: 26px; padding: 0 8px; font-size: 11.5px; }
+.llm-source-ops { white-space: nowrap; }
+.llm-source-ops .btn { margin-right: 4px; }
 
 .icon-btn {
   width: 30px; height: 30px; flex: 0 0 auto;

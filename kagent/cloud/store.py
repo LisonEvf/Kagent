@@ -73,6 +73,22 @@ CREATE TABLE IF NOT EXISTS usage_events (
     source            TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_usage_machine ON usage_events(machine_code, id DESC);
+
+CREATE TABLE IF NOT EXISTS llm_sources (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    name          TEXT NOT NULL,
+    provider      TEXT NOT NULL DEFAULT 'openai',
+    base_url      TEXT NOT NULL DEFAULT '',
+    api_key       TEXT NOT NULL DEFAULT '',
+    model         TEXT NOT NULL DEFAULT '',
+    gateway_url   TEXT NOT NULL DEFAULT '',
+    gateway_token TEXT NOT NULL DEFAULT '',
+    timeout_s     REAL NOT NULL DEFAULT 20.0,
+    enabled       INTEGER NOT NULL DEFAULT 1,
+    priority      INTEGER NOT NULL DEFAULT 100,
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL
+);
 """
 
 _CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -139,6 +155,88 @@ class CloudStore:
                 (key, value),
             )
             self._conn.commit()
+
+    # ----------------------------------------------------------- LLM sources
+
+    def list_llm_sources(self, *, enabled_only: bool = False) -> list[dict[str, Any]]:
+        """上游 LLM 来源，按优先级升序（数字小 = 先试）。"""
+        sql = "SELECT * FROM llm_sources"
+        if enabled_only:
+            sql += " WHERE enabled=1"
+        sql += " ORDER BY priority ASC, id ASC"
+        with self._lock:
+            rows = self._conn.execute(sql).fetchall()
+        return [_row(r) or {} for r in rows]
+
+    def get_llm_source(self, source_id: int) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM llm_sources WHERE id=?", (int(source_id),)
+            ).fetchone()
+        return _row(row)
+
+    def create_llm_source(
+        self,
+        *,
+        name: str,
+        provider: str,
+        base_url: str = "",
+        api_key: str = "",
+        model: str = "",
+        gateway_url: str = "",
+        gateway_token: str = "",
+        timeout_s: float = 20.0,
+        enabled: bool = True,
+        priority: int = 100,
+    ) -> dict[str, Any]:
+        now = _now()
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO llm_sources(name, provider, base_url, api_key, model, "
+                "gateway_url, gateway_token, timeout_s, enabled, priority, created_at, updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    str(name)[:80], str(provider)[:20], str(base_url)[:500],
+                    str(api_key or ""), str(model)[:160], str(gateway_url)[:500],
+                    str(gateway_token or ""), float(timeout_s), int(bool(enabled)),
+                    int(priority), now, now,
+                ),
+            )
+            self._conn.commit()
+            source_id = int(cur.lastrowid)
+        row = self.get_llm_source(source_id)
+        assert row is not None
+        return row
+
+    def update_llm_source(self, source_id: int, **fields: Any) -> dict[str, Any] | None:
+        allowed = (
+            "name", "provider", "base_url", "api_key", "model", "gateway_url",
+            "gateway_token", "timeout_s", "enabled", "priority",
+        )
+        vals = {k: fields[k] for k in allowed if k in fields}
+        if not vals:
+            return self.get_llm_source(source_id)
+        with self._lock:
+            exists = self._conn.execute(
+                "SELECT 1 FROM llm_sources WHERE id=?", (int(source_id),)
+            ).fetchone()
+            if exists is None:
+                return None
+            sets = ", ".join(f"{k}=?" for k in vals)
+            self._conn.execute(
+                f"UPDATE llm_sources SET {sets}, updated_at=? WHERE id=?",
+                (*vals.values(), _now(), int(source_id)),
+            )
+            self._conn.commit()
+        return self.get_llm_source(source_id)
+
+    def delete_llm_source(self, source_id: int) -> bool:
+        with self._lock:
+            cur = self._conn.execute(
+                "DELETE FROM llm_sources WHERE id=?", (int(source_id),)
+            )
+            self._conn.commit()
+        return cur.rowcount > 0
 
     # ------------------------------------------------------------- machines
 

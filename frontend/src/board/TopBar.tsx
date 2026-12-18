@@ -23,7 +23,7 @@ import { StaleDataChip } from './StaleDataChip'
 import { ConceptWarmChip } from './ConceptWarmChip'
 import { MoreMenu, type MoreActions } from './MoreMenu'
 import { WindowControls } from '../components/WindowControls'
-import { IconBell, IconRefresh, IconSearch, IconSliders } from './Icons'
+import { IconBell, IconRefresh, IconSearch } from './Icons'
 
 const PHASE_LABEL: Record<string, string> = {
   IDLE: '空闲',
@@ -43,7 +43,6 @@ export function TopBar({
   data,
   onRefresh,
   refreshing,
-  onOpenSettings,
   onOpenAlerts,
   unseenAlerts,
   onOpenSearch,
@@ -54,7 +53,6 @@ export function TopBar({
   data: Bootstrap
   onRefresh: () => void
   refreshing: boolean
-  onOpenSettings: () => void
   onOpenAlerts: () => void
   unseenAlerts: number
   onOpenSearch?: () => void
@@ -171,10 +169,6 @@ export function TopBar({
         </button>
       )}
       {more && <MoreMenu actions={more} />}
-      <button type="button" className="chip3 btn hide-narrow" onClick={onOpenSettings} title="模型接入（Ctrl+,）">
-        <IconSliders /><span>模型</span>
-      </button>
-
       <button
         type="button"
         className={`chip3 btn ${refreshing ? 'busy' : ''}`}

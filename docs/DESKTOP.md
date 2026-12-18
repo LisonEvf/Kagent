@@ -7,7 +7,8 @@
   以及**个人 workspace**（`%LOCALAPPDATA%\Kagent\data`）。每个 Windows 用户一份，
   多台机器 / 多个用户之间不会共享 holdings 等个人数据。
 - **云端**：`python -m kagent.cloud` 只提供公共行情 API、LLM 转发与机器计费控制面。
-  上游 LLM key 只在服务器；客户端启动时拿机器会话 token 作为本地 LLM 出口的 api_key。
+  上游 LLM key 只在服务器；客户端以前端界面不提供模型配置，只凭机器码激活的 token
+  调用云端多源中转（按优先级 failover），模型由服务器选。
   详见 [`CLOUD.md`](CLOUD.md)。
 
 > 2026-12-18 中午的「纯 WebView 壳 + 云上全量后端」是短命的中间形态（36 MB 壳）。
@@ -36,7 +37,7 @@
 | 决策 | 原因 |
 |---|---|
 | **agent 回到客户端** | 个人数据不再放云上共享文件/全局缓存；持仓 / 回单 / 自选 / 决策 / 记忆天然按 Windows 用户隔离 |
-| **LLM 仍由云端转发** | API key 不下发；所有 agent LLM 调用（新旧两套协议）都走 `/api/llm/v1/*` 或 `/api/stream`，按 usage 扣机器 Token |
+| **LLM 仍由云端转发（多源中转）** | API key 不下发、前端没有模型配置入口；所有 agent LLM 调用（新旧两套协议）都走 `/api/llm/v1/*` 或 `/api/stream`。云端 `llm_sources` 可配多条上游，按 priority failover，按 usage 扣机器 Token |
 | **本地前端 / 本地 app 仍单端口** | 传 `server_url=http://127.0.0.1:<port>`，前端相对路径 `/api/v2/*` 不变；`cloud.ts` 的同源 `/cloud/v1/*` 由本地透视桥转给云 |
 | **机器码 = Windows 硬件指纹哈希** | 只用于机器计费 / 激活，不再做业务数据隔离；`machine.json` 记 first_seen（`kagent/machine_code.py`） |
 | **无边框窗口** | 没有系统标题栏，状态条兼作标题栏，右上角是自绘最小化 / 最大化 / 关闭 |
@@ -67,6 +68,10 @@ $env:KAGENT_REMOTE_URL = "https://你的云端网关"
 5. 前端 `cloud.ts` 调同源 `/cloud/v1/activate` → 本地透视桥转发到云；随后 `me` / `usage` /
    充值码等也走桥。窗口「更多 → 账户与充值」与拆分前一致。
 
+**前端不再提供模型配置**：顶栏「模型」按钮、`Ctrl+,` 快捷键和 LLM 设置弹窗均已移除；
+客户端发来的 model 不参与路由。模型 / provider / key 只在云 `/admin → 上游 LLM 负载`
+的多源来源表里配置，改完即热生效。
+
 激活失败（网关不可达 / 返回非 200）时弹窗并退出码 4，不会起本地服务。
 本地 agent 首次启动含行情预热 / APScheduler 补算，窗口可能要等几十秒才出现。
 
@@ -78,7 +83,8 @@ $env:KAGENT_REMOTE_URL = "https://你的云端网关"
 - 源码态：仓库 `data/`。可用 `KAGENT_DATA_DIR` / `KAGENT_DATA_ROOT` 指到临时目录做 e2e。
 - 个人状态：`settings/holdings.json`、`fills.json`、`watchlist.json`、
   `settings/pool*`、`settings/llm.json`、归档 / 复盘 / memory 等，全部只在本机。
-- 本客户端首次启动的 LLM 配置由云激活写入 `settings/llm.json`；**上游 key 不在本地**。
+- 本客户端首次启动的 LLM plumbing 配置由云激活写入 `settings/llm.json`（前端不暴露）；
+  **上游 key 不在本地**。
 
 ## 构建
 
@@ -200,11 +206,11 @@ pointerdown（指针在顶栏矩形内，非按钮/链接）
 
 | 项 | 值 |
 |---|---|
-| 构建时间 | 2026-12-18 14:25 |
-| 源码版本 | `c421b4f`（`feat/win-desktop-package`；本地 agent + 云 market/LLM 拆分；构建后只修了一处 docstring 标点） |
-| `Kagent.exe` sha256 | `4611FF5F531D8351095340F30E2C92269753554D903767BC79CEDD769933E3C1` |
-| `Kagent.exe` 大小 | 27,926,362 bytes |
+| 构建时间 | 2026-12-18 15:12 |
+| 源码版本 | `379d4da` + 本轮多源上游 / 前端去模型配置工作区（`feat/win-desktop-package`，提交见 git log） |
+| `Kagent.exe` sha256 | `0A04F9DBE80773277A54DD99038AB3E31BB7271570E138929834C20E76D5E80A` |
+| `Kagent.exe` 大小 | 27,938,625 bytes |
 | `dist/Kagent` 大小 | 88.24 MB（含 web + opentdx + 完整 agent） |
-| `Kagent-win64.zip` | 59,998,286 bytes；sha256 `E89132846E948E81E30419188B3C85BCFC8A8741DEDF78DB09E9533729EE3B0B` |
-| 构建命令 | `python -m PyInstaller --noconfirm --clean --distpath dist\_Kagent_client_new kagent.spec` → 清空旧 `dist\Kagent` 子项后拷回 → `Compress-Archive`（终端 cwd 占着目录，故走临时 distpath） |
-| 冒烟 | `_internal/web/index.html`、`_internal/opentdx` 37 文件、`_internal/kagent/scanner_core/config/scanner.yaml`、WebView2 Core DLL 均在；真 exe 启动 → 激活 → 本地窗口加载（`.topline` / 3 窗控）→ `/cloud/v1/me` 本地桥显示余额 → `/api/v2/llm/test` 经云 `/api/llm/v1` 扣 22 tokens；`tests/test_cloud_split.py` 5 例、cloud suite 23 例 |
+| `Kagent-win64.zip` | 60,006,615 bytes；sha256 `FFF146A310AC02F2275EE97E0B09502559277B700557C7DBE2867144E1ACB55F` |
+| 构建命令 | `python -m PyInstaller --noconfirm --clean --distpath dist\_Kagent_client_new kagent.spec` → 清空旧 `dist\Kagent` 子项后拷回 → `Compress-Archive`（本次旧客户端正在运行，只有 `Kagent.exe` 被占用：把旧 exe 改名移到 `logs/` 后放入新 exe，其它文件与原新构建逐字节一致） |
+| 冒烟 | 离线：`_internal/web/index.html`、`_internal/opentdx` 37 文件、`_internal/kagent/scanner_core/config/scanner.yaml`、WebView2 Core DLL 均在；真 exe 启动 → 本地窗口加载（`.topline` / 3 窗控）→ 前端无模型按钮、`Ctrl+,` 无设置弹窗 → 云 `/api/v2/llm/test` 经多源 failover 成功（先连死端口来源失败，切换 `好源-B`；`usage.source=好源-B`）→ `/cloud/v1/me` 本地桥显示余额并扣 22 tokens。`tests/test_cloud_split.py` 11 例、cloud suite 29 例、`npm test` 31 例通过；`npm run build` 通过 |

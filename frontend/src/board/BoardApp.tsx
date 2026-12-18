@@ -41,7 +41,6 @@ import { JudgeRail } from './JudgeRail'
 import { DiscussionFlow } from '../components/DiscussionFlow'
 import { EvidenceDrawer } from '../components/EvidenceDrawer'
 import { AttentionModal } from '../components/AttentionModal'
-import { LlmSettings } from '../components/LlmSettings'
 import { HistoryPage } from '../components/HistoryPage'
 import { AlertHistory } from '../components/AlertHistory'
 import { WatchArchivePanel } from '../components/WatchArchivePanel'
@@ -110,7 +109,6 @@ export default function App() {
   const closeAlert = useStore((s) => s.closeAlert)
   const decide = useStore((s) => s.decide)
   const clearToast = useStore((s) => s.clearToast)
-  const openSettings = useStore((s) => s.openSettings)
   const loadStock = useStore((s) => s.loadStock)
   const action = useStore((s) => s.action)
   const loadAction = useStore((s) => s.loadAction)
@@ -317,7 +315,7 @@ export default function App() {
     if (unseen !== useStore.getState().unseenAlerts) useStore.setState({ unseenAlerts: unseen })
   }, [data])
 
-  // 快捷键：⌘K 分时分析 / ⌘, 模型设置 / ⌘H 历史 / Esc 关历史
+  // 快捷键：⌘K 分时分析 / ⌘H 历史 / Esc 关历史
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey
@@ -325,10 +323,6 @@ export default function App() {
         e.preventDefault()
         setIvChartCode('')
         setShowIvChart(true)
-      }
-      if (mod && e.key === ',') {
-        e.preventDefault()
-        void openSettings()
       }
       if (mod && e.key.toLowerCase() === 'h') {
         e.preventDefault()
@@ -355,7 +349,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [openSettings, showSearch])
+  }, [showSearch])
 
   useEffect(() => {
     const mq = window.matchMedia('(max-width: 1439px)')
@@ -417,7 +411,6 @@ export default function App() {
         data={data}
         onRefresh={() => void refresh()}
         refreshing={refreshing}
-        onOpenSettings={() => void openSettings()}
         onOpenAlerts={() => setShowAlertHistory(true)}
         unseenAlerts={unseenAlerts}
         onOpenSearch={() => { setSearchSeed(''); setShowSearch(true) }}
@@ -656,8 +649,6 @@ export default function App() {
           }}
         />
       )}
-
-      <LlmSettings />
 
       {showCloudAccount && <CloudAccount onClose={() => setShowCloudAccount(false)} />}
 

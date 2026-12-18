@@ -366,7 +366,7 @@ await run('S03', '壳层/首屏', 'bootstrap 失败显示错误态，「重试�
   return { errorShow: true, retry: true }
 })
 
-await run('S04', '快捷键', 'Ctrl+K/Ctrl+H/Ctrl+, 打开对应面板且 Esc 可关', async () => {
+await run('S04', '快捷键', 'Ctrl+K/Ctrl+H 打开对应面板且 Esc 可关；Ctrl+, 不再打开模型配置', async () => {
   await page.keyboard.press('Control+k')
   await page.waitForSelector('[role="dialog"][aria-label="分时分析"]')
   await page.keyboard.press('Escape')
@@ -376,10 +376,9 @@ await run('S04', '快捷键', 'Ctrl+K/Ctrl+H/Ctrl+, 打开对应面板且 Esc �
   await page.keyboard.press('Escape')
   await page.waitForSelector('.hist-overlay', { state: 'detached' })
   await page.keyboard.press('Control+,')
-  await page.waitForSelector('.settings-wrap')
-  await page.keyboard.press('Escape')
-  await page.waitForSelector('.settings-wrap', { state: 'detached' })
-  return { ctrlK: '分时分析', ctrlH: '历史记忆', ctrlComma: '模型接入' }
+  await page.waitForTimeout(200)
+  expect(await page.locator('.settings-wrap').count() === 0, '前端仍能通过 Ctrl+, 打开模型配置')
+  return { ctrlK: '分时分析', ctrlH: '历史记忆', modelConfigRemoved: true }
 })
 
 await run('S05', '快捷键', '搜索按钮不再提示未绑定的 Ctrl+K，Ctrl+K 仍打开分时分析', async () => {
@@ -465,39 +464,12 @@ await run('S08', '更多菜单', '打开菜单、7 个入口完整显示，Esc �
   return { items: 7, closeEsc: true, closeOutside: true, menuInViewport: true }
 })
 
-await run('S09', '模型接入', '预设 11 个、选择预设/高级参数/显隐密钥可交互后不保存退出', async () => {
-  await page.getByRole('button', { name: /模型/ }).click()
-  await page.waitForSelector('.settings-wrap')
-  await page.waitForSelector('.s-preset', { timeout: 8000 })
-  const n = await page.locator('.s-preset').count()
-  expect(n === 11, `预设 ${n} 个（应为 11）`)
-  const current = norm(await page.locator('.s-preset.on').innerText())
-  const disabledAtOffline = await page.locator('.s-form input').first().isDisabled()
-  await page.locator('.s-preset', { hasText: 'DeepSeek' }).first().click()
-  expect(!(await page.locator('.s-form input').first().isDisabled()), '选中 DeepSeek 后 Base URL 仍禁用')
-  const pwd = page.locator('.s-form input[type="password"]')
-  if (await pwd.count()) {
-    expect(await pwd.isDisabled() === false, '非 offline 预设的 API Key 输入框仍禁用')
-    await page.getByRole('button', { name: '显示', exact: true }).click()
-    expect(await page.locator('.s-form input[type="text"]').count() >= 1, '点显示后没有明文输入框')
-  }
-  await page.locator('.s-form .link', { hasText: '高级参数' }).click()
-  await visible(page.locator('.s-form input[type="range"]'))
-  expect(await page.locator('.adv input[type="number"]').count() === 2, '高级参数未显示超时/输出上限两个数字框')
-  await page.locator('.s-form .link', { hasText: '收起高级参数' }).click()
-  await page.locator('.settings .dr-close').click()
-  await page.waitForSelector('.settings-wrap', { state: 'detached' })
-  await page.getByRole('button', { name: /模型/ }).click()
-  await page.waitForSelector('.settings')
+await run('S09', '云端中转', '前端不再有模型配置入口，模型 / 上游由云端按机器码路由', async () => {
+  expect(await page.getByRole('button', { name: /模型/ }).count() === 0, '前端仍存在模型配置按钮')
+  await page.keyboard.press('Control+,')
   await page.waitForTimeout(200)
-  const focusInside = await page.evaluate(() => {
-    const wrap = document.querySelector('.settings-wrap')
-    return !!wrap && !!document.activeElement && wrap.contains(document.activeElement)
-  })
-  expect(focusInside, '模型接入弹窗打开后焦点未进入弹窗')
-  await page.mouse.click(32, 32)
-  await page.waitForSelector('.settings-wrap', { state: 'detached', timeout: 4000 })
-  return { presets: n, initialPreset: current, offlineDisabled: disabledAtOffline, dialogFocusInside: true, outsideClickCloses: true }
+  expect(await page.locator('.settings-wrap').count() === 0, '模型配置弹窗仍可打开')
+  return { modelConfigRemoved: true }
 })
 
 // ────────────────────────── board: decision band, watch pool ──────────────────────────
@@ -1333,38 +1305,11 @@ await run('M02', '分时分析', '输入代码、选择历史日、五周期切�
   return { periods: [1, ...got], date: '2026-12-15' }
 })
 
-// ────────────────────────── 模型接入：实际保存/恢复默认（放最后） ──────────────────────────
-await run('L01', '模型接入', '切到本地 Ollama 预设，测试连接、保存并应用后恢复默认', async () => {
-  await page.getByRole('button', { name: /模型/ }).click()
-  await page.waitForSelector('.s-preset', { timeout: 8000 })
-  await page.locator('.s-preset', { hasText: 'Ollama 本地' }).first().click()
-  const test = page.getByRole('button', { name: '测试连接', exact: true })
-  if (await test.count()) {
-    const tp = page.waitForResponse((r) => r.url().includes('/api/v2/llm/test') && r.request().method() === 'POST', { timeout: 30000 }).catch(() => null)
-    await test.click()
-    const tr = await tp
-    if (tr) {
-      await page.waitForTimeout(600)
-      expect(await page.locator('.testbox').count() >= 1, '测试连接后没有结果框')
-    }
-  }
-  const save = page.getByRole('button', { name: '保存并应用' })
-  expect(!(await save.isDisabled()), '选择 Ollama 后保存按钮仍禁用')
-  const sp = page.waitForResponse((r) => r.url().includes('/api/v2/llm/config') && r.request().method() === 'PUT', { timeout: 15000 })
-  await save.click()
-  expect((await sp).ok(), '保存模型接入失败')
-  await page.waitForSelector('.settings-wrap', { state: 'detached', timeout: 8000 })
-  const cfg = await page.evaluate(async () => { const j = await (await fetch('/api/v2/llm/config')).json(); return { provider: j.config.provider, base_url: j.config.base_url, has_key: j.config.has_api_key } })
-  expect(cfg.provider === 'openai' && cfg.base_url.includes('11434'), `保存后 provider/base_url 不符：${JSON.stringify(cfg)}`)
-  await page.getByRole('button', { name: /模型/ }).click()
-  await page.waitForSelector('.s-preset', { timeout: 8000 })
-  const rp = page.waitForResponse((r) => r.url().includes('/api/v2/llm/reset') && r.request().method() === 'POST', { timeout: 10000 })
-  await page.getByRole('button', { name: '恢复默认' }).click()
-  expect((await rp).ok(), '恢复默认失败')
-  await page.waitForTimeout(600)
-  await page.locator('.settings .dr-close').click()
-  await page.waitForSelector('.settings-wrap', { state: 'detached' })
-  return { tested: true, saved: true, resetDefault: true, cfg }
+// ────────────────────────── 模型配置入口已移除（云端多源中转） ──────────────────────────
+await run('L01', '云端中转', '前端不再提供模型配置，LLM 出口由云端多源路由决定', async () => {
+  expect(await page.getByRole('button', { name: /模型/ }).count() === 0, '前端仍存在模型配置按钮')
+  expect(await page.locator('.settings-wrap').count() === 0, '模型配置弹窗不应存在')
+  return { modelConfigRemoved: true }
 })
 
 

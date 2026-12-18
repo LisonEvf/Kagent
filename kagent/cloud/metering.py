@@ -88,7 +88,8 @@ class MeteredProvider:
             limit = int(store.get_meta("llm_max_concurrency") or 0)
         except (TypeError, ValueError):
             limit = 0
-        lease = m.llm_begin(self.name, self.model, limit=limit)
+        source = str(getattr(self, "source_name", "") or "")
+        lease = m.llm_begin(self.name, self.model, limit=limit, source=source)
         if lease is None:
             raise ProviderError(
                 f"云端上游 LLM 并发已达上限（{limit}），请稍后重试或让管理员调大并发上限"
@@ -122,6 +123,7 @@ class MeteredProvider:
                     completion_tokens,
                     model=str(getattr(result, "model", "") or self.model),
                     provider=str(getattr(result, "provider", "") or self.name),
+                    source=source,
                 )
             except Exception:  # noqa: BLE001 - 计费写失败不该吞掉已经拿到的模型结果
                 import logging

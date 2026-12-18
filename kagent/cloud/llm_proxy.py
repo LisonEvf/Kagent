@@ -1,23 +1,28 @@
-"""云端 LLM 转发 API（OpenAI 兼容；客户端 agent 的唯一模型出口）。
+"""云端 LLM 中转（OpenAI 兼容 + 旧 pi-ai stream；支持多源上游）。
 
-桌面客户端不再持有上游 LLM API key：它把 prompt 发到这里的
-``/api/llm/v1/chat/completions``，由服务器按 ``settings_store`` 当前配置
-（管理台「配置上游」）选 provider / key / model 并转发。鉴权沿用机器会话
-cookie 或 ``Authorization: Bearer <activation token>``；Token 计费与并发上限
-直接通过 ``build_provider`` 返回的 :class:`MeteredProvider` 完成。
+桌面客户端不再持有上游 LLM API key，也不配置模型：它只用机器码激活拿到的会话
+token 调这里。云端按 ``llm_sources`` 表的优先级逐条尝试上游；某一条失败就自动切
+下一条，成功那次的 usage 才扣机器 Token（经 :class:`MeteredProvider`）。
 
-只做「转发」：prompt / messages 来自客户端，prompt 生成、判断、记忆等 agent
-逻辑仍在客户端；这里不落任何业务状态。
+- ``/api/llm/v1/chat/completions``   OpenAI 兼容入口
+- ``/api/llm/v1/models``             合并各启用来源的模型列表
+- ``/api/llm/v1/info``               当前路由摘要（不含 key）
+- ``/api/stream``                    旧 LLMClient / StreamProxyClient 的 pi-ai SSE 契约
+
+只做「转发」：prompt / messages 来自客户端，agent 逻辑在客户端；这里不落业务状态。
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import time
 import uuid
 
 from fastapi import APIRouter, Body, HTTPException, Response
 from fastapi.responses import JSONResponse
+
+LOGGER = logging.getLogger("kagent.cloud.llm_proxy")
 
 router = APIRouter(prefix="/api/llm/v1", tags=["cloud-llm-proxy"])
 # 兼容旧 ``LLMClient`` / ``StreamProxyClient`` 的 pi-ai SSE 契约（同样是 LLM 转发）。
@@ -33,50 +38,86 @@ def _proxy_error_status(exc: Exception) -> int:
     return 502
 
 
-def _provider_or_502():
-    """按服务器当前上游配置构建 provider（在请求上下文内会被 MeteredProvider 包住）。"""
-    from kagent.llm import settings_store
-    from kagent.llm.providers import build_provider
+def _candidates():
+    from .llm_sources import route_candidates
 
-    return build_provider(settings_store.effective())
+    return route_candidates()
+
+
+def _complete_with_failover(
+    messages: list[dict],
+    *,
+    temperature: float,
+    max_tokens: int,
+    json_mode: bool,
+    tools: list[dict] | None = None,
+    tool_choice: str | None = None,
+):
+    """按优先级逐源尝试；返回 ``(ProviderResult, source_name)``。"""
+    from kagent.llm.providers import ProviderError, build_provider
+
+    candidates = _candidates()
+    if not candidates:
+        raise HTTPException(
+            status_code=503,
+            detail="云端还没有配置启用的上游 LLM 来源，请管理员在 /admin 添加上游来源",
+        )
+
+    errors: list[str] = []
+    for label, cfg in candidates:
+        try:
+            provider = build_provider(cfg)
+            try:
+                # MeteredProvider 读这个标签写 metrics.source / usage_events.source
+                provider.source_name = label
+            except Exception:  # noqa: BLE001
+                pass
+            kwargs: dict = {
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+                "json_mode": json_mode,
+            }
+            # 只有 OpenAI 兼容 provider 接受 tools；gateway 不认识这两个关键字。
+            if getattr(provider, "name", "") == "openai" and tools:
+                kwargs["tools"] = tools
+                kwargs["tool_choice"] = tool_choice
+            result = provider.complete(messages, **kwargs)
+            return result, label
+        except ProviderError as exc:
+            status = _proxy_error_status(exc)
+            if status in (402, 429):
+                # 余额 / 并发是机器/网关级配额；换上游也绕不过去。
+                raise HTTPException(
+                    status_code=status, detail=f"上游 LLM 转发失败：{exc}"
+                ) from exc
+            LOGGER.warning("LLM 来源 [%s] 失败，尝试下一个：%s", label, exc)
+            errors.append(f"{label}：{exc}")
+        except Exception as exc:  # noqa: BLE001 - 单条来源异常必须继续 failover
+            LOGGER.warning("LLM 来源 [%s] 异常，尝试下一个：%s", label, exc, exc_info=True)
+            errors.append(f"{label}：{type(exc).__name__}: {exc}")
+
+    summary = "；".join(errors)[:1800]
+    raise HTTPException(
+        status_code=502,
+        detail=f"所有上游 LLM 来源均失败（{len(candidates)} 个）：{summary}",
+    )
 
 
 @router.post("/chat/completions")
-def chat_completions(body: dict = Body(...)) -> dict:
-    """OpenAI 兼容的 chat/completions 转发。
-
-    收的字段和客户端 ``OpenAICompatibleProvider.complete`` 发出的一致：
-    messages / model / temperature / max_tokens / tools / tool_choice /
-    response_format。服务器用自己配置的上游模型（请求里的 model 只作回退）。
-    """
+def chat_completions(body: dict = Body(...)):
+    """OpenAI 兼容的 chat/completions 转发（客户端 model 字段不生效）。"""
     messages = body.get("messages")
     if not isinstance(messages, list) or not messages:
         raise HTTPException(status_code=400, detail="messages 不能为空")
 
-    from kagent.llm.providers import ProviderError
-
-    try:
-        provider = _provider_or_502()
-        kwargs: dict = {
-            "temperature": float(body.get("temperature", 0.2) or 0.2),
-            "max_tokens": int(body.get("max_tokens", 900) or 900),
-            "json_mode": bool(body.get("response_format")),
-        }
-        # 只有 OpenAI 兼容 provider 接受 tools；gateway 不认识这两个关键字。
-        # model 也不由客户端指定：始终用服务器管理台配置的上游模型。
-        if getattr(provider, "name", "") == "openai" and body.get("tools"):
-            kwargs["tools"] = body.get("tools")
-            kwargs["tool_choice"] = body.get("tool_choice")
-        result = provider.complete(messages, **kwargs)
-    except ProviderError as exc:
-        raise HTTPException(
-            status_code=_proxy_error_status(exc),
-            detail=f"上游 LLM 转发失败：{exc}",
-        ) from exc
-    except Exception as exc:  # noqa: BLE001
-        raise HTTPException(
-            status_code=502, detail=f"上游 LLM 转发失败（{type(exc).__name__}）：{exc}"
-        ) from exc
+    result, source = _complete_with_failover(
+        messages,
+        temperature=float(body.get("temperature", 0.2) or 0.2),
+        max_tokens=int(body.get("max_tokens", 900) or 900),
+        json_mode=bool(body.get("response_format")),
+        tools=body.get("tools"),
+        tool_choice=body.get("tool_choice"),
+    )
 
     message: dict = {"role": "assistant", "content": result.text or ""}
     if getattr(result, "reasoning_text", ""):
@@ -104,6 +145,7 @@ def chat_completions(body: dict = Body(...)) -> dict:
         "object": "chat.completion",
         "created": int(time.time()),
         "model": result.model or body.get("model") or "",
+        "x_kagent_source": source,
         "choices": [{
             "index": 0,
             "message": message,
@@ -119,77 +161,82 @@ def chat_completions(body: dict = Body(...)) -> dict:
 
 @router.get("/models")
 def list_models() -> dict:
-    """给客户端的「拉模型列表」用：直接列服务器上游模型的 id。"""
-    from kagent.llm.providers import ProviderError
-    from kagent.llm import settings_store
+    """合并所有启用来源的模型列表；单条来源不支持 /models 不影响其他来源。"""
+    from kagent.llm.providers import ProviderError, build_provider
 
-    try:
-        provider = _provider_or_502()
-        eff = settings_store.effective()
-        names = {getattr(provider, "name", ""), getattr(eff, "llm_provider", "")}
-        if names == {"offline"}:
-            return {"object": "list", "data": []}
-        models = provider.list_models()
-    except ProviderError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-    except Exception as exc:  # noqa: BLE001
+    candidates = _candidates()
+    if not candidates:
+        raise HTTPException(
+            status_code=503,
+            detail="云端还没有配置启用的上游 LLM 来源，请管理员在 /admin 添加上游来源",
+        )
+    seen: set[str] = set()
+    data: list[dict] = []
+    errors: list[str] = []
+    for label, cfg in candidates:
+        try:
+            provider = build_provider(cfg)
+            models = provider.list_models() or []
+            for m in models:
+                mid = str(m.get("id") or m.get("name") or "")
+                if not mid or mid in seen:
+                    continue
+                seen.add(mid)
+                data.append({
+                    "id": mid,
+                    "object": "model",
+                    "owned_by": str(m.get("owned_by") or label),
+                })
+        except ProviderError as exc:
+            errors.append(f"{label}：{exc}")
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"{label}：{type(exc).__name__}: {exc}")
+    if not data and errors:
         raise HTTPException(
             status_code=502,
-            detail=f"读取上游模型列表失败（{type(exc).__name__}）：{exc}",
-        ) from exc
-    return {
-        "object": "list",
-        "data": [
-            {"id": str(m.get("id") or m.get("name") or ""),
-             "object": "model",
-             "owned_by": str(m.get("owned_by") or "")}
-            for m in (models or []) if (m.get("id") or m.get("name"))
-        ],
-    }
+            detail="读取上游模型列表失败：" + "；".join(errors)[:1000],
+        )
+    return {"object": "list", "data": data}
 
 
 @router.get("/info")
 def info() -> JSONResponse:
-    """客户端启动时可读的模型提示（不暴露 key）。"""
+    """当前路由摘要（不暴露 key / token）。"""
     from kagent.llm import settings_store
+    from .llm_sources import route_candidates
 
+    cands = route_candidates()
     eff = settings_store.effective()
+    primary = cands[0] if cands else None
+    cfg = primary[1] if primary else None
     return JSONResponse({
         "ok": True,
-        "provider": getattr(eff, "llm_provider", "offline"),
-        "model": getattr(eff, "llm_model", ""),
+        "mode": "relay",
+        "provider": getattr(cfg, "llm_provider", "offline") if cfg else "offline",
+        "model": getattr(cfg, "llm_model", "") if cfg else "",
+        "source": primary[0] if primary else "",
+        "sources": len(cands),
         "max_tokens": getattr(eff, "llm_max_output_tokens", 0),
     })
 
 
 @legacy_router.post("/api/stream")
 def legacy_stream(body: dict = Body(...)) -> Response:
-    """旧 ``LLMClient`` 的 pi-ai streamProxy 契约 → 同一上游 / 同一计费。
+    """旧 ``LLMClient`` 的 pi-ai streamProxy 契约 → 同一多源路由 / 同一计费。
 
     ``StreamProxyClient`` 发 ``{model, context, options}`` 并期待 SSE；这里用一个
     单块 ``assistant`` 事件回完整文本。工具 / JSON 模式取自 options.response_format。
     """
-    from kagent.llm.providers import ProviderError
-
     context = body.get("context")
     options = body.get("options") if isinstance(body.get("options"), dict) else {}
     if not isinstance(context, list) or not context:
         raise HTTPException(status_code=400, detail="context 不能为空")
-    try:
-        provider = _provider_or_502()
-        result = provider.complete(
-            context,
-            temperature=float(options.get("temperature", 0.2) or 0.2),
-            max_tokens=int(options.get("max_tokens", 900) or 900),
-            json_mode=bool(options.get("response_format")),
-        )
-    except ProviderError as exc:
-        raise HTTPException(status_code=_proxy_error_status(exc),
-                            detail=f"上游 LLM 转发失败：{exc}") from exc
-    except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=502,
-                            detail=f"上游 LLM 转发失败（{type(exc).__name__}）：{exc}") from exc
-
+    result, _source = _complete_with_failover(
+        context,
+        temperature=float(options.get("temperature", 0.2) or 0.2),
+        max_tokens=int(options.get("max_tokens", 900) or 900),
+        json_mode=bool(options.get("response_format")),
+    )
     payload = {"event": "assistant", "data": {"content": result.text or ""}}
     sse = (
         "event: assistant\n"

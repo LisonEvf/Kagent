@@ -147,9 +147,9 @@
         <div class="panel-head">
           <div>
             <h2 id="llmTitle">上游 LLM 负载</h2>
-            <p class="panel-sub">借鉴 CLIProxyAPI 的 in-flight / usage 视角：看在途、成功失败、延迟与 Token；并发上限可在此调整。</p>
+            <p class="panel-sub">多源中转：按优先级依次尝试，失败自动切下一条；只有成功那次的 usage 才扣机器 Token。</p>
           </div>
-          <button id="editLlmBtn" class="btn" type="button">配置上游</button>
+          <button id="addLlmSourceBtn" class="btn btn-primary" type="button">添加上游来源</button>
         </div>
         <div class="llm-summary">
           <div><span>在途</span><b id="llmActive">—</b></div>
@@ -159,13 +159,19 @@
           <div><span>P95 延迟</span><b id="llmP95">—</b></div>
           <div><span>本次启动 Token</span><b id="llmTokens">—</b></div>
         </div>
-        <dl class="kv-grid upstream-kv">
-          <div><dt>Provider</dt><dd id="upProvider">—</dd></div>
-          <div><dt>模型</dt><dd id="upModel">—</dd></div>
-          <div><dt>Base URL</dt><dd id="upBase">—</dd></div>
-          <div><dt>API Key</dt><dd id="upKey">—</dd></div>
-          <div><dt>配置来源</dt><dd id="upSource">—</dd></div>
-        </dl>
+        <div class="table-wrap" role="region" aria-label="上游 LLM 来源" tabindex="0">
+          <table aria-labelledby="llmTitle">
+            <thead>
+              <tr>
+                <th scope="col">优先级</th><th scope="col">名称</th>
+                <th scope="col">Provider / 模型</th><th scope="col">Base URL</th>
+                <th scope="col">API Key</th><th scope="col">状态</th><th scope="col">操作</th>
+              </tr>
+            </thead>
+            <tbody id="llmSourcesBody"></tbody>
+          </table>
+        </div>
+        <p class="field-hint" id="llmLegacyHint" hidden></p>
         <p id="llmError" class="inline-error" role="status"></p>
         <form id="concurrencyForm" class="limit-form">
           <label for="concurrencyInput">上游并发上限</label>
@@ -304,18 +310,27 @@
   <dialog id="llmConfigDialog" aria-labelledby="llmConfigTitle">
     <form id="llmConfigForm" class="dialog-card">
       <header class="dialog-head">
-        <h2 id="llmConfigTitle">配置上游 LLM</h2>
+        <h2 id="llmConfigTitle">添加上游 LLM 来源</h2>
         <button type="button" class="icon-btn" data-close aria-label="关闭上游配置窗口">×</button>
       </header>
-      <p class="dialog-sub">改动会写入服务器上的 LLM 设置并热切换。API key 留空表示保持当前值。</p>
+      <p class="dialog-sub" id="llmConfigSub">多条来源按优先级从小到大依次尝试，失败自动切下一条。API key / gateway token 留空表示保持当前值。</p>
+      <input id="llmSourceId" type="hidden">
+      <div class="field-row">
+        <div>
+          <label for="llmSourceName">名称</label>
+          <input id="llmSourceName" type="text" maxlength="60" autocomplete="off" placeholder="例如 DeepSeek 官方" required>
+        </div>
+        <div>
+          <label for="llmPriority">优先级（越小越先）</label>
+          <input id="llmPriority" type="number" min="0" max="10000" step="1" inputmode="numeric" required>
+        </div>
+      </div>
       <div class="field-row">
         <div>
           <label for="llmProvider">Provider</label>
           <select id="llmProvider">
             <option value="openai">openai（OpenAI 兼容）</option>
-            <option value="auto">auto</option>
             <option value="gateway">gateway（pi-ai / SSE）</option>
-            <option value="offline">offline（不调用模型）</option>
           </select>
         </div>
         <div><label for="llmModel">模型</label><input id="llmModel" type="text" autocomplete="off" spellcheck="false"></div>
@@ -329,6 +344,8 @@
       <input id="llmGatewayUrl" type="url" autocomplete="off">
       <label for="llmGatewayToken">Gateway Token（provider=gateway 时）</label>
       <input id="llmGatewayToken" type="password" autocomplete="new-password" spellcheck="false" placeholder="留空保持当前 token">
+      <label class="check-label"><input id="llmClearGatewayToken" type="checkbox"> 清空现有 Gateway token</label>
+      <label class="check-label"><input id="llmEnabled" type="checkbox" checked> 启用这条来源（关闭后跳过，不删除）</label>
       <p id="llmConfigError" class="form-error" role="alert"></p>
       <footer class="dialog-actions">
         <button type="button" class="btn btn-ghost" data-close>取消</button>

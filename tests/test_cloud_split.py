@@ -293,3 +293,163 @@ def test_cloud_main_keeps_explicit_admin_key_private(monkeypatch, capsys, tmp_pa
     out = capsys.readouterr().out
     assert "my-fixed-admin-key" not in out
     assert "KAGENT_CLOUD_ADMIN_KEY" in out
+
+
+# ---------------------------------------------------- 多源上游 LLM（中转站）
+
+
+def test_multi_source_crud_masks_keys_and_validates(tmp_path, monkeypatch):
+    monkeypatch.setenv("KAGENT_CLOUD_ADMIN_KEY", "admin-test-key")
+    admin = {"X-Kagent-Admin-Key": "admin-test-key"}
+    app, store = _proxy_app(tmp_path)
+    with TestClient(app) as c:
+        r = c.post("/cloud/v1/admin/llm/sources", headers=admin, json={
+            "name": "DeepSeek 官方", "provider": "openai",
+            "base_url": "https://api.deepseek.com/v1", "api_key": "sk-super-secret-1234",
+            "model": "deepseek-chat", "priority": 10,
+        })
+        assert r.status_code == 200, r.text
+        src = r.json()["source"]
+        sid = src["id"]
+        assert "sk-super-secret-1234" not in r.text
+        assert src["api_key_masked"].startswith("sk-") and src["api_key_masked"].endswith("1234")
+        assert src["enabled"] is True and src["priority"] == 10
+
+        # 编辑留空 api_key → 保持旧 key
+        upd = c.put(f"/cloud/v1/admin/llm/sources/{sid}", headers=admin, json={
+            "name": "DeepSeek 官方", "provider": "openai",
+            "base_url": "https://api.deepseek.com/v1", "api_key": "",
+            "model": "deepseek-reasoner", "enabled": True, "priority": 5,
+        })
+        assert upd.status_code == 200 and upd.json()["source"]["model"] == "deepseek-reasoner"
+        assert store.get_llm_source(sid)["api_key"] == "sk-super-secret-1234"
+
+        listed = c.get("/cloud/v1/admin/llm/sources", headers=admin).json()
+        assert listed["routing"] == "priority_failover"
+        assert [s["name"] for s in listed["sources"]] == ["DeepSeek 官方"]
+        # overview 也带上来源列表
+        ov = c.get("/cloud/v1/admin/overview", headers=admin).json()
+        assert ov["llm"]["sources"][0]["name"] == "DeepSeek 官方"
+
+        bad = c.post("/cloud/v1/admin/llm/sources", headers=admin, json={
+            "name": "坏配置", "provider": "openai", "base_url": "not-a-url",
+            "model": "x",
+        })
+        assert bad.status_code == 400
+        dup = c.post("/cloud/v1/admin/llm/sources", headers=admin, json={
+            "name": "DeepSeek 官方", "provider": "openai",
+            "base_url": "https://api.deepseek.com/v1", "model": "deepseek-chat",
+        })
+        assert dup.status_code == 400
+        assert c.delete(f"/cloud/v1/admin/llm/sources/{sid}", headers=admin).status_code == 200
+        assert c.delete(f"/cloud/v1/admin/llm/sources/{sid}", headers=admin).status_code == 404
+
+
+def test_multi_source_priority_failover_and_usage_source(tmp_path, monkeypatch):
+    from kagent.llm import providers
+
+    app, store = _proxy_app(tmp_path)
+    store.ensure_machine(MC)
+    store.add_credits(MC, 100)
+    bad = store.create_llm_source(
+        name="坏源-A", provider="openai", base_url="https://bad.example/v1",
+        api_key="bad-key", model="bad-model", timeout_s=5, priority=10,
+    )
+    good = store.create_llm_source(
+        name="好源-B", provider="openai", base_url="https://good.example/v1",
+        api_key="good-key", model="good-model", timeout_s=5, priority=20,
+    )
+    calls: list[tuple[str, str | None]] = []
+
+    def fake_complete(self, messages, *, model=None, temperature=0.2, max_tokens=900,
+                      json_mode=True, tools=None, tool_choice=None):
+        calls.append((self.base_url, model))
+        if self.base_url.startswith("https://bad."):
+            raise providers.ProviderError("HTTP 503 circuit open")
+        return providers.ProviderResult(
+            text="来自好源", model=self.model, provider=self.name, latency_ms=3,
+            prompt_tokens=3, completion_tokens=4,
+        )
+
+    monkeypatch.setattr(providers.OpenAICompatibleProvider, "complete", fake_complete)
+    with TestClient(app) as c:
+        token = c.post("/cloud/v1/activate", json={"machine_code": MC}).json()["token"]
+        h = {"Authorization": f"Bearer {token}"}
+        r = c.post("/api/llm/v1/chat/completions", headers=h,
+                   json={"messages": [{"role": "user", "content": "hi"}]})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["x_kagent_source"] == "好源-B"
+        assert body["choices"][0]["message"]["content"] == "来自好源"
+        assert calls == [("https://bad.example/v1", None), ("https://good.example/v1", None)]
+        assert store.get_machine(MC)["balance_tokens"] == 93
+        usage = store.usage(MC, 1)[0]
+        assert usage["source"] == "好源-B" and usage["total_tokens"] == 7
+        # metrics 按来源分开：失败一次、成功一次
+        rows = metrics.get_metrics().snapshot()["llm"]["by_key"]
+        assert {x["source"] for x in rows} == {"坏源-A", "好源-B"}
+        bad_row = next(x for x in rows if x["source"] == "坏源-A")
+        assert bad_row["errors"] == 1 and "circuit open" in bad_row["last_error"]
+
+        # 停用坏源，只留好源 → 只调好源
+        store.update_llm_source(bad["id"], enabled=False)
+        calls.clear()
+        r2 = c.post("/api/llm/v1/chat/completions", headers=h,
+                    json={"messages": [{"role": "user", "content": "again"}]})
+        assert r2.status_code == 200 and calls == [("https://good.example/v1", None)]
+
+        # 全部停用 → 503，不触达上游
+        store.update_llm_source(good["id"], enabled=False)
+        calls.clear()
+        r3 = c.post("/api/llm/v1/chat/completions", headers=h,
+                    json={"messages": [{"role": "user", "content": "none"}]})
+        assert r3.status_code == 503 and calls == []
+
+
+def test_multi_source_all_fail_returns_502_with_each_error(tmp_path, monkeypatch):
+    from kagent.llm import providers
+
+    app, store = _proxy_app(tmp_path)
+    store.ensure_machine(MC)
+    store.add_credits(MC, 100)
+    store.create_llm_source(
+        name="第一源", provider="openai", base_url="https://one.example/v1",
+        model="m1", timeout_s=5, priority=1,
+    )
+    store.create_llm_source(
+        name="第二源", provider="openai", base_url="https://two.example/v1",
+        model="m2", timeout_s=5, priority=2,
+    )
+
+    def fake_complete(self, *a, **k):
+        raise providers.ProviderError(f"{self.base_url} 挂了")
+
+    monkeypatch.setattr(providers.OpenAICompatibleProvider, "complete", fake_complete)
+    with TestClient(app) as c:
+        token = c.post("/cloud/v1/activate", json={"machine_code": MC}).json()["token"]
+        r = c.post("/api/llm/v1/chat/completions",
+                   headers={"Authorization": f"Bearer {token}"},
+                   json={"messages": [{"role": "user", "content": "hi"}]})
+        assert r.status_code == 502
+        detail = r.json()["detail"]
+        assert "所有上游 LLM 来源均失败" in detail
+        assert "第一源" in detail and "第二源" in detail
+        assert store.get_machine(MC)["balance_tokens"] == 100
+
+
+def test_seed_sources_from_legacy_single_config(tmp_path, monkeypatch):
+    monkeypatch.setenv("KAGENT_LLM_SETTINGS", str(tmp_path / "legacy-llm.json"))
+    from kagent.llm import settings_store
+    from kagent.cloud.llm_sources import seed_sources_from_legacy
+
+    settings_store.apply_payload({
+        "provider": "openai", "base_url": "https://legacy.example/v1",
+        "model": "legacy-model", "api_key": "sk-legacy-123456",
+    })
+    store = CloudStore(tmp_path / "legacy.db")
+    assert seed_sources_from_legacy(store) is True
+    rows = store.list_llm_sources()
+    assert len(rows) == 1 and rows[0]["name"] == "默认上游（旧配置迁移）"
+    assert rows[0]["base_url"] == "https://legacy.example/v1"
+    assert rows[0]["api_key"] == "sk-legacy-123456"
+    assert seed_sources_from_legacy(store) is False  # 幂等，不重复迁移

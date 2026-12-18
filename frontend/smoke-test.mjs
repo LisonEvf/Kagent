@@ -89,13 +89,8 @@ const alertRows = await page.locator('.vl-overlay .ah-row').count()
 await page.getByRole('button', { name: /关闭 \(Esc\)/ }).click()
 await page.waitForTimeout(150)
 
-// 模型设置。
-await page.locator('button[title="模型接入（Ctrl+,）"]').click()
-await page.waitForSelector('.settings', { timeout: 10000 })
-await page.waitForSelector('.s-preset', { timeout: 10000 })
-const settingsPresets = await page.locator('.s-preset').count()
-await page.locator('.settings .dr-close').click()
-await page.waitForTimeout(150)
+// 前端不再提供模型接入入口：模型 / 上游由云端多源中转决定。
+const modelSettingsButtons = await page.locator('button[title*="模型接入"], .settings-wrap').count()
 
 await browser.close()
 
@@ -117,7 +112,7 @@ const report = {
   railSelected,
   searchHits,
   alertRows,
-  settingsPresets,
+  modelSettingsButtons,
   errors,
   ok:
     timelineNodes === 7 &&
@@ -135,7 +130,7 @@ const report = {
     railSelected === 'true' &&
     searchHits >= 1 &&
     alertRows >= 1 &&
-    settingsPresets >= 8 &&
+    modelSettingsButtons === 0 &&
     errors.length === 0,
 }
 console.log(JSON.stringify(report, null, 2))

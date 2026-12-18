@@ -340,6 +340,63 @@
     setText('chartTokenMeta', `合计 ${fmtInt(tokTotal)} · 峰值 ${fmtInt(tokMax)}/10s`)
   }
 
+  function renderLlmSources(sources, legacy) {
+    const tbody = $('#llmSourcesBody')
+    if (!tbody) return
+    tbody.textContent = ''
+    if (!sources.length) {
+      emptyRow(tbody, 7, '还没有配置上游 LLM 来源。点右上角「添加上游来源」开始。')
+    } else {
+      sources.forEach((s) => {
+        const tr = document.createElement('tr')
+        tr.append(td(String(intOf(s.priority)), '优先级', 'num'))
+        tr.append(td(s.name || '—', '名称'))
+        tr.append(td(`${s.provider || '—'} · ${s.model || '—'}`, 'Provider / 模型', 'mono'))
+        const url = s.provider === 'gateway' ? (s.gateway_url || '—') : (s.base_url || '—')
+        tr.append(td(url, 'Base URL', 'mono'))
+        let keyText = '未配置'
+        if (s.provider === 'gateway') {
+          keyText = s.has_gateway_token ? (s.gateway_token_masked || '已配置') : '未配置'
+        } else {
+          keyText = s.has_api_key ? (s.api_key_masked || '已配置') : '未配置'
+        }
+        tr.append(td(keyText, 'API Key', 'mono'))
+        const statusTd = document.createElement('td')
+        statusTd.dataset.label = '状态'
+        const pill = el('span', `pill ${s.enabled ? 'is-ok' : 'is-bad'}`, s.enabled ? '启用' : '已停用')
+        statusTd.append(pill)
+        tr.append(statusTd)
+
+        const op = document.createElement('td')
+        op.dataset.label = '操作'
+        op.className = 'llm-source-ops'
+        const edit = el('button', 'btn btn-small', '编辑')
+        edit.type = 'button'
+        edit.dataset.action = 'edit-llm-source'
+        edit.dataset.id = String(s.id)
+        const toggle = el('button', 'btn btn-small', s.enabled ? '停用' : '启用')
+        toggle.type = 'button'
+        toggle.dataset.action = 'toggle-llm-source'
+        toggle.dataset.id = String(s.id)
+        const del = el('button', 'btn btn-small btn-danger', '删除')
+        del.type = 'button'
+        del.dataset.action = 'delete-llm-source'
+        del.dataset.id = String(s.id)
+        op.append(edit, toggle, del)
+        tr.append(op)
+        tbody.append(tr)
+      })
+    }
+    const hint = $('#llmLegacyHint')
+    if (hint) {
+      const hasLegacy = !sources.length && legacy && legacy.provider && legacy.provider !== 'offline'
+      hint.hidden = !hasLegacy
+      hint.textContent = hasLegacy
+        ? `来源表为空：当前回退旧的单源配置 ${legacy.provider} · ${legacy.model || '—'}。添加一条来源后优先使用多源表。`
+        : ''
+    }
+  }
+
   function renderLlm(o) {
     const l = o.llm || {}
     const up = o.upstream || {}
@@ -351,11 +408,7 @@
     setText('llmP95', fmtMs(l.p95_latency_ms))
     setText('llmTokens', fmtInt(l.total_tokens))
 
-    setText('upProvider', up.provider || '—')
-    setText('upModel', up.model || '—')
-    setText('upBase', up.base_url || '—')
-    setText('upKey', up.has_api_key ? (up.api_key_masked || '已配置') : '未配置')
-    setText('upSource', up.source ? `${up.source}${up.runtime_override ? ' · 运行时覆盖' : ''}` : '—')
+    renderLlmSources(Array.isArray(l.sources) ? l.sources : [], up)
 
     const lastErr = l.last_error
     const llmError = $('#llmError')
@@ -374,12 +427,13 @@
     tbody.textContent = ''
     const rows = Array.isArray(l.by_key) ? l.by_key : []
     if (!rows.length) {
-      emptyRow(tbody, 9, '还没有 LLM 调用。配置好上游并让工作台发起一次请求后，这里会出现负载数据。')
+      emptyRow(tbody, 9, '还没有 LLM 调用。添加上游来源并让工作台发起一次请求后，这里会出现负载数据。')
       return
     }
     rows.forEach((row) => {
       const tr = document.createElement('tr')
       tr.append(td(row.provider || '—', 'Provider', 'mono'))
+      if (row.source) tr.firstChild.textContent = `${row.provider || '—'} · ${row.source}`
       tr.append(td(row.model || '—', '模型', 'mono'))
       tr.append(td(fmtInt(row.active), '在途', 'num'))
       tr.append(td(fmtInt(row.calls), '调用', 'num'))
@@ -643,52 +697,113 @@
     }
   }
 
-  function openLlmConfig() {
-    if (!state.overview) { toast('还没拿到上游配置，请稍后重试', 'error'); return }
-    const up = state.overview.upstream || {}
-    $('#llmProvider').value = ['openai', 'auto', 'gateway', 'offline'].includes(up.provider) ? up.provider : 'openai'
-    $('#llmModel').value = up.model || ''
-    $('#llmBaseUrl').value = up.base_url || ''
-    $('#llmGatewayUrl').value = up.gateway_url || ''
+  function llmSources() {
+    return (state.overview && state.overview.llm && Array.isArray(state.overview.llm.sources))
+      ? state.overview.llm.sources : []
+  }
+
+  function nextSourcePriority() {
+    const rows = llmSources()
+    return rows.length ? Math.max(...rows.map((s) => intOf(s.priority))) + 10 : 100
+  }
+
+  function openLlmSourceDialog(source = null) {
+    const isEdit = Boolean(source)
+    $('#llmConfigTitle').textContent = isEdit ? '编辑上游 LLM 来源' : '添加上游 LLM 来源'
+    $('#llmConfigSub').textContent = isEdit
+      ? '修改后保存即生效。API key / gateway token 留空表示保持当前值。'
+      : '多条来源按优先级从小到大依次尝试，失败自动切下一条。'
+    $('#llmSourceId').value = isEdit ? String(source.id) : ''
+    $('#llmSourceName').value = source ? (source.name || '') : ''
+    $('#llmProvider').value = source && source.provider === 'gateway' ? 'gateway' : 'openai'
+    $('#llmPriority').value = String(source ? intOf(source.priority) : nextSourcePriority())
+    $('#llmModel').value = source ? (source.model || '') : ''
+    $('#llmBaseUrl').value = source ? (source.base_url || '') : ''
+    $('#llmGatewayUrl').value = source ? (source.gateway_url || '') : ''
     $('#llmApiKey').value = ''
     $('#llmGatewayToken').value = ''
     $('#llmClearKey').checked = false
-    $('#llmKeyHint').textContent = up.has_api_key ? `（当前 ${up.api_key_masked || '已配置'}；留空保持）` : '（当前未配置）'
+    $('#llmClearGatewayToken').checked = false
+    $('#llmEnabled').checked = source ? Boolean(source.enabled) : true
+    $('#llmKeyHint').textContent = source && source.has_api_key
+      ? `（当前 ${source.api_key_masked || '已配置'}；留空保持）` : '（未配置）'
     $('#llmConfigError').textContent = ''
     $('#llmConfigSubmit').disabled = false
+    $('#llmConfigSubmit').textContent = isEdit ? '保存并热切换' : '添加并启用'
     $('#llmConfigDialog').showModal()
+  }
+
+  function llmSourcePayload(source, enabledOverride) {
+    return {
+      name: source.name, provider: source.provider, base_url: source.base_url || '',
+      api_key: '', clear_api_key: false, model: source.model || '',
+      gateway_url: source.gateway_url || '', gateway_token: '',
+      clear_gateway_token: false, timeout_s: source.timeout_s,
+      enabled: enabledOverride === undefined ? Boolean(source.enabled) : enabledOverride,
+      priority: intOf(source.priority),
+    }
+  }
+
+  async function toggleLlmSource(source) {
+    await api(`/cloud/v1/admin/llm/sources/${encodeURIComponent(String(source.id))}`, {
+      method: 'PUT', body: llmSourcePayload(source, !source.enabled),
+    })
+    toast(source.enabled ? `已停用 ${source.name}` : `已启用 ${source.name}`)
+    await refreshAll()
+  }
+
+  async function deleteLlmSource(source) {
+    if (!window.confirm(`删除上游来源「${source.name}」？`)) return
+    await api(`/cloud/v1/admin/llm/sources/${encodeURIComponent(String(source.id))}`, { method: 'DELETE' })
+    toast(`已删除 ${source.name}`)
+    await refreshAll()
   }
 
   async function submitLlmConfig(e) {
     e.preventDefault()
     const btn = $('#llmConfigSubmit')
     $('#llmConfigError').textContent = ''
+    const sourceId = $('#llmSourceId').value.trim()
+    const name = $('#llmSourceName').value.trim()
     const provider = $('#llmProvider').value
+    const priority = Number($('#llmPriority').value)
     const baseUrl = $('#llmBaseUrl').value.trim()
     const model = $('#llmModel').value.trim()
     const apiKey = $('#llmApiKey').value
     const clearKey = $('#llmClearKey').checked
     const gatewayUrl = $('#llmGatewayUrl').value.trim()
     const gatewayToken = $('#llmGatewayToken').value
-    if (provider === 'openai' && (!baseUrl || !model)) { $('#llmConfigError').textContent = 'provider=openai 需要 Base URL 和模型'; return }
+    const clearGatewayToken = $('#llmClearGatewayToken').checked
+    const enabled = $('#llmEnabled').checked
+    if (!name) { $('#llmConfigError').textContent = '名称不能为空'; return }
+    if (!model) { $('#llmConfigError').textContent = '模型不能为空'; return }
+    if (!Number.isInteger(priority) || priority < 0 || priority > 10000) {
+      $('#llmConfigError').textContent = '优先级需为 0–10000 的整数'; return
+    }
+    if (provider === 'openai' && !baseUrl) { $('#llmConfigError').textContent = 'provider=openai 需要 Base URL 和模型'; return }
+    if (provider === 'gateway' && !gatewayUrl) { $('#llmConfigError').textContent = 'provider=gateway 需要 Gateway URL 和模型'; return }
+    const prior = llmSources().find((s) => String(s.id) === sourceId)
+    const body = {
+      name, provider, base_url: baseUrl, api_key: apiKey, clear_api_key: clearKey,
+      model, gateway_url: gatewayUrl, gateway_token: gatewayToken,
+      clear_gateway_token: clearGatewayToken, timeout_s: prior ? prior.timeout_s : 20,
+      enabled, priority,
+    }
     btn.disabled = true
     btn.textContent = '保存中…'
     try {
-      await api('/cloud/v1/admin/llm/config', {
-        method: 'PUT',
-        body: {
-          provider, base_url: baseUrl, model, api_key: apiKey, clear_api_key: clearKey,
-          gateway_url: gatewayUrl, gateway_token: gatewayToken,
-        },
-      })
+      const url = sourceId
+        ? `/cloud/v1/admin/llm/sources/${encodeURIComponent(sourceId)}`
+        : '/cloud/v1/admin/llm/sources'
+      await api(url, { method: sourceId ? 'PUT' : 'POST', body })
       $('#llmConfigDialog').close()
-      toast('上游 LLM 配置已保存并热切换')
+      toast(sourceId ? '上游来源已保存并热切换' : '已添加上游来源')
       await refreshAll()
     } catch (err) {
       if (!handleAuthError(err)) $('#llmConfigError').textContent = err instanceof Error ? err.message : String(err)
     } finally {
       btn.disabled = false
-      btn.textContent = '保存并热切换'
+      btn.textContent = sourceId ? '保存并热切换' : '添加并启用'
     }
   }
 
@@ -783,7 +898,20 @@
 
     $('#openRechargeBtn').addEventListener('click', () => openRecharge(''))
     $('#openCodesBtn').addEventListener('click', openCodes)
-    $('#editLlmBtn').addEventListener('click', openLlmConfig)
+    $('#addLlmSourceBtn').addEventListener('click', () => openLlmSourceDialog(null))
+    $('#llmSourcesBody').addEventListener('click', async (e) => {
+      const target = e.target && typeof e.target.closest === 'function' ? e.target.closest('button[data-action]') : null
+      if (!target) return
+      const source = llmSources().find((s) => String(s.id) === String(target.dataset.id || ''))
+      if (!source) return
+      try {
+        if (target.dataset.action === 'edit-llm-source') openLlmSourceDialog(source)
+        else if (target.dataset.action === 'toggle-llm-source') await toggleLlmSource(source)
+        else if (target.dataset.action === 'delete-llm-source') await deleteLlmSource(source)
+      } catch (err) {
+        if (!handleAuthError(err)) toast(err instanceof Error ? err.message : String(err), 'error')
+      }
+    })
     $('#rechargeForm').addEventListener('submit', submitRecharge)
     $('#codesForm').addEventListener('submit', submitCodes)
     $('#llmConfigForm').addEventListener('submit', submitLlmConfig)
