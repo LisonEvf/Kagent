@@ -318,6 +318,62 @@ def test_client_cloud_me_bridge_maps_sub2api_usage(monkeypatch):
         cc.set_session(None)
 
 
+def test_client_cloud_redeem_bridge_uses_sub2api_machine_endpoint(monkeypatch):
+    import httpx
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    import kagent.client_cloud as cc
+
+    cc.begin_session("http://gw.example/", MC)
+    seen = {}
+    response_box = {"status": 200, "body": {
+        "code": 0, "message": "success",
+        "data": {"type": "balance", "value": 10, "status": "used"},
+    }}
+
+    class Resp:
+        def __init__(self):
+            self.status_code = response_box["status"]
+            self._body = response_box["body"]
+            self.content = b"{}"
+            self.headers = {"content-type": "application/json"}
+        def json(self):
+            return self._body
+
+    class FakeAsyncClient:
+        def __init__(self, timeout):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            return False
+        async def post(self, url, headers=None, json=None):
+            seen.update(url=url, auth=(headers or {}).get("Authorization"), json=json)
+            return Resp()
+
+    monkeypatch.setattr(httpx, "AsyncClient", FakeAsyncClient)
+    app = FastAPI()
+    cc.install_client_cloud_bridge(app)
+    client = TestClient(app)
+    try:
+        r = client.post("/cloud/v1/redeem", json={"code": "RCH-AAAA-BBBB-CCCC-DDDD"})
+        assert r.status_code == 200
+        assert r.json() == {"ok": True, "type": "balance", "value": 10.0, "message": "success"}
+        assert seen == {
+            "url": "http://gw.example/v1/kagent/redeem",
+            "auth": f"Bearer {MC}",
+            "json": {"code": "RCH-AAAA-BBBB-CCCC-DDDD"},
+        }
+
+        response_box.update(status=404, body={"code": "REDEEM_CODE_NOT_FOUND", "message": "兑换码不存在"})
+        bad = client.post("/cloud/v1/redeem", json={"code": "bad-code"})
+        assert bad.status_code == 404
+        assert bad.json()["detail"] == "兑换码不存在"
+    finally:
+        cc.set_session(None)
+
+
 def test_cloud_main_autogenerates_and_prints_admin_key(monkeypatch, capsys, tmp_path):
     from kagent.cloud.__main__ import ensure_admin_key, main
 

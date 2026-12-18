@@ -609,6 +609,12 @@ def main(argv: list[str] | None = None) -> int:
     start_backend(port, ready, log_path)
     # 本地 agent 启动 + 行情预热可能花一点时间；窗口先出来，加载态由前端负责
     ready.wait(timeout=90)
+    try:
+        from kagent.market_telemetry import start_market_telemetry
+
+        start_market_telemetry(session.gateway_url, session.machine_code, app_version=_version())
+    except Exception:  # noqa: BLE001 - 监控/心跳不能阻塞桌面端启动
+        LOGGER.exception("本地行情遥测启动失败")
     url = build_shell_url(f"http://127.0.0.1:{port}/", machine_code)
     LOGGER.info(
         "desktop local agent → 127.0.0.1:%s (cloud=%s, machine=%s)", port, remote, machine_code

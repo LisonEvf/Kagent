@@ -48,9 +48,11 @@ export function cloudMachineCode(): string {
 }
 
 function errorDetail(body: unknown, fallback: string): string {
-  if (body && typeof body === 'object' && 'detail' in body) {
-    const d = (body as { detail?: unknown }).detail
-    if (typeof d === 'string' && d) return d
+  if (body && typeof body === 'object') {
+    for (const key of ['detail', 'message', 'error'] as const) {
+      const d = (body as Record<string, unknown>)[key]
+      if (typeof d === 'string' && d) return d
+    }
   }
   return fallback
 }
@@ -92,7 +94,14 @@ export async function fetchCloudUsage(limit = 20): Promise<CloudUsageItem[]> {
   return data.items ?? []
 }
 
-export async function redeemCloudCode(code: string): Promise<{ added_tokens: number; balance_tokens: number }> {
+export interface CloudRedeemResult {
+  ok: boolean
+  type: string
+  value: number
+  message?: string
+}
+
+export async function redeemCloudCode(code: string): Promise<CloudRedeemResult> {
   const res = await fetch('/cloud/v1/redeem', {
     method: 'POST',
     credentials: 'same-origin',
@@ -102,5 +111,5 @@ export async function redeemCloudCode(code: string): Promise<{ added_tokens: num
   let body: unknown = null
   try { body = await res.json() } catch { /* ignore */ }
   if (!res.ok) throw new Error(errorDetail(body, `兑换失败（HTTP ${res.status}）`))
-  return body as { added_tokens: number; balance_tokens: number }
+  return body as CloudRedeemResult
 }

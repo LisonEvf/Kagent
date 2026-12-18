@@ -151,7 +151,13 @@ _internal\...        Python 运行时、uvicorn、pywebview/WebView2、agent 依
   `KAG-XXXX-XXXX-XXXX-XXXX`，写 `%LOCALAPPDATA%\Kagent\machine.json`。
 - 页面右上「更多 → 账户与余额」显示机器码 / Sub2API USD 余额 / 累计 tokens。
 - 机器码直连 Sub2API；首次出现时自动建 0 元用户 + API Key。管理员在 Sub2API 后台按该
-  账户（用户名即机器码）充值。不再使用 Kagent 充值码 / `/cloud/v1/activate`。
+  账户（用户名即机器码）充值，或在 Sub2API 管理端「兑换码」生成余额码，在
+  「更多 → 账户与余额 → 兑换码」兑换（本地桥 → `/v1/kagent/redeem`）。
+- Kagent 启动后每 20s 向 Sub2API 发 `/v1/kagent/heartbeat`；本地 `/api/v2/*` 的 GET
+  行情数据请求每 5s 批量上报 `/v1/kagent/telemetry`。Sub2API 管理端「行情监控」页
+  （`/admin/kagent-monitor`）显示在线设备、请求次数/报错/成功率/平均与 P95 响应时间、
+  接口排行、最近错误和 30 分钟趋势（内存保留 24h，重启清零）。
+- 不再使用旧 Kagent `/cloud/v1/activate` 或旧云网关充值码。
 
 ## 排查
 

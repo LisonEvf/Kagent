@@ -451,8 +451,10 @@ def create_app(store: MemoryStore, event_bus: EventBus,
         install_cloud(app)
     if client_cloud:
         from kagent.client_cloud import install_client_cloud_bridge
+        from kagent.market_telemetry import install_market_telemetry_middleware
 
         install_client_cloud_bridge(app)
+        install_market_telemetry_middleware(app)
 
     # ---------- 前端托管（桌面应用单端口，P1-6 自侧枝合并）----------
     # 必须**最后**注册：先让所有 API 路由占位，再做 SPA 回退，否则

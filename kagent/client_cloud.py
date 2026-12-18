@@ -159,11 +159,48 @@ def install_client_cloud_bridge(app) -> None:
         return {"items": []}
 
     @router.post("/cloud/v1/redeem")
-    async def cloud_redeem(_: Request) -> JSONResponse:
-        return JSONResponse(
-            status_code=410,
-            content={"detail": "机器码直连模式不再使用 Kagent 充值码，请由管理员在 Sub2API 后台充值"},
-        )
+    async def cloud_redeem(request: Request) -> Response:
+        sess, error = _session_or_503()
+        if error:
+            return error
+        try:
+            payload = await request.json()
+        except ValueError:
+            return JSONResponse(status_code=400, content={"detail": "请输入兑换码"})
+        code = str((payload or {}).get("code") or "").strip()
+        if not code:
+            return JSONResponse(status_code=400, content={"detail": "请输入兑换码"})
+        try:
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                resp = await client.post(
+                    f"{sess.gateway_url.rstrip('/')}/v1/kagent/redeem",
+                    headers={"Authorization": f"Bearer {sess.machine_code}"},
+                    json={"code": code},
+                )
+        except httpx.HTTPError as exc:
+            LOGGER.warning("sub2api /v1/kagent/redeem 不可达: %s", exc)
+            return JSONResponse(status_code=502, content={"detail": "无法连接 Sub2API 兑换服务"})
+        try:
+            body = resp.json()
+        except ValueError:
+            return JSONResponse(status_code=502, content={"detail": "Sub2API 兑换返回非 JSON"})
+        if resp.status_code != 200 or (isinstance(body, dict) and body.get("code") not in (0, None)):
+            message = ""
+            if isinstance(body, dict):
+                message = str(body.get("message") or body.get("detail") or "")
+            return JSONResponse(
+                status_code=resp.status_code if resp.status_code >= 400 else 400,
+                content={"detail": message or "兑换失败"},
+            )
+        data = body.get("data") if isinstance(body, dict) else None
+        if not isinstance(data, dict):
+            data = {}
+        return JSONResponse({
+            "ok": True,
+            "type": str(data.get("type") or ""),
+            "value": float(data.get("value") or 0),
+            "message": str((body.get("message") if isinstance(body, dict) else "") or ""),
+        })
 
     app.include_router(router)
 

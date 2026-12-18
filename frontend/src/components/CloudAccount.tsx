@@ -2,12 +2,12 @@
  * 账户弹窗：显示机器码与 Sub2API 账户余额。
  *
  * 机器码就是 Sub2API API Key；本地同源 /cloud/v1/me 桥内部用机器码 Bearer
- * 读 /v1/usage。充值由管理员在 Sub2API 后台按机器码账户完成。
+ * 读 /v1/usage；充值码兑换经本地桥调 Sub2API ``/v1/kagent/redeem``。
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CloudMe } from '../cloud'
-import { cloudMachineCode, fetchCloudMe } from '../cloud'
+import { cloudMachineCode, fetchCloudMe, redeemCloudCode } from '../cloud'
 
 function fmt(n: number): string {
   return Math.max(0, Math.round(Number(n) || 0)).toLocaleString('en-US')
@@ -42,6 +42,9 @@ export function CloudAccount({ onClose }: { onClose: () => void }) {
   const [me, setMe] = useState<CloudMe | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [code, setCode] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState('')
   const [copied, setCopied] = useState(false)
   const panelRef = useRef<HTMLDivElement>(null)
 
@@ -76,6 +79,29 @@ export function CloudAccount({ onClose }: { onClose: () => void }) {
       window.setTimeout(() => setCopied(false), 1500)
     } else {
       setError('复制失败，请手动选中机器码复制')
+    }
+  }
+
+  const doRedeem = async () => {
+    const value = code.trim()
+    if (!value || busy) return
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const res = await redeemCloudCode(value)
+      const label = res.type === 'balance'
+        ? `已到账 $${fmtUsd(res.value)}`
+        : res.type === 'concurrency'
+          ? `并发额度 +${fmt(res.value)}`
+          : (res.message || '兑换成功')
+      setNotice(label)
+      setCode('')
+      await load()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -118,7 +144,8 @@ export function CloudAccount({ onClose }: { onClose: () => void }) {
                 </div>
                 <p className="cloud-note">
                   机器码就是 Sub2API API Key；管理员可在 Sub2API 后台按机器码账户充值。
-                  重装/换机后机器码可能变化。模型由后端分配，无需本地配置。
+                  也可以用管理员生成的兑换码直接兑换余额。重装/换机后机器码可能变化。
+                  模型由后端分配，无需本地配置。
                 </p>
               </section>
 
@@ -133,6 +160,31 @@ export function CloudAccount({ onClose }: { onClose: () => void }) {
                   <b>{fmt(me.used_tokens)}</b>
                   <i>tokens</i>
                 </div>
+              </section>
+
+              <section className="cloud-block">
+                <label className="cloud-k" htmlFor="cloud-redeem-code">兑换码</label>
+                <div className="cloud-redeem-row">
+                  <input
+                    id="cloud-redeem-code"
+                    className="inp"
+                    value={code}
+                    placeholder="输入 Sub2API 管理员生成的兑换码"
+                    onChange={(e) => setCode(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') void doRedeem() }}
+                    spellCheck={false}
+                    autoComplete="off"
+                  />
+                  <button
+                    type="button"
+                    className="cloud-btn primary"
+                    disabled={busy || !code.trim()}
+                    onClick={() => void doRedeem()}
+                  >
+                    {busy ? '兑换中…' : '兑换余额'}
+                  </button>
+                </div>
+                {notice && <p className="cloud-ok" role="status">{notice}</p>}
               </section>
             </>
           )}
