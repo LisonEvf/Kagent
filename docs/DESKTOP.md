@@ -185,12 +185,12 @@ Night Ledger v6 把顶栏改成 48px 并重写了窄屏换行；桌面顶栏多 
 
 | 项 | 值 |
 |---|---|
-| 构建时间 | 2026-12-18 01:04 |
-| 源码版本 | `341e927`（`feat/win-desktop-package`，基于 main `0c7c913`；v6 窗口按钮适配 + opentdx_protocol 打包 + 冻结态数据路径） |
-| `Kagent.exe` sha256 | `576FA5FA877281F90E307DF6CF66F2B6F61B8FB74FDD999023EF3932EDD73EB5` |
+| 构建时间 | 2026-12-18 09:11 |
+| 源码版本 | `b7d12cf`（`feat/win-desktop-package`，基于 main `0c7c913`；在 341e927 的 v6 窗控/打包修复之上，加左上角 logo → GitHub 链接） |
+| `Kagent.exe` sha256 | `CA888473CDEBA943C2650A2EF87E5522B163D3C206573C3C3C74783C943CDD8E` |
 | `Kagent.exe` 大小 | 27,857,861 bytes（整套 `dist/Kagent` 88.2 MB） |
-| `Kagent-win64.zip` | 59,310,275 bytes；sha256 `73BB4A6445A87A1D7B649A26DA63552608C0322ACF7771301339FA3A0CF6D322` |
+| `Kagent-win64.zip` | 59,308,438 bytes；sha256 `7D04B3B212F7EBF8B923CA13A6A4224D4CD384A94201D75AD072F4878618BB9E` |
 | 构建命令 | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_win.ps1 -Clean -Zip -SkipInstall` |
-| 冒烟 | 前端产物 `_internal/web` 在包、opentdx 37 文件、WebView2 绑定在包；真 exe 启动后动态端口 `/health` 200、`window attached hwnd=...`、数据写 `%LOCALAPPDATA%\Kagent\data`（`_internal\data` 只剩 fixtures）；WebView2 CDP 实测最小化(`IsIconic`)、最大化/还原、双击顶栏、1024 宽度三按钮命中、关闭退出 |
+| 冒烟 | 前端产物 `_internal/web` 在包、opentdx 37 文件、WebView2 绑定在包；真 exe 启动后动态端口 `/health` 200、`window attached hwnd=...`、数据写 `%LOCALAPPDATA%\Kagent\data`（`_internal\data` 只剩 fixtures）；WebView2 CDP 实测左上角 logo 链接（href/target/热区）、最小化(`IsIconic`)、最大化/还原、双击顶栏、1024 宽度三按钮命中、关闭退出 |
 
-**上一版 exe 是 2026-12-15 12:47 的**（`33fd4ae`，sha256 `FB9A…D5E4D`）。本版在其上重建。
+**上一版 exe 是 2026-12-18 01:04 的**（`341e927`，sha256 `576F…3EB5`）。本版只加了 logo 链接并重建。
