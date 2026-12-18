@@ -143,13 +143,19 @@ class OpenAICompatibleProvider:
 
     name = "openai"
 
-    def __init__(self, base_url: str, api_key: str, model: str, timeout: float = 20.0) -> None:
+    def __init__(
+        self, base_url: str, api_key: str, model: str, timeout: float = 20.0, *,
+        http_client: Any | None = None,
+    ) -> None:
         if not base_url:
             raise ProviderError("OpenAI 兼容 provider 需要 LLM_BASE_URL")
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.model = model
         self.timeout = timeout
+        # 可选的调用方共享 HTTP 客户端（云端 CLIProxyAPI 适配用它复用连接池；
+        # 普通调用不传 → 保持原有「每请求一个 Client」的行为）。
+        self._http_client = http_client
 
     def _endpoint(self) -> str:
         if self.base_url.endswith("/chat/completions"):
@@ -242,42 +248,54 @@ class OpenAICompatibleProvider:
             headers["Authorization"] = f"Bearer {self.api_key}"
 
         start = time.time()
+        read_timeout = max(float(self.timeout or 20.0), 5.0)
+        timeout_cfg = httpx.Timeout(read_timeout, connect=10.0)
+        client = self._http_client
+        owns_client = client is None
+        if client is None:
+            client = httpx.Client(timeout=timeout_cfg)
+        # 共享 client 的默认 timeout 不是按请求配置的，需要在每次 post 上显式给；
+        # 自有 client 仍走原来的构造时 timeout，保持测试里的简化 fake client 兼容。
+        post_timeout: dict[str, Any] = {} if owns_client else {"timeout": timeout_cfg}
         try:
             # D11-28：**不再无条件把读超时抬到 90s**。
             # 旧实现 ``read_timeout = max(self.timeout, 90.0)`` 让「配置 20s」的
             # 用户实际等 90s，而慢模型仍然超时 —— 配置形同虚设，问题被掩盖。
             # 现在：读超时 = 配置值（下限 5s），连接超时固定 10s。
-            read_timeout = max(float(self.timeout or 20.0), 5.0)
-            timeout_cfg = httpx.Timeout(read_timeout, connect=10.0)
-            with httpx.Client(timeout=timeout_cfg) as client:
-                resp = client.post(self._endpoint(), json=payload, headers=headers)
-                # 部分兼容实现不支持这些扩展参数 → 去掉后重试一次
-                retryable = (
-                    resp.status_code == 400
-                    and (("response_format" in resp.text and json_mode)
-                         or "enable_thinking" in resp.text)
+            resp = client.post(
+                self._endpoint(), json=payload, headers=headers, **post_timeout
+            )
+            # 部分兼容实现不支持这些扩展参数 → 去掉后重试一次
+            retryable = (
+                resp.status_code == 400
+                and (("response_format" in resp.text and json_mode)
+                     or "enable_thinking" in resp.text)
+            )
+            if retryable:
+                payload.pop("response_format", None)
+                payload.pop("enable_thinking", None)
+                resp = client.post(
+                    self._endpoint(), json=payload, headers=headers, **post_timeout
                 )
-                if retryable:
-                    payload.pop("response_format", None)
-                    payload.pop("enable_thinking", None)
-                    resp = client.post(self._endpoint(), json=payload, headers=headers)
 
-                # P2 降级：端点明确拒绝 tools / 函数调用。
-                # 不把这次当成"模型失败"，而是降级成纯文本 JSON 模式再问一次——
-                # 否则一个不支持 tools 的网关会让所有分析都降级到规则模板。
-                flags: dict[str, Any] = {}
-                if resp.status_code in (400, 404, 422, 501) and tools:
-                    low = resp.text.lower()
-                    if any(k in low for k in ("tool", "function", "unsupported", "not support")):
-                        flags["tools_unsupported"] = True
-                        payload.pop("tools", None)
-                        payload.pop("tool_choice", None)
-                        # 撤掉工具后恢复 JSON 模式（之前为了兼容 tools 主动关掉了它）
-                        if json_mode:
-                            payload["response_format"] = {"type": "json_object"}
-                        resp = client.post(self._endpoint(), json=payload, headers=headers)
-                resp.raise_for_status()
-                body = resp.json()
+            # P2 降级：端点明确拒绝 tools / 函数调用。
+            # 不把这次当成"模型失败"，而是降级成纯文本 JSON 模式再问一次——
+            # 否则一个不支持 tools 的网关会让所有分析都降级到规则模板。
+            flags: dict[str, Any] = {}
+            if resp.status_code in (400, 404, 422, 501) and tools:
+                low = resp.text.lower()
+                if any(k in low for k in ("tool", "function", "unsupported", "not support")):
+                    flags["tools_unsupported"] = True
+                    payload.pop("tools", None)
+                    payload.pop("tool_choice", None)
+                    # 撤掉工具后恢复 JSON 模式（之前为了兼容 tools 主动关掉了它）
+                    if json_mode:
+                        payload["response_format"] = {"type": "json_object"}
+                    resp = client.post(
+                        self._endpoint(), json=payload, headers=headers, **post_timeout
+                    )
+            resp.raise_for_status()
+            body = resp.json()
         except httpx.TimeoutException as exc:
             raise ProviderError(
                 f"{self.name} 超时（{read_timeout:g}s）：模型未在预算内返回。"
@@ -291,6 +309,13 @@ class OpenAICompatibleProvider:
             raise ProviderError(f"{self.name} 网络错误: {exc}") from exc
         except ValueError as exc:
             raise ProviderError(f"{self.name} 返回非 JSON") from exc
+        finally:
+            if owns_client:
+                exit_fn = getattr(client, "__exit__", None)
+                if callable(exit_fn):
+                    exit_fn(None, None, None)
+                else:
+                    client.close()
 
         try:
             choice = body["choices"][0]
@@ -424,7 +449,10 @@ def _build_provider_unmetered(cfg=None) -> LLMProvider:
 
     if kind == "openai":
         try:
-            return OpenAICompatibleProvider(base, key, model, timeout)
+            return OpenAICompatibleProvider(
+                base, key, model, timeout,
+                http_client=getattr(cfg, "llm_http_client", None),
+            )
         except ProviderError as exc:
             if strict:
                 raise ProviderError(

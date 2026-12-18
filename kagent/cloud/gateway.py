@@ -76,7 +76,41 @@ async def _cloud_lifespan(app):
         threading.Thread(target=warm_live, name="cloud-market-warm", daemon=True).start()
     except Exception:  # noqa: BLE001 - 预热失败不阻止网关启动
         LOGGER.exception("cloud market warm failed")
-    yield
+    try:
+        from . import cliproxy
+
+        if cliproxy.is_enabled():
+            # 同步路由默认 AnyIO 线程池仅 40；CLIProxyAPI 适配要跑高并发，
+            # 且已用共享 httpx 连接池，所以把 sync 线程数上调（env 可覆盖）。
+            try:
+                target = int(os.environ.get("KAGENT_CLOUD_SYNC_THREADS", "200") or 200)
+            except ValueError:
+                target = 200
+            target = max(40, min(2000, target))
+            try:
+                from anyio import to_thread
+
+                limiter = to_thread.current_default_thread_limiter()
+                if limiter.total_tokens < target:
+                    limiter.total_tokens = target
+                LOGGER.info(
+                    "CLIProxyAPI 适配已启用：%s model=%s, sync_threads=%s",
+                    cliproxy.base_url(), cliproxy.configured_model() or "(auto)",
+                    limiter.total_tokens,
+                )
+            except Exception:  # noqa: BLE001
+                LOGGER.exception("调整同步线程池失败（将继续以默认并发启动）")
+    except Exception:  # noqa: BLE001
+        LOGGER.exception("CLIProxyAPI relay init failed")
+    try:
+        yield
+    finally:
+        try:
+            from . import cliproxy
+
+            cliproxy.close_shared_client()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def create_cloud_app(*, serve_frontend: bool = True):

@@ -93,7 +93,8 @@ python -m kagent.cloud --host 0.0.0.0 --port 8080
 
 鉴权：`Authorization: Bearer <机器会话 token>`，或激活时下发的 `kagent_cloud` cookie。
 客户端永远拿不到上游 LLM API key——真 key 只存在云服务器（`llm_sources` 表 / 旧
-`settings_store`）；管理员在 `/admin → 上游 LLM 负载` 管理多源上游。
+`settings_store`，或下面 CLIProxyAPI 模式的配置文件）；native 模式下管理员在
+`/admin → 上游 LLM 负载` 管理多源上游。
 
 ### 多源上游 LLM（中转站）
 
@@ -120,6 +121,65 @@ python -m kagent.cloud --host 0.0.0.0 --port 8080
 | PUT | `/cloud/v1/admin/llm/sources/{id}` | 编辑；`api_key` / `gateway_token` 留空 = 保持旧值；`clear_*` 清空 |
 | DELETE | `/cloud/v1/admin/llm/sources/{id}` | 删除来源 |
 
+### CLIProxyAPI 适配模式（可选，面向高并发）
+
+设置 `KAGENT_CLIPROXY_URL` 后，云网关把 **LLM 上游路由**整个交给
+[CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI)（Go；建议 v8.x）；Kagent
+仍然保留机器码鉴权、Token 余额、扣费流水、**并发上限**与管理台。不设该变量时完全走上面
+的 `llm_sources` native 路径（回滚只需删环境变量重启）。
+
+| 环境变量 | 默认 | 作用 |
+|---|---|---|
+| `KAGENT_CLIPROXY_URL` | 空 | CLIProxyAPI 地址，如 `http://127.0.0.1:8317`；不带 `/v1` 会自动补，带 `/v1` 也可 |
+| `KAGENT_CLIPROXY_KEY` | 空 | 调 CLIProxyAPI 用的内部 client key（要出现在对方的 `access.api-keys`） |
+| `KAGENT_CLIPROXY_MODEL` | 空 | CLIProxyAPI 的模型别名（如 `kagent-chat`）；不填则取 CLIProxyAPI `/v1/models` 的第一个 id |
+| `KAGENT_CLIPROXY_TIMEOUT_S` | `300` | 适配→CLIProxyAPI 的读超时 |
+| `KAGENT_CLIPROXY_MAX_CONNECTIONS` | `300` | 共享 `httpx.Client` 连接池上限 |
+| `KAGENT_CLIPROXY_KEEPALIVE_CONNECTIONS` | `0` | 共享 client 保留的 keep-alive 连接数；本地边车默认每次新建回环连接（压测中连续突变更稳） |
+| `KAGENT_CLOUD_SYNC_THREADS` | `200` | 仅 CLIProxy 模式：把 AnyIO 默认 40 的同步线程池上限调大（范围 40–2000） |
+
+启用后的行为：
+
+- `/api/llm/v1/chat/completions`、`/api/stream`、`/api/llm/v1/models`、`/api/llm/v1/info`
+  都走 CLIProxyAPI；请求 JSON 里的 `model` 仍被忽略，实际使用 `KAGENT_CLIPROXY_MODEL`。
+- 仍经过 `MeteredProvider`：余额不足 **402**、Kagent 上游并发上限满 **429**，完成后按
+  CLIProxyAPI 回传的 usage 扣机器 Token；`usage_events.source` 与管理台 LLM 行记
+  `CLIProxyAPI`。
+- CLIProxyAPI 负责它自己的多源/多 key pool、轮换、重试、冷却与流式；Kagent 不再读
+  `llm_sources` 表，`/admin → 上游 LLM 负载` 会隐藏来源表并显示提示（其中
+  `relay_mode` / `cliproxy` 可在 `/cloud/v1/admin/overview` 读到，key 不外泄）。
+- 适配器复用**一个共享 `httpx.Client` 连接池**（避免每请求新建 Client 的 ~0.24s 开销），
+  并在 lifespan 中上调 AnyIO 同步线程池（默认 40 → 200）；这两项是上一轮压测的修正。
+- CLIProxyAPI 只监听内网/回环；对外只开 Kagent 的 8080。`/v8/management` 不要暴露公网。
+
+CLIProxyAPI 最小配置示例（保存为它的 `config.yaml`；`access.api-keys` 必须包含
+`KAGENT_CLIPROXY_KEY`）：
+
+```yaml
+config-version: 8
+server:
+  host: "127.0.0.1"
+  port: 8317
+access:
+  api-keys:
+    - "kagent-internal-key"
+api-keys:
+  openai-compatibility:
+    - name: "deepseek-a"
+      base-url: "https://api.deepseek.com/v1"
+      connection-pool: {enabled: true, idle-conn-timeout: 60s, max-idle-conns-per-host: 100}
+      keys:
+        - api-key: "sk-..."
+      models:
+        - name: "deepseek-chat"
+          alias: "kagent-chat"
+```
+
+同一别名在多个 provider / 多个 key 上重复配置，CLIProxyAPI 自己会组成内部模型池并
+轮换/失败切换（上游多源路由不再由 Kagent 的 `llm_sources` 负责）。Kagent 侧只需
+`KAGENT_CLIPROXY_URL=http://127.0.0.1:8317`、`KAGENT_CLIPROXY_KEY=kagent-internal-key`、
+`KAGENT_CLIPROXY_MODEL=kagent-chat`。
+
 ### 机器 / 充值控制面
 
 | 方法 | 路径 | 说明 |
@@ -131,7 +191,7 @@ python -m kagent.cloud --host 0.0.0.0 --port 8080
 | POST | `/cloud/v1/admin/recharge` | 管理员按机器码加额（机器不存在自动建档） |
 | POST/GET | `/cloud/v1/admin/codes` | 生成 / 列一次性充值码 |
 | GET | `/cloud/v1/admin/machines` | 机器、余额、最近活动 |
-| GET | `/cloud/v1/admin/overview` | 管理台总览：`connections` / `requests` / `system` / `llm`（含 `sources`）/ `series` / `summary` / `upstream`（旧单源）/ `server` |
+| GET | `/cloud/v1/admin/overview` | 管理台总览：`connections` / `requests` / `system` / `llm`（含 `sources`、`relay_mode`、`cliproxy`）/ `series` / `summary` / `upstream`（旧单源）/ `server` |
 | GET | `/cloud/v1/admin/ledger?machine_code=&limit=100` | 充值 / 消费流水（留空 = 全机器） |
 | POST | `/cloud/v1/admin/llm/concurrency` | `{max_concurrency: 0..1000}` 上游并发上限；0 = 不限 |
 | PUT | `/cloud/v1/admin/llm/config` | **旧单源兼容**：改 `settings_store`（仅在 `llm_sources` 为空时生效；新界面不再使用） |
@@ -152,6 +212,7 @@ python -m kagent.cloud --host 0.0.0.0 --port 8080
 - **上游 LLM 负载**：在途、调用 / 成功率、平均 / P95 延迟、Token，按 `(provider, model, source)`
   分组；**「添加上游来源」**可增 / 改 / 停用 / 删除多条 OpenAI 兼容或 gateway 上游（key 掩码、
   留空保持、可清空）；可设**并发上限**（0 不限，超限的新 LLM 调用直接拒绝、不排队）。
+  CLIProxyAPI 模式下来源表隐藏并显示接管提示，来源改由 CLIProxyAPI 的配置管理。
 - **充值管理**：机器列表 + 搜索、按机器码充值、流水、汇总。
 - **充值码**：按 Token 数 / 张数生成一次性充值码（≤200 张）、复制、使用状态。
 - **最近请求** 明细（折叠）。

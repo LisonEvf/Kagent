@@ -39,8 +39,15 @@ def _proxy_error_status(exc: Exception) -> int:
 
 
 def _candidates():
+    """候选上游：配了 CLIProxyAPI 就整个交给它；否则走本地 llm_sources 表。"""
+    from . import cliproxy
     from .llm_sources import route_candidates
 
+    if cliproxy.is_enabled():
+        try:
+            return [("CLIProxyAPI", cliproxy.build_cfg())]
+        except ValueError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
     return route_candidates()
 
 
@@ -203,19 +210,23 @@ def list_models() -> dict:
 def info() -> JSONResponse:
     """当前路由摘要（不暴露 key / token）。"""
     from kagent.llm import settings_store
-    from .llm_sources import route_candidates
+    from . import cliproxy
 
-    cands = route_candidates()
+    try:
+        cands = _candidates()
+    except HTTPException:
+        cands = []
     eff = settings_store.effective()
     primary = cands[0] if cands else None
     cfg = primary[1] if primary else None
     return JSONResponse({
         "ok": True,
-        "mode": "relay",
+        "mode": "cliproxy" if cliproxy.is_enabled() else "relay",
         "provider": getattr(cfg, "llm_provider", "offline") if cfg else "offline",
         "model": getattr(cfg, "llm_model", "") if cfg else "",
         "source": primary[0] if primary else "",
         "sources": len(cands),
+        "cliproxy": cliproxy.public_info(),
         "max_tokens": getattr(eff, "llm_max_output_tokens", 0),
     })
 

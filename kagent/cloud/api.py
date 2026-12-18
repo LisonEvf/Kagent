@@ -135,19 +135,25 @@ def activate(body: ActivateBody, request: Request, response: Response) -> dict:
     # 客户端只凭机器码换 token；模型/上游由云端多源路由决定，客户端不配置。
     llm_model, llm_provider = "", ""
     try:
-        rows = store.list_llm_sources()
-        if rows:
-            enabled = [r for r in rows if int(r.get("enabled") or 0)]
-            if enabled:
-                llm_model = str(enabled[0].get("model") or "")
-            llm_provider = "relay"
-        else:
-            # 尚未建 sources 表数据：兼容旧单源配置。
-            from kagent.llm import settings_store
+        from . import cliproxy
 
-            _llm = settings_store.effective()
-            llm_model = str(getattr(_llm, "llm_model", "") or "")
-            llm_provider = str(getattr(_llm, "llm_provider", "") or "")
+        if cliproxy.is_enabled():
+            llm_model = cliproxy.resolve_model()
+            llm_provider = "cliproxy"
+        else:
+            rows = store.list_llm_sources()
+            if rows:
+                enabled = [r for r in rows if int(r.get("enabled") or 0)]
+                if enabled:
+                    llm_model = str(enabled[0].get("model") or "")
+                llm_provider = "relay"
+            else:
+                # 尚未建 sources 表数据：兼容旧单源配置。
+                from kagent.llm import settings_store
+
+                _llm = settings_store.effective()
+                llm_model = str(getattr(_llm, "llm_model", "") or "")
+                llm_provider = str(getattr(_llm, "llm_provider", "") or "")
     except Exception:  # noqa: BLE001
         llm_model, llm_provider = "", ""
 
@@ -278,9 +284,15 @@ def admin_overview(request: Request) -> dict:
 
         snap["llm"]["sources"] = [public_source(r) for r in store.list_llm_sources()]
         snap["llm"]["routing"] = "priority_failover"
+        from . import cliproxy
+
+        snap["llm"]["relay_mode"] = "cliproxy" if cliproxy.is_enabled() else "native"
+        snap["llm"]["cliproxy"] = cliproxy.public_info()
     except Exception:  # noqa: BLE001 - overview 不因源列表异常而整体失败
         LOGGER.exception("admin overview: read llm sources failed")
         snap["llm"]["sources"] = []
+        snap["llm"]["relay_mode"] = "native"
+        snap["llm"]["cliproxy"] = {"enabled": False}
     snap["summary"] = store.stats_summary()
     snap["server"] = cloud_metrics.runtime_info(m.started_at)
     try:

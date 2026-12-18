@@ -23,6 +23,13 @@ def _clean_cloud_globals():
     yield
     metrics.reset_metrics()
     metering.configure(None)
+    try:
+        from kagent.cloud import cliproxy
+
+        cliproxy.close_shared_client()
+        cliproxy.reset_discovered_model()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _proxy_app(tmp_path):
@@ -453,3 +460,104 @@ def test_seed_sources_from_legacy_single_config(tmp_path, monkeypatch):
     assert rows[0]["base_url"] == "https://legacy.example/v1"
     assert rows[0]["api_key"] == "sk-legacy-123456"
     assert seed_sources_from_legacy(store) is False  # 幂等，不重复迁移
+
+
+# ------------------------------------------------- CLIProxyAPI 适配 + 机器码计费边车
+
+
+def test_cliproxy_mode_routes_to_cliproxy_and_still_bills(tmp_path, monkeypatch):
+    monkeypatch.setenv("KAGENT_CLIPROXY_URL", "http://cliproxy.local:8331")
+    monkeypatch.setenv("KAGENT_CLIPROXY_KEY", "internal-key")
+    monkeypatch.setenv("KAGENT_CLIPROXY_MODEL", "kagent-chat")
+    monkeypatch.setenv("KAGENT_CLIPROXY_TIMEOUT_S", "30")
+    monkeypatch.setenv("KAGENT_CLOUD_ADMIN_KEY", "admin-test-key")
+    admin = {"X-Kagent-Admin-Key": "admin-test-key"}
+    from kagent.cloud import cliproxy
+    from kagent.llm import providers
+
+    app, store = _proxy_app(tmp_path)
+    store.ensure_machine(MC)
+    store.add_credits(MC, 100)
+    # native 表里放一条不应被使用的脏来源，证明 CLIProxy 模式确实覆盖它
+    store.create_llm_source(
+        name="native-should-not-run", provider="openai",
+        base_url="http://native.example/v1", model="native-model", timeout_s=5,
+    )
+    calls: list[dict] = []
+
+    def fake_complete(self, messages, *, model=None, temperature=0.2, max_tokens=900,
+                      json_mode=True, tools=None, tool_choice=None):
+        calls.append({
+            "base_url": self.base_url, "api_key": self.api_key, "model": self.model,
+            "http_client_shared": self._http_client is cliproxy.shared_client(),
+        })
+        return providers.ProviderResult(
+            text="CLIProxy 回答", model=self.model, provider=self.name, latency_ms=3,
+            prompt_tokens=4, completion_tokens=6,
+        )
+
+    monkeypatch.setattr(providers.OpenAICompatibleProvider, "complete", fake_complete)
+    monkeypatch.setattr(
+        providers.OpenAICompatibleProvider, "list_models",
+        lambda self: [{"id": "kagent-chat", "owned_by": "cliproxyapi"}],
+    )
+    with TestClient(app) as c:
+        act = c.post("/cloud/v1/activate", json={"machine_code": MC}).json()
+        assert act["llm_provider"] == "cliproxy"
+        assert act["llm_model"] == "kagent-chat"
+        h = {"Authorization": f"Bearer {act['token']}"}
+
+        r = c.post("/api/llm/v1/chat/completions", headers=h,
+                   json={"model": "client-ignored", "messages": [{"role": "user", "content": "hi"}]})
+        assert r.status_code == 200, r.text
+        assert r.json()["x_kagent_source"] == "CLIProxyAPI"
+        assert calls == [{
+            "base_url": "http://cliproxy.local:8331/v1",
+            "api_key": "internal-key",
+            "model": "kagent-chat",
+            "http_client_shared": True,
+        }]
+        assert store.get_machine(MC)["balance_tokens"] == 90
+        usage = store.usage(MC, 1)[0]
+        assert usage["source"] == "CLIProxyAPI"
+        assert usage["model"] == "kagent-chat" and usage["total_tokens"] == 10
+
+        ml = c.get("/api/llm/v1/models", headers=h)
+        assert ml.status_code == 200 and ml.json()["data"][0]["id"] == "kagent-chat"
+
+        ov = c.get("/cloud/v1/admin/overview", headers=admin).json()
+        assert ov["llm"]["relay_mode"] == "cliproxy"
+        assert ov["llm"]["cliproxy"]["base_url"] == "http://cliproxy.local:8331/v1"
+        assert ov["llm"]["cliproxy"]["model"] == "kagent-chat"
+        assert "internal-key" not in json.dumps(ov)
+        assert "CLIProxyAPI" in r.text and "internal-key" not in r.text
+
+
+def test_openai_provider_can_reuse_supplied_http_client():
+    import httpx
+
+    from kagent.llm.providers import OpenAICompatibleProvider
+
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        seen["auth"] = request.headers.get("authorization")
+        return httpx.Response(200, json={
+            "choices": [{"message": {"role": "assistant", "content": "ok"},
+                         "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 2, "completion_tokens": 3},
+            "model": "m",
+        })
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        provider = OpenAICompatibleProvider(
+            "https://upstream.test/v1", "sk-shared", "m", timeout=10,
+            http_client=client,
+        )
+        result = provider.complete(
+            [{"role": "user", "content": "hi"}], json_mode=False, max_tokens=12,
+        )
+    assert result.text == "ok" and result.prompt_tokens == 2 and result.completion_tokens == 3
+    assert seen["url"] == "https://upstream.test/v1/chat/completions"
+    assert seen["auth"] == "Bearer sk-shared"

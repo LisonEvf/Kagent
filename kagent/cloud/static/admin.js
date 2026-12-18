@@ -340,9 +340,25 @@
     setText('chartTokenMeta', `合计 ${fmtInt(tokTotal)} · 峰值 ${fmtInt(tokMax)}/10s`)
   }
 
-  function renderLlmSources(sources, legacy) {
+  function renderLlmSources(sources, legacy, llm) {
     const tbody = $('#llmSourcesBody')
     if (!tbody) return
+    const hint = $('#llmLegacyHint')
+    const addBtn = $('#addLlmSourceBtn')
+    const tableWrap = tbody.closest('.table-wrap')
+    const relay = llm && llm.relay_mode === 'cliproxy' ? (llm.cliproxy || {}) : null
+    if (relay && relay.enabled) {
+      if (tableWrap) tableWrap.style.display = 'none'
+      if (addBtn) addBtn.style.display = 'none'
+      if (hint) {
+        hint.hidden = false
+        hint.textContent = `当前 LLM 上游由 CLIProxyAPI 接管（${relay.base_url || '已配置'}，模型 ${relay.model || '从 /v1/models 自动发现'}）。下面本页来源表不参与路由；请在 CLIProxyAPI 的配置/管理 API 维护多源上游。`
+      }
+      tbody.textContent = ''
+      return
+    }
+    if (tableWrap) tableWrap.style.display = ''
+    if (addBtn) addBtn.style.display = ''
     tbody.textContent = ''
     if (!sources.length) {
       emptyRow(tbody, 7, '还没有配置上游 LLM 来源。点右上角「添加上游来源」开始。')
@@ -387,7 +403,6 @@
         tbody.append(tr)
       })
     }
-    const hint = $('#llmLegacyHint')
     if (hint) {
       const hasLegacy = !sources.length && legacy && legacy.provider && legacy.provider !== 'offline'
       hint.hidden = !hasLegacy
@@ -408,7 +423,7 @@
     setText('llmP95', fmtMs(l.p95_latency_ms))
     setText('llmTokens', fmtInt(l.total_tokens))
 
-    renderLlmSources(Array.isArray(l.sources) ? l.sources : [], up)
+    renderLlmSources(Array.isArray(l.sources) ? l.sources : [], up, l)
 
     const lastErr = l.last_error
     const llmError = $('#llmError')
