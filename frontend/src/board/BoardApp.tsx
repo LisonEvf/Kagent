@@ -52,6 +52,8 @@ import { ReviewPanel } from '../components/ReviewPanel'
 import { IvScanPage } from '../components/IvScanPage'
 import { IvChartPage } from '../components/IvChartPage'
 import { HoldingsManager } from '../components/HoldingsManager'
+import { CloudAccount } from '../components/CloudAccount'
+import { isCloudClient } from '../cloud'
 import { useCollapse } from '../useCollapse'
 import { useFocus, type StockTab } from './useFocus'
 import { usePhaseRecipe } from './usePhaseRecipe'
@@ -170,6 +172,7 @@ export default function App() {
   const [showIvScan, setShowIvScan] = useState(false)
   const [showIvChart, setShowIvChart] = useState(false)
   const [showHoldings, setShowHoldings] = useState(false)
+  const [showCloudAccount, setShowCloudAccount] = useState(false)
   const [ivChartCode, setIvChartCode] = useState('')
 
   // 三栏可收起：左（观察池）/ 右（讨论）；判断条折叠在 PR2 的个股模式里触发
@@ -430,6 +433,7 @@ export default function App() {
           weights: () => setShowWeights(true),
           advisors: () => setShowAdvisors(true),
           holdings: () => setShowHoldings(true),
+          cloudAccount: isCloudClient() ? () => setShowCloudAccount(true) : undefined,
         }}
       />
 
@@ -654,6 +658,8 @@ export default function App() {
       )}
 
       <LlmSettings />
+
+      {showCloudAccount && <CloudAccount onClose={() => setShowCloudAccount(false)} />}
 
       {showHistory && (
         <HistoryPage

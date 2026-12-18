@@ -396,7 +396,7 @@ class OfflineProvider:
         return []
 
 
-def build_provider(cfg=None) -> LLMProvider:
+def _build_provider_unmetered(cfg=None) -> LLMProvider:
     """按配置构建 provider。
 
     ``cfg`` 默认取全局 settings；测试可传任意带同名属性的对象。
@@ -441,6 +441,22 @@ def build_provider(cfg=None) -> LLMProvider:
             "要么补全配置，要么关闭 llm_strict"
         )
     return OfflineProvider(model)
+
+
+def build_provider(cfg=None) -> LLMProvider:
+    """按配置构建 provider；云端请求上下文内再包一层 Token 计费代理。
+
+    ``_build_provider_unmetered`` 是原来的实现。计费层只在有机器会话
+    ContextVar 时才套上（:func:`kagent.cloud.metering.wrap_provider`），
+    因此本地开发/单测看到的仍是原始 provider 类型。
+    """
+    provider = _build_provider_unmetered(cfg)
+    try:
+        from kagent.cloud.metering import wrap_provider
+
+        return wrap_provider(provider)
+    except Exception:  # noqa: BLE001 - 计费模块不可用不得阻断 LLM 调用
+        return provider
 
 
 def describe(provider: LLMProvider) -> dict:

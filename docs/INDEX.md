@@ -11,6 +11,7 @@
 - 时段结论（各时段「现在做什么 / 不做什么」的结论 + 冻结存档，回看点时间轴即读当时那份）：`SLOT_CONCLUSION.md`
 - 测试：`TESTING.md`
 - 桌面打包：`DESKTOP.md`
+- 云端网关（机器码 / 充值 / LLM Token 计费）：`CLOUD.md`
 - 前端：`../frontend/README.md`
 
 按需查（**不要默认通读**，都是长账本或历史归档）：

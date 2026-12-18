@@ -56,3 +56,7 @@ data/regime_stability.json
 # 入库才能复现"为什么模型当时那么自信"、也才能在样本够了之后重拟合。
 # 其余 data/ 子目录（cache / settings / memory / history）都是本地状态或可重建，
 # 已经忽略。P4 复查时确认这个区分是对的，故在此显式注明，防止下一个人"顺手统一"。
+
+# 开发态桌面壳在本机生成的机器码 / 远程地址（真实安装写 %LOCALAPPDATA%/Kagent）
+/machine.json
+/remote_url.txt

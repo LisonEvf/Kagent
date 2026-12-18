@@ -1,0 +1,358 @@
+"""云端账户 / Token 账本的 SQLite 存储（零外部依赖，便于单机或小规模部署）。
+
+一张表一件事，所有余额变动都同时写一条 ``ledger`` 追加账：
+
+- ``machines``      机器（机器码即账户）、Token 余额、累计消耗
+- ``ledger``        Token 变动流水（充值 / 管理加额 / LLM 扣费）
+- ``redeem_codes``  充值码（一次性，兑换后记下 ``used_by`` / ``used_at``）
+- ``usage_events``  LLM 用量明细（prompt / completion / total token、模型）
+- ``meta``          服务端签名 secret 等 KV
+
+金额单位就是 **token**：LLM 一次调用消耗
+``prompt_tokens + completion_tokens``，直接从机器余额扣。
+"""
+
+from __future__ import annotations
+
+import os
+import secrets
+import sqlite3
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS machines (
+    machine_code  TEXT PRIMARY KEY,
+    created_at    TEXT NOT NULL,
+    last_seen_at  TEXT NOT NULL,
+    hostname      TEXT NOT NULL DEFAULT '',
+    app_version   TEXT NOT NULL DEFAULT '',
+    balance_tokens INTEGER NOT NULL DEFAULT 0,
+    used_tokens    INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS ledger (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    machine_code TEXT NOT NULL,
+    ts           TEXT NOT NULL,
+    delta        INTEGER NOT NULL,
+    kind         TEXT NOT NULL,
+    note         TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_ledger_machine ON ledger(machine_code, id DESC);
+
+CREATE TABLE IF NOT EXISTS redeem_codes (
+    code       TEXT PRIMARY KEY,
+    tokens     INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    used_by    TEXT,
+    used_at    TEXT
+);
+
+CREATE TABLE IF NOT EXISTS usage_events (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts                TEXT NOT NULL,
+    machine_code      TEXT NOT NULL,
+    model             TEXT NOT NULL DEFAULT '',
+    provider          TEXT NOT NULL DEFAULT '',
+    prompt_tokens     INTEGER NOT NULL DEFAULT 0,
+    completion_tokens INTEGER NOT NULL DEFAULT 0,
+    total_tokens      INTEGER NOT NULL DEFAULT 0,
+    source            TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_usage_machine ON usage_events(machine_code, id DESC);
+"""
+
+_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+class CloudError(Exception):
+    """可预期的业务错误（给 API 转成 4xx，而不是 500）。"""
+
+    def __init__(self, code: str, message: str, status: int = 400) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.status = status
+
+
+def _row(row: sqlite3.Row | None) -> dict[str, Any] | None:
+    if row is None:
+        return None
+    return {k: row[k] for k in row.keys()}
+
+
+def _new_redeem_code() -> str:
+    groups = ["".join(secrets.choice(_CODE_ALPHABET) for _ in range(4)) for _ in range(4)]
+    return "RCH-" + "-".join(groups)
+
+
+class CloudStore:
+    """SQLite 账本。一个实例可以给 FastAPI 的多线程 handler 共用（内部有 RLock）。"""
+
+    def __init__(self, path: str | Path | None = None) -> None:
+        if path is None:
+            path = default_db_path()
+        self.path = str(path)
+        Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._conn = sqlite3.connect(
+            self.path, timeout=30.0, check_same_thread=False
+        )
+        self._conn.row_factory = sqlite3.Row
+        with self._lock:
+            self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.execute("PRAGMA busy_timeout=30000")
+            self._conn.executescript(SCHEMA)
+            self._conn.commit()
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
+
+    # ---------------------------------------------------------------- meta
+
+    def get_meta(self, key: str) -> str | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT value FROM meta WHERE key=?", (key,)
+            ).fetchone()
+        return str(row["value"]) if row else None
+
+    def set_meta(self, key: str, value: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO meta(key, value) VALUES(?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (key, value),
+            )
+            self._conn.commit()
+
+    # ------------------------------------------------------------- machines
+
+    def get_machine(self, machine_code: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM machines WHERE machine_code=?", (machine_code,)
+            ).fetchone()
+        return _row(row)
+
+    def balance(self, machine_code: str) -> int | None:
+        row = self.get_machine(machine_code)
+        return int(row["balance_tokens"]) if row else None
+
+    def ensure_machine(
+        self, machine_code: str, *, hostname: str = "", app_version: str = ""
+    ) -> dict[str, Any]:
+        now = _now()
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO machines(machine_code, created_at, last_seen_at, hostname, app_version) "
+                "VALUES(?, ?, ?, ?, ?) "
+                "ON CONFLICT(machine_code) DO UPDATE SET "
+                " last_seen_at=excluded.last_seen_at, "
+                " hostname=CASE WHEN excluded.hostname<>'' THEN excluded.hostname ELSE machines.hostname END, "
+                " app_version=CASE WHEN excluded.app_version<>'' THEN excluded.app_version ELSE machines.app_version END",
+                (machine_code, now, now, hostname[:120], app_version[:64]),
+            )
+            self._conn.commit()
+        row = self.get_machine(machine_code)
+        assert row is not None
+        return row
+
+    def list_machines(self, limit: int = 500) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM machines ORDER BY last_seen_at DESC LIMIT ?", (int(limit),)
+            ).fetchall()
+        return [_row(r) or {} for r in rows]
+
+    # ---------------------------------------------------------------- ledger
+
+    def _append_ledger(
+        self, machine_code: str, delta: int, kind: str, note: str, *, commit: bool = True
+    ) -> None:
+        self._conn.execute(
+            "INSERT INTO ledger(machine_code, ts, delta, kind, note) VALUES(?,?,?,?,?)",
+            (machine_code, _now(), int(delta), kind, (note or "")[:500]),
+        )
+        if commit:
+            self._conn.commit()
+
+    def add_credits(
+        self, machine_code: str, tokens: int, *, kind: str = "topup", note: str = ""
+    ) -> dict[str, Any]:
+        """给机器加 Token 余额；``tokens`` 必须为正。返回最新 machine 行。"""
+        tokens = int(tokens)
+        if tokens <= 0:
+            raise CloudError("bad_tokens", "充值 Token 数必须大于 0")
+        self.ensure_machine(machine_code)
+        with self._lock:
+            self._conn.execute(
+                "UPDATE machines SET balance_tokens=balance_tokens+? WHERE machine_code=?",
+                (tokens, machine_code),
+            )
+            self._append_ledger(machine_code, tokens, kind, note, commit=False)
+            self._conn.commit()
+        row = self.get_machine(machine_code)
+        assert row is not None
+        return row
+
+    def ledger(self, machine_code: str, limit: int = 50) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM ledger WHERE machine_code=? ORDER BY id DESC LIMIT ?",
+                (machine_code, int(limit)),
+            ).fetchall()
+        return [_row(r) or {} for r in rows]
+
+    # ------------------------------------------------------------ redeem code
+
+    def create_redeem_codes(
+        self, tokens: int, count: int = 1
+    ) -> list[dict[str, Any]]:
+        tokens = int(tokens)
+        count = int(count)
+        if tokens <= 0:
+            raise CloudError("bad_tokens", "充值码 Token 数必须大于 0")
+        if not 1 <= count <= 200:
+            raise CloudError("bad_count", "单次生成 1–200 个充值码")
+        out: list[dict[str, Any]] = []
+        now = _now()
+        with self._lock:
+            while len(out) < count:
+                code = _new_redeem_code()
+                cur = self._conn.execute(
+                    "INSERT OR IGNORE INTO redeem_codes(code, tokens, created_at) VALUES(?,?,?)",
+                    (code, tokens, now),
+                )
+                if cur.rowcount == 1:
+                    out.append({"code": code, "tokens": tokens, "created_at": now})
+            self._conn.commit()
+        return out
+
+    def list_redeem_codes(self, limit: int = 500) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM redeem_codes ORDER BY created_at DESC LIMIT ?",
+                (int(limit),),
+            ).fetchall()
+        return [_row(r) or {} for r in rows]
+
+    def redeem(self, machine_code: str, code: str) -> dict[str, Any]:
+        """兑换充值码（一次性 + 原子）。返回加了多少与最新余额。"""
+        code = str(code or "").strip().upper()
+        if not code:
+            raise CloudError("invalid_code", "请输入充值码", 400)
+        self.ensure_machine(machine_code)
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                row = self._conn.execute(
+                    "SELECT * FROM redeem_codes WHERE code=?", (code,)
+                ).fetchone()
+                if row is None:
+                    raise CloudError("invalid_code", "充值码不存在")
+                if row["used_by"]:
+                    raise CloudError("used_code", "充值码已被使用")
+                cur = self._conn.execute(
+                    "UPDATE redeem_codes SET used_by=?, used_at=? "
+                    "WHERE code=? AND used_by IS NULL",
+                    (machine_code, _now(), code),
+                )
+                if cur.rowcount != 1:
+                    raise CloudError("used_code", "充值码已被使用")
+                tokens = int(row["tokens"])
+                self._conn.execute(
+                    "UPDATE machines SET balance_tokens=balance_tokens+? WHERE machine_code=?",
+                    (tokens, machine_code),
+                )
+                self._append_ledger(
+                    machine_code, tokens, "redeem", f"充值码 {code}", commit=False
+                )
+                self._conn.commit()
+            except CloudError:
+                self._conn.rollback()
+                raise
+            except Exception:
+                self._conn.rollback()
+                raise
+        row = self.get_machine(machine_code)
+        assert row is not None
+        return {"added_tokens": tokens, "balance_tokens": int(row["balance_tokens"])}
+
+    # ------------------------------------------------------------ LLM usage
+
+    def charge_llm(
+        self,
+        machine_code: str,
+        prompt_tokens: int,
+        completion_tokens: int,
+        *,
+        model: str = "",
+        provider: str = "",
+        source: str = "",
+    ) -> dict[str, Any]:
+        """按 token 用量扣费。用量为 0 时什么也不做；返回最新 machine 行。"""
+        pt = max(0, int(prompt_tokens or 0))
+        ct = max(0, int(completion_tokens or 0))
+        total = pt + ct
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT balance_tokens FROM machines WHERE machine_code=?", (machine_code,)
+            ).fetchone()
+            if row is None:
+                raise CloudError("unknown_machine", "机器码未注册", 404)
+            if total <= 0:
+                return self.get_machine(machine_code) or {}
+            ts = _now()
+            self._conn.execute(
+                "UPDATE machines SET balance_tokens=balance_tokens-?, used_tokens=used_tokens+? "
+                "WHERE machine_code=?",
+                (total, total, machine_code),
+            )
+            self._conn.execute(
+                "INSERT INTO usage_events(ts, machine_code, model, provider, "
+                " prompt_tokens, completion_tokens, total_tokens, source) VALUES(?,?,?,?,?,?,?,?)",
+                (ts, machine_code, str(model)[:120], str(provider)[:40], pt, ct, total, str(source)[:80]),
+            )
+            self._append_ledger(
+                machine_code, -total, "llm",
+                " · ".join(x for x in (str(model)[:80], str(source)[:80]) if x),
+                commit=False,
+            )
+            self._conn.commit()
+        return self.get_machine(machine_code) or {}
+
+    def usage(self, machine_code: str, limit: int = 50) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM usage_events WHERE machine_code=? ORDER BY id DESC LIMIT ?",
+                (machine_code, int(limit)),
+            ).fetchall()
+        return [_row(r) or {} for r in rows]
+
+
+def default_db_path() -> Path:
+    """云端账本默认落盘位置：``KAGENT_CLOUD_DB`` 或 ``<var_dir>/cloud/cloud.db``。"""
+    env = os.environ.get("KAGENT_CLOUD_DB")
+    if env:
+        return Path(env)
+    from kagent.paths import var_dir
+
+    return var_dir() / "cloud" / "cloud.db"
+
+
+__all__ = ["CloudError", "CloudStore", "default_db_path"]

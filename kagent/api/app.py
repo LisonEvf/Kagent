@@ -92,7 +92,10 @@ def _mount_frontend(app: FastAPI, dist: Path) -> None:
 
     index = dist / "index.html"
     dist_root = dist.resolve()
-    reserved = ("api/", "assets/", "sse", "health", "status", "docs", "redoc", "openapi.json")
+    reserved = (
+        "api/", "assets/", "sse", "health", "status", "docs", "redoc", "openapi.json",
+        "cloud/",  # 云网关路由是真实 API，404 不该回退成 index.html
+    )
 
     # response_model=None：返回类型是 Response 的联合，FastAPI 不能拿它推导模型
     @app.get("/{full_path:path}", include_in_schema=False, response_model=None)
@@ -255,7 +258,8 @@ def _iv_startup() -> None:
 
 
 def create_app(store: MemoryStore, event_bus: EventBus,
-               serve_frontend: bool | None = None) -> FastAPI:
+               serve_frontend: bool | None = None,
+               cloud: bool = False) -> FastAPI:
     """装配 FastAPI 应用。
 
     参数 ``store`` / ``event_bus`` 由运行时注入（lifespan 启动时创建）。
@@ -263,6 +267,9 @@ def create_app(store: MemoryStore, event_bus: EventBus,
     参数 ``serve_frontend``：是否托管前端构建产物（桌面应用 / 单端口部署）。
     ``None`` 表示自动判断——**只有冻结态（打包后的 exe）才托管**；源码开发时
     前端仍由 Vite 提供，避免读到陈旧的 ``frontend/dist``。
+
+    参数 ``cloud``：装不装云端网关（机器码鉴权 / Token 账本 / LLM 计费）。
+    必须在 SPA 回退路由注册**之前**装（见下方 ``install_cloud`` 调用位置）。
     """
 
     @asynccontextmanager
@@ -429,6 +436,13 @@ def create_app(store: MemoryStore, event_bus: EventBus,
     async def create_annotation(body: Annotation) -> dict:
         await store.work_set("annotations", body.model_dump())
         return {"ok": True, "code": body.code}
+
+    # ---------- 云端网关（机器码鉴权 / 充值 / LLM Token 计费）----------
+    # 必须在 SPA 回退路由之前注册；否则 /cloud/v1/* 的 GET 会被 /{path:path} 吃掉。
+    if cloud:
+        from kagent.cloud.gateway import install_cloud
+
+        install_cloud(app)
 
     # ---------- 前端托管（桌面应用单端口，P1-6 自侧枝合并）----------
     # 必须**最后**注册：先让所有 API 路由占位，再做 SPA 回退，否则

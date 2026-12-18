@@ -9,10 +9,46 @@ import './minute-review.css'
 import './volume-structure.css'
 import './watch-archive.css'
 import './desktop.css'
+import './cloud.css'
 import App from './board/BoardApp.tsx'
+import { cloudBootstrap } from './cloud'
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-)
+function showCloudBootError(message: string): void {
+  const root = document.getElementById('root')
+  if (!root) return
+  root.innerHTML = ''
+  const box = document.createElement('div')
+  box.setAttribute('role', 'alert')
+  box.style.cssText =
+    'max-width:560px;margin:18vh auto;padding:24px 28px;border:1px solid #365566;' +
+    'border-radius:14px;background:#0d1a22;color:#edf3ef;font:14px/1.7 system-ui;'
+  const title = document.createElement('h1')
+  title.textContent = '无法连接 Kagent 云端'
+  title.style.cssText = 'margin:0 0 8px;font-size:22px;'
+  const body = document.createElement('p')
+  body.textContent = message
+  body.style.cssText = 'margin:0;color:#b8c7c5;'
+  const hint = document.createElement('p')
+  hint.textContent = '请从 Kagent 桌面端启动；或检查远程后端地址是否可达。'
+  hint.style.cssText = 'margin:10px 0 0;color:#91a6a8;'
+  box.append(title, body, hint)
+  root.append(box)
+}
+
+async function boot(): Promise<void> {
+  try {
+    // 桌面壳带 machine_code 打开页面时，先换云端 HttpOnly 会话 cookie。
+    await cloudBootstrap()
+  } catch (err) {
+    console.error('[cloud] boot failed:', err)
+    showCloudBootError(err instanceof Error ? err.message : String(err))
+    return
+  }
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  )
+}
+
+void boot()

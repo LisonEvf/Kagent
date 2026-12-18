@@ -1,0 +1,108 @@
+/* 云端账户 / 充值弹窗（CloudAccount.tsx），复用模型接入弹窗的壳层样式。 */
+
+.settings-wrap.cloud-account-wrap { z-index: 125; }
+.settings.cloud-account { width: min(680px, 96vw); max-height: min(780px, 90vh); }
+.settings.cloud-account .cloud-account-body {
+  display: block;
+  padding: 14px 24px 22px;
+  overflow: auto;
+}
+
+.cloud-block { padding: 13px 0; border-bottom: 1px solid var(--line-soft); }
+.cloud-block:last-child { border-bottom: 0; padding-bottom: 0; }
+.cloud-k {
+  display: block;
+  margin-bottom: 7px;
+  color: var(--faint);
+  font-size: 12px;
+  letter-spacing: .08em;
+}
+.cloud-machine-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cloud-machine {
+  flex: 1 1 260px;
+  min-width: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-num);
+  font-size: 20px;
+  letter-spacing: .05em;
+  user-select: text;
+}
+.cloud-note { margin: 7px 0 0; color: var(--faint); font-size: 12.5px; line-height: 1.55; }
+.cloud-note code { color: var(--accent-soft); font-family: var(--font-num); }
+
+.cloud-btn {
+  height: 34px;
+  padding: 0 13px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel2);
+  color: var(--dim);
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color var(--ease), color var(--ease), background-color var(--ease);
+}
+.cloud-btn:hover { border-color: var(--line-strong); color: var(--text); }
+.cloud-btn:disabled { opacity: .45; cursor: default; }
+.cloud-btn.primary {
+  border-color: rgba(122, 185, 255, .45);
+  background: rgba(122, 185, 255, .12);
+  color: var(--accent-soft);
+}
+.cloud-btn.primary:hover:not(:disabled) { background: rgba(122, 185, 255, .2); }
+
+.cloud-balance-row { display: flex; gap: 16px; }
+.cloud-balance-row > div {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: rgba(7, 17, 24, .45);
+}
+.cloud-balance-row .cloud-k { margin-bottom: 3px; }
+.cloud-balance-row b {
+  color: var(--text);
+  font-family: var(--font-num);
+  font-size: 26px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.cloud-balance-row i {
+  margin-left: 6px;
+  color: var(--faint);
+  font-size: 11.5px;
+  font-style: normal;
+}
+
+.cloud-redeem-row { display: flex; gap: 8px; align-items: stretch; }
+.cloud-redeem-row .inp { flex: 1; min-width: 0; height: 34px; }
+.cloud-error {
+  margin: 8px 0;
+  color: #ff8b7d;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.cloud-ok {
+  margin: 8px 0 0;
+  color: var(--confirmed);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.cloud-usage { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.cloud-usage th {
+  padding: 4px 6px;
+  color: var(--faint);
+  font-weight: 400;
+  text-align: left;
+}
+.cloud-usage td {
+  padding: 4px 6px;
+  border-top: 1px solid var(--line-soft);
+  color: var(--dim);
+  font-family: var(--font-num);
+}
+.cloud-usage td:nth-child(2) { max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

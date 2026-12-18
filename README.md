@@ -91,6 +91,7 @@ cd frontend && npm install && npm run dev
 - 分钟复盘中间件：[`docs/MINUTE_REVIEW.md`](docs/MINUTE_REVIEW.md)
 - 测试规程：[`docs/TESTING.md`](docs/TESTING.md)
 - 桌面应用：[`docs/DESKTOP.md`](docs/DESKTOP.md)
+- 云端网关（机器码 / 充值 / Token 计费）：[`docs/CLOUD.md`](docs/CLOUD.md)
 
 > ## ⚠️ 重要声明
 >

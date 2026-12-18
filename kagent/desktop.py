@@ -1,31 +1,23 @@
-"""Windows 桌面客户端（无边框窗口）。
+"""Windows 桌面壳（纯 WebView 壳，不再带本地后端）。
 
-把 Kagent 打包成"双击就开"的桌面应用：后端在**进程内**（线程里的 uvicorn）跑，
-前端产物由后端自己托管，外壳是 pywebview 的**无边框** WebView2 窗口——
-没有系统标题栏和边框，标题栏由前端自绘（见 ``frontend/src/components/TitleBar.tsx``）。
+前后端已拆分：行情取数 / LLM 调用 / 账户余额全部在远程 **云端网关**
+（``python -m kagent.cloud``）上；这个 exe 只做三件事：
 
-## 为什么是进程内后端
+1. 生成 Windows 硬件指纹机器码（``kagent.machine_code``）；
+2. 用 pywebview 的**无边框** WebView2 窗口加载远程地址
+   ``<KAGENT_REMOTE_URL>?kagent_machine=<机器码>``；
+3. 提供最小窗口 API：拖动 / 最大化 / 最小化 / 关闭（:class:`WindowApi`）。
 
-早期形态是"两个进程 + 浏览器"，打包后会多出一堆问题：端口冲突、子进程在
-PyInstaller 里 ``sys.executable`` 变成 exe 自己、关窗口后残留孤儿进程。
-改成同进程后，窗口关了 = 进程退 = 后端停，没有僵尸；端口从固定的 8000
-改成**临时端口**（系统分配），不会和已在跑的开发后端打架。
+远程地址来源：``--remote-url https://...``（会落盘到
+``%LOCALAPPDATA%/Kagent/remote_url.txt``）＞ ``KAGENT_REMOTE_URL`` 环境变量
+＞ 上次保存的 ``remote_url.txt``。没有地址时弹一个提示，不会起任何服务。
 
-## 线程模型
-
-- uvicorn 跑在守护线程里（独立事件循环）；
-- 主线程必须留给 pywebview（WinForms 消息循环只能在主线程）；
-- 前后端通过 HTTP 通信，与浏览器访问完全同构——UI 代码一行都不用改。
-
-## 无边框的取舍
+## 无边框与拖动
 
 ``frameless=True`` 会连 ``WS_THICKFRAME`` 一起去掉，窗口**不可拖动、不可缩放**。
-所以这里做了两件事：
-
-1. 由前端用 CSS ``-webkit-app-region: drag`` 提供拖动区（标题栏整条）；
-2. 起窗后把 ``WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX`` 加回去——
-   只加"能缩放/能最大化"的语义位、不加 ``WS_CAPTION``，所以仍然没有标题栏，
-   但四边可以拖拽改大小、Aero Snap 也能用。
+拖动由前端 JS 算增量、调 ``kagent_drag`` → ``_move_window``（SetWindowPos）完成；
+最大化用 pywebview 的 ``window.maximize()``。这些接口在远程页面上同样可用，
+因为 ``js_api`` 注入在 WebView 里，与页面来自哪里无关。
 
 窗口控制（最小化/最大化/还原/关闭）走 :class:`WindowApi`，前端通过
 ``window.pywebview.api.kagent_window(cmd)`` 调用。
@@ -38,15 +30,12 @@ import ctypes.wintypes
 import json
 import logging
 import os
-import socket
 import sys
 import threading
 import time
-import traceback
-import urllib.error
-import urllib.request
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 LOGGER = logging.getLogger("kagent.desktop")
 
@@ -68,61 +57,67 @@ SWP_NOACTIVATE = 0x0010
 SWP_NOSENDCHANGING = 0x0400
 
 
-# ---------------------------------------------------------------- 后端线程
+# ---------------------------------------------------------------- 远程地址 / 机器码
+
+REMOTE_URL_ENV = "KAGENT_REMOTE_URL"
+REMOTE_URL_FILE = "remote_url.txt"
 
 
-def _free_port() -> int:
-    """向系统要一个空闲端口（绑 0 再释放，避免与开发中的 8000 撞车）。"""
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return int(s.getsockname()[1])
+def normalize_remote_url(raw: str | None) -> str | None:
+    """``example.com`` → ``https://example.com/``；只接受 http/https。"""
+    url = str(raw or "").strip()
+    if not url:
+        return None
+    if "://" not in url:
+        url = "https://" + url
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return None
+    return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", parts.query, ""))
 
 
-def start_backend(port: int, ready: threading.Event, log_path: Path) -> threading.Thread:
-    """在守护线程里启动 uvicorn（与 ``run_backend.py`` 同装配，额外托管前端）。"""
+def build_shell_url(base_url: str, machine_code: str) -> str:
+    """拼出桌面壳加载的地址：带 ``kagent_machine`` 查询参数（保留已有参数）。"""
+    parts = urlsplit(base_url)
+    query = dict(parse_qsl(parts.query, keep_blank_values=True))
+    query["kagent_machine"] = machine_code
+    return urlunsplit(
+        (parts.scheme, parts.netloc, parts.path or "/", urlencode(query), parts.fragment)
+    )
 
-    def run() -> None:
-        try:
-            from kagent.api.app import create_app
-            from kagent.api.event_bus import EventBus
-            from kagent.memory.store import InMemoryMemoryStore
 
-            store = InMemoryMemoryStore()
-            bus = EventBus()
-            app = create_app(store, bus, serve_frontend=True)
+def _remote_url_file() -> Path:
+    from kagent.paths import app_root
 
-            import uvicorn
+    return app_root() / REMOTE_URL_FILE
 
-            config = uvicorn.Config(
-                app, host="127.0.0.1", port=port, log_level="warning", access_log=False
-            )
-            server = uvicorn.Server(config)
 
-            def _watch() -> None:
-                # 轮询 /health：就绪即放行主线程建窗（比猜固定 sleep 可靠）
-                deadline = time.time() + 90
-                while time.time() < deadline:
-                    try:
-                        with urllib.request.urlopen(
-                            f"http://127.0.0.1:{port}/health", timeout=1
-                        ) as r:
-                            if r.status == 200:
-                                ready.set()
-                                return
-                    except (urllib.error.URLError, OSError, ConnectionError):
-                        time.sleep(0.15)
-                ready.set()  # 超时也放行：窗口里会显示错误而不是永远白屏
+def _read_remote_url_file() -> str | None:
+    try:
+        return _remote_url_file().read_text(encoding="utf-8").strip() or None
+    except OSError:
+        return None
 
-            threading.Thread(target=_watch, name="kagent-health", daemon=True).start()
-            server.run()
-        except BaseException:  # noqa: BLE001 - 任何启动失败都要落到日志 + 窗口
-            with log_path.open("a", encoding="utf-8") as fh:
-                fh.write(traceback.format_exc())
-            ready.set()
 
-    t = threading.Thread(target=run, name="kagent-backend", daemon=True)
-    t.start()
-    return t
+def _save_remote_url(url: str) -> None:
+    try:
+        _remote_url_file().write_text(url + "\n", encoding="utf-8")
+    except OSError:
+        LOGGER.warning("保存远程地址失败（下次请再用 --remote-url 指定）", exc_info=True)
+
+
+def resolve_remote_url(argv: list[str] | None = None) -> tuple[str | None, str | None]:
+    """返回 ``(url, 命令行给的原始值)``。优先级：--remote-url > 环境变量 > 文件。"""
+    argv = list(argv or [])
+    from_arg: str | None = None
+    for i, item in enumerate(argv):
+        if item == "--remote-url" and i + 1 < len(argv):
+            from_arg = argv[i + 1]
+        elif item.startswith("--remote-url="):
+            from_arg = item.split("=", 1)[1]
+
+    url = normalize_remote_url(from_arg or os.environ.get(REMOTE_URL_ENV) or _read_remote_url_file())
+    return url, from_arg
 
 
 # ---------------------------------------------------------------- 窗口控制
@@ -498,12 +493,29 @@ def main(argv: list[str] | None = None) -> int:
         LOGGER.exception("pywebview 未安装；桌面模式需要 `pip install pywebview`")
         return 2
 
-    port = _free_port()
-    ready = threading.Event()
-    start_backend(port, ready, log_path)
-    # 预热行情 + 建窗并行：窗口先出来（显示加载态），数据到了前端自己轮询
-    ready.wait(timeout=90)
-    url = f"http://127.0.0.1:{port}/"
+    remote, from_arg = resolve_remote_url(argv)
+    if not remote:
+        msg = (
+            "未配置远程后端地址。\n\n"
+            "第一次使用请带参数启动：\n"
+            "  Kagent.exe --remote-url https://你的云端网关域名\n\n"
+            "也可以设环境变量 KAGENT_REMOTE_URL。\n"
+            "地址会被记住，下次直接双击即可。"
+        )
+        LOGGER.error("no remote url configured (KAGENT_REMOTE_URL / --remote-url)")
+        try:
+            ctypes.windll.user32.MessageBoxW(None, msg, APP_TITLE, 0x10)
+        except Exception:  # noqa: BLE001 - 弹窗失败仍保留日志
+            pass
+        return 3
+    if from_arg:
+        _save_remote_url(remote)
+
+    from kagent.machine_code import ensure_machine_code
+
+    machine_code = ensure_machine_code()
+    url = build_shell_url(remote, machine_code)
+    LOGGER.info("desktop shell → %s (machine=%s)", remote, machine_code)
 
     api = WindowApi()
     window = webview.create_window(
@@ -534,10 +546,10 @@ def main(argv: list[str] | None = None) -> int:
     _install_force_quit(window)
     threading.Thread(target=_on_shown, name="kagent-hwnd", daemon=True).start()
 
-    # 关闭即退出：守护线程（后端）会随主线程结束而终止
+    # 关闭即退出：窗口是进程里唯一的东西，没有任何本地后端线程
     webview.start(gui="edgechromium" if _has_edge() else None, debug=debug)
     LOGGER.info("webview.start returned, exiting")
-    os._exit(0)  # 不跑 atexit：后端线程里的 APScheduler 会卡住进程退出
+    os._exit(0)  # 不跑 atexit：pywebview 的窗口消息循环已经结束
     return 0
 
 
