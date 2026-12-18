@@ -28,6 +28,29 @@ from kagent.llm.validation import (
 )
 
 
+class _OpenAICompatibleLLMAdapter:
+    """把新版 ``providers`` 的 OpenAI 兼容器适配成 LLMClient 的旧 ``complete`` 接口。
+
+    直连 Sub2API 后不再有 ``/api/stream`` 的 pi-ai 协议，所以 LLMClient 的
+    内部规划 / 复盘 / 复盘判断等旧调用统一走同一个 OpenAI 兼容 provider。
+    模型名由 Sub2API 机器账户的默认模型覆盖，客户端只发占位符。
+    """
+
+    def __init__(self, provider) -> None:
+        self.provider = provider
+
+    def complete(self, model, context, options) -> str:
+        options = options or {}
+        result = self.provider.complete(
+            context,
+            model=model or None,
+            temperature=float(options.get("temperature", 0.2)),
+            max_tokens=int(options.get("max_tokens", 800)),
+            json_mode=bool(options.get("response_format")),
+        )
+        return result.text
+
+
 class LLMClient:
     """LLM 客户端：缓存 + 校验 + fallback + 白盒记录。"""
 
@@ -59,7 +82,15 @@ class LLMClient:
         )
         self.max_tokens = max_tokens
         self._cache = cache if cache is not None else {}
-        self._provider = build_provider(self.gateway_url, self.auth_token)
+        provider_kind = (getattr(eff, "llm_provider", "") or "").lower()
+        # gateway_url 显式传入（例如测试里的 gateway_url=""）时仍走旧的网关路径；
+        # 只有生产默认构造 LLMClient() 才切到运行时配置的 OpenAI 兼容 provider。
+        if gateway_url is None and provider_kind == "openai" and getattr(eff, "llm_base_url", ""):
+            from kagent.llm.providers import build_provider as build_openai_provider
+
+            self._provider = _OpenAICompatibleLLMAdapter(build_openai_provider(eff))
+        else:
+            self._provider = build_provider(self.gateway_url, self.auth_token)
         self._call_counter = 0
 
     # ---------- 缓存 ----------
@@ -225,7 +256,7 @@ class LLMClient:
                 return self._provider.complete(model, ctx, options)
             except Exception:  # noqa: BLE001
                 # 最终回退：离线 provider
-                if isinstance(self._provider, StreamProxyClient):
+                if isinstance(self._provider, (StreamProxyClient, _OpenAICompatibleLLMAdapter)):
                     return FallbackLLMProvider().complete(model, ctx, options)
                 return self._provider.complete(model, ctx, options)
 

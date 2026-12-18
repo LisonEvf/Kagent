@@ -1,25 +1,21 @@
-"""桌面客户端的云端会话（本地 agent  ↔ 云端网关）。
+"""桌面客户端的 Sub2API 直连会话（机器码 Bearer，无激活交换）。
 
-第二轮拆分后的边界：
+新边界：
 
-- **云网关**：公共行情 API（``/api/market/...``）、LLM 转发
-  （``/api/llm/v1/...``）和机器计费控制面（``/cloud/v1/*``）。没有
-  holdings / watchlist / action / review 等个人状态接口。
-- **桌面客户端**：完整 agent 在本进程内运行，个人状态写本地
-  ``data_root()``；启动时向云网关 ``/cloud/v1/activate`` 拿机器会话 token，
-  把本地 ``OpenAICompatibleProvider`` 的 base_url 指向云网关
-  ``/api/llm/v1``、api_key 指向该 token。
-- 客户端的「更多 → 账户与充值」原本打同源 ``/cloud/v1/*``；本地后端在
-  ``create_app(client_cloud=True)`` 时安装本模块的透视桥，把
-  ``/cloud/v1/*`` 请求带 Bearer token 转发到云网关，前端无需改动。
-
-本模块只负责会话 / 转发；真正的 LLM 计费在云端 ``llm_proxy`` + ``metering``。
+- **Sub2API**：用户系统 / LLM 分发 / 账户余额。Kagent 客户端不再调
+  ``/cloud/v1/activate``，也不保存由它换来的会话 token。
+- **桌面客户端**：把硬件机器码直接当 API Key（``Authorization: Bearer KAG-...``）
+  调 Sub2API 的 ``/v1/*``；Sub2API 第一次见到合法机器码会自动建一个 0 元账户。
+- **模型**：客户端不获取、不配置 model。``llm_model`` 写一个内部占位符；
+  Sub2API 对机器账户请求统一用服务端 ``kagent_machine.model`` 覆盖。
+- 客户端的「更多 → 账户与充值」仍打同源 ``/cloud/v1/*``；本地透视桥把它们
+  映射到 Sub2API 的 ``/v1/usage`` 等待认证接口（余额以美元计）。
 """
 
 from __future__ import annotations
 
 import logging
-import socket
+import re
 from dataclasses import dataclass
 
 from fastapi import APIRouter, Request, Response
@@ -29,16 +25,21 @@ LOGGER = logging.getLogger("kagent.client_cloud")
 
 _SESSION: "CloudSession | None" = None
 
+# 占位符：OpenAICompatibleProvider 必须带一个 model 字段，但 Sub2API 会对机器
+# 账户请求统一覆盖为服务端配置的模型，客户端永远不用配置真实模型名。
+KAGENT_SERVER_MODEL_SENTINEL = "kagent-auto"
+_MACHINE_CODE_RE = re.compile(r"^KAG(?:-[0-9A-F]{4}){4}$")
+
 
 @dataclass
 class CloudSession:
     gateway_url: str
     machine_code: str
-    token: str
-    llm_model: str = ""
-    llm_provider: str = ""
-    balance_tokens: int = 0
-    used_tokens: int = 0
+
+    @property
+    def token(self) -> str:
+        """兼容旧调用方：机器码本身就是 API Key。"""
+        return self.machine_code
 
 
 def get_session() -> CloudSession | None:
@@ -50,132 +51,128 @@ def set_session(session: CloudSession | None) -> None:
     _SESSION = session
 
 
-def activate_session(
-    gateway_url: str,
-    machine_code: str,
-    *,
-    app_version: str = "",
-    timeout: float = 20.0,
-) -> CloudSession:
-    """调用云网关 ``/cloud/v1/activate``，拿到机器会话 token（含 LLM model 提示）。
-
-    失败抛 RuntimeError（调用方 = 桌面启动流程负责提示）；不打印 token。
-    """
-    import httpx
-
-    base = str(gateway_url).rstrip("/")
-    try:
-        resp = httpx.post(
-            f"{base}/cloud/v1/activate",
-            json={
-                "machine_code": machine_code,
-                "hostname": socket.gethostname(),
-                "app_version": str(app_version or "")[:64],
-            },
-            timeout=timeout,
-        )
-    except httpx.HTTPError as exc:
-        raise RuntimeError(f"云端网关不可达：{exc}") from exc
-    if resp.status_code != 200:
-        try:
-            detail = resp.json().get("detail") or resp.text[:200]
-        except Exception:  # noqa: BLE001
-            detail = resp.text[:200]
-        raise RuntimeError(f"云端激活失败（HTTP {resp.status_code}）：{detail}")
-    try:
-        doc = resp.json()
-        token = str(doc.get("token") or "")
-    except ValueError as exc:
-        raise RuntimeError("云端激活返回非 JSON") from exc
-    if not token:
-        raise RuntimeError("云端激活没有返回会话 token")
-    session = CloudSession(
-        gateway_url=base,
-        machine_code=str(doc.get("machine_code") or machine_code),
-        token=token,
-        llm_model=str(doc.get("llm_model") or ""),
-        llm_provider=str(doc.get("llm_provider") or ""),
-        balance_tokens=int(doc.get("balance_tokens") or 0),
-        used_tokens=int(doc.get("used_tokens") or 0),
-    )
+def begin_session(gateway_url: str, machine_code: str) -> CloudSession:
+    """初始化 Sub2API 直连会话：不发任何激活/交换请求。"""
+    base = str(gateway_url or "").strip().rstrip("/")
+    code = str(machine_code or "").strip().upper()
+    if not base:
+        raise ValueError("缺少 Sub2API 地址")
+    if not _MACHINE_CODE_RE.fullmatch(code):
+        raise ValueError("机器码格式不正确")
+    session = CloudSession(gateway_url=base, machine_code=code)
     set_session(session)
     return session
 
 
 def apply_session_llm_settings(session: CloudSession) -> None:
-    """把本地 agent 的 LLM 出口指向云网关的转发 API。
+    """把本地 agent 的 LLM 出口指向 Sub2API 的 OpenAI 兼容 API。
 
-    客户端不持有上游 key：api_key 是机器会话 token，base_url 是
-    ``<gateway>/api/llm/v1``。写进 runtime override（和 UI「模型接入」同一个
-    存储），热切换时走 ``settings_store.effective()`` 即可。
+    - ``base_url = <sub2api>/v1``、``api_key = 机器码``（Bearer）
+    - ``model = KAGENT_SERVER_MODEL_SENTINEL``（仅占位；后端直接分配模型）
+    - 清空旧 Kagent 云网关的 ``llm_gateway_url/token``，避免遗留代码再打
+      ``/api/stream``。
     """
     from kagent.llm import settings_store
 
     payload = {
         "provider": "openai",
-        # OpenAICompatibleProvider 会自己补 /chat/completions 与 /models。
-        "base_url": f"{session.gateway_url.rstrip('/')}/api/llm/v1",
-        "model": session.llm_model or "deepseek-chat",
-        "api_key": session.token,
-        "clear_api_key": False,
-        # 旧 LLMClient / StreamProxyClient（pi-ai 契约）也走同一云网关：/api/stream。
-        "gateway_url": session.gateway_url.rstrip("/"),
-        "gateway_token": session.token,
+        "base_url": f"{session.gateway_url.rstrip('/')}/v1",
+        "api_key": session.machine_code,
+        "model": KAGENT_SERVER_MODEL_SENTINEL,
     }
     try:
         settings_store.apply_payload(payload)
+        # apply_payload 的 gateway_url 字段会沿用旧值（"" 视为保持原值），这里显式清空。
+        override = settings_store.load_override()
+        override["llm_gateway_url"] = ""
+        override["llm_gateway_auth_token"] = ""
+        settings_store.save_override(override)
     except Exception:
-        LOGGER.exception("无法把本地 LLM 配置指向云端转发（继续启动，调用会报错）")
+        LOGGER.exception("无法把本地 LLM 配置指向 Sub2API")
         raise
 
 
 def install_client_cloud_bridge(app) -> None:
-    """把客户端的 ``/cloud/v1/*`` 透传到云网关（本地 agent 的账户 / 充值 UI 用）。
+    """把本地同源 ``/cloud/v1/*`` 账户接口映射到 Sub2API。
 
-    必须在 SPA 回退路由之前调用（由 ``create_app(client_cloud=True)`` 负责）。
+    前端 ``cloud.ts`` 仍从这些同源路径拿余额/用量；桥内部用
+    ``Authorization: Bearer <机器码>`` 调 Sub2API 的标准 endpoints，不再需要
+    HttpOnly cookie 或激活 token。必须在 SPA 回退路由之前注册（由
+    ``create_app(client_cloud=True)`` 负责）。
     """
     import httpx
 
     router = APIRouter(tags=["client-cloud-bridge"])
 
-    @router.api_route("/cloud/v1/{subpath:path}", methods=["GET", "POST"])
-    async def client_cloud_bridge(subpath: str, request: Request) -> Response:
+    def _session_or_503():
         sess = get_session()
         if sess is None:
-            return JSONResponse(status_code=503, content={"detail": "云端会话尚未激活"})
-        url = f"{sess.gateway_url.rstrip('/')}/cloud/v1/{subpath}"
-        headers = {"Authorization": f"Bearer {sess.token}"}
-        if request.headers.get("content-type"):
-            headers["Content-Type"] = request.headers["content-type"]
-        body = await request.body() if request.method != "GET" else None
+            return None, JSONResponse(status_code=503, content={"detail": "机器码会话不存在"})
+        return sess, None
+
+    async def _usage_response(sess: CloudSession):
+        url = f"{sess.gateway_url.rstrip('/')}/v1/usage"
         try:
-            async with httpx.AsyncClient(timeout=30.0) as client:
-                r = await client.request(
-                    request.method,
-                    url,
-                    headers=headers,
-                    content=body,
-                    params=list(request.query_params.multi_items()),
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                return await client.get(
+                    url, headers={"Authorization": f"Bearer {sess.machine_code}"}
                 )
         except httpx.HTTPError as exc:
-            return JSONResponse(status_code=502, content={"detail": f"云端网关不可达：{exc}"})
-        if subpath == "activate" and r.status_code == 200:
+            LOGGER.warning("sub2api /v1/usage 不可达: %s", exc)
+            return None
+
+    @router.get("/cloud/v1/me")
+    async def cloud_me() -> Response:
+        sess, error = _session_or_503()
+        if error:
+            return error
+        resp = await _usage_response(sess)
+        if resp is None:
+            return JSONResponse(status_code=502, content={"detail": "无法连接 Sub2API 账户服务"})
+        if resp.status_code == 200:
             try:
-                tok = str(r.json().get("token") or "")
-                if tok:
-                    sess.token = tok
-            except Exception:  # noqa: BLE001
-                pass
-        media_type = r.headers.get("content-type")
-        return Response(content=r.content, status_code=r.status_code, media_type=media_type)
+                doc = resp.json()
+            except ValueError:
+                return JSONResponse(status_code=502, content={"detail": "Sub2API usage 返回非 JSON"})
+            usage = doc.get("usage") if isinstance(doc, dict) else None
+            total = usage.get("total") if isinstance(usage, dict) else None
+            balance = doc.get("balance") if isinstance(doc, dict) else None
+            if balance is None and isinstance(doc, dict):
+                balance = doc.get("remaining")
+            return JSONResponse({
+                "ok": True,
+                "machine_code": sess.machine_code,
+                "balance_usd": float(balance or 0),
+                "used_tokens": int((total or {}).get("total_tokens") or 0),
+                "mode": doc.get("mode", ""),
+                "unit": doc.get("unit", "USD"),
+            })
+        # 透传 Sub2API 的错误体/状态，客户端能显示明确原因（如 401）。
+        media_type = resp.headers.get("content-type")
+        return Response(content=resp.content, status_code=resp.status_code, media_type=media_type)
+
+    @router.get("/cloud/v1/usage")
+    async def cloud_usage(limit: int = 20) -> dict:
+        # Sub2API 的 /v1/usage 只有聚合统计，没有逐条 usage_events。前端目前只展示
+        # 总余额/累计 tokens；为空列表即可（不会 404）。
+        _ = limit
+        return {"items": []}
+
+    @router.post("/cloud/v1/redeem")
+    async def cloud_redeem(_: Request) -> JSONResponse:
+        return JSONResponse(
+            status_code=410,
+            content={"detail": "机器码直连模式不再使用 Kagent 充值码，请由管理员在 Sub2API 后台充值"},
+        )
 
     app.include_router(router)
 
 
 __all__ = [
     "CloudSession",
-    "activate_session",
+    "KAGENT_SERVER_MODEL_SENTINEL",
     "apply_session_llm_settings",
+    "begin_session",
     "get_session",
     "install_client_cloud_bridge",
     "set_session",

@@ -11,13 +11,14 @@
 启动流程：
 
 1. 读 ``--remote-url`` / ``KAGENT_REMOTE_URL`` / ``remote_url.txt`` 得到云网关；
-2. 生成 Windows 硬件机器码 → ``POST /cloud/v1/activate`` 拿机器会话 token；
-3. 把本地 agent 的 LLM provider 指向 ``<gateway>/api/llm/v1``（api_key 就是
-   机器会话 token —— 上游 key 永不下发；本地 agent 发起 prompt，云端转发并按
-   token 扣余额）；
+2. 生成 Windows 硬件机器码 —— **直接当 API Key** 用 Bearer 调 Sub2API，不交换
+   激活 token（Sub2API 第一次收到合法机器码会自动建 0 元账户）；
+3. 把本地 agent 的 LLM provider 指向 ``<gateway>/v1``（api_key 就是机器码）。
+   模型由 Sub2API 后端统一分配：客户端写一个内部占位 model，服务端覆盖为
+   ``kagent_machine.model``；上游 key 永不下发；
 4. 在临时端口起本地 agent（uvicorn 守护线程）+ 托管本地前端；WebView 加载
    ``http://127.0.0.1:<port>/?kagent_machine=<机器码>``（本地 ``/cloud/v1/*``
-   由透视桥转发回云网关，账户 / 充值弹窗照常工作）。
+   由透视桥映射到 Sub2API 的余额/用量接口，账户弹窗照常工作）。
 
 ## 无边框与拖动
 
@@ -586,16 +587,16 @@ def main(argv: list[str] | None = None) -> int:
 
     machine_code = ensure_machine_code()
     try:
-        from kagent.client_cloud import activate_session, apply_session_llm_settings
+        from kagent.client_cloud import apply_session_llm_settings, begin_session
 
-        session = activate_session(remote, machine_code, app_version=_version())
-        LOGGER.info("cloud session activated: %s (llm_model=%s)", remote, session.llm_model)
+        session = begin_session(remote, machine_code)
         apply_session_llm_settings(session)
+        LOGGER.info("sub2api direct session: %s (machine=%s)", remote, machine_code)
     except Exception as exc:  # noqa: BLE001
-        LOGGER.exception("无法连接或激活云端网关 %s", remote)
+        LOGGER.exception("无法初始化 Sub2API 机器码会话 %s", remote)
         msg = (
-            f"无法连接云端网关：\n{remote}\n\n{exc}\n\n"
-            "请检查网关地址是否可达、服务端是否已更新到「行情 + LLM 转发」版本。"
+            f"无法初始化 Sub2API 机器码会话：\n{remote}\n\n{exc}\n\n"
+            "请检查网关地址和本机机器码。"
         )
         try:
             ctypes.windll.user32.MessageBoxW(None, msg, APP_TITLE, 0x10)

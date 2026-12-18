@@ -25,7 +25,7 @@ export interface MoreActions {
   weights: () => void
   advisors: () => void
   holdings: () => void
-  /** 云端模式才有：打开机器码 / Token 余额 / 充值码弹窗 */
+        /** 机器码模式才有：打开机器码 / Sub2API 账户余额弹窗 */
   cloudAccount?: () => void
 }
 
@@ -148,7 +148,7 @@ export function MoreMenu({ actions }: { actions: MoreActions }) {
           {actions.cloudAccount && (
             <>
               <div className="mm-group" role="group" aria-label="账户">账户</div>
-              {item('账户与充值', '查看机器码 / Token 余额，用充值码兑换 Token', actions.cloudAccount)}
+              {item('账户与余额', '查看机器码与 Sub2API 账户余额', actions.cloudAccount)}
             </>
           )}
         </div>

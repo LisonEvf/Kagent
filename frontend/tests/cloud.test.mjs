@@ -1,8 +1,8 @@
-/** cloud.ts 的单元测试：桌面壳 ?kagent_machine=... → /cloud/v1/activate 握手。
+/** cloud.ts 的单元测试：桌面端 ?kagent_machine=... 直接建立机器码会话。
  *
- * 这里最关键的两条契约：
- * - 普通浏览器开发（没有 kagent_machine）绝不能多发 activate 请求；
- * - 带机器码进来时必须用 POST 激活、把地址栏参数去掉，并把激活态记进 sessionStorage。
+ * 机器码就是 Sub2API API Key，不再有 /cloud/v1/activate 交换：
+ * - 普通浏览器开发（没有 kagent_machine）绝不发起请求；
+ * - 带机器码进来时只做格式校验 / 去掉地址栏参数 / 记 sessionStorage，不 fetch。
  */
 
 import assert from 'node:assert/strict'
@@ -22,7 +22,6 @@ function makeStorage() {
 
 let historyCalls = []
 let fetchCalls = []
-let nextResponse = { status: 200, body: { ok: true } }
 
 function setWindow(href) {
   globalThis.window = {
@@ -32,20 +31,12 @@ function setWindow(href) {
   }
 }
 
-function setFetchResponse(status, body) {
-  nextResponse = { status, body }
-}
-
 beforeEach(() => {
   historyCalls = []
   fetchCalls = []
-  nextResponse = { status: 200, body: { ok: true } }
-  globalThis.fetch = async (url, init) => {
-    fetchCalls.push({ url, init })
-    return new Response(JSON.stringify(nextResponse.body), {
-      status: nextResponse.status,
-      headers: { 'Content-Type': 'application/json' },
-    })
+  globalThis.fetch = async (url) => {
+    fetchCalls.push(url)
+    throw new Error('cloud bootstrap must not fetch')
   }
   setWindow('https://cloud.example/')
 })
@@ -58,15 +49,11 @@ test('普通浏览器：没有 kagent_machine 时不发请求，返回 false', a
   assert.equal(isCloudClient(), false)
 })
 
-test('桌面壳带机器码：POST activate，去掉地址栏参数，cookie 会话激活', async () => {
+test('桌面端带机器码：不发 activate 请求，去掉地址栏参数，直接标记会话', async () => {
   setWindow(`https://cloud.example/?kagent_machine=${MC}&x=1`)
   const ok = await cloudBootstrap()
   assert.equal(ok, true)
-  assert.equal(fetchCalls.length, 1)
-  assert.equal(fetchCalls[0].url, '/cloud/v1/activate')
-  assert.equal(fetchCalls[0].init.method, 'POST')
-  assert.equal(fetchCalls[0].init.credentials, 'same-origin')
-  assert.equal(JSON.parse(fetchCalls[0].init.body).machine_code, MC)
+  assert.equal(fetchCalls.length, 0, '机器码直连不能交换激活 token')
 
   assert.equal(historyCalls.length, 1)
   const replaced = historyCalls[0][2]
@@ -77,20 +64,28 @@ test('桌面壳带机器码：POST activate，去掉地址栏参数，cookie 会
   assert.equal(cloudMachineCode(), MC)
 })
 
-test('激活失败：抛出服务端 detail，不标记为云端已激活', async () => {
-  setWindow(`https://cloud.example/?kagent_machine=bad`)
-  setFetchResponse(400, { detail: '机器码格式不正确' })
-  await assert.rejects(() => cloudBootstrap(), /机器码格式不正确/)
-  assert.equal(isCloudClient(), false)
+test('机器码小写输入会规范化为大写', async () => {
+  setWindow(`https://cloud.example/?kagent_machine=${MC.toLowerCase()}`)
+  assert.equal(await cloudBootstrap(), true)
+  assert.equal(cloudMachineCode(), MC)
 })
 
-test('已有激活态但没有机器码参数：不再重复 POST', async () => {
+test('机器码格式错误：抛错且不标记为已激活', async () => {
+  setWindow('https://cloud.example/?kagent_machine=bad')
+  await assert.rejects(() => cloudBootstrap(), /机器码格式不正确/)
+  assert.equal(isCloudClient(), false)
+  assert.equal(fetchCalls.length, 0)
+  assert.equal(historyCalls.length, 0)
+})
+
+test('已有会话但没有机器码参数：刷新不重复处理', async () => {
   setWindow(`https://cloud.example/?kagent_machine=${MC}`)
   await cloudBootstrap()
-  assert.equal(fetchCalls.length, 1)
+  assert.equal(historyCalls.length, 1)
 
-  // 模拟刷新：参数已被去掉，sessionStorage 还在
+  // 模拟刷新：参数已被去掉，sessionStorage 还在。
   window.location.href = 'https://cloud.example/'
   assert.equal(await cloudBootstrap(), true)
-  assert.equal(fetchCalls.length, 1, '刷新不应重复激活')
+  assert.equal(historyCalls.length, 1, '刷新不应再改 URL')
+  assert.equal(fetchCalls.length, 0)
 })

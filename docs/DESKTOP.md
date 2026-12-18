@@ -6,10 +6,11 @@
 - **本地**：原 Kagent FastAPI app、前端 bundle、opentdx、APScheduler、agent、记忆，
   以及**个人 workspace**（`%LOCALAPPDATA%\Kagent\data`）。每个 Windows 用户一份，
   多台机器 / 多个用户之间不会共享 holdings 等个人数据。
-- **云端**：`python -m kagent.cloud` 只提供公共行情 API、LLM 转发与机器计费控制面。
-  上游 LLM key 只在服务器；客户端以前端界面不提供模型配置，只凭机器码激活的 token
-  调用云端多源中转（按优先级 failover），模型由服务器选。
-  详见 [`CLOUD.md`](CLOUD.md)。
+- **Sub2API 直连（当前）**：桌面端把硬件机器码直接作为 `Authorization: Bearer` 调
+  Sub2API 的 OpenAI 兼容 `/v1/chat/completions`。不交换激活 token；Sub2API 第一次
+  见到合法机器码自动建一个 0 元账户。客户端不获取、不配置模型：请求里的占位
+  `model=kagent-auto` 由 Sub2API 的 `kagent_machine.model` 后端覆盖。
+  `python -m kagent.cloud` 保留为可选的旧云网关 / 公共行情 API（见 [`CLOUD.md`](CLOUD.md)）。
 
 > 2026-12-18 中午的「纯 WebView 壳 + 云上全量后端」是短命的中间形态（36 MB 壳）。
 > 当天第二轮拆分把 agent 收回客户端后，产物恢复为 ~88 MB 的完整本地 app 包。
@@ -27,19 +28,19 @@
 │  │  js_api: kagent_window / kagent_drag / ...           │  │
 │  └──────────────────────────────────────────────────────┘  │
 └──────────┬───────────────────────────────────────────────┘
-           │ 启动时 POST <gateway>/cloud/v1/activate → token + llm_model
-           │ LLM 调用 → <gateway>/api/llm/v1/* 或 /api/stream
-           │ /cloud/v1/* → 本地桥带 Bearer → <gateway>/cloud/v1/*
+           │ 机器码直连 → Authorization: Bearer KAG-...（无激活交换）
+           │ LLM → <sub2api>/v1/chat/completions（客户端 model=占位，后端覆盖）
+           │ /cloud/v1/me → 本地桥带机器码 Bearer → <sub2api>/v1/usage
            ▼
-  云网关（无个人状态）：/api/v2/ 公共行情 + /api/llm/v1/ LLM 转发 + /cloud/v1/ 账户/计费 + /admin
+  Sub2API：用户/API Key 自动开户 + 余额/用量 + /v1 LLM 分发（机器账户 model 后端分配）
 ```
 
 | 决策 | 原因 |
 |---|---|
 | **agent 回到客户端** | 个人数据不再放云上共享文件/全局缓存；持仓 / 回单 / 自选 / 决策 / 记忆天然按 Windows 用户隔离 |
-| **LLM 仍由云端转发（多源中转）** | API key 不下发、前端没有模型配置入口；所有 agent LLM 调用（新旧两套协议）都走 `/api/llm/v1/*` 或 `/api/stream`。云端 `llm_sources` 可配多条上游，按 priority failover，按 usage 扣机器 Token |
+| **LLM 走 Sub2API（直连）** | 机器码就是 `Authorization: Bearer` API Key；Sub2API 首次见码自动建 0 元账户。客户端没有模型配置入口，占位 model 由 `kagent_machine.model` 后端覆盖；旧 `LLMClient` 也改走同一个 OpenAI 兼容 provider（不再用 `/api/stream`） |
 | **本地前端 / 本地 app 仍单端口** | 传 `server_url=http://127.0.0.1:<port>`，前端相对路径 `/api/v2/*` 不变；`cloud.ts` 的同源 `/cloud/v1/*` 由本地透视桥转给云 |
-| **机器码 = Windows 硬件指纹哈希** | 只用于机器计费 / 激活，不再做业务数据隔离；`machine.json` 记 first_seen（`kagent/machine_code.py`） |
+| **机器码 = Windows 硬件指纹哈希** | Sub2API 的机器账户 API Key / 身份（不交换激活 token）；不再做业务数据隔离；`machine.json` 记 first_seen（`kagent/machine_code.py`） |
 | **无边框窗口** | 没有系统标题栏，状态条兼作标题栏，右上角是自绘最小化 / 最大化 / 关闭 |
 | **one-folder 打包** | one-file 每次解压更慢；one-folder 的 `_internal` 可排查，zip 分发 |
 
@@ -55,24 +56,29 @@ $env:KAGENT_REMOTE_URL = "https://你的云端网关"
 ```
 
 地址存 `%LOCALAPPDATA%\Kagent\remote_url.txt`。没有地址时不会起本地 agent，只弹提示框，
-退出码 3。地址虽叫 `remote-url`，实际是**云网关**（行情/LLM/账户），不是整个工作台页面。
+退出码 3。地址虽叫 `remote-url`，实际是 **Sub2API 地址**（LLM / 账户）；本地 agent 与
+个人 workspace 仍在本机。
 
 ### 一次启动会发生什么
 
-1. 生成 / 读取机器码 → `POST <gateway>/cloud/v1/activate`，拿机器会话 token 与 `llm_model`；
-2. `client_cloud.apply_session_llm_settings()`：本地 `settings_store` 写：
-   - `llm_provider=openai`，`llm_base_url=<gateway>/api/llm/v1`，`llm_api_key=<机器 token>`；
-   - `llm_gateway_url=<gateway>`、`llm_gateway_auth_token=<机器 token>`（旧 `LLMClient` 的 `/api/stream` 也走云）；
+1. 生成 / 读取机器码，`client_cloud.begin_session(remote, machine_code)` **只建本地会话**，
+   不请求 `/cloud/v1/activate`、不带 cookie；
+2. `apply_session_llm_settings()`：本地 `settings_store` 写：
+   - `llm_provider=openai`，`llm_base_url=<sub2api>/v1`，`llm_api_key=<机器码>`；
+   - `llm_model=kagent-auto`（内部占位，客户端不需要真实模型）；
+   - 清空旧 `llm_gateway_url/token`；
 3. `start_backend()` 起本地 agent（`create_app(..., serve_frontend=True, client_cloud=True)`）；
 4. 等 `/health` 就绪，WebView 加载 `http://127.0.0.1:<port>/?kagent_machine=<机器码>`；
-5. 前端 `cloud.ts` 调同源 `/cloud/v1/activate` → 本地透视桥转发到云；随后 `me` / `usage` /
-   充值码等也走桥。窗口「更多 → 账户与充值」与拆分前一致。
+5. 前端 `cloud.ts` 只把机器码记进 `sessionStorage` 并移除参数，**不发激活请求**；账户弹窗
+   的 `/cloud/v1/me` 由本地桥用机器码 Bearer 调 Sub2API `/v1/usage`（显示 USD 余额 +
+   累计 tokens）。「更多 → 账户与余额」。
 
 **前端不再提供模型配置**：顶栏「模型」按钮、`Ctrl+,` 快捷键和 LLM 设置弹窗均已移除；
-客户端发来的 model 不参与路由。模型 / provider / key 只在云 `/admin → 上游 LLM 负载`
-的多源来源表里配置，改完即热生效。
+客户端发来的占位 model 由 Sub2API 对机器账户统一覆盖为后端配置的
+`kagent_machine.model`。模型 / provider / key 只在 Sub2API 后端配置。
 
-激活失败（网关不可达 / 返回非 200）时弹窗并退出码 4，不会起本地服务。
+启动阶段不做网络激活；机器码非法或本地 LLM plumbing 写入失败会弹窗并退出码 4。
+Sub2API 不可达时窗口照常起，LLM 调用会失败、账户弹窗报无法连接。
 本地 agent 首次启动含行情预热 / APScheduler 补算，窗口可能要等几十秒才出现。
 
 ## 本地 workspace 在哪里
@@ -83,8 +89,8 @@ $env:KAGENT_REMOTE_URL = "https://你的云端网关"
 - 源码态：仓库 `data/`。可用 `KAGENT_DATA_DIR` / `KAGENT_DATA_ROOT` 指到临时目录做 e2e。
 - 个人状态：`settings/holdings.json`、`fills.json`、`watchlist.json`、
   `settings/pool*`、`settings/llm.json`、归档 / 复盘 / memory 等，全部只在本机。
-- 本客户端首次启动的 LLM plumbing 配置由云激活写入 `settings/llm.json`（前端不暴露）；
-  **上游 key 不在本地**。
+- 本客户端启动的 LLM plumbing 配置由直连会话写入 `settings/llm.json`（api_key 为本机
+  机器码；真实模型由 Sub2API 分配）；**上游 key 不在本地**。
 
 ## 构建
 
@@ -143,20 +149,21 @@ _internal\...        Python 运行时、uvicorn、pywebview/WebView2、agent 依
 
 - `ensure_machine_code()`：MachineGuid + 系统盘卷序列号 + CPU/BIOS → SHA-256 →
   `KAG-XXXX-XXXX-XXXX-XXXX`，写 `%LOCALAPPDATA%\Kagent\machine.json`。
-- 页面右上「更多 → 账户与充值」显示机器码 / Token 余额 / 累计消耗 / 充值码兑换。
-- 管理员按机器码加额、生成充值码、计费口径与接口见 [`CLOUD.md`](CLOUD.md)。
+- 页面右上「更多 → 账户与余额」显示机器码 / Sub2API USD 余额 / 累计 tokens。
+- 机器码直连 Sub2API；首次出现时自动建 0 元用户 + API Key。管理员在 Sub2API 后台按该
+  账户（用户名即机器码）充值。不再使用 Kagent 充值码 / `/cloud/v1/activate`。
 
 ## 排查
 
 | 现象 | 看这里 |
 |---|---|
 | 弹「未配置远程后端地址」 / 退出码 3 | 用 `--remote-url https://...` 启动一次，或设 `KAGENT_REMOTE_URL` |
-| 弹「无法连接云端网关」 / 退出码 4 | 地址可达？`GET <gateway>/health`；`/cloud/v1/activate` 是否 4xx；云网关是否已更新为精简版 |
-| 页面显示「无法连接 Kagent 云端」且提示 `HTTP 422` | 本地 `/cloud/v1/activate` 桥接失败：确认 `client_cloud.install_client_cloud_bridge` 的 `request: Request` 注解能在模块 globals 解析（`from __future__ annotations` 要顶层 import `Request`） |
-| 页面 401 / 账户一直 loading | 本地桥是否装（`create_app(client_cloud=True)`）；云 token 是否过期；`GET <gateway>/api/v2/market` 带 token 是否 200 |
+| 弹「无法初始化 Sub2API 机器码会话」 / 退出码 4 | 机器码格式是否 `KAG-XXXX-...`；`settings_store` 写入是否失败；此步不访问网络 |
+| 页面显示「无法连接 Kagent 云端」 | `cloudBootstrap` 只做机器码格式校验；检查 URL 的 `kagent_machine` 参数是否合法 |
+| 账户一直 loading / 401 | 本地桥调 `<sub2api>/v1/usage` 是否可达；机器码是否被 Sub2API 自动开户（应见 0 元用户）；看 `desktop.log` |
 | 窗口白屏 / 连不上 | 看 `desktop.log` 是否在等后端；`/health` 是否 200；`_internal/web/index.html` 是否随包 |
-| LLM 回退成模板、日志出现 `localhost:8000/api/stream 404` | 本地 `settings_store` 没被激活写入 `llm_gateway_url` / `llm_gateway_auth_token`，旧 `LLMClient` 还在打本地 8000 |
-| LLM 返回 402 / 429 | 机器 Token 余额不足 / 云端上游并发上限；去 `/admin` 充值或调并发 |
+| LLM 回退模板 / 404 | 看 `desktop.log` 的请求 host：应为 `<sub2api>/v1/chat/completions`，`Authorization: Bearer <机器码>`，model=`kagent-auto`；旧 `LLMClient` 已走 OpenAI adapter，不应再有 `/api/stream` |
+| LLM 返回余额不足 / 429 | Sub2API 用户（机器账户）余额不足 / 被限流；去 Sub2API 后台给该机器码账户充值或调查询量 |
 | 窗口不响应、关不掉 | 日志有没有 `window attached hwnd=...`；`WindowApi` 上挂对象引用会让 pywebview 递归注入不完 |
 | 打包报缺模块 | `build\Kagent\warn-Kagent.txt`，核对 `kagent.spec` hiddenimports / excludes |
 | 区间扫描 job 注册失败，缺 `scanner.yaml` | `kagent.spec` 的 datas 要带 `kagent/scanner_core/config` |
@@ -173,7 +180,7 @@ _internal\...        Python 运行时、uvicorn、pywebview/WebView2、agent 依
 | 本地后端 `opentdx_protocol` 缺包 | 打包后一取数就 ModuleNotFoundError | `collect_all("opentdx")` + `collect_all("opentdx_protocol")`；冒烟数 `_internal\opentdx` 文件 |
 | 本地后端打包缺 uvicorn 子模块 / 前端 | 直接 500 / 白屏 | restored spec 的 hiddenimports + `datas=web`；冒烟断言 `_internal/web/index.html` |
 | `client_cloud` 的桥收到 422 `missing query: request` | FastAPI 把 `request: Request` 当 query 参数 | 模块顶层 `from fastapi import Request`（`from __future__ annotations` 下局部 import 无法解析） |
-| `LLMClient` 仍打 localhost:8000 | 云拆分后只有 `providers.build_provider` 接云；旧 streamProxy 没接 | 云端加 `/api/stream`（同一 `MeteredProvider` + 同一上游）；激活时写 `llm_gateway_url/auth_token` |
+| `LLMClient` 仍打 localhost:8000 | 云拆分后只有 `providers.build_provider` 接云；旧 streamProxy 没接 | 直连 Sub2API 后 `LLMClient()` 走 `OpenAICompatibleLLMAdapter`（同一 `/v1/chat/completions`）；旧云网关的 `/api/stream` 仅历史保留 |
 | 桌面 `timeout_s=300` 保存报错 | 默认 300 但 `merge_payload` 上限 120 | 放宽到 600（`settings_store.py`） |
 | 顶栏按钮被挤掉 / 换行 / 被 `overflow:hidden` 裁掉 | v6 顶栏 48px 单行 + 桌面多 146px 窗控 | `frontend/src/desktop.css` 最后 import；宽度守卫提前 146px 按优先级收起；`npm run check:desktop` 10 档宽度 |
 

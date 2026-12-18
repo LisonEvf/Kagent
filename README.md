@@ -72,9 +72,10 @@ python run_backend.py 8000
 cd frontend && npm install && npm run dev
 ```
 
-**默认零配置**：不接 LLM 也有完整流程。前端不再配置模型：桌面客户端用机器码激活后，
-LLM 请求直接走云网关的中转；管理员在 `/admin → 上游 LLM 负载` 维护多条上游来源（按优先级 failover）。
-源码直跑时，`llm_sources` 为空仍兜底旧 `KAGENT_LLM_SETTINGS` 单源配置。
+**默认零配置**：不接 LLM 也有完整流程。前端不再配置模型：桌面客户端把机器码直接作为
+`Authorization: Bearer` 调 Sub2API 的 `/v1/chat/completions`（首次见码自动建 0 元账户），
+模型由 Sub2API 的 `kagent_machine.model` 后端分配。`python -m kagent.cloud` 的旧云网关/
+多源上游仍保留为可选行情+LLM 服务；源码直跑时可用 `KAGENT_LLM_SETTINGS` 单源配置。
 
 ## 边界
 

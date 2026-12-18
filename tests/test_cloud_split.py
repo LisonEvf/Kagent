@@ -219,50 +219,101 @@ def test_legacy_llmclient_stream_proxy_uses_same_upstream(tmp_path, monkeypatch)
         assert store.get_machine(MC)["balance_tokens"] == 82
 
 
-def test_client_cloud_activation_and_local_llm_pointer(tmp_path, monkeypatch):
+def test_client_cloud_direct_machine_auth_and_local_llm_pointer(tmp_path, monkeypatch):
+    import kagent.client_cloud as cc
+    from kagent.llm import providers, settings_store
+
+    monkeypatch.setenv("KAGENT_LLM_SETTINGS", str(tmp_path / "llm.json"))
+    # 预置一份旧的 Kagent 云网关配置，确认直连化后会清掉 gateway token。
+    settings_store.save_override({
+        "llm_provider": "openai", "llm_base_url": "http://old/api/llm/v1",
+        "llm_api_key": "old", "llm_model": "old",
+        "llm_gateway_url": "http://old", "llm_gateway_auth_token": "old",
+    })
+    try:
+        # 不再发激活/交换请求：begin_session 是纯本地函数。
+        sess = cc.begin_session("http://gw.example/", MC.lower())
+        assert sess.gateway_url == "http://gw.example"
+        assert sess.machine_code == MC and sess.token == MC
+
+        cc.apply_session_llm_settings(sess)
+        ov = settings_store.load_override()
+        assert ov["llm_provider"] == "openai"
+        assert ov["llm_base_url"] == "http://gw.example/v1"
+        assert ov["llm_api_key"] == MC
+        assert ov["llm_model"] == cc.KAGENT_SERVER_MODEL_SENTINEL
+        assert ov["llm_gateway_url"] == ""
+        assert ov["llm_gateway_auth_token"] == ""
+
+        # 旧 LLMClient 走新版 OpenAI 兼容 provider，不再调 /api/stream。
+        import kagent.llm.client as lc
+
+        calls = []
+
+        class FakeProvider:
+            def complete(self, messages, **kwargs):
+                calls.append((messages, kwargs))
+                return providers.ProviderResult(
+                    text='{"ok": true}', model="backend-model", provider="openai",
+                    latency_ms=1, prompt_tokens=1, completion_tokens=1,
+                )
+
+        monkeypatch.setattr(providers, "build_provider", lambda cfg: FakeProvider())
+        client = lc.LLMClient()
+        assert client.default_model == cc.KAGENT_SERVER_MODEL_SENTINEL
+        out = client._provider.complete(
+            "ignored", [{"role": "user", "content": "hi"}],
+            {"temperature": 0.1, "max_tokens": 42, "response_format": {"type": "json_object"}},
+        )
+        assert out == '{"ok": true}'
+        assert calls[0][1]["json_mode"] is True
+        assert calls[0][1]["max_tokens"] == 42
+    finally:
+        cc.set_session(None)
+
+
+def test_client_cloud_me_bridge_maps_sub2api_usage(monkeypatch):
     import httpx
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
 
     import kagent.client_cloud as cc
 
-    captured = {}
+    cc.begin_session("http://gw.example/", MC)
+    seen = {}
 
     class Resp:
         status_code = 200
+        content = b"{}"
+        headers = {"content-type": "application/json"}
         def json(self):
-            return {"ok": True, "machine_code": MC, "token": "tok-abc",
-                    "llm_model": "server-model", "llm_provider": "openai",
-                    "balance_tokens": 7, "used_tokens": 3}
+            return {"balance": 12.5, "mode": "unrestricted",
+                    "usage": {"total": {"total_tokens": 321}}}
 
-    def fake_post(url, json, timeout):
-        captured["url"] = url
-        captured["json"] = json
-        return Resp()
+    class FakeAsyncClient:
+        def __init__(self, timeout):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            return False
+        async def get(self, url, headers=None):
+            seen["url"] = url
+            seen["auth"] = (headers or {}).get("Authorization")
+            return Resp()
 
-    monkeypatch.setattr(httpx, "post", fake_post)
-    monkeypatch.setenv("KAGENT_LLM_SETTINGS", str(tmp_path / "llm.json"))
+    monkeypatch.setattr(httpx, "AsyncClient", FakeAsyncClient)
+    app = FastAPI()
+    cc.install_client_cloud_bridge(app)
     try:
-        sess = cc.activate_session("http://gw.example/", MC, app_version="0.1")
-        assert captured["url"] == "http://gw.example/cloud/v1/activate"
-        assert captured["json"]["machine_code"] == MC
-        assert sess.token == "tok-abc" and sess.llm_model == "server-model"
-        cc.apply_session_llm_settings(sess)
-        from kagent.llm import settings_store
-
-        ov = settings_store.load_override()
-        assert ov["llm_provider"] == "openai"
-        assert ov["llm_base_url"] == "http://gw.example/api/llm/v1"
-        assert ov["llm_api_key"] == "tok-abc"
-        assert ov["llm_model"] == "server-model"
-        assert ov["llm_gateway_url"] == "http://gw.example"
-        assert ov["llm_gateway_auth_token"] == "tok-abc"
-        # 旧 LLMClient 也必须读运行时覆盖（否则仍打默认 localhost:8000）
-        import kagent.llm.client as lc
-
-        monkeypatch.setattr(lc, "build_provider", lambda *a, **k: object())
-        client = lc.LLMClient()
-        assert client.gateway_url == "http://gw.example"
-        assert client.auth_token == "tok-abc"
-        assert client.default_model == "server-model"
+        r = TestClient(app).get("/cloud/v1/me")
+        assert r.status_code == 200
+        body = r.json()
+        assert body["machine_code"] == MC
+        assert body["balance_usd"] == 12.5
+        assert body["used_tokens"] == 321
+        assert seen["url"] == "http://gw.example/v1/usage"
+        assert seen["auth"] == f"Bearer {MC}"
     finally:
         cc.set_session(None)
 

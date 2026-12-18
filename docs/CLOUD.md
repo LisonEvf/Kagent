@@ -1,5 +1,14 @@
 # 云网关：公共行情 · LLM 转发 · 机器计费
 
+> **2026-12-18 晚更新（当前桌面端）**：`Kagent.exe` 已改为 **Sub2API 直连** ——
+> 机器码直接作 `Authorization: Bearer KAG-...` 调 Sub2API `/v1/chat/completions`
+> （不交换 `/cloud/v1/activate`，首次见码自动建 0 元账户）；客户端不获取/配置模型，
+> 占位 `model=kagent-auto` 由 Sub2API `kagent_machine.model` 后台覆盖；账户桥改读
+> Sub2API `/v1/usage`。本文以下关于 `python -m kagent.cloud` 的 `/api/llm/v1`、
+> `/api/stream`、机器 token 账本与 `/admin` 是**保留的可选云网关/行情服务**，不再是
+> 桌面端的 LLM/激活链路。Sub2API 侧说明见
+> [KAGENT_MACHINE_AUTH.md](<C:/Users/Lison/Desktop/EvfWorkSpace/GITHUB/sub2api/docs/KAGENT_MACHINE_AUTH.md>)。
+
 第二轮拆分后（2026-12-18）：
 
 - **桌面客户端 `Kagent.exe`**：完整 agent + 前端 + **本地 workspace**。持仓 / 回单 /
