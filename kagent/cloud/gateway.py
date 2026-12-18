@@ -38,8 +38,9 @@ def _resolve_secret(store: CloudStore) -> str:
 def install_cloud(app, store: CloudStore | None = None):
     """在 create_app（**前端挂载之前**）把云路由 / 中间件 / 计费装上。"""
     from . import metering
+    from .admin_page import router as admin_page_router
     from .api import router
-    from .middleware import CloudAuthMiddleware
+    from .middleware import CloudAuthMiddleware, MetricsMiddleware
 
     store = store or CloudStore()
     secret = _resolve_secret(store)
@@ -48,7 +49,10 @@ def install_cloud(app, store: CloudStore | None = None):
     metering.configure(store)
 
     app.include_router(router)
+    app.include_router(admin_page_router)
     app.add_middleware(CloudAuthMiddleware, store=store, secret=secret)
+    # 最后 add 的在最外层：401 也计入请求总数 / 分类；不缓冲 SSE。
+    app.add_middleware(MetricsMiddleware)
     return store
 
 

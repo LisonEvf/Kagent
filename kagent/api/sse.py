@@ -24,6 +24,21 @@ from typing import AsyncIterator
 from kagent.api.event_bus import EventBus
 
 
+def enable_sse_disconnect_listener(scope: dict) -> None:
+    """让 StreamingResponse 真正监听客户端断开（修 uvicorn 0.29 + Starlette 0.46）。
+
+    uvicorn 0.29 宣称 ASGI spec 2.4，Starlette 0.46 在 2.4 路径下把「客户端断开」
+    交给 send 抛 OSError；但 uvicorn 0.29 的 send 不会抛。结果是浏览器关掉 SSE
+    后生成器还一直跑（`/api/v2/stream` 和 `/sse` 都会残留，心跳继续写空连接，
+    管理台的 active_sse 也永远不归零）。
+
+    对单个 SSE 请求的 scope 强制降到 2.3，Starlette 就会走 ``listen_for_disconnect``
+    任务组分支，断开时取消生成器 → `finally` 清理、连接计数正确归零。
+    """
+    asgi = scope.setdefault("asgi", {})
+    asgi["spec_version"] = "2.3"
+
+
 def sse_type(event: dict) -> str:
     """由事件内容推导 SSE ``event:`` 类型（与前端 contract.ts 对齐）。"""
     if "phase" in event:

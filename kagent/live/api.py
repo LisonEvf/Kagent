@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Callable
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -2629,7 +2629,7 @@ def monitor_simulate(kind: str = "T_OVERHEAT") -> dict:
 
 
 @router.get("/stream")
-async def stream(since: int = 0) -> StreamingResponse:
+async def stream(request: Request, since: int = 0) -> StreamingResponse:
     """SSE：实时告警流 + 数据脉冲通知（15s 心跳）。
 
     ``type=alert`` 新告警；``type=pulse`` 后台完成了一次数据刷新（前端收到后
@@ -2637,6 +2637,9 @@ async def stream(since: int = 0) -> StreamingResponse:
     """
     import asyncio
     import json
+    from kagent.api.sse import enable_sse_disconnect_listener
+
+    enable_sse_disconnect_listener(request.scope)
 
     async def gen():
         seq = since or _alerts.latest_seq()

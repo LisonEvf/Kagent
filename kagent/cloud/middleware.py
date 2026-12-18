@@ -9,6 +9,7 @@ from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 
 from . import metering
+from . import metrics as cloud_metrics
 from .auth import COOKIE_NAME, bearer_from_header, verify_session
 
 #: 不需要机器会话的云接口（激活、价格说明、管理端——管理员自己校验 Admin Key）
@@ -80,11 +81,62 @@ class CloudAuthMiddleware:
 
         state = scope.setdefault("state", {})
         state["cloud_machine"] = machine_code
+        m = cloud_metrics.get_metrics()
+        try:
+            if m.note_machine(machine_code):
+                self.store.touch_machine(machine_code)
+        except Exception:  # noqa: BLE001 - 刷新 last_seen 失败不影响请求
+            pass
+        is_sse = path == "/api/v2/stream" or path == "/sse" or path.endswith("/stream")
+        if is_sse:
+            m.sse_open(machine_code)
         token_ctx = metering.set_current_machine(machine_code)
         try:
             await self.app(scope, receive, send)
         finally:
+            if is_sse:
+                m.sse_close(machine_code)
             metering.reset_current_machine(token_ctx)
 
 
-__all__ = ["CloudAuthMiddleware", "needs_machine_auth"]
+class MetricsMiddleware:
+    """纯 ASGI 计数：在途 HTTP、分类、状态、时延、近期请求。
+
+    放在 ``CloudAuthMiddleware`` 外面（install_cloud 里后加），因此 401 也会
+    计入请求总数；机器码从 scope['state'] 取（鉴权成功后由 CloudAuthMiddleware 写入）。
+    """
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        method = str(scope.get("method") or "GET")
+        path = str(scope.get("path") or "/")
+        m = cloud_metrics.get_metrics()
+        lease = m.http_start(path)
+        status = 500
+
+        async def send_wrapper(message: dict) -> None:
+            nonlocal status
+            if message.get("type") == "http.response.start":
+                status = int(message.get("status") or 0)
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_wrapper)
+        finally:
+            state = scope.get("state") or {}
+            m.http_end(
+                lease,
+                method=method,
+                path=path,
+                status=status,
+                machine_code=state.get("cloud_machine"),
+            )
+
+
+__all__ = ["CloudAuthMiddleware", "MetricsMiddleware", "needs_machine_auth"]

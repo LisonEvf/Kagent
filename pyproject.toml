@@ -29,6 +29,8 @@ dependencies = [
     # LLM SDK（经 pi-ai HTTP 网关调用，见 llm/）
     "httpx",
     "python-dotenv",
+    # 云网关管理台：CPU / 内存 / 进程负载（缺失时代码会降级，不影响主服务）
+    "psutil>=5.9",
 ]
 
 [project.optional-dependencies]
@@ -57,6 +59,7 @@ include = ["kagent*"]
 # 所以必须显式声明为包数据，否则 wheel / editable 之外的安装方式会丢文件。
 [tool.setuptools.package-data]
 "kagent.scanner_core" = ["config/*.yaml"]
+"kagent.cloud" = ["static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

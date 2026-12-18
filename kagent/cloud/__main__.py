@@ -42,6 +42,11 @@ def main(argv: list[str] | None = None) -> int:
     from .gateway import create_cloud_app
 
     app = create_cloud_app(serve_frontend=True)
+    print(
+        f"[cloud] 管理台: http://127.0.0.1:{args.port}/admin  "
+        "（登录用 KAGENT_CLOUD_ADMIN_KEY）",
+        flush=True,
+    )
     uvicorn.run(app, host=args.host, port=args.port, log_level=args.log_level)
     return 0
 

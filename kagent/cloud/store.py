@@ -179,6 +179,56 @@ class CloudStore:
             ).fetchall()
         return [_row(r) or {} for r in rows]
 
+    def touch_machine(self, machine_code: str) -> None:
+        """刷新 last_seen_at（鉴权中间件按 30 秒节流调用，不记流水）。"""
+        with self._lock:
+            self._conn.execute(
+                "UPDATE machines SET last_seen_at=? WHERE machine_code=?",
+                (_now(), machine_code),
+            )
+            self._conn.commit()
+
+    def stats_summary(self) -> dict[str, Any]:
+        """管理台顶部汇总：机器数 / 余额 / 已耗 / 充值码 / 用量事件。"""
+        with self._lock:
+            m = self._conn.execute(
+                "SELECT COUNT(*) AS machines, "
+                "COALESCE(SUM(balance_tokens), 0) AS total_balance_tokens, "
+                "COALESCE(SUM(used_tokens), 0) AS total_used_tokens FROM machines"
+            ).fetchone()
+            c = self._conn.execute(
+                "SELECT COUNT(*) AS codes_total, "
+                "COALESCE(SUM(CASE WHEN used_by IS NOT NULL THEN 1 ELSE 0 END), 0) AS codes_used, "
+                "COALESCE(SUM(CASE WHEN used_by IS NULL THEN 1 ELSE 0 END), 0) AS codes_unused, "
+                "COALESCE(SUM(CASE WHEN used_by IS NULL THEN tokens ELSE 0 END), 0) AS codes_unused_tokens "
+                "FROM redeem_codes"
+            ).fetchone()
+            u = self._conn.execute(
+                "SELECT COUNT(*) AS usage_events, "
+                "COALESCE(SUM(total_tokens), 0) AS usage_total_tokens, "
+                "COALESCE(SUM(prompt_tokens), 0) AS usage_prompt_tokens, "
+                "COALESCE(SUM(completion_tokens), 0) AS usage_completion_tokens FROM usage_events"
+            ).fetchone()
+            l = self._conn.execute(
+                "SELECT COALESCE(SUM(CASE WHEN delta > 0 THEN delta ELSE 0 END), 0) AS total_credited, "
+                "COALESCE(SUM(CASE WHEN delta < 0 THEN -delta ELSE 0 END), 0) AS total_debited FROM ledger"
+            ).fetchone()
+        return {
+            "machines": int(m["machines"]),
+            "total_balance_tokens": int(m["total_balance_tokens"]),
+            "total_used_tokens": int(m["total_used_tokens"]),
+            "codes_total": int(c["codes_total"]),
+            "codes_used": int(c["codes_used"]),
+            "codes_unused": int(c["codes_unused"]),
+            "codes_unused_tokens": int(c["codes_unused_tokens"]),
+            "usage_events": int(u["usage_events"]),
+            "prompt_tokens": int(u["usage_prompt_tokens"]),
+            "completion_tokens": int(u["usage_completion_tokens"]),
+            "total_tokens": int(u["usage_total_tokens"]),
+            "total_credited": int(l["total_credited"]),
+            "total_debited": int(l["total_debited"]),
+        }
+
     # ---------------------------------------------------------------- ledger
 
     def _append_ledger(
@@ -216,6 +266,21 @@ class CloudStore:
                 "SELECT * FROM ledger WHERE machine_code=? ORDER BY id DESC LIMIT ?",
                 (machine_code, int(limit)),
             ).fetchall()
+        return [_row(r) or {} for r in rows]
+
+    def all_ledger(self, machine_code: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
+        """管理员看充值 / 消费流水；不传机器码就是全机器最近 limit 条。"""
+        limit = max(1, min(500, int(limit)))
+        with self._lock:
+            if machine_code:
+                rows = self._conn.execute(
+                    "SELECT * FROM ledger WHERE machine_code=? ORDER BY id DESC LIMIT ?",
+                    (machine_code, limit),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM ledger ORDER BY id DESC LIMIT ?", (limit,)
+                ).fetchall()
         return [_row(r) or {} for r in rows]
 
     # ------------------------------------------------------------ redeem code

@@ -25,7 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from kagent.api.event_bus import EventBus
-from kagent.api.sse import sse_stream
+from kagent.api.sse import enable_sse_disconnect_listener, sse_stream
 from kagent.contracts.human_decision import HumanDecision
 from kagent.live.api import router as live_router
 from kagent.live.api import start_monitor, warm as warm_live
@@ -95,6 +95,7 @@ def _mount_frontend(app: FastAPI, dist: Path) -> None:
     reserved = (
         "api/", "assets/", "sse", "health", "status", "docs", "redoc", "openapi.json",
         "cloud/",  # 云网关路由是真实 API，404 不该回退成 index.html
+        "admin/",  # 云网关管理台（/admin 与 /admin/assets/* 都有自己的路由）
     )
 
     # response_model=None：返回类型是 Response 的联合，FastAPI 不能拿它推导模型
@@ -370,6 +371,7 @@ def create_app(store: MemoryStore, event_bus: EventBus,
     @app.get("/sse")
     async def sse(request: Request) -> StreamingResponse:
         last_id = request.query_params.get("Last-Event-ID")
+        enable_sse_disconnect_listener(request.scope)
         return StreamingResponse(
             sse_stream(event_bus, last_event_id=last_id),
             media_type="text/event-stream",

@@ -15,6 +15,7 @@ Kagent.exe（pywebview 壳）
 cloud gateway：python -m kagent.cloud（FastAPI = 原 Kagent API + 云网关）
   ├─ /api/v2/*、/sse          ← 必须有机器会话 cookie
   ├─ /cloud/v1/*              ← 账户 / 充值 / 用量 / 管理员
+  ├─ /admin                   ← 管理台（连接 / 负载 / 充值 / 上游 LLM）
   ├─ frontend/dist            ← 前端 bundle（由网关托管）
   ├─ opentdx                  ← 行情在服务器侧取
   └─ LLM provider             ← API key 在服务器侧；按 usage 扣 token
@@ -49,6 +50,47 @@ cookie 在 `https` 时自动带 `Secure`。
 
 探活：`GET /health`（不需要会话）；`GET /cloud/v1/pricing`（价格说明，不需要会话）。
 启动后同一端口既托管前端页面，也提供 API。
+
+## 管理后台 `/admin`
+
+启动网关后打开 **`http://<host>:<port>/admin`**（启动日志也会打印本机 URL）。
+页面本身只是登录壳（静态 HTML/CSS/JS，不泄露数据）；输入服务端
+`KAGENT_CLOUD_ADMIN_KEY` 后，所有 `/cloud/v1/admin/*` 请求都带
+`X-Kagent-Admin-Key` 头。密钥只存在当前标签页的 `sessionStorage`，不进 URL。
+没设 `KAGENT_CLOUD_ADMIN_KEY` 时，管理员 API 全部返回 503。
+
+页面每 5 秒自动刷新，包含：
+
+- **核心指标**：在线机器（近 60 秒有请求或持有 SSE）、在途 HTTP 请求、SSE 长连接数、
+  主机 CPU / 内存、进程内存、上游 LLM 在途、累计 Token 消耗。
+- **最近 5 分钟流量**：30 个 10 秒桶的 HTTP 请求柱状图 + LLM Token 柱状图。
+- **系统负载**：CPU / 系统内存 / 本进程内存进度条，运行时长、进程 CPU、load avg、
+  线程数、Python / PID。
+- **连接**：在线机器列表（带 SSE 连数）、按页面/静态/业务 API/SSE/账户/管理 API 等
+  分类的请求数 / 在途数、最近请求明细。
+- **上游 LLM 负载**：在途、累计调用、成功率、平均 / P95 延迟、本次启动 Token、
+  按 `(provider, model)` 的分解表（在途、成功/失败、Token、延迟、最近错误）。
+  可看当前 provider / model / base_url / 掩码 API key；**「配置上游」**改
+  provider / base_url / model / API key（留空=保持原值）并与工作台「模型接入」一样落盘 +
+  热切换；**「上游并发上限」**为 0 表示不限，超过上限的新 LLM 调用直接被拒（不排队）。
+- **充值管理**：机器列表（机器码、主机、最近活动、余额、累计已用）、搜索、每行
+  「充值」/「流水」；「按机器码充值」可给尚未激活的机器码先建档加额；顶部汇总
+  机器数 / 余额 / 已用 / 已收 / 已扣。
+- **充值码**：生成一次性充值码（每张 Token 数 + 张数 ≤ 200），复制、看已用 / 未用
+  状态与使用者。
+
+> 连接口径：`online_machines` = 最近 60 秒有认证请求的机器 ∪ 当前 SSE 有连接的机器；
+> `active_sse` 由鉴权中间件在流打开/关闭时加减；`active_requests` 是当前在途 HTTP。
+> 这些是**本次进程启动以来**的内存指标（重启归零）；机器数 / 余额 / 用量 / 账本这些
+> 累计值来自 SQLite，重启不丢。
+>
+> 指标设计参照 CLIProxyAPI 的 `observability/requests/in-flight` 与
+> `observability/usage/api-keys` 视角（in-flight 按 upstream 分组、usage 按模型/账号），
+> 没搬它的 OAuth 多账号池。
+>
+> SSE 连接数依赖客户端断开能被服务端发现：`kagent/api/sse.py` 把单个 SSE 请求的
+> ASGI spec 降到 2.3，让 Starlette 走 `listen_for_disconnect` 分支（uvicorn 0.29 的
+> 2.4 路径不会把断连抛给 StreamingResponse）；否则断开的流会残留在计数里。
 
 ## 机器码
 
@@ -95,6 +137,11 @@ cookie 在 `https` 时自动带 `Secure`。
 | POST | `/cloud/v1/admin/codes` | 管理员生充值码 `{tokens, count<=200}` |
 | GET | `/cloud/v1/admin/machines` | 列机器与余额 |
 | GET | `/cloud/v1/admin/codes` | 列充值码与使用状态 |
+| GET | `/admin`、`/admin/assets/*` | 管理台页面 / 静态资源（公开壳；数据仍要管理员 key） |
+| GET | `/cloud/v1/admin/overview` | 管理台总览：`connections`、`requests`、`system`、`llm`、`series`、`summary`、`upstream`、`server` |
+| GET | `/cloud/v1/admin/ledger?machine_code=&limit=100` | 充值 / 消费流水；`machine_code` 留空 = 全机器最近 N 条 |
+| POST | `/cloud/v1/admin/llm/concurrency` | `{max_concurrency: 0..1000}` 上游 LLM 并发上限（0=不限） |
+| PUT | `/cloud/v1/admin/llm/config` | 改上游 LLM 配置（provider / base_url / model / api_key / gateway_url…；成功落盘并热切换） |
 
 管理员接口要带 `X-Kagent-Admin-Key: <KAGENT_CLOUD_ADMIN_KEY>`。
 
@@ -135,8 +182,9 @@ python -m kagent.cloud.admin codes-list
 1. 云端请求里，鉴权中间件把 `machine_code` 放进 ContextVar。
 2. `build_provider()` 在该上下文里返回 `MeteredProvider(原 provider)`；本地开发没有上下文时
    仍返回原对象（类型不变，不影响测试）。
-3. `complete()` 前：机器余额 `<= 0` → 直接抛 `ProviderError("云端 Token 余额不足…")`，
-   不调用底层模型。
+3. `complete()` 前：机器余额 `<= 0` → 直接抛 `ProviderError("云端 Token 余额不足…")`；
+   若管理台设了上游并发上限且当前在途已达上限 → 抛
+   `ProviderError("云端上游 LLM 并发已达上限…")`。两种情况都不调用底层模型。
 4. `complete()` 后：读 `ProviderResult.prompt_tokens / completion_tokens`，按
    `prompt_tokens + completion_tokens` 扣 `balance_tokens`，同时写 `usage_events`
    和 `ledger`（`kind='llm'`，`delta=-total`）。

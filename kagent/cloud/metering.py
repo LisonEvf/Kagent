@@ -21,6 +21,7 @@ from __future__ import annotations
 from contextvars import ContextVar, Token
 from typing import Any
 
+from . import metrics as cloud_metrics
 from .store import CloudStore
 
 _current_machine: ContextVar[str | None] = ContextVar("kagent_cloud_machine", default=None)
@@ -82,7 +83,22 @@ class MeteredProvider:
                 "云端 Token 余额不足：请到「更多 → 账户与充值」用充值码充值后再调用 LLM"
             )
 
-        result = self._inner.complete(*args, **kwargs)
+        m = cloud_metrics.get_metrics()
+        try:
+            limit = int(store.get_meta("llm_max_concurrency") or 0)
+        except (TypeError, ValueError):
+            limit = 0
+        lease = m.llm_begin(self.name, self.model, limit=limit)
+        if lease is None:
+            raise ProviderError(
+                f"云端上游 LLM 并发已达上限（{limit}），请稍后重试或让管理员调大并发上限"
+            )
+
+        try:
+            result = self._inner.complete(*args, **kwargs)
+        except Exception as exc:
+            m.llm_end(lease, ok=False, error=f"{type(exc).__name__}: {exc}")
+            raise
 
         # 以服务商**实际回传**的 usage 为准（OpenAI 兼容接口），不估算。
         try:
@@ -90,6 +106,13 @@ class MeteredProvider:
             completion_tokens = int(getattr(result, "completion_tokens", 0) or 0)
         except (TypeError, ValueError):
             prompt_tokens = completion_tokens = 0
+
+        m.llm_end(
+            lease,
+            ok=True,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+        )
 
         if prompt_tokens + completion_tokens > 0:
             try:

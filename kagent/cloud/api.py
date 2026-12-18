@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import hmac
+import logging
 import os
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
@@ -15,10 +16,12 @@ from pydantic import BaseModel, Field
 
 from kagent.machine_code import is_valid_machine_code, normalize_machine_code
 
+from . import metrics as cloud_metrics
 from .auth import COOKIE_NAME, SESSION_TTL_S, bearer_from_header, sign_session
 from .store import CloudError
 
 router = APIRouter(prefix="/cloud/v1", tags=["cloud"])
+LOGGER = logging.getLogger("kagent.cloud.api")
 
 
 class ActivateBody(BaseModel):
@@ -40,6 +43,20 @@ class AdminRechargeBody(BaseModel):
 class AdminCodesBody(BaseModel):
     tokens: int = Field(gt=0, le=10**12)
     count: int = Field(default=1, ge=1, le=200)
+
+
+class AdminLlmConcurrencyBody(BaseModel):
+    max_concurrency: int = Field(ge=0, le=1000)
+
+
+class AdminLlmConfigBody(BaseModel):
+    provider: str = ""
+    base_url: str = ""
+    model: str = ""
+    api_key: str = ""
+    clear_api_key: bool = False
+    gateway_url: str = ""
+    gateway_token: str = ""
 
 
 def _store(request: Request):
@@ -197,6 +214,92 @@ def admin_machines(request: Request) -> dict:
 def admin_list_codes(request: Request) -> dict:
     _require_admin(request)
     return {"ok": True, "codes": _store(request).list_redeem_codes()}
+
+
+@router.get("/admin/overview")
+def admin_overview(request: Request) -> dict:
+    """管理台总览：连接数 / 请求 / 系统负载 / 上游 LLM 负载 / 时间序列。"""
+    _require_admin(request)
+    store = _store(request)
+    m = cloud_metrics.get_metrics()
+    snap = m.snapshot()
+
+    # 这个 overview 请求本身也在途（MetricsMiddleware 已 +1）；别让管理台「空闲也显示 1」。
+    snap["connections"]["active_requests"] = max(0, int(snap["connections"]["active_requests"]) - 1)
+    snap["requests"]["active"] = max(0, int(snap["requests"]["active"]) - 1)
+    admin_active = snap["requests"]["by_category"]["admin"]["active"]
+    snap["requests"]["by_category"]["admin"]["active"] = max(0, admin_active - 1)
+
+    try:
+        limit = max(0, int(store.get_meta("llm_max_concurrency") or 0))
+    except (TypeError, ValueError):
+        limit = 0
+    snap["llm"]["max_concurrency"] = limit
+    snap["summary"] = store.stats_summary()
+    snap["server"] = cloud_metrics.runtime_info(m.started_at)
+    try:
+        from importlib.metadata import version as _pkg_version
+
+        snap["server"]["version"] = _pkg_version("kagent")
+    except Exception:  # noqa: BLE001
+        snap["server"]["version"] = "0.1.0"
+    try:
+        from kagent.llm import settings_store
+
+        upstream = settings_store.public_config()
+        # 管理台只需要配置摘要，不必暴露服务器上的文件路径
+        upstream.pop("settings_path", None)
+        snap["upstream"] = upstream
+    except Exception:  # noqa: BLE001
+        LOGGER.exception("admin overview: read llm settings failed")
+        snap["upstream"] = {}
+    snap["ok"] = True
+    return snap
+
+
+@router.post("/admin/llm/concurrency")
+def admin_llm_concurrency(body: AdminLlmConcurrencyBody, request: Request) -> dict:
+    """设置云网关同时允许的上游 LLM 请求数；0 = 不限。"""
+    _require_admin(request)
+    _store(request).set_meta("llm_max_concurrency", str(int(body.max_concurrency)))
+    return {"ok": True, "max_concurrency": int(body.max_concurrency)}
+
+
+@router.put("/admin/llm/config")
+def admin_llm_config(body: AdminLlmConfigBody, request: Request) -> dict:
+    """管理台修改上游 LLM 配置（复用工作台的 llm settings 落盘 + 热切换）。"""
+    _require_admin(request)
+    from kagent.llm import settings_store
+
+    try:
+        merged = settings_store.apply_payload(body.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    try:
+        from kagent.live.api_llm import _reset_llm_runtime
+
+        _reset_llm_runtime()
+    except Exception:  # noqa: BLE001 - 热切换失败仍已落盘，下次重启生效
+        LOGGER.exception("admin llm config saved but hot reset failed")
+    return {
+        "ok": True,
+        "config": settings_store.public_config(),
+        "effective": {k: merged.get(k) for k in ("llm_provider", "llm_base_url", "llm_model")},
+    }
+
+
+@router.get("/admin/ledger")
+def admin_ledger(
+    request: Request,
+    machine_code: str = "",
+    limit: int = Query(default=100, ge=1, le=500),
+) -> dict:
+    """充值 / 消费流水。``machine_code`` 留空 = 所有机器最近 N 条。"""
+    _require_admin(request)
+    mc: str | None = None
+    if machine_code.strip():
+        mc = _validated_machine_code(machine_code)
+    return {"ok": True, "items": _store(request).all_ledger(mc, limit)}
 
 
 __all__ = ["router"]

@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Kagent 云网关 · 管理台</title>
+  <link rel="stylesheet" href="/admin/assets/admin.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand" aria-label="Kagent 云网关管理台">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-name">KAGENT</span>
+      <span class="brand-slash" aria-hidden="true">/</span>
+      <span class="brand-sub">云网关管理台</span>
+    </div>
+    <div class="top-actions">
+      <span id="liveState" class="pill is-idle"><span aria-hidden="true">●</span> 未登录</span>
+      <button id="refreshBtn" class="btn btn-ghost" type="button" disabled>刷新</button>
+      <button id="logoutBtn" class="btn btn-ghost" type="button" hidden>退出</button>
+    </div>
+  </header>
+
+  <main id="loginView" class="login-view">
+    <section class="login-card" aria-labelledby="loginTitle">
+      <p class="eyebrow">KAGENT CLOUD GATEWAY</p>
+      <h1 id="loginTitle">管理后台</h1>
+      <p class="lede">查看连接与负载，管理充值与上游 LLM。</p>
+      <form id="loginForm" class="login-form">
+        <label for="adminKey">管理员密钥</label>
+        <input id="adminKey" name="adminKey" type="password" autocomplete="current-password"
+               placeholder="服务端的 KAGENT_CLOUD_ADMIN_KEY" required>
+        <button id="loginBtn" class="btn btn-primary" type="submit">进入管理台</button>
+        <p id="loginError" class="form-error" role="alert"></p>
+      </form>
+      <p class="hint">密钥只保存在当前标签页的 sessionStorage，不会出现在 URL 里。它来自服务端环境变量 <code>KAGENT_CLOUD_ADMIN_KEY</code>。</p>
+    </section>
+  </main>
+
+  <div id="dashboard" hidden>
+    <main class="wrap">
+      <div class="page-head">
+        <div>
+          <p class="eyebrow">CLOUD GATEWAY</p>
+          <h1>运行总览</h1>
+          <p class="lede">连接、系统负载与上游 LLM 的实时快照。页面每 5 秒自动刷新。</p>
+        </div>
+        <div class="page-meta">最后刷新 <span id="lastRefresh">—</span></div>
+      </div>
+
+      <section class="stat-grid" aria-label="核心指标">
+        <article class="stat-card">
+          <div class="stat-top"><span class="stat-label">在线机器</span><span class="stat-hint">近 60 秒</span></div>
+          <div class="stat-value" id="kpiOnline">—</div>
+          <div class="stat-sub" id="kpiOnlineSub">—</div>
+        </article>
+        <article class="stat-card">
+          <div class="stat-top"><span class="stat-label">在途请求</span><span class="stat-hint">HTTP</span></div>
+          <div class="stat-value" id="kpiReq">—</div>
+          <div class="stat-sub" id="kpiReqSub">—</div>
+        </article>
+        <article class="stat-card">
+          <div class="stat-top"><span class="stat-label">主机 CPU</span><span class="stat-hint">系统</span></div>
+          <div class="stat-value" id="kpiCpu">—</div>
+          <div class="stat-sub" id="kpiCpuSub">—</div>
+        </article>
+        <article class="stat-card">
+          <div class="stat-top"><span class="stat-label">内存占用</span><span class="stat-hint">系统</span></div>
+          <div class="stat-value" id="kpiMem">—</div>
+          <div class="stat-sub" id="kpiMemSub">—</div>
+        </article>
+        <article class="stat-card is-llm">
+          <div class="stat-top"><span class="stat-label">上游 LLM 在途</span><span class="stat-hint">并发</span></div>
+          <div class="stat-value" id="kpiLlm">—</div>
+          <div class="stat-sub" id="kpiLlmSub">—</div>
+        </article>
+        <article class="stat-card">
+          <div class="stat-top"><span class="stat-label">累计消耗 Token</span><span class="stat-hint">账本</span></div>
+          <div class="stat-value" id="kpiTokens">—</div>
+          <div class="stat-sub" id="kpiTokensSub">—</div>
+        </article>
+      </section>
+
+      <section class="panel" aria-labelledby="trafficTitle">
+        <div class="panel-head">
+          <div>
+            <h2 id="trafficTitle">最近 5 分钟流量</h2>
+            <p class="panel-sub">10 秒一桶。请求数来自所有 HTTP（含管理台轮询）；Token 来自上游回传的 usage。</p>
+          </div>
+        </div>
+        <div class="charts">
+          <figure class="chart">
+            <figcaption><span>HTTP 请求</span><span id="chartReqMeta" class="chart-meta">—</span></figcaption>
+            <div id="chartRequests" class="bars" role="img" aria-label="最近 5 分钟 HTTP 请求柱状图"></div>
+          </figure>
+          <figure class="chart">
+            <figcaption><span>LLM Token</span><span id="chartTokenMeta" class="chart-meta">—</span></figcaption>
+            <div id="chartTokens" class="bars" role="img" aria-label="最近 5 分钟 LLM Token 柱状图"></div>
+          </figure>
+        </div>
+        <div class="chart-axis" aria-hidden="true"><span>5 分钟前</span><span>现在</span></div>
+      </section>
+
+      <div class="two-col">
+        <section class="panel" aria-labelledby="systemTitle">
+          <h2 id="systemTitle">系统负载</h2>
+          <div class="meter-list">
+            <div class="meter-item">
+              <div class="meter-row"><span>主机 CPU</span><b id="sysCpuText">—</b></div>
+              <div class="meter" id="meterCpu" role="progressbar" aria-label="主机 CPU" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
+            </div>
+            <div class="meter-item">
+              <div class="meter-row"><span>系统内存</span><b id="sysMemText">—</b></div>
+              <div class="meter" id="meterMemory" role="progressbar" aria-label="系统内存" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
+            </div>
+            <div class="meter-item">
+              <div class="meter-row"><span>本进程内存</span><b id="sysProcText">—</b></div>
+              <div class="meter" id="meterProcess" role="progressbar" aria-label="本进程内存" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
+            </div>
+          </div>
+          <dl class="kv-grid">
+            <div><dt>运行时长</dt><dd id="kvUptime">—</dd></div>
+            <div><dt>进程 CPU</dt><dd id="kvProcCpu">—</dd></div>
+            <div><dt>Load avg</dt><dd id="kvLoadAvg">—</dd></div>
+            <div><dt>线程数</dt><dd id="kvThreads">—</dd></div>
+            <div><dt>CPU 核数</dt><dd id="kvCpuCount">—</dd></div>
+            <div><dt>Python / PID</dt><dd id="kvPythonPid">—</dd></div>
+          </dl>
+        </section>
+
+        <section class="panel" aria-labelledby="connTitle">
+          <h2 id="connTitle">连接</h2>
+          <div class="conn-hero"><span id="connOnline">—</span><span>台机器在线</span></div>
+          <ul class="conn-list">
+            <li><span>SSE 长连接</span><b id="connSse">—</b></li>
+            <li><span>在途 HTTP 请求</span><b id="connActive">—</b></li>
+            <li><span>累计 HTTP 请求</span><b id="connTotal">—</b></li>
+            <li><span>请求速率（近 1 分钟）</span><b id="connRpm">—</b></li>
+          </ul>
+          <div class="chip-list" id="onlineList"></div>
+          <div class="breakdown" id="requestBreakdown"></div>
+        </section>
+      </div>
+
+      <section class="panel" aria-labelledby="llmTitle">
+        <div class="panel-head">
+          <div>
+            <h2 id="llmTitle">上游 LLM 负载</h2>
+            <p class="panel-sub">借鉴 CLIProxyAPI 的 in-flight / usage 视角：看在途、成功失败、延迟与 Token；并发上限可在此调整。</p>
+          </div>
+          <button id="editLlmBtn" class="btn" type="button">配置上游</button>
+        </div>
+        <div class="llm-summary">
+          <div><span>在途</span><b id="llmActive">—</b></div>
+          <div><span>累计调用</span><b id="llmCalls">—</b></div>
+          <div><span>成功率</span><b id="llmSuccessRate">—</b></div>
+          <div><span>平均延迟</span><b id="llmAvgLatency">—</b></div>
+          <div><span>P95 延迟</span><b id="llmP95">—</b></div>
+          <div><span>本次启动 Token</span><b id="llmTokens">—</b></div>
+        </div>
+        <dl class="kv-grid upstream-kv">
+          <div><dt>Provider</dt><dd id="upProvider">—</dd></div>
+          <div><dt>模型</dt><dd id="upModel">—</dd></div>
+          <div><dt>Base URL</dt><dd id="upBase">—</dd></div>
+          <div><dt>API Key</dt><dd id="upKey">—</dd></div>
+          <div><dt>配置来源</dt><dd id="upSource">—</dd></div>
+        </dl>
+        <p id="llmError" class="inline-error" role="status"></p>
+        <form id="concurrencyForm" class="limit-form">
+          <label for="concurrencyInput">上游并发上限</label>
+          <input id="concurrencyInput" type="number" min="0" max="1000" step="1" value="0" inputmode="numeric">
+          <button id="concurrencyBtn" class="btn" type="submit">保存上限</button>
+          <span class="field-hint">0 = 不限。超过上限的新 LLM 调用会被拒绝（不会排队）。</span>
+        </form>
+        <div class="table-wrap" role="region" aria-label="按上游和模型分组的 LLM 负载" tabindex="0">
+          <table aria-labelledby="llmTitle">
+            <thead>
+              <tr>
+                <th scope="col">Provider</th><th scope="col">模型</th><th scope="col">在途</th>
+                <th scope="col">调用</th><th scope="col">成功 / 失败</th><th scope="col">Tokens</th>
+                <th scope="col">平均延迟</th><th scope="col">P95</th><th scope="col">最近错误</th>
+              </tr>
+            </thead>
+            <tbody id="llmBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="rechargeTitle">
+        <div class="panel-head">
+          <div>
+            <h2 id="rechargeTitle">充值管理</h2>
+            <p class="panel-sub">按机器码直接加 Token 余额；每个变动都写账本流水。</p>
+          </div>
+          <button id="openRechargeBtn" class="btn btn-primary" type="button">按机器码充值</button>
+        </div>
+        <div class="mini-summary">
+          <div><span>机器总数</span><b id="sumMachines">—</b></div>
+          <div><span>余额合计</span><b id="sumBalance">—</b></div>
+          <div><span>累计已用</span><b id="sumUsed">—</b></div>
+          <div><span>已收 / 已扣</span><b id="sumCredits">—</b></div>
+        </div>
+        <div class="table-toolbar">
+          <label class="search-label" for="machineSearch">搜索机器</label>
+          <input id="machineSearch" type="search" placeholder="机器码 / 主机名 / app 版本" autocomplete="off">
+          <span id="machinesCount" class="table-count"></span>
+        </div>
+        <div class="table-wrap" role="region" aria-label="机器账户列表" tabindex="0">
+          <table aria-labelledby="rechargeTitle">
+            <thead>
+              <tr>
+                <th scope="col">机器码</th><th scope="col">主机 / 版本</th><th scope="col">最近活动</th>
+                <th scope="col">余额 Token</th><th scope="col">累计已用</th><th scope="col">操作</th>
+              </tr>
+            </thead>
+            <tbody id="machinesBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="codesTitle">
+        <div class="panel-head">
+          <div>
+            <h2 id="codesTitle">充值码</h2>
+            <p class="panel-sub" id="codesSummary">—</p>
+          </div>
+          <button id="openCodesBtn" class="btn" type="button">生成充值码</button>
+        </div>
+        <div class="table-wrap" role="region" aria-label="充值码列表" tabindex="0">
+          <table aria-labelledby="codesTitle">
+            <thead>
+              <tr>
+                <th scope="col">充值码</th><th scope="col">Token</th><th scope="col">状态</th>
+                <th scope="col">使用者</th><th scope="col">生成 / 使用时间</th><th scope="col">操作</th>
+              </tr>
+            </thead>
+            <tbody id="codesBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <details class="panel details-panel" id="recentDetails">
+        <summary>最近请求 <span id="recentCount" class="summary-meta">—</span></summary>
+        <div class="table-wrap" role="region" aria-label="最近请求" tabindex="0">
+          <table>
+            <thead>
+              <tr><th scope="col">时间</th><th scope="col">方法</th><th scope="col">路径</th><th scope="col">状态</th><th scope="col">耗时</th><th scope="col">机器</th></tr>
+            </thead>
+            <tbody id="recentBody"></tbody>
+          </table>
+        </div>
+      </details>
+
+      <footer class="foot">Kagent 云网关 · 私密管理台 · 指标为本次进程启动以来的实时值，累计账本来自 SQLite。</footer>
+    </main>
+  </div>
+
+  <dialog id="rechargeDialog" aria-labelledby="rechargeDialogTitle">
+    <form id="rechargeForm" class="dialog-card">
+      <header class="dialog-head">
+        <h2 id="rechargeDialogTitle">按机器码充值</h2>
+        <button type="button" class="icon-btn" data-close aria-label="关闭充值窗口">×</button>
+      </header>
+      <p class="dialog-sub">直接给机器码加 Token 余额。机器码不存在时会自动建档。</p>
+      <label for="rechargeMachine">机器码</label>
+      <input id="rechargeMachine" type="text" required autocomplete="off" spellcheck="false"
+             placeholder="KAG-XXXX-XXXX-XXXX-XXXX" pattern="KAG-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}">
+      <div class="field-row">
+        <div><label for="rechargeTokens">Token 数量</label><input id="rechargeTokens" type="number" min="1" step="1" required inputmode="numeric"></div>
+        <div><label for="rechargeNote">备注</label><input id="rechargeNote" type="text" maxlength="500" placeholder="例如：微信收款"></div>
+      </div>
+      <p id="rechargeError" class="form-error" role="alert"></p>
+      <footer class="dialog-actions">
+        <button type="button" class="btn btn-ghost" data-close>取消</button>
+        <button type="submit" class="btn btn-primary" id="rechargeSubmit">确认充值</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="codesDialog" aria-labelledby="codesDialogTitle">
+    <form id="codesForm" class="dialog-card">
+      <header class="dialog-head">
+        <h2 id="codesDialogTitle">生成充值码</h2>
+        <button type="button" class="icon-btn" data-close aria-label="关闭生成充值码窗口">×</button>
+      </header>
+      <p class="dialog-sub">生成一次性充值码；用户在工作台「更多 → 账户与充值」里兑换。</p>
+      <div class="field-row">
+        <div><label for="codesTokens">每张 Token 数</label><input id="codesTokens" type="number" min="1" step="1" required inputmode="numeric" value="100000"></div>
+        <div><label for="codesCount">张数</label><input id="codesCount" type="number" min="1" max="200" step="1" required inputmode="numeric" value="1"></div>
+      </div>
+      <p id="codesError" class="form-error" role="alert"></p>
+      <footer class="dialog-actions">
+        <button type="button" class="btn btn-ghost" data-close>取消</button>
+        <button type="submit" class="btn btn-primary" id="codesSubmit">生成</button>
+      </footer>
+      <div id="codesResult" class="codes-result" hidden>
+        <h3>已生成（点“复制”发给用户）</h3>
+        <ul id="codesResultList" class="codes-result-list"></ul>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="llmConfigDialog" aria-labelledby="llmConfigTitle">
+    <form id="llmConfigForm" class="dialog-card">
+      <header class="dialog-head">
+        <h2 id="llmConfigTitle">配置上游 LLM</h2>
+        <button type="button" class="icon-btn" data-close aria-label="关闭上游配置窗口">×</button>
+      </header>
+      <p class="dialog-sub">改动会写入服务器上的 LLM 设置并热切换。API key 留空表示保持当前值。</p>
+      <div class="field-row">
+        <div>
+          <label for="llmProvider">Provider</label>
+          <select id="llmProvider">
+            <option value="openai">openai（OpenAI 兼容）</option>
+            <option value="auto">auto</option>
+            <option value="gateway">gateway（pi-ai / SSE）</option>
+            <option value="offline">offline（不调用模型）</option>
+          </select>
+        </div>
+        <div><label for="llmModel">模型</label><input id="llmModel" type="text" autocomplete="off" spellcheck="false"></div>
+      </div>
+      <label for="llmBaseUrl">Base URL</label>
+      <input id="llmBaseUrl" type="url" autocomplete="off" placeholder="https://api.deepseek.com/v1">
+      <label for="llmApiKey">API Key <span class="field-hint" id="llmKeyHint"></span></label>
+      <input id="llmApiKey" type="password" autocomplete="new-password" spellcheck="false" placeholder="留空保持当前 key">
+      <label class="check-label"><input id="llmClearKey" type="checkbox"> 清空现有 API key</label>
+      <label for="llmGatewayUrl">Gateway URL（provider=gateway 时）</label>
+      <input id="llmGatewayUrl" type="url" autocomplete="off">
+      <label for="llmGatewayToken">Gateway Token（provider=gateway 时）</label>
+      <input id="llmGatewayToken" type="password" autocomplete="new-password" spellcheck="false" placeholder="留空保持当前 token">
+      <p id="llmConfigError" class="form-error" role="alert"></p>
+      <footer class="dialog-actions">
+        <button type="button" class="btn btn-ghost" data-close>取消</button>
+        <button type="submit" class="btn btn-primary" id="llmConfigSubmit">保存并热切换</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="ledgerDialog" aria-labelledby="ledgerDialogTitle">
+    <div class="dialog-card dialog-wide">
+      <header class="dialog-head">
+        <h2 id="ledgerDialogTitle">充值 / 消费流水</h2>
+        <button type="button" class="icon-btn" data-close aria-label="关闭流水窗口">×</button>
+      </header>
+      <p class="dialog-sub" id="ledgerSub"></p>
+      <div class="table-wrap" role="region" aria-label="充值消费流水" tabindex="0">
+        <table>
+          <thead><tr><th scope="col">时间</th><th scope="col">类型</th><th scope="col">Token 变动</th><th scope="col">备注</th></tr></thead>
+          <tbody id="ledgerBody"></tbody>
+        </table>
+      </div>
+      <footer class="dialog-actions">
+        <button type="button" class="btn btn-ghost" data-close>关闭</button>
+      </footer>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="/admin/assets/admin.js"></script>
+</body>
+</html>
