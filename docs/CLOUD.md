@@ -50,13 +50,16 @@ python -m kagent.cloud --host 0.0.0.0 --port 8080
 - 不需要再把 `frontend/dist` 部署到服务器：主前端和 agent 由客户端本地托管。
 - 对外部署放在 HTTPS 反向代理后面即可（`/cloud/v1/activate` 下发的 cookie 在 https 时自动带 Secure）。
 - 启动日志会打印 `http://127.0.0.1:<port>/admin`。
+- **未设 `KAGENT_CLOUD_ADMIN_KEY` 时**，`python -m kagent.cloud` 会在启动时自动生成一个
+  随机管理员密钥（仅当前进程有效、不落盘），并在日志打印 `[cloud] 管理员密钥: ...`；
+  直接用这行登录 `/admin`。重启前仍未设置会生成新的；生产建议显式设固定值。
 
 | 参数 / 环境变量 | 作用 |
 |---|---|
 | `--host` / `--port` | 监听地址 / 端口（默认 `127.0.0.1:8080`） |
 | `--db` / `KAGENT_CLOUD_DB` | SQLite 账本路径；默认 `<var_dir>/cloud/cloud.db` |
 | `KAGENT_CLOUD_SECRET` | 会话 token / cookie 的 HMAC secret（不设则首启随机生成并存 meta） |
-| `KAGENT_CLOUD_ADMIN_KEY` | 管理员接口密钥。**不设则 `/cloud/v1/admin/*` 返回 503** |
+| `KAGENT_CLOUD_ADMIN_KEY` | 管理员接口密钥。不设时 `python -m kagent.cloud` 自动生成本次运行的随机密钥并打印到日志（不落盘）；不经 `__main__` 直接装配 app 且不设时，管理员接口仍返回 503 |
 | `KAGENT_LLM_SETTINGS` | 服务端上游 LLM 配置（默认 `<data_root>/settings/llm.json`） |
 | `--web-dist` | 已弃用（兼容保留；主前端不再从云端加载） |
 
@@ -112,7 +115,7 @@ python -m kagent.cloud --host 0.0.0.0 --port 8080
 
 ## 管理台 `/admin`
 
-打开 **`http://<host>:<port>/admin`**，用 `KAGENT_CLOUD_ADMIN_KEY` 登录（只存当前标签页
+打开 **`http://<host>:<port>/admin`**，用环境变量值或启动日志里自动打印的密钥登录（只存当前标签页
 `sessionStorage`，不进 URL）；每 5 秒自动刷新。含：
 
 - **核心指标**：在线机器（近 60 秒有请求）、在途 HTTP、累计请求、主机 CPU / 内存、

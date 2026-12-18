@@ -10,6 +10,22 @@ from __future__ import annotations
 
 import argparse
 import os
+import secrets
+
+
+def ensure_admin_key() -> tuple[str, bool]:
+    """没有显式设置管理员密钥时，生成本次进程随机密钥并写回环境变量。
+
+    返回 ``(key, generated)``。生成值只存在当前进程环境中（不落盘），
+    所以每次以「未设置」状态启动都会得到一个新密钥 —— 启动日志会打印它。
+    显式设置了 ``KAGENT_CLOUD_ADMIN_KEY`` 时原样使用，绝不回显用户给的值。
+    """
+    key = os.environ.get("KAGENT_CLOUD_ADMIN_KEY", "")
+    if key:
+        return key, False
+    key = secrets.token_urlsafe(32)
+    os.environ["KAGENT_CLOUD_ADMIN_KEY"] = key
+    return key, True
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -23,9 +39,17 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.db:
         os.environ["KAGENT_CLOUD_DB"] = args.db
-    if not os.environ.get("KAGENT_CLOUD_ADMIN_KEY"):
+    admin_key, generated = ensure_admin_key()
+    if generated:
         print(
-            "[cloud] 警告：未设置 KAGENT_CLOUD_ADMIN_KEY，管理员接口（加额/生成充值码）处于禁用状态",
+            "[cloud] 未设置 KAGENT_CLOUD_ADMIN_KEY，已自动生成随机管理员密钥"
+            "（仅本次运行有效；重启未设置会重新生成）：",
+            flush=True,
+        )
+        print(f"[cloud] 管理员密钥: {admin_key}", flush=True)
+        print(
+            "[cloud] 把上面的密钥填进 /admin 登录框即可；"
+            "如需固定，请在启动前设置 KAGENT_CLOUD_ADMIN_KEY 环境变量。",
             flush=True,
         )
 
@@ -36,7 +60,8 @@ def main(argv: list[str] | None = None) -> int:
     app = create_cloud_app(serve_frontend=True)
     print(
         f"[cloud] 管理台: http://127.0.0.1:{args.port}/admin  "
-        "（登录用 KAGENT_CLOUD_ADMIN_KEY）",
+        + ("（登录密钥见上方自动生成的那行）" if generated
+           else "（登录用 KAGENT_CLOUD_ADMIN_KEY）"),
         flush=True,
     )
     uvicorn.run(app, host=args.host, port=args.port, log_level=args.log_level)

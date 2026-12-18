@@ -16,7 +16,8 @@ agent / 持仓 / 复盘 / 记忆都在桌面客户端本地；云端**不再挂�
 环境变量::
 
     KAGENT_CLOUD_SECRET       会话 cookie 签名 secret（不设则落盘在账本 meta）
-    KAGENT_CLOUD_ADMIN_KEY     管理员接口密钥（必须显式设置，否则管理端禁用）
+    KAGENT_CLOUD_ADMIN_KEY     管理员接口密钥；python -m kagent.cloud 未设置时
+                               自动生成本次进程随机密钥并打印在启动日志
     KAGENT_CLOUD_DB            账本 sqlite 路径（默认 <var_dir>/cloud/cloud.db）
     （主前端 / agent 由桌面客户端本地托管，不再需要 KAGENT_WEB_DIST）
 """

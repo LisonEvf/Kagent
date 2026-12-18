@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 import json
+import os
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -255,3 +256,40 @@ def test_client_cloud_activation_and_local_llm_pointer(tmp_path, monkeypatch):
         assert client.default_model == "server-model"
     finally:
         cc.set_session(None)
+
+
+def test_cloud_main_autogenerates_and_prints_admin_key(monkeypatch, capsys, tmp_path):
+    from kagent.cloud.__main__ import ensure_admin_key, main
+
+    monkeypatch.delenv("KAGENT_CLOUD_ADMIN_KEY", raising=False)
+    monkeypatch.setenv("KAGENT_CLOUD_DB", str(tmp_path / "auto-admin.db"))
+    import uvicorn
+
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **k: None)
+    import kagent.cloud.gateway as gateway
+
+    monkeypatch.setattr(gateway, "create_cloud_app", lambda **kw: object())
+    assert main(["--host", "127.0.0.1", "--port", "9876"]) == 0
+    out = capsys.readouterr().out
+    key = os.environ["KAGENT_CLOUD_ADMIN_KEY"]
+    assert len(key) >= 32
+    assert f"[cloud] 管理员密钥: {key}" in out
+    # 已生成后再次调不会换新密钥
+    assert ensure_admin_key() == (key, False)
+
+
+def test_cloud_main_keeps_explicit_admin_key_private(monkeypatch, capsys, tmp_path):
+    from kagent.cloud.__main__ import main
+
+    monkeypatch.setenv("KAGENT_CLOUD_ADMIN_KEY", "my-fixed-admin-key")
+    monkeypatch.setenv("KAGENT_CLOUD_DB", str(tmp_path / "fixed-admin.db"))
+    import uvicorn
+
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **k: None)
+    import kagent.cloud.gateway as gateway
+
+    monkeypatch.setattr(gateway, "create_cloud_app", lambda **kw: object())
+    assert main(["--host", "127.0.0.1", "--port", "9877"]) == 0
+    out = capsys.readouterr().out
+    assert "my-fixed-admin-key" not in out
+    assert "KAGENT_CLOUD_ADMIN_KEY" in out
