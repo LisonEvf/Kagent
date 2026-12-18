@@ -201,7 +201,7 @@ pointerdown（指针在顶栏矩形内，非按钮/链接）
 | 项 | 值 |
 |---|---|
 | 构建时间 | 2026-12-18 14:25 |
-| 源码版本 | `9b62cfa` + 本轮拆分工作区（`feat/win-desktop-package`；本地 agent + 云 market/LLM 拆分） |
+| 源码版本 | `c421b4f`（`feat/win-desktop-package`；本地 agent + 云 market/LLM 拆分；构建后只修了一处 docstring 标点） |
 | `Kagent.exe` sha256 | `4611FF5F531D8351095340F30E2C92269753554D903767BC79CEDD769933E3C1` |
 | `Kagent.exe` 大小 | 27,926,362 bytes |
 | `dist/Kagent` 大小 | 88.24 MB（含 web + opentdx + 完整 agent） |
