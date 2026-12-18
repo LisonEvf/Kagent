@@ -153,7 +153,9 @@ def merge_payload(payload: dict, require_model: bool = True) -> dict:
         "llm_base_url": base_url or (eff.llm_base_url or "") if provider != "offline" else "",
         "llm_api_key": key if provider != "offline" else "",
         "llm_model": model or (eff.llm_model or ""),
-        "llm_request_timeout_s": num("timeout_s", "llm_request_timeout_s", 3, 120),
+        # 默认 llm_request_timeout_s 已是 300（慢推理模型要 1~3 分钟）；旧的
+        # 120 上限会让「打开设置直接保存」都报 timeout_s 需在 3~120 之间。
+        "llm_request_timeout_s": num("timeout_s", "llm_request_timeout_s", 3, 600),
         "llm_max_output_tokens": num("max_tokens", "llm_max_output_tokens", 128, 4096, int),
         "llm_temperature": num("temperature", "llm_temperature", 0.0, 1.0),
         "llm_gateway_url": gateway_url or (eff.llm_gateway_url or ""),

@@ -87,7 +87,8 @@ class CloudAuthMiddleware:
                 self.store.touch_machine(machine_code)
         except Exception:  # noqa: BLE001 - 刷新 last_seen 失败不影响请求
             pass
-        is_sse = path == "/api/v2/stream" or path == "/sse" or path.endswith("/stream")
+        # 精简云网关不再托管个人 SSE；旧 LLMClient 的 /api/stream 是普通转发，不算长连接。
+        is_sse = path == "/api/v2/stream" or path == "/sse"
         if is_sse:
             m.sse_open(machine_code)
         token_ctx = metering.set_current_machine(machine_code)

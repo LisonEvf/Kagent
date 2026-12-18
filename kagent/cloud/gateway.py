@@ -1,11 +1,16 @@
-"""把现有 Kagent FastAPI 后端装配成「云端网关」（机器码鉴权 + Token 计费）。
+"""精简云端网关：公共行情 API + LLM 转发 + 机器计费控制面。
 
-桌面端只留 WebView 壳加载这里发的前端页面；行情取数、LLM 调用全部发生在
-这台远程服务器上，API key / opentdx 连接只存在服务器侧。
+agent / 持仓 / 复盘 / 记忆都在桌面客户端本地；云端**不再挂载**原 Kagent
+的完整路由（``bootstrap`` / ``action`` / ``holdings`` / ``stream`` 等都只在
+本地客户端 app）。云端只保留：
+
+    /api/v2/*    公共行情（market_api.py 白名单）
+    /api/llm/v1/*  LLM 转发（llm_proxy.py；上游 key 只在服务器）
+    /cloud/v1/*   机器激活 / 余额 / 充值 / 管理
+    /admin        管理台页面
 
 用法::
 
-    # 先在仓库根目录 build 前端：cd frontend && npm run build
     python -m kagent.cloud --host 0.0.0.0 --port 8080
 
 环境变量::
@@ -13,15 +18,20 @@
     KAGENT_CLOUD_SECRET       会话 cookie 签名 secret（不设则落盘在账本 meta）
     KAGENT_CLOUD_ADMIN_KEY     管理员接口密钥（必须显式设置，否则管理端禁用）
     KAGENT_CLOUD_DB            账本 sqlite 路径（默认 <var_dir>/cloud/cloud.db）
-    KAGENT_WEB_DIST            前端 dist 目录（默认 frontend/dist）
+    （主前端 / agent 由桌面客户端本地托管，不再需要 KAGENT_WEB_DIST）
 """
 
 from __future__ import annotations
 
+import logging
 import os
 import secrets
+import threading
+from contextlib import asynccontextmanager
 
 from .store import CloudStore
+
+LOGGER = logging.getLogger("kagent.cloud.gateway")
 
 
 def _resolve_secret(store: CloudStore) -> str:
@@ -36,7 +46,7 @@ def _resolve_secret(store: CloudStore) -> str:
 
 
 def install_cloud(app, store: CloudStore | None = None):
-    """在 create_app（**前端挂载之前**）把云路由 / 中间件 / 计费装上。"""
+    """把 /cloud/v1 路由、管理台、鉴权/指标中间件与计费装上（create_cloud_app 用）。"""
     from . import metering
     from .admin_page import router as admin_page_router
     from .api import router
@@ -56,15 +66,48 @@ def install_cloud(app, store: CloudStore | None = None):
     return store
 
 
-def create_cloud_app(*, serve_frontend: bool = True):
-    """装配云端应用（与 ``create_app`` 同一套路由，再加云网关）。"""
-    from kagent.api.app import create_app
-    from kagent.api.event_bus import EventBus
-    from kagent.memory.store import InMemoryMemoryStore
+@asynccontextmanager
+async def _cloud_lifespan(app):
+    """只预热公共行情；不启动个人 agent、调度器、告警器或 PhaseAnalyst。"""
+    try:
+        from kagent.live.api import warm as warm_live
 
-    return create_app(
-        InMemoryMemoryStore(), EventBus(), serve_frontend=serve_frontend, cloud=True
+        threading.Thread(target=warm_live, name="cloud-market-warm", daemon=True).start()
+    except Exception:  # noqa: BLE001 - 预热失败不阻止网关启动
+        LOGGER.exception("cloud market warm failed")
+    yield
+
+
+def create_cloud_app(*, serve_frontend: bool = True):
+    """装配**精简云网关**：行情 API + LLM 转发 + 机器/计费控制面。
+
+    不再调用 ``create_app``：那条路径会挂载整个 Kagent（bootstrap / action /
+    holdings / review / narrative …）和个人状态。把 agent 移回桌面客户端后，
+    云端不能也不该再拥有这些路由。``serve_frontend`` 仅为兼容旧调用保留：
+    主前端由桌面客户端本地服务托管；云端只提供 ``/admin`` 管理页面。
+    """
+    from fastapi import FastAPI
+
+    from .llm_proxy import legacy_router as llm_legacy_router
+    from .llm_proxy import router as llm_proxy_router
+    from .market_api import install_market_routes
+
+    app = FastAPI(
+        title="Kagent Cloud Gateway",
+        description="公共行情数据 API + LLM 转发 + 机器计费控制面",
+        version="0.1.0",
+        lifespan=_cloud_lifespan,
     )
+
+    @app.get("/health")
+    def health() -> dict:
+        return {"ok": True, "service": "kagent-cloud"}
+
+    install_cloud(app)
+    install_market_routes(app)
+    app.include_router(llm_proxy_router)
+    app.include_router(llm_legacy_router)
+    return app
 
 
 __all__ = ["create_cloud_app", "install_cloud"]

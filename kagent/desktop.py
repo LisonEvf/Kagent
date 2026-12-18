@@ -1,16 +1,23 @@
-"""Windows 桌面壳（纯 WebView 壳，不再带本地后端）。
+"""Windows 桌面客户端 = 本地 Kagent agent + WebView 前端。
 
-前后端已拆分：行情取数 / LLM 调用 / 账户余额全部在远程 **云端网关**
-（``python -m kagent.cloud``）上；这个 exe 只做三件事：
+第二轮拆分后的职责：
 
-1. 生成 Windows 硬件指纹机器码（``kagent.machine_code``）；
-2. 用 pywebview 的**无边框** WebView2 窗口加载远程地址
-   ``<KAGENT_REMOTE_URL>?kagent_machine=<机器码>``；
-3. 提供最小窗口 API：拖动 / 最大化 / 最小化 / 关闭（:class:`WindowApi`）。
+- **客户端（这个 exe）**：本地完整 agent（原 FastAPI app + 前端 bundle）+
+  个人 workspace（持仓 / 回单 / 自选 / 决策 / 复盘 / 记忆 / 定时任务，全部落
+  ``%LOCALAPPDATA%/Kagent/data``，不同 Windows 用户互不可见）。
+- **云网关**：公共行情 API + LLM 转发代理 + 机器计费控制面；
+  不再提供 holdings / action / review / 叙述等个人路由。
 
-远程地址来源：``--remote-url https://...``（会落盘到
-``%LOCALAPPDATA%/Kagent/remote_url.txt``）＞ ``KAGENT_REMOTE_URL`` 环境变量
-＞ 上次保存的 ``remote_url.txt``。没有地址时弹一个提示，不会起任何服务。
+启动流程：
+
+1. 读 ``--remote-url`` / ``KAGENT_REMOTE_URL`` / ``remote_url.txt`` 得到云网关；
+2. 生成 Windows 硬件机器码 → ``POST /cloud/v1/activate`` 拿机器会话 token；
+3. 把本地 agent 的 LLM provider 指向 ``<gateway>/api/llm/v1``（api_key 就是
+   机器会话 token —— 上游 key 永不下发；本地 agent 发起 prompt，云端转发并按
+   token 扣余额）；
+4. 在临时端口起本地 agent（uvicorn 守护线程）+ 托管本地前端；WebView 加载
+   ``http://127.0.0.1:<port>/?kagent_machine=<机器码>``（本地 ``/cloud/v1/*``
+   由透视桥转发回云网关，账户 / 充值弹窗照常工作）。
 
 ## 无边框与拖动
 
@@ -30,9 +37,13 @@ import ctypes.wintypes
 import json
 import logging
 import os
+import socket
 import sys
 import threading
 import time
+import traceback
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -118,6 +129,66 @@ def resolve_remote_url(argv: list[str] | None = None) -> tuple[str | None, str |
 
     url = normalize_remote_url(from_arg or os.environ.get(REMOTE_URL_ENV) or _read_remote_url_file())
     return url, from_arg
+
+
+# ---------------------------------------------------------------- 本地 agent 线程
+
+
+def _free_port() -> int:
+    """向系统要一个空闲端口（绑 0 再释放，避免与开发中的 8000 撞车）。"""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def start_backend(port: int, ready: threading.Event, log_path: Path) -> threading.Thread:
+    """在守护线程里启动本地 agent（完整 Kagent app，只绑 127.0.0.1）。
+
+    ``client_cloud=True`` 给本地 app 装 ``/cloud/v1/*`` 透视桥：账户 / 充值
+    弹窗照常打同源，桥再带机器 token 转发到远端网关。
+    """
+
+    def run() -> None:
+        try:
+            from kagent.api.app import create_app
+            from kagent.api.event_bus import EventBus
+            from kagent.memory.store import InMemoryMemoryStore
+
+            store = InMemoryMemoryStore()
+            bus = EventBus()
+            app = create_app(store, bus, serve_frontend=True, client_cloud=True)
+
+            import uvicorn
+
+            config = uvicorn.Config(
+                app, host="127.0.0.1", port=port, log_level="warning", access_log=False
+            )
+            server = uvicorn.Server(config)
+
+            def _watch() -> None:
+                deadline = time.time() + 90
+                while time.time() < deadline:
+                    try:
+                        with urllib.request.urlopen(
+                            f"http://127.0.0.1:{port}/health", timeout=1
+                        ) as r:
+                            if r.status == 200:
+                                ready.set()
+                                return
+                    except (urllib.error.URLError, OSError, ConnectionError):
+                        time.sleep(0.15)
+                ready.set()
+
+            threading.Thread(target=_watch, name="kagent-health", daemon=True).start()
+            server.run()
+        except BaseException:  # noqa: BLE001 - 任何启动失败都要落到日志 + 窗口
+            with log_path.open("a", encoding="utf-8") as fh:
+                fh.write(traceback.format_exc())
+            ready.set()
+
+    t = threading.Thread(target=run, name="kagent-backend", daemon=True)
+    t.start()
+    return t
 
 
 # ---------------------------------------------------------------- 窗口控制
@@ -514,8 +585,33 @@ def main(argv: list[str] | None = None) -> int:
     from kagent.machine_code import ensure_machine_code
 
     machine_code = ensure_machine_code()
-    url = build_shell_url(remote, machine_code)
-    LOGGER.info("desktop shell → %s (machine=%s)", remote, machine_code)
+    try:
+        from kagent.client_cloud import activate_session, apply_session_llm_settings
+
+        session = activate_session(remote, machine_code, app_version=_version())
+        LOGGER.info("cloud session activated: %s (llm_model=%s)", remote, session.llm_model)
+        apply_session_llm_settings(session)
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.exception("无法连接或激活云端网关 %s", remote)
+        msg = (
+            f"无法连接云端网关：\n{remote}\n\n{exc}\n\n"
+            "请检查网关地址是否可达、服务端是否已更新到「行情 + LLM 转发」版本。"
+        )
+        try:
+            ctypes.windll.user32.MessageBoxW(None, msg, APP_TITLE, 0x10)
+        except Exception:
+            pass
+        return 4
+
+    port = _free_port()
+    ready = threading.Event()
+    start_backend(port, ready, log_path)
+    # 本地 agent 启动 + 行情预热可能花一点时间；窗口先出来，加载态由前端负责
+    ready.wait(timeout=90)
+    url = build_shell_url(f"http://127.0.0.1:{port}/", machine_code)
+    LOGGER.info(
+        "desktop local agent → 127.0.0.1:%s (cloud=%s, machine=%s)", port, remote, machine_code
+    )
 
     api = WindowApi()
     window = webview.create_window(
@@ -546,7 +642,7 @@ def main(argv: list[str] | None = None) -> int:
     _install_force_quit(window)
     threading.Thread(target=_on_shown, name="kagent-hwnd", daemon=True).start()
 
-    # 关闭即退出：窗口是进程里唯一的东西，没有任何本地后端线程
+    # 关闭即退出：本地 agent 线程全是 daemon，窗口关闭就不会留下孤儿进程
     webview.start(gui="edgechromium" if _has_edge() else None, debug=debug)
     LOGGER.info("webview.start returned, exiting")
     os._exit(0)  # 不跑 atexit：pywebview 的窗口消息循环已经结束

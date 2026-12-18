@@ -40,10 +40,23 @@ class LLMClient:
         max_tokens: int = 800,
         cache: dict | None = None,
     ) -> None:
-        self.gateway_url = gateway_url or settings.llm_gateway_url
-        self.auth_token = auth_token or settings.llm_gateway_auth_token
-        self.default_model = default_model or settings.llm_default_model
-        self.temperature = temperature if temperature is not None else settings.llm_temperature
+        # 运行时 LLM 配置（UI/桌面激活写入 settings_store）优先于启动时的全局 settings。
+        # 旧版这里只读 settings.llm_gateway_url → 云拆分后一直打 localhost:8000（404）。
+        from kagent.llm import settings_store
+
+        eff = settings_store.effective()
+        self.gateway_url = (
+            gateway_url if gateway_url is not None
+            else (eff.llm_gateway_url or settings.llm_gateway_url)
+        )
+        self.auth_token = (
+            auth_token if auth_token is not None
+            else (eff.llm_gateway_auth_token or settings.llm_gateway_auth_token)
+        )
+        self.default_model = default_model or eff.llm_model or settings.llm_default_model
+        self.temperature = (
+            temperature if temperature is not None else eff.llm_temperature
+        )
         self.max_tokens = max_tokens
         self._cache = cache if cache is not None else {}
         self._provider = build_provider(self.gateway_url, self.auth_token)

@@ -89,7 +89,7 @@ if ($Clean) {
 # ---------------------------------------------------------------- 前端
 
 if (-not $SkipFrontend) {
-    Write-Step '构建前端（vite build，供云端网关托管；不进 exe）'
+    Write-Step '构建前端（vite build）'
     if (-not (Test-Path (Join-Path $FrontendDir 'node_modules'))) {
         Write-Warn 'node_modules 不存在，先 npm ci …'
         Push-Location $FrontendDir
@@ -103,7 +103,7 @@ if (-not $SkipFrontend) {
         & npm run build
         if ($LASTEXITCODE -ne 0) { throw '前端构建失败（见上方 tsc / vite 输出）' }
     } finally { Pop-Location }
-    Write-Ok '前端产物：frontend\dist（云端网关用，不进桌面壳）'
+    Write-Ok '前端产物：frontend\dist'
 }
 
 if (-not (Test-Path (Join-Path $FrontendDir 'dist\index.html'))) {
@@ -131,15 +131,17 @@ if (-not (Test-Path $exe)) { throw "打包产物缺失：$exe" }
 # ---------------------------------------------------------------- 冒烟检查
 
 Write-Step '冒烟检查'
-# 桌面已拆成「纯 WebView 壳」：前端与后端（opentdx/uvicorn）都不应再进包。
-# 页面/接口由远程 cloud 网关提供；壳只带 pywebview + 机器码 + 窗口 API。
+# ① 前端产物确实进了包
 $webIndex = Join-Path $DistOut '_internal\web\index.html'
-if (Test-Path $webIndex) { throw '桌面壳不应包含前端产物（_internal\web）—— 前端已迁到云端网关' }
-Write-Ok '壳里没有前端产物（前端由云端网关托管）'
+if (Test-Path $webIndex) { Write-Ok '前端产物已随包（_internal\web）' }
+else { throw '前端产物未进包，桌面窗口会白屏' }
 
+# ② opentdx 被收全（行情是核心依赖）
 $opentdxDir = Join-Path $DistOut '_internal\opentdx'
-if (Test-Path $opentdxDir) { throw '桌面壳不应包含 opentdx 后端（_internal\opentdx）—— 行情请求已迁到云端网关' }
-Write-Ok '壳里没有后端运行时（行情/LLM 由云端网关转发）'
+if (Test-Path $opentdxDir) {
+    $n = (Get-ChildItem $opentdxDir -Recurse -File).Count
+    Write-Ok "opentdx 已随包（$n 个文件）"
+} else { throw 'opentdx 未进包，取数会全部失败' }
 
 # ③ webview 的原生 DLL
 $dll = Get-ChildItem $DistOut -Recurse -Filter 'Microsoft.Web.WebView2.Core.dll' -ErrorAction SilentlyContinue | Select-Object -First 1

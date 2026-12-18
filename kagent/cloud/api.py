@@ -115,6 +115,16 @@ def activate(body: ActivateBody, request: Request, response: Response) -> dict:
         path="/",
         secure=request.url.scheme == "https",
     )
+    # 客户端启动时要拿它作为本地 LLM provider 的 model（上游配置由服务端管理）。
+    try:
+        from kagent.llm import settings_store
+
+        _llm = settings_store.effective()
+        llm_model = str(getattr(_llm, "llm_model", "") or "")
+        llm_provider = str(getattr(_llm, "llm_provider", "") or "")
+    except Exception:  # noqa: BLE001
+        llm_model, llm_provider = "", ""
+
     # token 同时放 JSON 里，方便非浏览器客户端 / 测试带 Authorization: Bearer。
     return {
         "ok": True,
@@ -122,6 +132,8 @@ def activate(body: ActivateBody, request: Request, response: Response) -> dict:
         "token": token,
         "balance_tokens": int(row["balance_tokens"]),
         "used_tokens": int(row["used_tokens"]),
+        "llm_model": llm_model,
+        "llm_provider": llm_provider,
     }
 
 

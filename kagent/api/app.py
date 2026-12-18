@@ -260,7 +260,8 @@ def _iv_startup() -> None:
 
 def create_app(store: MemoryStore, event_bus: EventBus,
                serve_frontend: bool | None = None,
-               cloud: bool = False) -> FastAPI:
+               cloud: bool = False,
+               client_cloud: bool = False) -> FastAPI:
     """装配 FastAPI 应用。
 
     参数 ``store`` / ``event_bus`` 由运行时注入（lifespan 启动时创建）。
@@ -271,6 +272,9 @@ def create_app(store: MemoryStore, event_bus: EventBus,
 
     参数 ``cloud``：装不装云端网关（机器码鉴权 / Token 账本 / LLM 计费）。
     必须在 SPA 回退路由注册**之前**装（见下方 ``install_cloud`` 调用位置）。
+
+    参数 ``client_cloud``：桌面客户端的本地 agent —— 把 /cloud/v1/* 账户接口
+    透视转发到云网关（带机器会话 Bearer token）。只用于本地桌面运行，不启云鉴权。
     """
 
     @asynccontextmanager
@@ -445,6 +449,10 @@ def create_app(store: MemoryStore, event_bus: EventBus,
         from kagent.cloud.gateway import install_cloud
 
         install_cloud(app)
+    if client_cloud:
+        from kagent.client_cloud import install_client_cloud_bridge
+
+        install_client_cloud_bridge(app)
 
     # ---------- 前端托管（桌面应用单端口，P1-6 自侧枝合并）----------
     # 必须**最后**注册：先让所有 API 路由占位，再做 SPA 回退，否则
