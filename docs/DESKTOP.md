@@ -219,11 +219,11 @@ pointerdown（指针在顶栏矩形内，非按钮/链接）
 
 | 项 | 值 |
 |---|---|
-| 构建时间 | 2026-12-18 18:39 |
-| 源码版本 | `663e598`（`feat/win-desktop-package`；桌面端机器码直连 Sub2API，模型后端分配） |
-| `Kagent.exe` sha256 | `2A72637548DCD68267C2F234D7B99A93FB306CE839AACB750C986E2F21236492` |
-| `Kagent.exe` 大小 | 27,962,560 bytes |
-| `dist/Kagent` 大小 | 88.26 MB（含 web + opentdx + 完整 agent） |
-| `Kagent-win64.zip` | 60,029,002 bytes；sha256 `4EDB411AE53FF500A491BE63F944C801D9C4842688F02BF48F99A21FDC420767` |
+| 构建时间 | 2026-12-18 21:49 |
+| 源码版本 | `6355faa`（`feat/win-desktop-package`；行情请求遥测 + 设备心跳 + 兑换码兑换） |
+| `Kagent.exe` sha256 | `667102E1E66B60F9F5C1936BFE87D818FC82CD01069790234E034A6289F94CAC` |
+| `Kagent.exe` 大小 | 27,970,121 bytes |
+| `dist/Kagent` 大小 | 88.27 MB（含 web + opentdx + 完整 agent） |
+| `Kagent-win64.zip` | 60,038,377 bytes；sha256 `EDDAA5B0E16E57D71066F330C1D52CD314697885D04EBB04CCFBF2DBFAB2F2CB` |
 | 构建命令 | `python -m PyInstaller --noconfirm --clean --distpath dist\_Kagent_client_new kagent.spec` → 清空旧 `dist\Kagent` 子项后拷回 → `Compress-Archive` |
-| 冒烟 | 假 Sub2API e2e：真 exe 启动 → `.topline` / 3 窗控正常 → 无 `/cloud/v1/activate`、无 `/api/stream`；`/v1/chat/completions` 全带 `Authorization: Bearer KAG-...`、占位 model=`kagent-auto`（后端覆盖由单测验证）；`/api/v2/llm/test` 成功返回 `backend-model`；账户弹窗经 `/cloud/v1/me` 显示 12.50 USD / 321 tokens。相关 pytest 124 通过、`npm test` 32 通过、`npm run build` / `typecheck` 通过；Sub2API 侧 config/handler/service 单测通过、`go build ./...` 通过 |
+| 冒烟 | 真 Sub2API + 真 exe：心跳 200、`/v1/kagent/telemetry` 上报后管理端「行情监控」显示在线设备 1 / 请求 58 / 成功率 100% / 平均 1370ms / P95 10049ms；`/v1/kagent/redeem` 用管理员生成的 10 USD 兑换码，账户 50→60；Kagent「账户与余额→兑换码」再兑 10 USD，60→70 并显示「已到账 $10.00」。`vue-tsc` / `vite build`、Kagent `npm test` 32、相关 pytest 21、Go `go build ./...` 与 kagentmonitor/handler/middleware 单测通过 |
