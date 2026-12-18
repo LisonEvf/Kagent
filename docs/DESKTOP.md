@@ -213,11 +213,11 @@ pointerdown（指针在顶栏矩形内，非按钮/链接）
 
 | 项 | 值 |
 |---|---|
-| 构建时间 | 2026-12-18 15:12 |
-| 源码版本 | `3bacf15`（`feat/win-desktop-package`；多源上游 LLM 中转 + 前端移除模型配置；构建后只改文档/冒烟脚本） |
-| `Kagent.exe` sha256 | `0A04F9DBE80773277A54DD99038AB3E31BB7271570E138929834C20E76D5E80A` |
-| `Kagent.exe` 大小 | 27,938,625 bytes |
-| `dist/Kagent` 大小 | 88.24 MB（含 web + opentdx + 完整 agent） |
-| `Kagent-win64.zip` | 60,006,615 bytes；sha256 `FFF146A310AC02F2275EE97E0B09502559277B700557C7DBE2867144E1ACB55F` |
-| 构建命令 | `python -m PyInstaller --noconfirm --clean --distpath dist\_Kagent_client_new kagent.spec` → 清空旧 `dist\Kagent` 子项后拷回 → `Compress-Archive`（本次旧客户端正在运行，只有 `Kagent.exe` 被占用：把旧 exe 改名移到 `logs/` 后放入新 exe，其它文件与原新构建逐字节一致） |
-| 冒烟 | 离线：`_internal/web/index.html`、`_internal/opentdx` 37 文件、`_internal/kagent/scanner_core/config/scanner.yaml`、WebView2 Core DLL 均在；真 exe 启动 → 本地窗口加载（`.topline` / 3 窗控）→ 前端无模型按钮、`Ctrl+,` 无设置弹窗 → 云 `/api/v2/llm/test` 经多源 failover 成功（先连死端口来源失败，切换 `好源-B`；`usage.source=好源-B`）→ `/cloud/v1/me` 本地桥显示余额并扣 22 tokens。`tests/test_cloud_split.py` 11 例、cloud suite 29 例、`npm test` 31 例通过；`npm run build` 通过 |
+| 构建时间 | 2026-12-18 18:39 |
+| 源码版本 | `663e598`（`feat/win-desktop-package`；桌面端机器码直连 Sub2API，模型后端分配） |
+| `Kagent.exe` sha256 | `2A72637548DCD68267C2F234D7B99A93FB306CE839AACB750C986E2F21236492` |
+| `Kagent.exe` 大小 | 27,962,560 bytes |
+| `dist/Kagent` 大小 | 88.26 MB（含 web + opentdx + 完整 agent） |
+| `Kagent-win64.zip` | 60,029,002 bytes；sha256 `4EDB411AE53FF500A491BE63F944C801D9C4842688F02BF48F99A21FDC420767` |
+| 构建命令 | `python -m PyInstaller --noconfirm --clean --distpath dist\_Kagent_client_new kagent.spec` → 清空旧 `dist\Kagent` 子项后拷回 → `Compress-Archive` |
+| 冒烟 | 假 Sub2API e2e：真 exe 启动 → `.topline` / 3 窗控正常 → 无 `/cloud/v1/activate`、无 `/api/stream`；`/v1/chat/completions` 全带 `Authorization: Bearer KAG-...`、占位 model=`kagent-auto`（后端覆盖由单测验证）；`/api/v2/llm/test` 成功返回 `backend-model`；账户弹窗经 `/cloud/v1/me` 显示 12.50 USD / 321 tokens。相关 pytest 124 通过、`npm test` 32 通过、`npm run build` / `typecheck` 通过；Sub2API 侧 config/handler/service 单测通过、`go build ./...` 通过 |
