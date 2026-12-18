@@ -163,4 +163,14 @@ Night Ledger v6 把顶栏改成 48px 并重写 ≤1180 的换行；桌面顶栏�
 
 > `dist/` 在 `.gitignore` 里（不进 git），用 sha256 + git 版本核对本地产物。
 
-_BUILD_RECORD_
+| 项 | 值 |
+|---|---|
+| 构建时间 | 2026-12-18 10:03 |
+| 源码版本 | `fe49e4f`（`feat/win-desktop-package`；前后端拆分、纯 WebView 壳 + 云端网关） |
+| `Kagent.exe` sha256 | `9DE357F7CC538B5C024530200961E956F8C5288C3735000D98C7E0E42ABFD4D9` |
+| `Kagent.exe` 大小 | 7,851,133 bytes（整套 `dist/Kagent` 36 MB，旧版 88 MB） |
+| `Kagent-win64.zip` | 18,588,421 bytes；sha256 `4131E27FF4AE503900654D99B621B0CEF28ED7A28808DC19BD32925E90ACF927` |
+| 构建命令 | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_win.ps1 -Clean -Zip -SkipInstall` |
+| 冒烟 | 壳里没有 `_internal/web` / `_internal/opentdx`（断言通过）、WebView2 绑定在包；真 exe `--remote-url http://127.0.0.1:8081` 启动：硬件机器码 `KAG-0DF1-78B6-CBD0-1CD9` 落盘、页面激活成功（cookie 会话，`/cloud/v1/me` 同机器码）、`app--desktop` 与三窗控在、WM_CLOSE 退出；云端侧 Playwright：未激活 `/api` 401 → 带机器码激活 → 菜单「账户与充值」→ 管理员按机器码加 5,000 → 充值码兑换 1,500 → 余额 6,500 |
+
+**上一版 exe 是 2026-12-18 09:11 的**（`b7d12cf`，sha256 `CA88…DD8E`，88 MB，还带本地后端）。本版是前后端拆分后的第一个纯壳包。
