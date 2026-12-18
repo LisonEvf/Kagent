@@ -111,6 +111,12 @@ async def _cloud_lifespan(app):
             cliproxy.close_shared_client()
         except Exception:  # noqa: BLE001
             pass
+        try:
+            from .opentdx_proxy import close_client as close_opentdx_client
+
+            await close_opentdx_client()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def create_cloud_app(*, serve_frontend: bool = True):
@@ -126,6 +132,7 @@ def create_cloud_app(*, serve_frontend: bool = True):
     from .llm_proxy import legacy_router as llm_legacy_router
     from .llm_proxy import router as llm_proxy_router
     from .market_api import install_market_routes
+    from .opentdx_proxy import router as opentdx_router
 
     app = FastAPI(
         title="Kagent Cloud Gateway",
@@ -147,6 +154,7 @@ def create_cloud_app(*, serve_frontend: bool = True):
     except Exception:  # noqa: BLE001 - 迁移失败不阻止网关启动
         LOGGER.exception("seed LLM sources from legacy config failed")
     install_market_routes(app)
+    app.include_router(opentdx_router)
     app.include_router(llm_proxy_router)
     app.include_router(llm_legacy_router)
     return app

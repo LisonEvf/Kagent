@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from types import SimpleNamespace
@@ -82,6 +83,7 @@ def test_cloud_app_is_market_llm_and_control_only(tmp_path, monkeypatch):
     assert "/api/v2/iv/status" in paths
     assert "/api/llm/v1/chat/completions" in paths
     assert "/api/llm/v1/models" in paths
+    assert "/api/opentdx/{subpath:path}" in paths
     assert "/cloud/v1/activate" in paths and "/admin" in paths
 
     # 个人 / agent 路由必须从云端消失（它们现在只在本地客户端 app 中）
@@ -561,3 +563,196 @@ def test_openai_provider_can_reuse_supplied_http_client():
     assert result.text == "ok" and result.prompt_tokens == 2 and result.completion_tokens == 3
     assert seen["url"] == "https://upstream.test/v1/chat/completions"
     assert seen["auth"] == "Bearer sk-shared"
+
+
+def test_cliproxy_admin_crud_import_export_over_v8_config(monkeypatch):
+    """管理台直接读写 CLIProxyAPI v8 config，且有 ETag 冲突重试。"""
+    import httpx
+
+    from kagent.cloud import cliproxy
+    from kagent.cloud import cliproxy_admin as ca
+
+    monkeypatch.setenv("KAGENT_CLIPROXY_URL", "http://cp.local:8331")
+    monkeypatch.setenv("KAGENT_CLIPROXY_KEY", "client-access-key")
+    monkeypatch.setenv("KAGENT_CLIPROXY_MODEL", "kagent-chat")
+    monkeypatch.setenv("KAGENT_CLIPROXY_MANAGEMENT_KEY", "management-key")
+    state = {
+        "entries": [{
+            "name": "a", "base-url": "https://a.example/v1",
+            "keys": [{"api-key": "sk-aaaa1111"}, {"api-key": "sk-bbbb2222", "weight": 2}],
+            "models": [{"name": "a-model", "alias": "kagent-chat"}],
+        }],
+        "etag_n": 1, "puts": 0, "rejected": 0, "bump_on_next_put": False,
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers.get("authorization") == "Bearer management-key"
+        path = request.url.path
+        if path == "/v8/management/config" and request.method == "GET":
+            return httpx.Response(200, headers={"etag": f'"{state["etag_n"]}"'}, json={
+                "config-version": 8,
+                "api-keys": {"openai-compatibility": state["entries"]},
+            })
+        if path == "/v8/management/config/api-keys/openai-compatibility" and request.method == "PUT":
+            assert request.headers.get("if-match") == f'"{state["etag_n"]}"'
+            if state["bump_on_next_put"]:
+                state["bump_on_next_put"] = False
+                state["etag_n"] += 1
+                state["rejected"] += 1
+                return httpx.Response(412, json={"error": "precondition_failed"})
+            state["entries"] = json.loads(request.content)
+            state["puts"] += 1
+            state["etag_n"] += 1
+            return httpx.Response(200, headers={"etag": f'"{state["etag_n"]}"'},
+                                  json={"status": "ok"})
+        raise AssertionError(f"unexpected {request.method} {path}")
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        monkeypatch.setattr(cliproxy, "shared_client", lambda: client)
+
+        listed = ca.list_upstreams()
+        assert [s["name"] for s in listed["sources"]] == ["a"]
+        assert listed["sources"][0]["key_count"] == 2
+        assert listed["sources"][0]["api_key_masked"] == "sk-****1111"
+        assert "sk-aaaa1111" not in json.dumps(listed)
+
+        detail = ca.get_upstream(0)
+        assert detail["source"]["keys"][0]["api-key"] == "sk-aaaa1111"
+
+        added = ca.add_upstream({
+            "name": "b", "base-url": "https://b.example/v1",
+            "keys": [{"api-key": "sk-bbbb3333", "auth_index": "should-drop"}],
+            "models": [{"name": "b-model", "alias": "kagent-chat"}],
+        })
+        assert added["index"] == 1
+        assert state["entries"][1]["keys"][0] == {"api-key": "sk-bbbb3333"}
+
+        # 名字冲突在本地检查，不触发写
+        before_puts = state["puts"]
+        with pytest.raises(ca.ManagementError) as ei:
+            ca.add_upstream({
+                "name": "a", "base-url": "https://x/v1",
+                "keys": [{"api-key": "x"}], "models": [],
+            })
+        assert ei.value.status_code == 400 and state["puts"] == before_puts
+
+        # 模拟另一写入者刚改了配置文件：第一次 412 → 重读 ETag → 重试成功
+        state["bump_on_next_put"] = True
+        updated = ca.update_upstream(1, {
+            "name": "b", "base-url": "https://b.example/v2", "disabled": True,
+            "keys": [{"api-key": "sk-bbbb3333"}],
+            "models": [{"name": "b-model", "alias": "kagent-chat"}],
+        })
+        assert state["rejected"] == 1
+        assert updated["source"]["base_url"] == "https://b.example/v2"
+        assert updated["source"]["enabled"] is False
+
+        masked = ca.export_upstreams(include_secrets=False)
+        assert masked["secrets_included"] is False
+        assert masked["sources"][0]["keys"][0]["api-key"] == "sk-****1111"
+        assert "sk-aaaa1111" not in json.dumps(masked)
+        exported = ca.export_upstreams(include_secrets=True)
+        assert exported["sources"][0]["keys"][0]["api-key"] == "sk-aaaa1111"
+        assert "auth_index" not in exported["sources"][0]["keys"][0]
+
+        merged = ca.import_upstreams({
+            "version": 1, "sources": [
+                {"name": "b", "base-url": "https://b.example/v3",
+                 "keys": [{"api-key": "sk-bbbb4444"}], "models": []},
+                {"name": "c", "base-url": "https://c.example/v1",
+                 "keys": [{"api-key": "sk-cccc5555"}],
+                 "models": [{"name": "c-model", "alias": "kagent-chat"}]},
+            ],
+        }, mode="merge")
+        assert merged["imported"] == 2 and merged["total"] == 3
+        assert [s["name"] for s in merged["sources"]] == ["a", "b", "c"]
+        assert merged["sources"][1]["base_url"] == "https://b.example/v3"
+
+        deleted = ca.delete_upstream(0)
+        assert deleted["deleted"] == 0
+        assert [e["name"] for e in state["entries"]] == ["b", "c"]
+        with pytest.raises(ca.ManagementError) as ei:
+            ca.get_upstream(99)
+        assert ei.value.status_code == 404
+
+        replaced = ca.import_upstreams([{
+            "name": "only", "base-url": "https://only/v1",
+            "keys": [{"api-key": "sk-only"}], "models": [],
+        }], mode="replace")
+        assert replaced["total"] == 1 and [s["name"] for s in replaced["sources"]] == ["only"]
+
+
+def test_cliproxy_admin_endpoint_is_admin_only_and_missing_key_is_502(tmp_path, monkeypatch):
+    monkeypatch.setenv("KAGENT_CLOUD_ADMIN_KEY", "admin-test-key")
+    monkeypatch.setenv("KAGENT_CLIPROXY_URL", "http://cp.local:8331")
+    app, _store = _proxy_app(tmp_path)
+    with TestClient(app) as c:
+        assert c.get("/cloud/v1/admin/cliproxy/upstreams").status_code == 403
+        r = c.get("/cloud/v1/admin/cliproxy/upstreams",
+                  headers={"X-Kagent-Admin-Key": "admin-test-key"})
+        assert r.status_code == 502
+        assert "KAGENT_CLIPROXY_MANAGEMENT_KEY" in r.json()["detail"]
+
+
+def test_opentdx_proxy_forwards_get_query_and_key_and_blocks_sql(monkeypatch):
+    import httpx
+
+    from kagent.cloud import opentdx_proxy as ox
+
+    monkeypatch.setenv("KAGENT_OPENTDX_URL", "http://opentdx.test")
+    monkeypatch.setenv("KAGENT_OPENTDX_KEY", "tdx-internal-key")
+    monkeypatch.delenv("KAGENT_OPENTDX_ALLOW_SQL", raising=False)
+    seen: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append({"url": str(request.url), "key": request.headers.get("x-api-key")})
+        if request.url.path.endswith("/kline/stream"):
+            return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                                  content=b"data: hi\n\n")
+        return httpx.Response(200, json={"ok": True, "echo": request.url.path})
+
+    async def run():
+        mock = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        monkeypatch.setattr(ox, "get_client", lambda: mock)
+        app = FastAPI()
+        app.include_router(ox.router)
+        try:
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test",
+            ) as c:
+                r = await c.get("/api/opentdx/quotes", params={"code": "SZ 000001", "fields": "HANDICAP"})
+                assert r.status_code == 200 and r.json() == {"ok": True, "echo": "/quotes"}
+                assert seen[0] == {
+                    "url": "http://opentdx.test/quotes?code=SZ+000001&fields=HANDICAP",
+                    "key": "tdx-internal-key",
+                }
+                blocked = await c.get("/api/opentdx/sql", params={"q": "select 1"})
+                assert blocked.status_code == 403 and len(seen) == 1
+                streamed = await c.get("/api/opentdx/kline/stream?market=SZ&code=000001")
+                assert streamed.status_code == 200
+                assert streamed.headers["content-type"].startswith("text/event-stream")
+                assert "data: hi" in streamed.text
+        finally:
+            await mock.aclose()
+
+    asyncio.run(run())
+
+
+def test_opentdx_proxy_disabled_returns_503(monkeypatch):
+    import httpx
+
+    from kagent.cloud import opentdx_proxy as ox
+
+    monkeypatch.delenv("KAGENT_OPENTDX_URL", raising=False)
+    app = FastAPI()
+    app.include_router(ox.router)
+
+    async def run():
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test",
+        ) as c:
+            r = await c.get("/api/opentdx/health")
+            assert r.status_code == 503
+            assert "KAGENT_OPENTDX_URL" in r.json()["detail"]
+
+    asyncio.run(run())

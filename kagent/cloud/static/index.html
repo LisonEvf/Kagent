@@ -149,7 +149,11 @@
             <h2 id="llmTitle">上游 LLM 负载</h2>
             <p class="panel-sub">多源中转：按优先级依次尝试，失败自动切下一条；只有成功那次的 usage 才扣机器 Token。</p>
           </div>
-          <button id="addLlmSourceBtn" class="btn btn-primary" type="button">添加上游来源</button>
+          <div class="llm-head-actions">
+            <button id="importCliproxyBtn" class="btn" type="button" hidden>导入 JSON</button>
+            <button id="exportCliproxyBtn" class="btn" type="button" hidden>导出 JSON</button>
+            <button id="addLlmSourceBtn" class="btn btn-primary" type="button">添加上游来源</button>
+          </div>
         </div>
         <div class="llm-summary">
           <div><span>在途</span><b id="llmActive">—</b></div>
@@ -350,6 +354,56 @@
       <footer class="dialog-actions">
         <button type="button" class="btn btn-ghost" data-close>取消</button>
         <button type="submit" class="btn btn-primary" id="llmConfigSubmit">保存并热切换</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="cliproxySourceDialog" aria-labelledby="cpSourceTitle">
+    <form id="cliproxySourceForm" class="dialog-card dialog-wide">
+      <header class="dialog-head">
+        <h2 id="cpSourceTitle">CLIProxyAPI 上游来源</h2>
+        <button type="button" class="icon-btn" data-close aria-label="关闭 CLIProxyAPI 上游窗口">×</button>
+      </header>
+      <p class="dialog-sub">直接编辑 CLIProxyAPI <code>api-keys.openai-compatibility</code> 的一个条目。保存后立即写回 CLIProxyAPI 配置并热更新；同名条目会覆盖。</p>
+      <input id="cpSourceIndex" type="hidden">
+      <label for="cpSourceJson">来源 JSON（CLIProxyAPI 原始字段）</label>
+      <textarea id="cpSourceJson" class="code-input" rows="20" spellcheck="false" autocomplete="off"></textarea>
+      <details class="code-details">
+        <summary>JSON 字段提示</summary>
+        <pre class="code-pre">{
+  "name": "deepseek-a",
+  "base-url": "https://api.deepseek.com/v1",
+  "priority": 0,
+  "disabled": false,
+  "keys": [{"api-key": "sk-..."}],
+  "models": [{"name": "deepseek-chat", "alias": "kagent-chat"}]
+}</pre>
+        <p class="field-hint">同一 alias 配多个来源会由 CLIProxyAPI 组成模型池并自动轮换/故障切换；keys 可配多条 key。</p>
+      </details>
+      <p id="cpSourceError" class="form-error" role="alert"></p>
+      <footer class="dialog-actions">
+        <button type="button" class="btn btn-ghost" data-close>取消</button>
+        <button type="submit" class="btn btn-primary" id="cpSourceSubmit">保存并写回 CLIProxyAPI</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="cliproxyImportDialog" aria-labelledby="cpImportTitle">
+    <form id="cliproxyImportForm" class="dialog-card dialog-wide">
+      <header class="dialog-head">
+        <h2 id="cpImportTitle">导入 CLIProxyAPI 上游</h2>
+        <button type="button" class="icon-btn" data-close aria-label="关闭 CLIProxyAPI 导入窗口">×</button>
+      </header>
+      <p class="dialog-sub">导入 CLIProxyAPI <code>openai-compatibility</code> 的来源数组，或本管理台导出的 JSON 封套（<code>{"sources":[...]}</code>）。</p>
+      <label for="cliproxyImportFile">选择 JSON 文件</label>
+      <input id="cliproxyImportFile" type="file" accept=".json,application/json">
+      <label for="cliproxyImportText">或直接粘贴 JSON</label>
+      <textarea id="cliproxyImportText" class="code-input" rows="14" spellcheck="false" autocomplete="off"></textarea>
+      <label class="check-label"><input id="cliproxyImportReplace" type="checkbox"> 全量替换（不勾选 = 按 name 合并，同名覆盖）</label>
+      <p id="cpImportError" class="form-error" role="alert"></p>
+      <footer class="dialog-actions">
+        <button type="button" class="btn btn-ghost" data-close>取消</button>
+        <button type="submit" class="btn btn-primary" id="cpImportSubmit">导入并写回 CLIProxyAPI</button>
       </footer>
     </form>
   </dialog>

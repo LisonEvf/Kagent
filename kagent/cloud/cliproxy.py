@@ -139,6 +139,9 @@ def public_info() -> dict:
         "base_url": base_url(),
         "model": configured_model() or _discovered_model,
         "key_set": bool(api_key()),
+        "management_configured": bool(
+            os.environ.get("KAGENT_CLIPROXY_MANAGEMENT_KEY", "").strip()
+        ),
     }
 
 

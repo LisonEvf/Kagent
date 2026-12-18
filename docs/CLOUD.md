@@ -132,6 +132,7 @@ python -m kagent.cloud --host 0.0.0.0 --port 8080
 |---|---|---|
 | `KAGENT_CLIPROXY_URL` | 空 | CLIProxyAPI 地址，如 `http://127.0.0.1:8317`；不带 `/v1` 会自动补，带 `/v1` 也可 |
 | `KAGENT_CLIPROXY_KEY` | 空 | 调 CLIProxyAPI 用的内部 client key（要出现在对方的 `access.api-keys`） |
+| `KAGENT_CLIPROXY_MANAGEMENT_KEY` | 空 | CLIProxyAPI 的 `management.secret-key`；设置后可在 `/admin` 直接 CRUD / 导入导出 CLIProxyAPI 上游 |
 | `KAGENT_CLIPROXY_MODEL` | 空 | CLIProxyAPI 的模型别名（如 `kagent-chat`）；不填则取 CLIProxyAPI `/v1/models` 的第一个 id |
 | `KAGENT_CLIPROXY_TIMEOUT_S` | `300` | 适配→CLIProxyAPI 的读超时 |
 | `KAGENT_CLIPROXY_MAX_CONNECTIONS` | `300` | 共享 `httpx.Client` 连接池上限 |
@@ -179,6 +180,89 @@ api-keys:
 轮换/失败切换（上游多源路由不再由 Kagent 的 `llm_sources` 负责）。Kagent 侧只需
 `KAGENT_CLIPROXY_URL=http://127.0.0.1:8317`、`KAGENT_CLIPROXY_KEY=kagent-internal-key`、
 `KAGENT_CLIPROXY_MODEL=kagent-chat`。
+
+#### 在 `/admin` 直接管理 CLIProxyAPI 上游
+
+再设 `KAGENT_CLIPROXY_MANAGEMENT_KEY`（填 CLIProxyAPI 的 `management.secret-key`）后，
+「上游 LLM 负载」不再只是只读：它直接读写 CLIProxyAPI 的
+`api-keys.openai-compatibility`（通过 v8 Management API，带 ETag / If-Match
+乐观锁与冲突重试）。**不保存本地副本**，CLIProxyAPI 是唯一 source of truth：在它自己的
+`/management.html` 或 `config.yaml` 直接改的内容，下次刷新也在管理台可见。
+
+- 管理台可以 **新增 / 编辑 / 停用或启用 / 删除** 单条来源（原始 JSON 编辑器：支持多
+  key、多 model、alias、prefix、priority、connection-pool 等 CLIProxyAPI 全部字段）。
+- **导入 JSON**：文件或粘贴；支持裸数组或本管理台导出的
+  `{"version":1,"sources":[…],"secrets_included":true}` 封套。
+  - `mode=merge`（默认）：按 `name` 合并，同名覆盖，其余保留
+  - `mode=replace`：全量替换列表
+- **导出 JSON**：管理台导出的文件包含上游 key 明文，仅应保存在管理员本机；接口的
+  `?include_secrets=false` 默认返回掩码视图（用于检查，不可直接再导入）。
+- 管理端 API（都要 `X-Kagent-Admin-Key`）：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/cloud/v1/admin/cliproxy/upstreams` | CLIProxyAPI 上游列表（key 掩码） |
+| GET | `/cloud/v1/admin/cliproxy/upstreams/{index}` | 单个原始条目（含 key，供编辑） |
+| POST | `/cloud/v1/admin/cliproxy/upstreams` | 新增（body 为 CLIProxyAPI 条目 JSON） |
+| PUT | `/cloud/v1/admin/cliproxy/upstreams/{index}` | 整体替换该条目 |
+| DELETE | `/cloud/v1/admin/cliproxy/upstreams/{index}` | 删除 |
+| GET | `/cloud/v1/admin/cliproxy/upstreams/export?include_secrets=` | 导出 JSON |
+| POST | `/cloud/v1/admin/cliproxy/upstreams/import?mode=merge\|replace` | 导入 JSON 数组或导出封套 |
+
+CLIProxyAPI 配置需有管理密钥并允许本机访问（管理台与它同机时 `allow-remote: false` 即可：
+管理请求由 Kagent 服务端发往 127.0.0.1，不暴露给浏览器/公网）：
+
+```yaml
+management:
+  allow-remote: false
+  secret-key: "换成与 KAGENT_CLIPROXY_MANAGEMENT_KEY 相同的值"
+```
+
+同一 `alias` 配多个来源（或一个来源多个 key）仍由 CLIProxyAPI 用自己的 priority /
+round-robin / failover 选路；Kagent 的并发上限与 Token 扣费照旧先于这次调用执行。
+其他 CLIProxyAPI 原生功能（OAuth 账号文件、凭据导入导出、日志、插件）可继续用它的
+`/management.html`；本管理台目前集成的是 LLM 上游的完整 CRUD / 导入导出。
+
+### opentdx-server 行情接口（可选，代理到云网关）
+
+设置 `KAGENT_OPENTDX_URL` 后，Kagent 云网关把 opentdx-server 的行情 API 原样挂在
+`/api/opentdx/*`，沿用机器会话鉴权（所以桌面端只需要一个网关地址，不直接暴露
+opentdx 端口）。原来 Kagent 自己的 `/api/v2/*` 行情路由完全保留不动。
+
+| 环境变量 | 默认 | 作用 |
+|---|---|---|
+| `KAGENT_OPENTDX_URL` | 空 | opentdx-server 地址，如 `http://127.0.0.1:8709`；不设则 `/api/opentdx/*` 返回 503 |
+| `KAGENT_OPENTDX_KEY` | 空 | 可选；发给 opentdx-server 的 `X-API-Key`（对应 `TDX_GATEWAY_API_KEY`） |
+| `KAGENT_OPENTDX_MAX_CONNECTIONS` | `100` | 到 opentdx-server 的异步连接池上限 |
+| `KAGENT_OPENTDX_ALLOW_SQL` | `0` | 默认屏蔽 `/api/opentdx/sql`；设 1 才转发只读 SQL（不建议对普通机器 token 开放） |
+
+```powershell
+# opentdx-server 仓库内：先起行情网关（单进程模式，或 API+Collector 拆分模式）
+python -m tdx_gateway --host 127.0.0.1 --port 8709
+
+# Kagent 云网关进程
+$env:KAGENT_OPENTDX_URL = "http://127.0.0.1:8709"
+$env:KAGENT_OPENTDX_KEY = "如果 opentdx-server 启用了 TDX_GATEWAY_API_KEY"
+python -m kagent.cloud --host 0.0.0.0 --port 8080
+```
+
+示例（机器会话 token 与 LLM 接口相同）：
+
+```powershell
+$h = @{ Authorization = "Bearer $token" }
+Invoke-RestMethod "http://127.0.0.1:8080/api/opentdx/quotes?code=SZ%20000001&fields=HANDICAP" -Headers $h
+Invoke-RestMethod "http://127.0.0.1:8080/api/opentdx/kline?market=SZ&code=000001&period=DAILY&adjust=QFQ&count=20" -Headers $h
+```
+
+支持的路径就是 opentdx-server 的 `GET /{kind}`：`quotes / kline / tick / trade /
+auction / board / members / unusual / symbol / flow / belong / health / stats / tenant`
+等；SSE/NDJSON 流式接口（`*/stream`）也按原 content-type 流式转发。`/collect`
+不开放；未知路径交给 opentdx-server 自己返回 404。
+
+充值/账户接口不变（同一个云网关）：机器端是 `POST /cloud/v1/redeem`（充值码），
+管理员是 `POST /cloud/v1/admin/recharge`（按机器码充值）和
+`POST /cloud/v1/admin/codes`（生码），管理台「充值管理 / 充值码」仍可使用。
+`/cloud/v1/admin/overview` 会多一个 `opentdx: {enabled,url,key_set}` 字段。
 
 ### 机器 / 充值控制面
 

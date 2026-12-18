@@ -14,6 +14,8 @@
     overview: null,
     machines: [],
     codes: [],
+    cliproxy: null,
+    cliproxyError: '',
     machineQuery: '',
     lastErrorText: '',
     toastTimer: null,
@@ -345,18 +347,85 @@
     if (!tbody) return
     const hint = $('#llmLegacyHint')
     const addBtn = $('#addLlmSourceBtn')
+    const importBtn = $('#importCliproxyBtn')
+    const exportBtn = $('#exportCliproxyBtn')
     const tableWrap = tbody.closest('.table-wrap')
     const relay = llm && llm.relay_mode === 'cliproxy' ? (llm.cliproxy || {}) : null
     if (relay && relay.enabled) {
-      if (tableWrap) tableWrap.style.display = 'none'
-      if (addBtn) addBtn.style.display = 'none'
+      const canManage = relay.management_configured !== false
+      if (addBtn) addBtn.style.display = canManage ? '' : 'none'
+      if (importBtn) { importBtn.hidden = !canManage; importBtn.style.display = canManage ? '' : 'none' }
+      if (exportBtn) { exportBtn.hidden = !canManage; exportBtn.style.display = canManage ? '' : 'none' }
+      if (!canManage) {
+        if (tableWrap) tableWrap.style.display = 'none'
+        if (hint) {
+          hint.hidden = false
+          hint.textContent = `当前 LLM 上游由 CLIProxyAPI 接管（${relay.base_url || '已配置'}，模型 ${relay.model || '自动'}）。未设置 KAGENT_CLIPROXY_MANAGEMENT_KEY，无法在管理台读写 CLIProxyAPI 配置；请管理员设置该环境变量。`
+        }
+        tbody.textContent = ''
+        return
+      }
+      if (tableWrap) tableWrap.style.display = ''
       if (hint) {
         hint.hidden = false
-        hint.textContent = `当前 LLM 上游由 CLIProxyAPI 接管（${relay.base_url || '已配置'}，模型 ${relay.model || '从 /v1/models 自动发现'}）。下面本页来源表不参与路由；请在 CLIProxyAPI 的配置/管理 API 维护多源上游。`
+        hint.textContent = `上游来源直接存放在 CLIProxyAPI（${relay.base_url || '已配置'}，模型 ${relay.model || '自动'}）。这里的修改立即写回并热更新；也可以直接在 CLIProxyAPI 的 /management.html 或 config.yaml 修改。`
       }
       tbody.textContent = ''
+      const sourceRows = state.cliproxy && Array.isArray(state.cliproxy.sources)
+        ? state.cliproxy.sources : []
+      if (state.cliproxyError) {
+        emptyRow(tbody, 7, `读取 CLIProxyAPI 上游失败：${state.cliproxyError}`)
+        return
+      }
+      if (!sourceRows.length) {
+        emptyRow(tbody, 7, 'CLIProxyAPI 还没有配置 openai-compatibility 上游。点右上角「添加上游来源」，或直接在 CLIProxyAPI 配置。')
+        return
+      }
+      sourceRows.forEach((s) => {
+        const tr = document.createElement('tr')
+        tr.append(td(String(intOf(s.priority)), '优先级', 'num'))
+        tr.append(td(s.name || '—', '名称'))
+        const models = (Array.isArray(s.models) ? s.models : [])
+          .map((m) => m.alias ? `${m.name || '—'} → ${m.alias}` : (m.name || '—'))
+          .join('；') || '—'
+        tr.append(td(models, '模型 → 别名', 'mono'))
+        tr.append(td(s.base_url || '—', 'Base URL', 'mono'))
+        let keyText = '未配置'
+        if (s.has_api_key) {
+          keyText = intOf(s.key_count) > 1
+            ? `${intOf(s.key_count)} 个 · ${s.api_key_masked || '已配置'}`
+            : (s.api_key_masked || '已配置')
+        }
+        tr.append(td(keyText, 'API Key', 'mono'))
+        const statusTd = document.createElement('td')
+        statusTd.dataset.label = '状态'
+        const pill = el('span', `pill ${s.enabled ? 'is-ok' : 'is-bad'}`, s.enabled ? '启用' : '已停用')
+        statusTd.append(pill)
+        tr.append(statusTd)
+
+        const op = document.createElement('td')
+        op.dataset.label = '操作'
+        op.className = 'llm-source-ops'
+        const edit = el('button', 'btn btn-small', '编辑')
+        edit.type = 'button'
+        edit.dataset.action = 'edit-cp-source'
+        edit.dataset.index = String(s.index)
+        const toggle = el('button', 'btn btn-small', s.enabled ? '停用' : '启用')
+        toggle.type = 'button'
+        toggle.dataset.action = 'toggle-cp-source'
+        toggle.dataset.index = String(s.index)
+        const del = el('button', 'btn btn-small btn-danger', '删除')
+        del.type = 'button'
+        del.dataset.action = 'delete-cp-source'
+        del.dataset.index = String(s.index)
+        op.append(edit, toggle, del)
+        tr.append(op)
+        tbody.append(tr)
+      })
       return
     }
+    if (importBtn) { importBtn.hidden = true; importBtn.style.display = 'none' }
+    if (exportBtn) { exportBtn.hidden = true; exportBtn.style.display = 'none' }
     if (tableWrap) tableWrap.style.display = ''
     if (addBtn) addBtn.style.display = ''
     tbody.textContent = ''
@@ -578,6 +647,20 @@
         api('/cloud/v1/admin/codes'),
       ])
       state.overview = overview
+      if (overview.llm && overview.llm.relay_mode === 'cliproxy') {
+        try {
+          state.cliproxy = await api('/cloud/v1/admin/cliproxy/upstreams')
+          state.cliproxyError = ''
+        } catch (err) {
+          state.cliproxy = null
+          state.cliproxyError = err instanceof Error ? err.message : String(err)
+          // 403 = 管理员密钥失效，沿用公共认证错误处理；502 等管理接口错误只展示在来源面板。
+          if (err instanceof ApiError && (err.status === 403 || err.status === 401 || err.status === 503)) throw err
+        }
+      } else {
+        state.cliproxy = null
+        state.cliproxyError = ''
+      }
       state.machines = Array.isArray(machinesRes.machines) ? machinesRes.machines : []
       state.codes = Array.isArray(codesRes.codes) ? codesRes.codes : []
       applyOverview(overview)
@@ -822,6 +905,182 @@
     }
   }
 
+  // ------------------------------------------------------ CLIProxyAPI 上游（直接走它的 v8 management）
+
+  function isCliproxyRelay() {
+    return Boolean(state.overview && state.overview.llm && state.overview.llm.relay_mode === 'cliproxy')
+  }
+
+  function cliproxyAlias() {
+    const l = state.overview && state.overview.llm
+    return (l && l.cliproxy && l.cliproxy.model) || (l && l.model) || 'kagent-chat'
+  }
+
+  function cliproxySourceList() {
+    return (state.cliproxy && Array.isArray(state.cliproxy.sources)) ? state.cliproxy.sources : []
+  }
+
+  function newCliproxySource() {
+    const alias = cliproxyAlias()
+    return {
+      name: '',
+      'base-url': '',
+      priority: 0,
+      disabled: false,
+      keys: [{ 'api-key': '' }],
+      models: [{ name: '', alias }],
+    }
+  }
+
+  async function openCliproxySourceDialog(index = null) {
+    const isEdit = index !== null && index !== undefined
+    $('#cpSourceTitle').textContent = isEdit ? '编辑 CLIProxyAPI 上游来源' : '添加 CLIProxyAPI 上游来源'
+    $('#cpSourceIndex').value = isEdit ? String(index) : ''
+    $('#cpSourceError').textContent = ''
+    $('#cpSourceSubmit').disabled = false
+    $('#cpSourceSubmit').textContent = isEdit ? '保存并写回 CLIProxyAPI' : '添加并写回 CLIProxyAPI'
+    let value = newCliproxySource()
+    if (isEdit) {
+      try {
+        const detail = await api(`/cloud/v1/admin/cliproxy/upstreams/${encodeURIComponent(String(index))}`)
+        value = detail.source
+        if (Array.isArray(value.keys)) {
+          value.keys = value.keys.map((k) => {
+            if (!k || typeof k !== 'object') return k
+            const copy = { ...k }
+            delete copy.auth_index
+            return copy
+          })
+        }
+      } catch (err) {
+        if (!handleAuthError(err)) toast(err instanceof Error ? err.message : String(err), 'error')
+        return
+      }
+    }
+    $('#cpSourceJson').value = JSON.stringify(value, null, 2)
+    $('#cliproxySourceDialog').showModal()
+  }
+
+  async function submitCliproxySource(e) {
+    e.preventDefault()
+    const errNode = $('#cpSourceError')
+    const btn = $('#cpSourceSubmit')
+    const index = $('#cpSourceIndex').value.trim()
+    errNode.textContent = ''
+    let body
+    try {
+      body = JSON.parse($('#cpSourceJson').value)
+    } catch (err) {
+      errNode.textContent = `JSON 格式错误：${err instanceof Error ? err.message : String(err)}`
+      return
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      errNode.textContent = '来源必须是 JSON 对象（不是数组）'
+      return
+    }
+    btn.disabled = true
+    try {
+      const url = index
+        ? `/cloud/v1/admin/cliproxy/upstreams/${encodeURIComponent(index)}`
+        : '/cloud/v1/admin/cliproxy/upstreams'
+      await api(url, { method: index ? 'PUT' : 'POST', body })
+      $('#cliproxySourceDialog').close()
+      toast(index ? 'CLIProxyAPI 上游已更新并热更新' : 'CLIProxyAPI 上游已添加并热更新')
+      await refreshAll()
+    } catch (err) {
+      if (!handleAuthError(err)) errNode.textContent = err instanceof Error ? err.message : String(err)
+    } finally {
+      btn.disabled = false
+    }
+  }
+
+  async function toggleCliproxySource(source) {
+    const detail = await api(`/cloud/v1/admin/cliproxy/upstreams/${encodeURIComponent(String(source.index))}`)
+    const raw = detail.source
+    raw.disabled = !raw.disabled
+    await api(`/cloud/v1/admin/cliproxy/upstreams/${encodeURIComponent(String(source.index))}`, {
+      method: 'PUT', body: raw,
+    })
+    toast(raw.disabled ? `已停用 ${source.name}` : `已启用 ${source.name}`)
+    await refreshAll()
+  }
+
+  async function deleteCliproxySource(source) {
+    if (!window.confirm(`删除 CLIProxyAPI 上游来源「${source.name}」？此操作直接修改 CLIProxyAPI 配置。`)) return
+    await api(`/cloud/v1/admin/cliproxy/upstreams/${encodeURIComponent(String(source.index))}`, { method: 'DELETE' })
+    toast(`已删除 CLIProxyAPI 上游 ${source.name}`)
+    await refreshAll()
+  }
+
+  function openCliproxyImportDialog() {
+    $('#cliproxyImportText').value = ''
+    $('#cliproxyImportFile').value = ''
+    $('#cliproxyImportReplace').checked = false
+    $('#cpImportError').textContent = ''
+    $('#cliproxyImportDialog').showModal()
+  }
+
+  async function readCliproxyImportFile(e) {
+    const file = e.target.files && e.target.files[0]
+    if (!file) return
+    try {
+      $('#cliproxyImportText').value = await file.text()
+      $('#cpImportError').textContent = ''
+    } catch (err) {
+      $('#cpImportError').textContent = `读文件失败：${err instanceof Error ? err.message : String(err)}`
+    }
+  }
+
+  async function submitCliproxyImport(e) {
+    e.preventDefault()
+    const errNode = $('#cpImportError')
+    const btn = $('#cpImportSubmit')
+    const text = $('#cliproxyImportText').value.trim()
+    errNode.textContent = ''
+    if (!text) { errNode.textContent = '请先选择 JSON 文件或粘贴 JSON'; return }
+    let body
+    try {
+      body = JSON.parse(text)
+    } catch (err) {
+      errNode.textContent = `JSON 格式错误：${err instanceof Error ? err.message : String(err)}`
+      return
+    }
+    const replace = $('#cliproxyImportReplace').checked
+    if (replace && !window.confirm('全量替换会删除 CLIProxyAPI 当前所有 openai-compatibility 上游，确定？')) return
+    btn.disabled = true
+    try {
+      const res = await api(`/cloud/v1/admin/cliproxy/upstreams/import?mode=${replace ? 'replace' : 'merge'}`, {
+        method: 'POST', body,
+      })
+      $('#cliproxyImportDialog').close()
+      toast(`已导入 ${intOf(res.imported)} 条 CLIProxyAPI 上游（当前共 ${intOf(res.total)} 条）`)
+      await refreshAll()
+    } catch (err) {
+      if (!handleAuthError(err)) errNode.textContent = err instanceof Error ? err.message : String(err)
+    } finally {
+      btn.disabled = false
+    }
+  }
+
+  async function exportCliproxyUpstreams() {
+    if (!window.confirm('导出文件包含上游 API key 明文，仅应保存在管理员本机。继续导出？')) return
+    try {
+      const res = await api('/cloud/v1/admin/cliproxy/upstreams/export?include_secrets=true')
+      const blob = new Blob([JSON.stringify(res, null, 2)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `kagent-cliproxy-upstreams-${new Date().toISOString().slice(0, 10)}.json`
+      document.body.append(a)
+      a.click()
+      a.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+      toast(`已导出 ${intOf(res.sources && res.sources.length)} 条 CLIProxyAPI 上游（含 key）`)
+    } catch (err) {
+      if (!handleAuthError(err)) toast(err instanceof Error ? err.message : String(err), 'error')
+    }
+  }
+
   const LEDGER_LABELS = { admin_topup: '管理员加额', topup: '充值', redeem: '充值码', llm: 'LLM 扣费' }
 
   async function openLedger(machine) {
@@ -913,10 +1172,31 @@
 
     $('#openRechargeBtn').addEventListener('click', () => openRecharge(''))
     $('#openCodesBtn').addEventListener('click', openCodes)
-    $('#addLlmSourceBtn').addEventListener('click', () => openLlmSourceDialog(null))
+    $('#addLlmSourceBtn').addEventListener('click', () => {
+      if (isCliproxyRelay()) openCliproxySourceDialog(null)
+      else openLlmSourceDialog(null)
+    })
+    $('#importCliproxyBtn').addEventListener('click', openCliproxyImportDialog)
+    $('#exportCliproxyBtn').addEventListener('click', exportCliproxyUpstreams)
     $('#llmSourcesBody').addEventListener('click', async (e) => {
       const target = e.target && typeof e.target.closest === 'function' ? e.target.closest('button[data-action]') : null
       if (!target) return
+      const cpIndex = target.dataset.index
+      if (target.dataset.action === 'edit-cp-source') {
+        await openCliproxySourceDialog(cpIndex)
+        return
+      }
+      if (target.dataset.action === 'toggle-cp-source' || target.dataset.action === 'delete-cp-source') {
+        const cpSource = cliproxySourceList().find((s) => String(s.index) === String(cpIndex || ''))
+        if (!cpSource) return
+        try {
+          if (target.dataset.action === 'toggle-cp-source') await toggleCliproxySource(cpSource)
+          else await deleteCliproxySource(cpSource)
+        } catch (err) {
+          if (!handleAuthError(err)) toast(err instanceof Error ? err.message : String(err), 'error')
+        }
+        return
+      }
       const source = llmSources().find((s) => String(s.id) === String(target.dataset.id || ''))
       if (!source) return
       try {
@@ -930,6 +1210,9 @@
     $('#rechargeForm').addEventListener('submit', submitRecharge)
     $('#codesForm').addEventListener('submit', submitCodes)
     $('#llmConfigForm').addEventListener('submit', submitLlmConfig)
+    $('#cliproxySourceForm').addEventListener('submit', submitCliproxySource)
+    $('#cliproxyImportForm').addEventListener('submit', submitCliproxyImport)
+    $('#cliproxyImportFile').addEventListener('change', readCliproxyImportFile)
 
     // 机器码输入转大写，避免小写输入过不了 HTML pattern
     $('#rechargeMachine').addEventListener('input', (e) => {

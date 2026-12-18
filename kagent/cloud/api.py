@@ -10,8 +10,9 @@ from __future__ import annotations
 import hmac
 import logging
 import os
+from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Body, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from kagent.machine_code import is_valid_machine_code, normalize_machine_code
@@ -293,6 +294,12 @@ def admin_overview(request: Request) -> dict:
         snap["llm"]["sources"] = []
         snap["llm"]["relay_mode"] = "native"
         snap["llm"]["cliproxy"] = {"enabled": False}
+    try:
+        from . import opentdx_proxy
+
+        snap["opentdx"] = opentdx_proxy.public_info()
+    except Exception:  # noqa: BLE001
+        snap["opentdx"] = {"enabled": False}
     snap["summary"] = store.stats_summary()
     snap["server"] = cloud_metrics.runtime_info(m.started_at)
     try:
@@ -414,6 +421,104 @@ def admin_llm_source_delete(source_id: int, request: Request) -> dict:
     if not store.delete_llm_source(source_id):
         raise HTTPException(status_code=404, detail="上游 LLM 来源不存在")
     return {"ok": True, "deleted": source_id}
+
+
+# ------------------------------------------------- CLIProxyAPI 上游管理（v8 management）
+#
+# 这些接口不落 Kagent 的 llm_sources 表：每次读/写都直接走 CLIProxyAPI 的
+# /v8/management。因此“直接在 CLIProxyAPI 改”（config.yaml / management.html）
+# 也立刻反映在这里；两条路径共享同一份 source of truth。
+
+
+def _cliproxy_http_error(exc: Exception) -> HTTPException:
+    from .cliproxy_admin import ManagementError
+
+    if isinstance(exc, ManagementError):
+        return HTTPException(status_code=exc.status_code, detail=str(exc))
+    return HTTPException(status_code=502, detail=f"CLIProxyAPI 管理失败：{exc}")
+
+
+@router.get("/admin/cliproxy/upstreams")
+def admin_cliproxy_upstreams(request: Request) -> dict:
+    """CLIProxyAPI api-keys.openai-compatibility 列表（key 掩码；不回传明文）。"""
+    _require_admin(request)
+    from . import cliproxy_admin
+
+    try:
+        return cliproxy_admin.list_upstreams()
+    except Exception as exc:  # noqa: BLE001
+        raise _cliproxy_http_error(exc) from exc
+
+
+@router.get("/admin/cliproxy/upstreams/export")
+def admin_cliproxy_export(request: Request, include_secrets: bool = False) -> dict:
+    """导出 CLIProxyAPI 的 openai-compatibility 列表，可重新导入。"""
+    _require_admin(request)
+    from . import cliproxy_admin
+
+    try:
+        return cliproxy_admin.export_upstreams(include_secrets=include_secrets)
+    except Exception as exc:  # noqa: BLE001
+        raise _cliproxy_http_error(exc) from exc
+
+
+@router.post("/admin/cliproxy/upstreams/import")
+def admin_cliproxy_import(
+    request: Request, body: Any = Body(...), mode: str = Query(default="merge")
+) -> dict:
+    """导入导出文件（或裸数组）；mode=merge 按 name 覆盖，replace 全量替换。"""
+    _require_admin(request)
+    from . import cliproxy_admin
+
+    try:
+        return cliproxy_admin.import_upstreams(body, mode=mode)
+    except Exception as exc:  # noqa: BLE001
+        raise _cliproxy_http_error(exc) from exc
+
+
+@router.get("/admin/cliproxy/upstreams/{index}")
+def admin_cliproxy_upstream_detail(index: int, request: Request) -> dict:
+    """取单个原始条目（含 key，供管理台编辑用；要求管理员密钥）。"""
+    _require_admin(request)
+    from . import cliproxy_admin
+
+    try:
+        return cliproxy_admin.get_upstream(index)
+    except Exception as exc:  # noqa: BLE001
+        raise _cliproxy_http_error(exc) from exc
+
+
+@router.post("/admin/cliproxy/upstreams")
+def admin_cliproxy_upstream_add(request: Request, body: Any = Body(...)) -> dict:
+    _require_admin(request)
+    from . import cliproxy_admin
+
+    try:
+        return cliproxy_admin.add_upstream(body)
+    except Exception as exc:  # noqa: BLE001
+        raise _cliproxy_http_error(exc) from exc
+
+
+@router.put("/admin/cliproxy/upstreams/{index}")
+def admin_cliproxy_upstream_update(index: int, request: Request, body: Any = Body(...)) -> dict:
+    _require_admin(request)
+    from . import cliproxy_admin
+
+    try:
+        return cliproxy_admin.update_upstream(index, body)
+    except Exception as exc:  # noqa: BLE001
+        raise _cliproxy_http_error(exc) from exc
+
+
+@router.delete("/admin/cliproxy/upstreams/{index}")
+def admin_cliproxy_upstream_delete(index: int, request: Request) -> dict:
+    _require_admin(request)
+    from . import cliproxy_admin
+
+    try:
+        return cliproxy_admin.delete_upstream(index)
+    except Exception as exc:  # noqa: BLE001
+        raise _cliproxy_http_error(exc) from exc
 
 
 @router.get("/admin/ledger")
