@@ -207,7 +207,7 @@ pointerdown（指针在顶栏矩形内，非按钮/链接）
 | 项 | 值 |
 |---|---|
 | 构建时间 | 2026-12-18 15:12 |
-| 源码版本 | `379d4da` + 本轮多源上游 / 前端去模型配置工作区（`feat/win-desktop-package`，提交见 git log） |
+| 源码版本 | `3bacf15`（`feat/win-desktop-package`；多源上游 LLM 中转 + 前端移除模型配置；构建后只改文档/冒烟脚本） |
 | `Kagent.exe` sha256 | `0A04F9DBE80773277A54DD99038AB3E31BB7271570E138929834C20E76D5E80A` |
 | `Kagent.exe` 大小 | 27,938,625 bytes |
 | `dist/Kagent` 大小 | 88.24 MB（含 web + opentdx + 完整 agent） |
