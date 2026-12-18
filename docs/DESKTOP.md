@@ -52,7 +52,7 @@ $env:KAGENT_REMOTE_URL = "https://你的云端网关"
 # 清干净重打 + 压成可分发 zip
 .\scripts\build_win.ps1 -Clean -Zip
 
-# 桌面态顶栏 / 窗口按钮 / logo 链接回归（需 5173 vite dev + 8000 后端在跑）
+# 桌面态顶栏 / 窗口按钮回归（需 5173 vite dev + 8000 后端在跑）
 cd frontend
 npm run check:desktop
 ```
@@ -155,7 +155,7 @@ Night Ledger v6 把顶栏改成 48px 并重写 ≤1180 的换行；桌面顶栏�
 - 1024（窗口最小宽度）→ 1920+ 全部量过：`cd frontend && npm run check:desktop`。
   假 pywebview 桥在 Chrome 里渲染桌面态，逐宽度断言 48px 单行不溢出、三枚按钮
   `elementFromPoint` 命中自己、点击依次发 `minimize / toggle_maximize / close`、
-  双击空白 `toggle_maximize`、拖动触发 `kagent_drag`、更多菜单不裁切、logo 链接热区正确。
+  双击空白 `toggle_maximize`、拖动触发 `kagent_drag`、更多菜单不裁切。
 - 真 exe 也通过 WebView2 CDP 验证过：最小化 `IsIconic`、最大化/还原、双击、1024 宽度
   三按钮可点、关闭退出；远程页面加载、机器码激活也一并在真 exe 上走过。
 

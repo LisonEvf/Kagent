@@ -91,18 +91,7 @@ export function TopBar({
 
   return (
     <header className="topline" ref={barRef}>
-      <h1 className="brand" aria-label="Kagent 复盘与验证工作台">
-        <a
-          className="brand-link"
-          href="https://github.com/LisonEvf/Kagent"
-          target="_blank"
-          rel="noopener noreferrer"
-          title="打开 Kagent 项目的 GitHub 仓库"
-          aria-label="Kagent 项目 GitHub 仓库（在新窗口打开）"
-        >
-          KAGENT
-        </a>
-      </h1>
+      <h1 className="brand" aria-label="Kagent 复盘与验证工作台">KAGENT</h1>
 
       <span className="chip3" data-topchip="phase" title={`${phase.note} · 下一节点 ${phase.next_check}`}>
         {phaseLabel} <b>{meta.trade_date.slice(5)}</b>

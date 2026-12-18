@@ -66,23 +66,10 @@ for (const width of widths) {
       const br = bar.getBoundingClientRect()
       const cr = ctl.getBoundingClientRect()
       const cs = getComputedStyle(bar)
-      const link = document.querySelector('.topline .brand a')
-      const lr = link?.getBoundingClientRect()
-      const lhit = lr ? document.elementFromPoint(lr.x + lr.width / 2, lr.y + lr.height / 2) : null
-      const brand = document.querySelector('.topline .brand')
-      const dr = brand?.getBoundingClientRect()
-      const markHit = dr ? document.elementFromPoint(dr.x + 4, dr.y + dr.height / 2) : null
       return {
         barH: Math.round(br.height), wrap: cs.flexWrap, overflow: cs.overflow,
         scrollW: bar.scrollWidth, clientW: bar.clientWidth,
         ctlRight: cr.right, ctlTop: cr.top, ctlBottom: cr.bottom,
-        brandLink: link ? {
-          href: link.getAttribute('href'), target: link.getAttribute('target'),
-          rel: link.getAttribute('rel'), text: link.textContent.trim(),
-          w: Math.round(lr.width), h: Math.round(lr.height),
-          hits: !!lhit && (lhit === link || link.contains(lhit)),
-          wholeHits: !!markHit && (markHit === link || link.contains(markHit)),
-        } : null,
         buttons: btns.map((b) => {
           const r = b.getBoundingClientRect()
           const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
@@ -97,21 +84,6 @@ for (const width of widths) {
     assert.equal(geo.wrap, 'nowrap', `[${width}] 顶栏不许换行，窗口按钮会掉下去`)
     assert.equal(geo.overflow, 'hidden', `[${width}] 顶栏应保持 overflow:hidden 的防溢出守卫`)
     assert.ok(geo.scrollW <= geo.clientW, `[${width}] 顶栏内容溢出：${geo.scrollW} > ${geo.clientW}`)
-    assert.ok(geo.brandLink, `[${width}] 左上角 KAGENT logo 缺少链接`)
-    assert.equal(geo.brandLink.href, 'https://github.com/LisonEvf/Kagent')
-    assert.equal(geo.brandLink.target, '_blank')
-    assert.match(geo.brandLink.rel || '', /noopener/)
-    assert.equal(geo.brandLink.text, 'KAGENT')
-    assert.ok(geo.brandLink.hits, `[${width}] logo 链接被别的元素盖住`)
-    assert.ok(geo.brandLink.wholeHits, `[${width}] 品牌色块那一小块没被链接热区盖住`)
-    // hover 有可见反馈：颜色会变成 accent（不是硬编码，取 :hover 后 computed color）
-    const linkColor0 = await page.locator('.brand-link').evaluate((el) => getComputedStyle(el).color)
-    await page.locator('.brand-link').hover()
-    await page.waitForTimeout(150)
-    const linkColor1 = await page.locator('.brand-link').evaluate((el) => getComputedStyle(el).color)
-    assert.notEqual(linkColor1, linkColor0, `[${width}] logo 链接 hover 没有可见反馈`)
-    await page.mouse.move(4, height - 4)
-
     assert.ok(geo.ctlRight <= width + 0.5, `[${width}] 窗口按钮被挤出右侧：${geo.ctlRight}`)
     assert.ok(geo.ctlTop >= 0 && geo.ctlBottom <= geo.barH + 0.5, `[${width}] 窗口按钮不在顶栏内`)
     assert.equal(geo.buttons.length, 3, `[${width}] 应有 3 个窗口按钮`)
