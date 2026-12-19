@@ -902,6 +902,29 @@ def test_api_search_merges_etf_with_stock_results(client: TestClient):
     assert stock["items"][0]["kind"] == "stock"
 
 
+def test_api_search_matches_full_name_when_quote_name_has_ex_prefix(client: TestClient, monkeypatch):
+    """除权日行情简称变成 XD贵州茅（还被截短），搜“贵州茅台”仍要命中。
+
+    2026-12-19 实测：q=贵州茅台 → 0 条，q=600519 → XD贵州茅。
+    """
+    original = live_api._service.market_snapshot
+
+    def with_ex_rights_row(force: bool = False) -> dict:
+        snap = original(force)
+        snap["_rows"] = [*snap.get("_rows", []), {
+            "code": "600519", "name": "XD贵州茅", "chg": 2.02, "close": 1516.44,
+            "amount": 5_044_425_728.0, "amount_yi": 50.44, "is_limit_up": False,
+            "sector": "白酒",
+        }]
+        return snap
+
+    monkeypatch.setattr(live_api._service, "market_snapshot", with_ex_rights_row)
+    for query in ("贵州茅台", "XD贵州茅", "茅台", "600519"):
+        got = client.get("/api/v2/search", params={"q": query})
+        assert got.status_code == 200
+        assert got.json()["items"][0]["code"] == "600519", (query, got.json())
+
+
 def test_api_search_keeps_stock_results_if_etf_source_fails(client: TestClient, monkeypatch):
     def fail() -> list[dict]:
         raise RuntimeError("ETF source down")

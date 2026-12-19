@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import sys
 import threading
@@ -14,6 +15,7 @@ import types
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import lru_cache
 from typing import Callable
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -3438,6 +3440,26 @@ def flow_themes() -> dict:
 
 
 # ───────────────────────── 全市场搜索 ─────────────────────────
+@lru_cache(maxsize=1)
+def _canonical_names() -> dict[str, str]:
+    """全称映射（600519 → 贵州茅台）。只读、容错；冻结包把该文件随包带上。"""
+    try:
+        from kagent.paths import bundle_dir, data_root
+
+        candidates = (
+            data_root() / "history" / "names.json",
+            bundle_dir() / "data" / "history" / "names.json",
+        )
+        for p in candidates:
+            if p.is_file():
+                raw = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    return {str(k): str(v) for k, v in raw.items() if v}
+    except Exception:  # noqa: BLE001 - 简称别名只是搜索增强，坏了不能影响搜索
+        pass
+    return {}
+
+
 @router.get("/search")
 def search_symbols(q: str = Query(default="", max_length=24),
                    limit: int = Query(default=20, ge=1, le=60)) -> dict:
@@ -3464,6 +3486,38 @@ def search_symbols(q: str = Query(default="", max_length=24),
         return {"q": kw, "items": [], "total": 0, "note": "快照尚未就绪"}
 
     low = kw.lower()
+
+    def name_aliases(name: str) -> list[str]:
+        """行情简称的匹配别名。
+
+        除权除息日交易所会把简称改成 ``XD贵州茅`` / ``XR…`` / ``DR…``。
+        这个前缀不仅改变开头，还占用了行情源的简称长度，导致「贵州茅台」
+        这种官方全名搜不到（2026-12-19 实测 q=贵州茅台 → 0）。匹配时
+        去掉前缀，并容忍简称被截短 1–2 个字。
+        """
+        s = name.strip().lower()
+        out = [s]
+        for prefix in ("xd", "xr", "dr"):
+            if s.startswith(prefix) and len(s) > len(prefix):
+                out.append(s[len(prefix):])
+        return out
+
+    def name_rank(code: str, name: str, low_kw: str) -> int | None:
+        aliases = name_aliases(name)
+        # 行情快照的简称会被除权前缀截短（XD贵州茅）；历史名称表是全称 贵州茅台。
+        # 有全称时一起匹配，用户搜全名 / 搜“茅台”都能命中。
+        canonical = _canonical_names().get(code)
+        if canonical and canonical.lower() != name.lower():
+            aliases.extend(name_aliases(canonical))
+        if any(a.startswith(low_kw) for a in aliases):
+            return 2
+        if any(low_kw in a for a in aliases):
+            return 3
+        # 除权前缀挤掉简称末尾的字：贵州茅台 → XD贵州茅（去掉 XD 后是 贵州茅）
+        if any(len(a) >= 3 and low_kw.startswith(a) and len(low_kw) - len(a) <= 2 for a in aliases):
+            return 3
+        return None
+
     scored: list[tuple[int, float, dict]] = []
     seen: set[str] = set()
     for r in [*rows, *etfs]:
@@ -3472,19 +3526,19 @@ def search_symbols(q: str = Query(default="", max_length=24),
         if not code or code in seen:
             continue
         seen.add(code)
-        nl = name.lower()
         if code == kw:
             rank = 0
         elif code.startswith(kw):
             rank = 1
-        elif nl.startswith(low):
-            rank = 2
-        elif low in nl:
-            rank = 3
-        elif kw in code:
-            rank = 4
         else:
-            continue
+            # 名称匹配（对含 XD/XR/DR 前缀的简称做归一）
+            nr = name_rank(code, name, low)
+            if nr is not None:
+                rank = nr
+            elif kw in code:
+                rank = 4
+            else:
+                continue
         scored.append((rank, float(r.get("amount") or 0), {
             "code": code,
             "name": name,
