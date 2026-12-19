@@ -27,6 +27,13 @@ export function useDismiss(
   // 用 ref 取最新回调，监听只随 ref/enabled 挂一次。
   const closeRef = useRef(onClose)
   useEffect(() => { closeRef.current = onClose })
+  // 首次渲染时（浮层还没拿到焦点）记住触发者，关闭时把焦点还回去。
+  // 必须在 render 阶段取：useEffect 里此时可能已被 autoFocus 换成了弹窗内元素。
+  const previousFocus = useRef<HTMLElement | null>(null)
+  if (previousFocus.current === null && enabled && typeof document !== 'undefined') {
+    const active = document.activeElement
+    previousFocus.current = active instanceof HTMLElement ? active : null
+  }
 
   useEffect(() => {
     if (!enabled) return
@@ -34,6 +41,37 @@ export function useDismiss(
     if (!el) return
 
     let downOnOverlay = false
+    const focusables = () => Array.from(el.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    )).filter((node) => node.getClientRects().length > 0)
+
+    // 打开时把焦点送进浮层；不然键盘用户第一次 Tab 会落到背后的看板
+    // （实测：复盘调权 / 顾问 / 关注档案打开后 Tab → 顶栏“取数”）。
+    const focusRaf = window.requestAnimationFrame(() => {
+      if (el.contains(document.activeElement)) return
+      focusables()[0]?.focus({ preventScroll: true })
+    })
+
+    const onTab = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab') return
+      const items = focusables()
+      if (items.length === 0) return
+      const first = items[0]
+      const last = items[items.length - 1]
+      const active = document.activeElement
+      if (!(active instanceof HTMLElement) || !el.contains(active)) {
+        e.preventDefault()
+        ;(e.shiftKey ? last : first).focus()
+        return
+      }
+      if (e.shiftKey && active === first) {
+        e.preventDefault()
+        last.focus()
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault()
+        first.focus()
+      }
+    }
 
     const onDown = (e: MouseEvent | PointerEvent) => {
       // 只有"按下就落在遮罩本身"才算空白处点击；
@@ -58,11 +96,16 @@ export function useDismiss(
 
     el.addEventListener('mousedown', onDown)
     el.addEventListener('click', onClick)
+    document.addEventListener('keydown', onTab, true)
     window.addEventListener('keydown', onKey)
     return () => {
+      window.cancelAnimationFrame(focusRaf)
       el.removeEventListener('mousedown', onDown)
       el.removeEventListener('click', onClick)
+      document.removeEventListener('keydown', onTab, true)
       window.removeEventListener('keydown', onKey)
+      const prev = previousFocus.current
+      if (prev && prev.isConnected) prev.focus({ preventScroll: true })
     }
   }, [ref, enabled])
 }

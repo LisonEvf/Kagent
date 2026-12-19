@@ -109,7 +109,7 @@ export function IvChartPage({
   const bars = data?.bars || []
 
   return (
-    <div ref={overlayRef} className="vl-overlay" role="dialog" aria-label="分时分析">
+    <div ref={overlayRef} className="vl-overlay" role="dialog" aria-modal="true" aria-label="分时分析">
       <div className="vl-panel ivc-panel">
         <header className="vl-head">
           <div>

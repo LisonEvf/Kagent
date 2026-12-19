@@ -56,12 +56,14 @@ function num(v: number | null | undefined, digits = 2): string {
   return v.toFixed(digits)
 }
 
-export function IvScanPage({ onClose }: { onClose: () => void }) {
+export function IvScanPage({ onClose, initialDay }: { onClose: () => void; initialDay?: string }) {
   const overlayRef = useRef<HTMLDivElement>(null)
   useDismiss(overlayRef, onClose)
 
   const [tab, setTab] = useState<'day' | 'rule' | 'stock' | 'data'>('day')
-  const [hday, setHday] = useState<string>(todayStr())
+  // 默认看最近交易日，不是本机自然日。周六/节假日打开时 todayStr() 是
+  // 2026-12-19（无数据），会让“今日命中”空得莫名其妙。
+  const [hday, setHday] = useState<string>(initialDay || todayStr())
   const [hits, setHits] = useState<IvHit[]>([])
   const [loading, setLoading] = useState(false)
   const [err, setErr] = useState<string>('')
@@ -99,6 +101,12 @@ export function IvScanPage({ onClose }: { onClose: () => void }) {
 
   useEffect(() => { void loadStatus() }, [loadStatus])
   useEffect(() => { if (tab === 'day' || tab === 'rule') void loadDay(hday, dayFilter) }, [tab, hday, dayFilter, loadDay])
+  // 回补是静默线程：运行中每秒刷新一次状态，结束后把 last_error / 覆盖率如实显示。
+  useEffect(() => {
+    if (!status?.backfill?.running) return
+    const t = window.setInterval(() => { void loadStatus() }, 1000)
+    return () => window.clearInterval(t)
+  }, [status?.backfill?.running, loadStatus])
 
   const loadStock = useCallback(async () => {
     if (!stockCode.trim()) return
@@ -322,7 +330,7 @@ export function IvScanPage({ onClose }: { onClose: () => void }) {
   )
 
   return (
-    <div ref={overlayRef} className="vl-overlay" role="dialog" aria-label="区间扫描">
+    <div ref={overlayRef} className="vl-overlay" role="dialog" aria-modal="true" aria-label="区间扫描">
       <div className="vl-panel iv-panel">
         <header className="vl-head">
           <div>

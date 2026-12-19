@@ -74,7 +74,7 @@ export function AlertHistory({
   }
 
   return (
-    <div ref={overlayRef} className="vl-overlay" role="dialog" aria-label="告警历史">
+      <div ref={overlayRef} className="vl-overlay" role="dialog" aria-modal="true" aria-label="告警历史">
       <div className="vl-panel ah-panel">
         <header className="vl-head">
           <div>

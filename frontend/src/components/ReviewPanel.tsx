@@ -115,7 +115,7 @@ export function ReviewPanel({ onClose }: { onClose: () => void }) {
   const audit = data?.audit
 
   return (
-    <div ref={overlayRef} className="vl-overlay" role="dialog" aria-label="历史复盘">
+      <div ref={overlayRef} className="vl-overlay" role="dialog" aria-modal="true" aria-label="历史复盘">
       <div className="vl-panel rv-panel">
         <header className="vl-head">
           <div>

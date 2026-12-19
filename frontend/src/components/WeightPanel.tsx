@@ -121,7 +121,7 @@ export function WeightPanel({ onClose }: { onClose: () => void }) {
   const labels = state?.labels ?? {}
 
   return (
-    <div ref={overlayRef} className="vl-overlay" role="dialog" aria-label="复盘调权">
+      <div ref={overlayRef} className="vl-overlay" role="dialog" aria-modal="true" aria-label="复盘调权">
       <div className="vl-panel wp-panel">
         <header className="vl-head">
           <div>

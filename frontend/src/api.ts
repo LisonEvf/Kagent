@@ -585,7 +585,10 @@ export const api = {
 
   // ── 行动台 / 持仓 ──
   action(): Promise<ActionPayload> {
-    return request('/api/v2/action')
+    // 冷启动首次计算 action 实测 19.4–20.0s，默认 20s 超时会在最后一刻 abort，
+    // 于是 StanceBar 永远拿不到数据、首屏显示“行动数据加载失败”。action 首算
+    // 走与个股分析同级的 60s 预算；热态以后同一请求是毫秒级。
+    return request('/api/v2/action', undefined, ANALYSIS_TIMEOUT_MS)
   },
   auction(): Promise<AuctionPayload> {
     return request('/api/v2/auction')

@@ -90,7 +90,7 @@ export function AdvisorPanel({ onClose }: { onClose: () => void }) {
   const cur = state?.advisor?.id ?? ''
 
   return (
-    <div ref={overlayRef} className="vl-overlay" role="dialog" aria-label="顾问">
+      <div ref={overlayRef} className="vl-overlay" role="dialog" aria-modal="true" aria-label="顾问">
       <div className="vl-panel wp-panel">
         <header className="vl-head">
           <div>

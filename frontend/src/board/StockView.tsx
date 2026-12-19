@@ -416,6 +416,7 @@ function M5Pager({ code, reviewDay }: { code: string; reviewDay: string }) {
   const [backfillBusy, setBackfillBusy] = useState(false)
   const [backfillMsg, setBackfillMsg] = useState('')
   const [loading, setLoading] = useState(false)
+  const [nonce, setNonce] = useState(0)
   const { ref, h } = useSize<HTMLDivElement>()
 
   // 首次加载 / 换票 / 换回看日 → 重置
@@ -437,7 +438,7 @@ function M5Pager({ code, reviewDay }: { code: string; reviewDay: string }) {
       .catch(() => { if (alive) setBars([]) })
       .finally(() => { if (alive) setLoading(false) })
     return () => { alive = false }
-  }, [code, reviewDay])
+  }, [code, reviewDay, nonce])
 
   /** 回补更早的分钟数据（后端已有接口，这里只是把入口放出来） */
   const startBackfill = async () => {
@@ -445,7 +446,30 @@ function M5Pager({ code, reviewDay }: { code: string; reviewDay: string }) {
     setBackfillMsg('')
     try {
       const r = await api.ivBackfillStart()
-      setBackfillMsg(r.started ? '回补已启动，完成后可继续向前翻页' : `回补未启动：${r.error ?? '未知原因'}`)
+      if (!r.started) {
+        setBackfillMsg(`回补未启动：${r.error ?? '未知原因'}`)
+        return
+      }
+      // 启动 ≠ 成功：后台线程可能马上失败。必须等 running=false 后再看
+      // last_error；旧文案“回补已启动，完成后可…”会在已失败时还在骗人。
+      setBackfillMsg('回补已启动，正在等待结果…')
+      for (let i = 0; i < 8; i += 1) {
+        await new Promise((resolve) => window.setTimeout(resolve, 700))
+        const st = await api.ivStatus()
+        const bf = st.backfill
+        if (bf?.running) {
+          setBackfillMsg(`回补中… ${bf.current ?? '准备中'} · ${bf.done_hdays.length}/${bf.target_hdays.length} 日`)
+          continue
+        }
+        if (bf?.last_error) {
+          setBackfillMsg(`回补失败：${bf.last_error}`)
+          return
+        }
+        setBackfillMsg(`回补完成：${st.coverage?.hdays_available ?? 0}/${st.coverage?.hdays_required ?? 20} 个交易日有覆盖，正在重新加载…`)
+        setNonce((n) => n + 1)
+        return
+      }
+      setBackfillMsg('回补仍在运行，请稍后回到本页查看进度')
     } catch (e) {
       setBackfillMsg(`回补失败：${e instanceof Error ? e.message : String(e)}`)
     } finally {

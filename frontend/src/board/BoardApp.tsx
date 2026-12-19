@@ -111,6 +111,7 @@ export default function App() {
   const clearToast = useStore((s) => s.clearToast)
   const loadStock = useStore((s) => s.loadStock)
   const action = useStore((s) => s.action)
+  const actionError = useStore((s) => s.actionError)
   const loadAction = useStore((s) => s.loadAction)
   const loadAuction = useStore((s) => s.loadAuction)
   // 竞价数据在本骨架里还没有消费方（PR2 的竞价模式用），保留加载即可
@@ -329,8 +330,12 @@ export default function App() {
         setShowHistory(true)
       }
       if (e.key === 'Escape') {
-        // 搜索浮层自己会按 Esc 关闭；别让同一按再触发「退出个股」把下层也掀了
+        // 任何浮层（搜索 / 更多菜单 / 各类 dialog）都自己处理 Esc；
+        // 这一层只能做“没有浮层时才退出个股”。旧逻辑只判断了 showSearch，
+        // 于是个股页里“更多 → 复盘调权 → Esc”会连弹窗带个股一起关掉
+        // （window 同级监听 stopPropagation 拦不住另一个 listener）。
         if (showSearch) return
+        if (document.querySelector('[role="dialog"], [role="menu"], dialog[open]')) return
         const st = useFocus.getState()
         if (st.mode === 'stock') { st.showBoard(); return }
         setShowHistory(false)
@@ -433,7 +438,13 @@ export default function App() {
       {/* 建议 + 仓位纪律 + 持仓合成一条 40px 的「决策带」：
           原来 stancebar(30) + posstrip(28) 两条灰带权重一样，现在留给建议最大的字。 */}
       <div className="decisionbar">
-        <StanceBar data={data} action={action} hasHoldings={(action?.holdings?.length ?? 0) > 0} />
+        <StanceBar
+          data={data}
+          action={action}
+          hasHoldings={(action?.holdings?.length ?? 0) > 0}
+          actionError={actionError}
+          onRetry={() => void loadAction()}
+        />
         <PositionStrip
           holdings={holdings}
           activeCode={focusCode}
@@ -591,7 +602,7 @@ export default function App() {
       {showWeights && <WeightPanel onClose={() => setShowWeights(false)} />}
       {showAdvisors && <AdvisorPanel onClose={() => setShowAdvisors(false)} />}
       {showReview && <ReviewPanel onClose={() => setShowReview(false)} />}
-      {showIvScan && <IvScanPage onClose={() => setShowIvScan(false)} />}
+      {showIvScan && <IvScanPage onClose={() => setShowIvScan(false)} initialDay={data.meta.trade_date} />}
       {showIvChart && <IvChartPage initialCode={ivChartCode} onClose={() => setShowIvChart(false)} />}
       {showHoldings && <HoldingsManager onClose={() => setShowHoldings(false)} />}
       {showAlertHistory && (

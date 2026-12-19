@@ -89,7 +89,7 @@ export function VerdictLedger({ onClose }: { onClose: () => void }) {
   const hit = stats?.hit_rate
 
   return (
-    <div ref={overlayRef} className="vl-overlay" role="dialog" aria-label="证伪档案">
+      <div ref={overlayRef} className="vl-overlay" role="dialog" aria-modal="true" aria-label="证伪档案">
       <div className="vl-panel">
         <header className="vl-head">
           <div>

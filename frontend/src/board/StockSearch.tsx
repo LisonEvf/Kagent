@@ -82,7 +82,7 @@ export function StockSearch({ initialQuery = '', onPick, onClose }: {
   }
 
   return (
-    <div ref={panelRef} className="searchwrap" role="dialog" aria-label="搜索标的">
+    <div ref={panelRef} className="searchwrap" role="dialog" aria-modal="true" aria-label="搜索标的">
         <div className="searchbar">
           <span className="mag"><IconSearch size={16} /></span>
           <input

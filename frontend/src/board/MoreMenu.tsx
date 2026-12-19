@@ -108,7 +108,13 @@ export function MoreMenu({ actions }: { actions: MoreActions }) {
       type="button"
       className="mm-item"
       role="menuitem"
-      onClick={() => { setOpen(false); fn() }}
+      onClick={() => {
+        // 先回到触发按钮，再开浮层：useDismiss 首次渲染时记录的
+        // previousFocus 就是它，Esc 关闭后焦点能回到“更多”而不是 body。
+        triggerRef.current?.focus()
+        setOpen(false)
+        fn()
+      }}
       title={hint}
     >
       <span className="mm-l">{label}</span>

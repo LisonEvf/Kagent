@@ -296,8 +296,11 @@ export function PhaseReport({ data, phase }: { data: Bootstrap; phase: PhaseKey 
           review={!!reviewKey}
         />
       )}
-      {reviewKey && !isSlotReview && (
-        <div className="sc-empty faint">「三档预案」不属于时段结论档案（只存档 6 个时段），此处不显示实时结论。</div>
+      {reviewKey === 'plan' && (
+        <div className="sc-empty faint">
+          16:30 · 三档预案：当前后端尚未产出结构化的「超预期 / 符合预期 / 低于预期」三档。
+          下面显示同一份 playbook 的明日观察位与验证清单，不拿它们冒充三档。
+        </div>
       )}
       {isSlotReview && archConcl === undefined && (
         <div className="sc-empty faint">读取该时段结论档案…</div>
@@ -379,7 +382,7 @@ export function PhaseReport({ data, phase }: { data: Bootstrap; phase: PhaseKey 
         </div>
       )}
 
-      {reviewKey && (
+      {reviewKey && reviewKey !== 'plan' && (
         <div className="phrep-targets wa-rev-arch" aria-label="该时段冻结的关注名单">
           <h5>
             该时段的关注名单
@@ -452,6 +455,22 @@ export function PhaseReport({ data, phase }: { data: Bootstrap; phase: PhaseKey 
                   stance: '观察', stance_reason: (w as { sector?: string }).sector ?? '观察池' } as unknown as TradePlan} />
             ))}
           </div>
+        </div>
+      )}
+
+      {reviewKey === 'plan' && (
+        <div className="phrep-targets">
+          {(action?.playbook?.next_day_plan?.length ?? 0) > 0 && (
+            <section className="xcard">
+              <header><b>明日预案原文</b><span className="faint">来自 playbook.next_day_plan</span></header>
+              <div className="xbody">
+                {action?.playbook?.next_day_plan?.map((line) => (
+                  <div className="planline-note" key={line}>{line.replace(/\*\*/g, '')}</div>
+                ))}
+              </div>
+            </section>
+          )}
+          <PhaseExtras data={data} phase="offhours" />
         </div>
       )}
 

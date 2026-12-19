@@ -109,7 +109,7 @@ export function TopBar({
       <span
         className="chip3 hot"
         data-topchip="position"
-        title={`结构基调 ${TONE_LABEL[market.tone] ?? market.tone} · 当前仓位 ${Math.round(risk.position_pct * 100)}% · 上限 ${Math.round(risk.position_cap * 100)}%`}
+        title={`结构基调 ${TONE_LABEL[market.tone] ?? market.tone} · 当前仓位 ${Math.round(risk.position_pct * 100)}% · 结构风控上限 ${Math.round(risk.position_cap * 100)}%（不是今日可用上限；今日上限见下方建议条）`}
       >
         仓位 <b>{Math.round(risk.position_pct * 100)}%</b> / {Math.round(risk.position_cap * 100)}%
       </span>

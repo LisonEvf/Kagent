@@ -72,7 +72,7 @@ export function VerificationPanel({
   return (
     <>
       <div className="backdrop" onClick={closeVerify} />
-      <aside className="drawer wide" role="dialog" aria-label="核验面板">
+      <aside className="drawer wide" role="dialog" aria-modal="true" aria-label="核验面板">
         <div className="vp-head">
           <div>
             <div className="nm">{verify.name || stock?.name || verify.code}</div>

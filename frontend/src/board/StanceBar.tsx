@@ -69,16 +69,40 @@ export function StanceBar({
   data,
   action,
   hasHoldings,
+  actionError,
+  onRetry,
 }: {
   data: Bootstrap
   action: ActionPayload | null
   hasHoldings: boolean
+  actionError?: string | null
+  onRetry?: () => void
 }) {
   const pb = action?.playbook
+  // action 还没回来时绝不能拿默认 CONFIRM_ONLY 冒充“今日建议”。
+  // 冷启动 /api/v2/action 实测可慢到 ~19s；旧代码在这段时间里显示
+  // “只确认不开新仓 / 上限 60%”，而真实结果是 NO_TRADE / 上限 0%。
+  if (!pb) {
+    return (
+      <div className="stancebar loading" role="status" aria-live="polite" aria-busy={!actionError}>
+        <span className="sttag">今日建议</span>
+        <b className="stword">{actionError ? '暂不可用' : '加载中…'}</b>
+        <span className="stline">
+          {actionError
+            ? '行动数据加载失败；数据回来之前不显示任何仓位建议。'
+            : '正在加载今日建议与仓位纪律…'}
+        </span>
+        <span className="grow" />
+        {actionError && onRetry && (
+          <button type="button" className="icobtn wide" onClick={onRetry}>重试</button>
+        )}
+      </div>
+    )
+  }
   const s = deriveStance(pb, hasHoldings)
   const used = data.risk?.position_pct ?? 0
-  const cap = pb?.max_total ?? data.risk?.position_cap ?? 0
-  const single = pb?.new_positions?.single_pct ?? 0
+  const cap = pb.max_total ?? data.risk?.position_cap ?? 0
+  const single = pb.new_positions?.single_pct ?? 0
   const pctUsed = Math.min(100, Math.round((used / Math.max(cap, 0.0001)) * 100))
 
   return (
@@ -93,10 +117,10 @@ export function StanceBar({
         <span className="k">仓位</span>
         <span className="bar"><i style={{ width: `${pctUsed}%` }} /></span>
         <b>{Math.round(used * 100)}%</b>
-        <span className="faint">/ 上限 {Math.round(cap * 100)}%</span>
+        <span className="faint" title="今日可用上限（playbook.max_total）；与顶栏的结构风控上限不是同一口径">/ 今日上限 {Math.round(cap * 100)}%</span>
       </span>
       <span className="stkv">单票 ≤{Math.round(single * 100)}%</span>
-      <span className="stkv">{pb?.can_open_new ? `最多开 ${pb.new_positions.count} 只` : '不新开'}</span>
+      <span className="stkv">{pb.can_open_new ? `最多开 ${pb.new_positions.count} 只` : '不新开'}</span>
     </div>
   )
 }

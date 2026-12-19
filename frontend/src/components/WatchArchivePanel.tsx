@@ -158,7 +158,7 @@ export function WatchArchivePanel({ onClose, onOpenStock }: {
   }
 
   return (
-    <div ref={overlayRef} className="vl-overlay" role="dialog" aria-label="关注档案">
+      <div ref={overlayRef} className="vl-overlay" role="dialog" aria-modal="true" aria-label="关注档案">
       <div className="vl-panel wa-panel">
         <header className="vl-head">
           <div>

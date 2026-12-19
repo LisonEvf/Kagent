@@ -103,6 +103,8 @@ interface UiState {
   // 行动台（交易计划 / 持仓）
   action: ActionPayload | null
   actionLoading: boolean
+  /** 取 action 失败的原因；null=无错误（首次加载中仍由 actionLoading 表示） */
+  actionError: string | null
   auction: AuctionPayload | null
   fills: FillsAnalysis | null
   fillsPreview: FillsResponse | null
@@ -199,6 +201,7 @@ export const useStore = create<UiState>((set, get) => ({
 
   action: null,
   actionLoading: false,
+  actionError: null,
   auction: null,
   fills: null,
   fillsPreview: null,
@@ -618,12 +621,18 @@ export const useStore = create<UiState>((set, get) => ({
   },
 
   async loadAction() {
-    set({ actionLoading: true })
+    // 多个调用点（mount / SSE pulse / 手动重试）并发时只发一个请求，避免后到的
+    // 旧响应覆盖新响应。
+    if (get().actionLoading) return
+    set({ actionLoading: true, actionError: null })
     try {
       const action = await api.action()
       set({ action, actionLoading: false })
-    } catch {
-      set({ actionLoading: false })
+    } catch (err) {
+      set({
+        actionLoading: false,
+        actionError: err instanceof Error ? err.message : String(err),
+      })
     }
   },
   async loadAuction() {
