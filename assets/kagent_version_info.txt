@@ -1,0 +1,32 @@
+# UTF-8; PyInstaller `version=` file for Kagent.exe.
+# Keep this in sync with kagent.__version__ (asserted by tests/test_desktop_packaging.py).
+VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers=(0, 1, 0, 0),
+    prodvers=(0, 1, 0, 0),
+    mask=0x3f,
+    flags=0x0,
+    OS=0x40004,
+    fileType=0x1,
+    subtype=0x0,
+    date=(0, 0)
+  ),
+  kids=[
+    StringFileInfo([
+      StringTable(
+        '080404B0',
+        [
+          StringStruct('CompanyName', 'Kagent'),
+          StringStruct('FileDescription', 'Kagent 交易复盘与盘中验证工作台'),
+          StringStruct('FileVersion', '0.1.0'),
+          StringStruct('InternalName', 'Kagent.exe'),
+          StringStruct('LegalCopyright', '仅供学习与研究，不构成投资建议'),
+          StringStruct('OriginalFilename', 'Kagent.exe'),
+          StringStruct('ProductName', 'Kagent'),
+          StringStruct('ProductVersion', '0.1.0'),
+        ]
+      )
+    ]),
+    VarFileInfo([VarStruct('Translation', [2052, 1200])])
+  ]
+)

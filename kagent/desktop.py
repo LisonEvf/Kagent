@@ -54,6 +54,9 @@ LOGGER = logging.getLogger("kagent.desktop")
 APP_TITLE = "Kagent"
 MIN_W, MIN_H = 1024, 640
 DEFAULT_W, DEFAULT_H = 1480, 920
+SINGLE_INSTANCE_MUTEX = r"Local\Kagent.Desktop.SingleInstance"
+# 保持命名 Mutex 句柄存活到进程退出；释放由 Windows 在进程结束时完成。
+_INSTANCE_MUTEX: list[int] = [0]
 
 # Win32 样式位
 GWL_STYLE = -16
@@ -73,6 +76,7 @@ SWP_NOSENDCHANGING = 0x0400
 
 REMOTE_URL_ENV = "KAGENT_REMOTE_URL"
 REMOTE_URL_FILE = "remote_url.txt"
+BACKEND_PORT_FILE = "backend_port.txt"
 
 
 def normalize_remote_url(raw: str | None) -> str | None:
@@ -140,6 +144,62 @@ def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
         return int(s.getsockname()[1])
+
+
+def _port_is_free(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        try:
+            s.bind(("127.0.0.1", port))
+            return True
+        except OSError:
+            return False
+
+
+def _choose_backend_port() -> int:
+    """选择本地后端端口：**首次随机、之后复用**。
+
+    仅换用持久 WebView profile 还不够：localStorage 的键是 origin（含端口），
+    每次启动随机端口 → 即使 profile 没丢，告警已读/折叠偏好也读不回来
+    （2026-12-19 实测：重启后同一 A-20261218-01 又自动弹）。
+    把首次选到的端口存到 app_root/backend_port.txt 并复用，origin 就稳定了。
+    被占用时顺延 1–10 个端口并更新文件；全部冲突才回退随机端口。
+    """
+    raw = os.environ.get("KAGENT_DESKTOP_PORT", "").strip()
+    if raw:
+        try:
+            port = int(raw)
+            if 1024 <= port <= 65535 and _port_is_free(port):
+                return port
+        except ValueError:
+            LOGGER.warning("KAGENT_DESKTOP_PORT 不是有效端口：%s", raw)
+
+    from kagent.paths import app_root
+
+    pf = app_root() / BACKEND_PORT_FILE
+    saved: int | None = None
+    try:
+        saved = int(pf.read_text(encoding="utf-8").strip())
+        if not (1024 <= saved <= 65535):
+            saved = None
+    except (OSError, ValueError):
+        saved = None
+
+    if saved is not None:
+        for candidate in range(saved, min(saved + 11, 65536)):
+            if _port_is_free(candidate):
+                if candidate != saved:
+                    try:
+                        pf.write_text(str(candidate), encoding="utf-8")
+                    except OSError:
+                        pass
+                return candidate
+
+    port = _free_port()
+    try:
+        pf.write_text(str(port), encoding="utf-8")
+    except OSError:
+        LOGGER.warning("保存本地端口失败（下次 origin 可能变化）", exc_info=True)
+    return port
 
 
 def start_backend(port: int, ready: threading.Event, log_path: Path) -> threading.Thread:
@@ -525,6 +585,75 @@ def _version() -> str:
         return "0.1.0"
 
 
+def _acquire_single_instance(name: str = SINGLE_INSTANCE_MUTEX) -> bool:
+    """Windows 命名互斥体：已有实例时返回 False。
+
+    没有它时双击两次会起两套本地后端 + 两套 APScheduler，共用同一个
+    ``%LOCALAPPDATA%/Kagent/data``；实测两个 ``/health`` 都 200，存在并发写
+    持仓/快照和重复 LLM 调用的风险。
+    """
+    if os.name != "nt":
+        return True
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        create = kernel32.CreateMutexW
+        create.argtypes = [ctypes.c_void_p, ctypes.wintypes.BOOL, ctypes.wintypes.LPCWSTR]
+        create.restype = ctypes.wintypes.HANDLE
+        kernel32.CloseHandle.argtypes = [ctypes.wintypes.HANDLE]
+        kernel32.CloseHandle.restype = ctypes.wintypes.BOOL
+        handle = create(None, False, name)
+        err = ctypes.get_last_error()
+        if not handle:
+            # 锁本身失败不应把用户挡在门外；记录后退化为旧行为。
+            LOGGER.warning("CreateMutexW failed: %s", ctypes.WinError(err))
+            return True
+        if err == 183:  # ERROR_ALREADY_EXISTS
+            kernel32.CloseHandle(handle)
+            return False
+        _INSTANCE_MUTEX[0] = int(handle)
+        return True
+    except Exception:  # noqa: BLE001 - 单实例增强失败不阻断启动
+        LOGGER.warning("single-instance check failed", exc_info=True)
+        return True
+
+
+def _activate_existing_window() -> bool:
+    """把已有主窗口恢复到前台（二次启动时用）。"""
+    if os.name != "nt":
+        return False
+    try:
+        user32 = ctypes.windll.user32
+        user32.FindWindowW.argtypes = [ctypes.wintypes.LPCWSTR, ctypes.wintypes.LPCWSTR]
+        user32.FindWindowW.restype = ctypes.wintypes.HWND
+        hwnd = user32.FindWindowW(None, APP_TITLE)
+        if not hwnd:
+            return False
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        else:
+            user32.ShowWindow(hwnd, 5)  # SW_SHOW
+        user32.SetForegroundWindow(hwnd)
+        return True
+    except Exception:  # noqa: BLE001
+        LOGGER.warning("activate existing window failed", exc_info=True)
+        return False
+
+
+def _webview_storage_path() -> Path:
+    """WebView2 的持久 profile 目录。
+
+    旧实现没有传 ``storage_path`` 且 private_mode 默认 True：pywebview 每次
+    启动新建 %TEMP%\\tmpXXXX 并在退出时清理；但本应用的关闭路径是
+    ``os._exit(0)``，会跳过 atexit，于是每次启动都残留 3–30MB 的临时 profile，
+    localStorage（告警已读/历史）也跨重启全丢。
+    """
+    from kagent.paths import app_root
+
+    p = app_root() / "webview"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
 # ---------------------------------------------------------------- 入口
 
 
@@ -558,6 +687,12 @@ def main(argv: list[str] | None = None) -> int:
     _setup_logging(log_path)
     LOGGER.info("Kagent desktop starting (frozen=%s, log=%s)", getattr(sys, "frozen", False),
                 log_path)
+
+    if not _acquire_single_instance():
+        LOGGER.info("another Kagent instance is already running; activating existing window")
+        if not _activate_existing_window():
+            LOGGER.info("existing window not found yet (it may still be starting)")
+        return 0
 
     try:
         import webview
@@ -604,7 +739,7 @@ def main(argv: list[str] | None = None) -> int:
             pass
         return 4
 
-    port = _free_port()
+    port = _choose_backend_port()
     ready = threading.Event()
     start_backend(port, ready, log_path)
     # 本地 agent 启动 + 行情预热可能花一点时间；窗口先出来，加载态由前端负责
@@ -650,7 +785,14 @@ def main(argv: list[str] | None = None) -> int:
     threading.Thread(target=_on_shown, name="kagent-hwnd", daemon=True).start()
 
     # 关闭即退出：本地 agent 线程全是 daemon，窗口关闭就不会留下孤儿进程
-    webview.start(gui="edgechromium" if _has_edge() else None, debug=debug)
+    # private_mode=False + 固定 storage_path：告警已读/历史等 localStorage
+    # 跨重启保留；也不再每次启动在 %TEMP% 留下一份 WebView profile。
+    webview.start(
+        gui="edgechromium" if _has_edge() else None,
+        debug=debug,
+        private_mode=False,
+        storage_path=str(_webview_storage_path()),
+    )
     LOGGER.info("webview.start returned, exiting")
     os._exit(0)  # 不跑 atexit：pywebview 的窗口消息循环已经结束
     return 0

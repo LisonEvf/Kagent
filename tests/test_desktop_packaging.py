@@ -351,3 +351,105 @@ def test_no_data_paths_derived_from_dunder_file():
     assert not offenders, "仍有 __file__ 推导的数据路径（冻结后会写进安装目录）：\n" + "\n".join(
         offenders
     )
+
+
+def test_packaged_runtime_deps_are_not_excluded():
+    """分时/区间通道/量能结构的运行期依赖不能进打包黑名单。
+
+    2026-12-19 发布前遍历：kagent.spec 把 numpy/pandas/pyarrow 当可选库排除，
+    源码 pytest 全绿，真 exe 却让区间扫描/分钟复盘/量能结构/多日推演全部
+    ModuleNotFoundError。这里把「包里需要」和「excludes 不排」钉死。
+    """
+    import ast
+    import tomllib
+
+    root = paths.REPO_ROOT
+    required = {"numpy", "pandas", "pyarrow"}
+    spec_tree = ast.parse((root / "kagent.spec").read_text(encoding="utf-8"))
+    optional_libs: list[str] = []
+    for node in spec_tree.body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "_OPTIONAL_LIBS" for t in node.targets
+        ):
+            optional_libs = list(ast.literal_eval(node.value))
+            break
+    assert not (required & set(optional_libs)), (
+        f"运行期依赖被 kagent.spec 排除了：{sorted(required & set(optional_libs))}"
+    )
+
+    meta = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    deps = [d.lower() for d in meta["project"]["dependencies"]]
+    for lib in required:
+        assert any(d.startswith(lib) for d in deps), f"pyproject 未声明运行期依赖 {lib}"
+
+
+def test_windows_version_resource_matches_package_version():
+    """exe 的 FileVersion/ProductVersion 必须跟 kagent.__version__ 同源不漂移。"""
+    from kagent import __version__ as version
+
+    text = (paths.REPO_ROOT / "assets" / "kagent_version_info.txt").read_text(encoding="utf-8")
+    assert f"StringStruct('FileVersion', '{version}')" in text
+    assert f"StringStruct('ProductVersion', '{version}')" in text
+    parts = tuple(int(x) for x in version.split(".")) + (0, 0)
+    assert f"filevers=({parts[0]}, {parts[1]}, {parts[2]}, {parts[3]})" in text
+
+
+def test_webview_storage_path_is_persistent_under_app_root(tmp_path, monkeypatch):
+    """WebView profile 必须固定落盘；旧实现用 private tmp profile + os._exit 泄漏。"""
+    import sys
+
+    from kagent import desktop
+
+    with monkeypatch.context() as m:
+        m.setenv("LOCALAPPDATA", str(tmp_path))
+        m.setattr(sys, "frozen", True, raising=False)
+        p = desktop._webview_storage_path()
+    assert p == tmp_path / "Kagent" / "webview"
+    assert p.is_dir()
+
+
+def test_backend_port_is_reused_for_stable_origin(tmp_path, monkeypatch):
+    """localStorage 以 origin（含端口）隔离：首启端口要落盘，下次复用。"""
+    import sys
+
+    from kagent import desktop
+
+    with monkeypatch.context() as m:
+        m.setenv("LOCALAPPDATA", str(tmp_path))
+        m.delenv("KAGENT_DESKTOP_PORT", raising=False)
+        m.setattr(sys, "frozen", True, raising=False)
+        root = tmp_path / "Kagent"
+        root.mkdir()
+        (root / desktop.BACKEND_PORT_FILE).write_text("54321", encoding="utf-8")
+        m.setattr(desktop, "_port_is_free", lambda p: p == 54321)
+        assert desktop._choose_backend_port() == 54321
+        assert (root / desktop.BACKEND_PORT_FILE).read_text(encoding="utf-8") == "54321"
+        # 被占用时顺延，并更新端口文件，下次继续复用新端口。
+        m.setattr(desktop, "_port_is_free", lambda p: p == 54322)
+        assert desktop._choose_backend_port() == 54322
+        assert (root / desktop.BACKEND_PORT_FILE).read_text(encoding="utf-8") == "54322"
+
+
+def test_single_instance_mutex_rejects_second_instance():
+    """同一命名互斥体第二次 GetLastError=ERROR_ALREADY_EXISTS → 拒绝第二实例。"""
+    import ctypes
+    import os
+    import time
+
+    import pytest
+
+    if os.name != "nt":
+        pytest.skip("Windows only")
+    from kagent import desktop
+
+    name = f"Local\\Kagent.Test.{os.getpid()}.{time.time_ns()}"
+    handle = 0
+    try:
+        assert desktop._acquire_single_instance(name) is True
+        handle = desktop._INSTANCE_MUTEX[0]
+        assert handle
+        assert desktop._acquire_single_instance(name) is False
+    finally:
+        if handle:
+            ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(handle))
+        desktop._INSTANCE_MUTEX[0] = 0

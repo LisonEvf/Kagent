@@ -31,6 +31,12 @@ dependencies = [
     "python-dotenv",
     # 云网关管理台：CPU / 内存 / 进程负载（缺失时代码会降级，不影响主服务）
     "psutil>=5.9",
+    # 分时/区间通道/量能结构/筹码的实际运行期依赖（不是可选包）：
+    # kagent/ivchannel/*、kagent/live/api_iv_chart.py、volume_structure.py、
+    # minute_review.py 会直接 import 它们。冻结打包也必须带上。
+    "numpy>=2.0",
+    "pandas>=2.2",
+    "pyarrow>=16.0",
 ]
 
 [project.optional-dependencies]

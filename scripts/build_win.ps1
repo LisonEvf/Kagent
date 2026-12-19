@@ -148,6 +148,18 @@ $dll = Get-ChildItem $DistOut -Recurse -Filter 'Microsoft.Web.WebView2.Core.dll'
 if ($dll) { Write-Ok "WebView2 绑定已随包（$($dll.Name)）" }
 else { Write-Warn '未找到 WebView2 绑定 DLL，窗口可能起不来（检查 pywebview 是否装对）' }
 
+# ④ 分时/区间通道/量能结构/多日推演的运行期依赖必须真的在包里。
+#    2026-12-19 遍历：kagent.spec 曾把 numpy/pandas/pyarrow 当“可选库”排除，
+#    源码测试全绿，但真 exe 的区间扫描/分钟复盘/量能结构全部 ModuleNotFoundError。
+#    只查目录存在也比等发布后用户点开才发现好。
+foreach ($dep in @('numpy', 'pandas', 'pyarrow')) {
+    $depPath = Join-Path $DistOut "_internal\$dep"
+    if (-not (Test-Path $depPath)) {
+        throw "运行期依赖未进包：_internal\$dep（检查 kagent.spec 的 excludes 与 hiddenimports）"
+    }
+    Write-Ok "$dep 已随包（_internal\$dep）"
+}
+
 $sizeMb = [math]::Round((Get-ChildItem $DistOut -Recurse -File | Measure-Object Length -Sum).Sum / 1MB, 1)
 Write-Ok "产物大小：$sizeMb MB"
 

@@ -96,6 +96,12 @@ fixtures = ROOT / "data" / "fixtures"
 if fixtures.is_dir():
     datas.append((str(fixtures), "data/fixtures"))
 
+# 全称映射：行情简称在除权日会变成 XD贵州茅（且被截短），搜索「贵州茅台」要靠
+# 这份 5585 条的 600519→贵州茅台 别名表；体积 ~140KB，随包可忽略。
+stock_names = ROOT / "data" / "history" / "names.json"
+if stock_names.is_file():
+    datas.append((str(stock_names), "data/history"))
+
 # ─────────────────────────────────────────── 一次性收集（含子模块 + 数据 + 二进制）
 # pywebview：自带 Microsoft.Web.WebView2.Core.dll / WebView2Loader.dll，必须整包收
 pywebview_datas, pywebview_bins, pywebview_hidden = collect_all("webview")
@@ -143,19 +149,25 @@ excludes = [
 ]
 
 # 科学计算 / AI 全家桶：本机全局 Python 里装着 torch、transformers、scikit-learn、
-# sympy、pyarrow、llvmlite、numba…（供别的项目用），而 Kagent 的源码**一处都不导入**
-# （kagent/analysis/coupling.py 甚至明写「手动实现 Pearson，不依赖 numpy/scipy」）。
+# sympy、llvmlite、numba…（供别的项目用），而 Kagent 的源码不导入它们。
 #
 # 但它们的元数据/钩子会在包里被间接拉起：PyInstaller 的 numpy/scipy/pandas 钩子和
 # 若干第三方包的可选依赖探测，能顺着把 torch 整棵树拖进来——实测首次打包 5.5 GB，
 # 其中 torch 就占 4.6 GB。这类"装在本机 ≠ 本应用依赖"的包必须显式黑名单，
 # 否则产物体积完全取决于开发者机器的环境。
+#
+# ⚠️ numpy / pandas / pyarrow 是**运行期必需**，不是可选包：
+#   - kagent/live/volume_structure.py 顶层 import numpy；
+#   - kagent/ivchannel/* 与 kagent/live/minute_review.py import pandas；
+#   - api_iv_chart / api_iv / snapshot 用 pyarrow 读本地分钟 parquet。
+# 2026-12-19 发布前遍历实测：把它们排在这里会让冻结 exe 的区间扫描、分钟复盘、
+# 量能结构、多日推演全部因 ModuleNotFoundError 不可用。源码环境能跑 ≠ 冻结包能跑。
 _OPTIONAL_LIBS = [
     "torch", "torchvision", "torchaudio", "tensorflow", "jax", "jaxlib",
     "transformers", "diffusers", "accelerate", "peft", "sentencepiece", "tokenizers",
     "sklearn", "scikit_learn", "sympy", "networkx", "numba", "llvmlite",
-    "pyarrow", "polars", "av", "tables", "h5py", "matplotlib", "seaborn",
-    "numpy", "pandas", "scipy", "statsmodels",
+    "polars", "av", "tables", "h5py", "matplotlib", "seaborn",
+    "scipy", "statsmodels",
     "notebook", "jupyter", "jupyter_core", "nbformat", "ipykernel",
     "huggingface_hub", "safetensors", "datasets", "xgboost", "lightgbm", "catboost",
 ]
@@ -195,6 +207,8 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     icon=str(ROOT / "assets" / "kagent.ico"),
+    # Windows 文件属性里的版本/产品名/描述（此前均为空；发布物不能没有版本身份）
+    version=str(ROOT / "assets" / "kagent_version_info.txt"),
 )
 
 coll = COLLECT(

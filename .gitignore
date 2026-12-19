@@ -60,3 +60,5 @@ data/regime_stability.json
 # 开发态桌面壳在本机生成的机器码 / 远程地址（真实安装写 %LOCALAPPDATA%/Kagent）
 /machine.json
 /remote_url.txt
+/backend_port.txt
+/webview/
