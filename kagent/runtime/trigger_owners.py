@@ -64,6 +64,7 @@ OWNERS: dict[str, dict] = {
     "t_window": {"owner": "scheduler", "what": "做 T 窗口（14:00）：持仓触达统计"},
     "t_window_stop": {"owner": "scheduler", "what": "做 T 窗口收盘（14:57）：窗口关闭留痕"},
     "journal": {"owner": "scheduler", "what": "收盘 journal → run_day 闭环（15:00）"},
+    "iv_scan": {"owner": "scheduler", "what": "区间扫描：按区间边界跑全市场量价规则并落库"},
     # ---- 在线看板（按秒、只在有人看时才有意义）----
     "snapshot_refresh": {"owner": "pulse", "what": "全 A 快照刷新 + 缓存"},
     "alert_eval": {"owner": "pulse", "what": "盘中告警评估（止损/MA20/做T偏离/宽度）"},
