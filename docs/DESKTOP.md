@@ -85,7 +85,9 @@ Sub2API 不可达时窗口照常起，LLM 调用会失败、账户弹窗报无�
 
 - 冻结态：`%LOCALAPPDATA%\Kagent\data\`（`kagent/paths.py::data_root()`）；
   `data_root()` 按 Windows 用户隔离，**不再有云端 share**。`machine.json`、
-  `remote_url.txt`、`logs\` 在 `%LOCALAPPDATA%\Kagent\` 上层。
+  `remote_url.txt`、`logs\`、`webview\`、`backend_port.txt` 在 `%LOCALAPPDATA%\Kagent\` 上层。
+  `webview\EBWebView\` 是持久 WebView profile（localStorage 告警已读/折叠偏好落这里）；
+  `backend_port.txt` 记住首启选到的本地后端端口，让下次启动仍是同一 origin。
 - 源码态：仓库 `data/`。可用 `KAGENT_DATA_DIR` / `KAGENT_DATA_ROOT` 指到临时目录做 e2e。
 - 个人状态：`settings/holdings.json`、`fills.json`、`watchlist.json`、
   `settings/pool*`、`settings/llm.json`、归档 / 复盘 / memory 等，全部只在本机。
@@ -227,3 +229,34 @@ pointerdown（指针在顶栏矩形内，非按钮/链接）
 | `Kagent-win64.zip` | 60,038,377 bytes；sha256 `EDDAA5B0E16E57D71066F330C1D52CD314697885D04EBB04CCFBF2DBFAB2F2CB` |
 | 构建命令 | `python -m PyInstaller --noconfirm --clean --distpath dist\_Kagent_client_new kagent.spec` → 清空旧 `dist\Kagent` 子项后拷回 → `Compress-Archive` |
 | 冒烟 | 真 Sub2API + 真 exe：心跳 200、`/v1/kagent/telemetry` 上报后管理端「行情监控」显示在线设备 1 / 请求 58 / 成功率 100% / 平均 1370ms / P95 10049ms；`/v1/kagent/redeem` 用管理员生成的 10 USD 兑换码，账户 50→60；Kagent「账户与余额→兑换码」再兑 10 USD，60→70 并显示「已到账 $10.00」。`vue-tsc` / `vite build`、Kagent `npm test` 32、相关 pytest 21、Go `go build ./...` 与 kagentmonitor/handler/middleware 单测通过 |
+
+### 2026-12-19 发布前遍历修补
+
+- **打包运行期依赖**：不再把 `numpy / pandas / pyarrow` 列入 `kagent.spec` 的 excludes，
+  并补进 `pyproject` 运行期依赖；`build_win.ps1` 在 PyInstaller 后检查三者在
+  `_internal` 里确实存在。此前冻结 exe 的区间扫描 / 分钟复盘 / 量能结构 /
+  多日推演全部 `No module named 'pandas'`。
+- **冷启动建议加载态**：`action` 未回来时 `StanceBar` 显示「加载中…」/失败可重试，
+  不再用 `deriveStance(undefined)` 冒充「只确认不开新仓 / 上限 60%」。action 请求
+  改用 60s 预算（首算实测 ~20–28s，默认 20s 正好会被 abort）。
+- **WebView 存储与端口**：`private_mode=False` + 固定 `storage_path`，本地端口首次
+  随机、之后复用（`backend_port.txt`），localStorage（告警已读/历史、折叠偏好）
+  跨重启保留；不再在 `%TEMP%` 每次泄漏一个 `tmp*/EBWebView` profile。
+- **单实例**：`Local\Kagent.Desktop.SingleInstance` 命名 Mutex，二次启动唤起已有
+  窗口并退出，不再出现两个本地后端共用同一数据目录。
+- **Esc / 键盘可达性**：个股页按 Esc 只关顶层弹窗/菜单，不再连带退出个股；
+  更多菜单弹层关闭后焦点回到触发按钮；使用 `useDismiss` 的浮层统一加
+  `aria-modal`、打开时送焦点、Tab 焦点圈定在浮层内。
+- **其它**：区间扫描默认按 `meta.trade_date`（不再周末默认今天）；搜索支持
+  `XD/XR/DR` 简称与全称表（`names.json` 随包），`贵州茅台` 可命中 600519；
+  16:30 三档预案节点展示 `playbook.next_day_plan` / 明日观察位 / 验证要点，
+  并如实标注结构化三档尚未产出；回补提示等后台状态而非直接说「已启动」；
+  `iv_scan` 补进 trigger owners；exe 写版本资源；成功构建（未签名）。
+
+| 项 | 值 |
+|---|---|
+| 构建时间 | 2026-12-19 02:10（工作区基于 `9ff9b9d` + 发布前修复） |
+| `Kagent.exe` 大小 / sha256 | 34,446,802 bytes / `578887c36e5a2c721198a6cecfdc3b7d826912262473338743138c1939942fac` |
+| `dist/Kagent` 大小 | 221.08 MB（新增 numpy/pandas/pyarrow ~133MB） |
+| `Kagent-win64.zip` | 112,766,857 bytes；sha256 `90893bdc56f6c2cca56c5c5bdf9dd3426b7e2b81324b5b8bcaa9038cf5215278` |
+| 文件版本 | 0.1.0；FileDescription / ProductName / CompanyName 已写入；**Authenticode 仍未签名** |
