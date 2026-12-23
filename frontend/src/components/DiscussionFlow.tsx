@@ -79,6 +79,12 @@ export function DiscussionFlow({
         </div>
       )}
 
+      {discussion.some((m) => m.simulated) && (
+        <div className="feed-simnote" role="note">
+          规则情景推演：由当前快照模板生成，不是历史发言，也不是实时 LLM 讨论。
+        </div>
+      )}
+
       <div className="feed-filters">
         {FILTERS.map((f) => (
           <button key={f.id} className={`fchip ${filter === f.id ? 'on' : ''}`}

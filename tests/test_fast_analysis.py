@@ -81,6 +81,69 @@ def test_template_analysis_for_every_phase():
     assert analyst.latest("AUCTION")["phase"] == "AUCTION"
 
 
+def test_preopen_no_quote_is_data_not_ready_not_crash():
+    """盘前无报价（n=0 / up_ratio=None / 指数 chg=None）不能 TypeError，
+    也不能把 0 家/0% 当事实；应明确“数据未就绪”。"""
+    snap = make_snapshot()
+    snap["breadth"].update({"n": 0, "up": 0, "down": 0, "limit_up": 0,
+                            "limit_down": 0, "up_ratio": None, "median": None})
+    snap["liquidity"].update({"amount_yi": None, "ratio": None})
+    snap["structure"] = {"type": "未知"}
+    for x in snap["indexes"]:
+        x["chg"] = None
+        x["no_quote"] = True
+    a = PhaseAnalyst(OfflineProvider()).analyze(
+        "AUCTION", snap, {"t": "09:20:00", "indexes": [{"code": "399006", "chg": None}]})
+    assert a["data_ready"] is False
+    assert a["confidence"] == 0.0
+    assert "数据未就绪" in a["headline"]
+    text = " ".join([a["headline"], a["view"], *a["evidence"]])
+    assert "0%" not in text and "0.00%" not in text
+    assert "涨停 0 家" not in text
+
+
+def test_open30_static_full_day_ratio_is_not_used_as_intraday_direction():
+    """0.17x 是“累计/全天均”，不能据此说量能不足或涨停未扩张（本次 P0）。"""
+    snap = make_snapshot()
+    snap["breadth"].update({"limit_up": 24, "limit_down": 12, "up_ratio": 0.31,
+                            "fail_rate": 0.25})
+    snap["liquidity"] = {"amount_yi": 2405.0, "ratio": 0.17,
+                         "state": "CONTRACTING"}
+    snap["structure"] = {"type": "撤退"}
+    a = PhaseAnalyst(OfflineProvider()).analyze("OPEN_VERIFY", snap)
+    joined = " ".join([a["headline"], a["view"], *a["evidence"]])
+    assert "涨停未扩张" not in joined
+    assert "量能不足" not in joined
+    assert "持仓减半" not in joined
+    assert "未做同时点归一" in joined or "非同时点" in joined
+    assert a["data_ready"] is True
+
+
+def test_open30_uses_same_time_ratio_when_present():
+    snap = make_snapshot()
+    snap["breadth"].update({"limit_up": 24, "limit_down": 12, "up_ratio": 0.31,
+                            "fail_rate": 0.25})
+    snap["liquidity"] = {"amount_yi": 2405.0, "ratio": 0.17,
+                         "ratio_same_time": 0.91, "state": "NEUTRAL"}
+    snap["structure"] = {"type": "撤退"}
+    a = PhaseAnalyst(OfflineProvider()).analyze("OPEN_VERIFY", snap)
+    assert "同时点量能 0.91x" in a["headline"]
+    assert "同时点量能 0.91x" in a["view"]
+
+
+def test_auction_with_none_index_chg_and_valid_breadth_does_not_crash():
+    """有效宽度 + 无报价指数：显示待开盘占位，不做 :+.2f 的 None 格式化。"""
+    snap = make_snapshot()
+    for x in snap["indexes"]:
+        x["chg"] = None
+    a = PhaseAnalyst(OfflineProvider()).analyze(
+        "AUCTION", snap, {"t": "09:20:00", "indexes": [{"code": "399006", "chg": None}]})
+    joined = " ".join([a["headline"], a["view"], *a["evidence"]])
+    assert a["data_ready"] is True
+    assert "待开盘" in joined
+    assert "None" not in joined and "nan" not in joined
+
+
 def test_due_respects_min_interval():
     snap = make_snapshot()
     analyst = PhaseAnalyst(OfflineProvider())

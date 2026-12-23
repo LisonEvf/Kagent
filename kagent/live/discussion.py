@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from kagent.live.service import next_trading_day
+from kagent.live.service import next_phase_check, next_trading_day
 
 ROLE_KEY = {
     "ReviewAgent": "review",
@@ -41,6 +41,8 @@ def _m(seq: int, date: str, agent: str, role: str, time: str, text: str, **kw) -
         "tone": kw.get("tone", "normal"),
         "card_id": kw.get("card_id"),
         "tag": kw.get("tag", ""),
+        # 这是规则模板生成的情景推演，不是历史落库的真实发言，也不是实时 LLM 讨论。
+        "simulated": True,
     }
 
 
@@ -77,6 +79,7 @@ def build_discussion(snap: dict, cards: list[dict], now: datetime | None = None)
     _kc_txt = (f"{kc['chg']:+.2f}%" if kc.get("chg") is not None else "待开盘")
     ratio = liq["ratio"]
     nxt = next_trading_day()
+    next_check = next_phase_check(now)
     j1, j2 = (cards[0] if cards else {}), (cards[1] if len(cards) > 1 else {})
     j3 = cards[2] if len(cards) > 2 else {}
     j4 = cards[3] if len(cards) > 3 else {}
@@ -88,14 +91,14 @@ def build_discussion(snap: dict, cards: list[dict], now: datetime | None = None)
            f"（占 {b['limit_up_ratio']:.1%}），中位数 {b['median']:+.2f}%。"
            f"规则引擎判定：{snap['structure']['type']}，理由是 {'；'.join(snap['structure']['reasons'])}。"
            f"我先挂一条判断：{j1.get('title', '')}，置信度 {j1.get('confidence', 0):.2f}。挂起不等于成立，"
-           f"等 {nxt} 竞价验证。",
+           "等下一步盘中验证点逐项确认。",
            refs=[{"label": "涨停家数", "value": f"{b['limit_up']} 家", "field": "breadth.limit_up"},
                  {"label": "上涨占比", "value": f"{b['up_ratio']:.1%}", "field": "breadth.up_ratio"},
             {"label": "科创50", "value": (f"{kc['chg']:+.2f}%" if kc.get("chg") is not None else "待开盘"), "field": "indexes.科创50.chg"}],
            card_id=j1.get("id"), tag="结构参考"),
         _m(2, date, "FlowAgent", "资金", t[1],
            f"资金口径交叉：两市成交 {liq['amount_yi']:,.0f} 亿（{ratio:.2f}x 五日均），"
-           f"主力净流入合计 {liq['main_net_yi']:+.1f} 亿。这是增量不是存量搬家，"
+           f"主力净流入合计 {liq['main_net_yi']:+.1f} 亿。"
            f"所以我把「流动性」判断挂起为 {j3.get('title', '')}，置信度 {j3.get('confidence', 0):.2f}。"
            f"提醒：资金只做交叉验证，不进任何触发条件。",
            refs=[{"label": "两市成交", "value": f"{liq['amount_yi']:,.0f} 亿", "field": "liquidity.amount_yi"},
@@ -109,17 +112,17 @@ def build_discussion(snap: dict, cards: list[dict], now: datetime | None = None)
            card_id=j4.get("id"), tag="双维度待满足"),
         _m(4, date, "RiskAgent", "风控", t[3],
            f"风控提醒：涨停 {b['limit_up']} 家 + 上涨占比 {b['up_ratio']:.0%} + 量能 {ratio:.2f}x，"
-           f"这是情绪高潮的宽度，不是起点。我把「{j2.get('title', '')}」挂起，置信度 "
-           f"{j2.get('confidence', 0):.2f}。仓位上限 60%，不允许满仓过夜。",
+           f"当前结构「{snap['structure']['type']}」。我把「{j2.get('title', '')}」挂起，置信度 "
+           f"{j2.get('confidence', 0):.2f}。仓位上限以当日 playbook / 风控规则为准。",
            refs=[{"label": "中位涨幅", "value": f"{b['median']:+.2f}%", "field": "breadth.median"},
                  {"label": "规则", "value": "R_RISK_03 仓位上限", "field": "rules.R_RISK_03"}],
            card_id=j2.get("id"), tone="warn", tag="仓位上限"),
         _m(5, date, "PlanAgent", "预案", t[4],
            f"@ReviewAgent 采纳你的抱团假设，但不完全采纳风控的降档。预案分三档："
-           f"竞价 {concept} 高开 ≥50% 且 {lead['name']} 溢价 ≥2% → 持股不动、只加观察池核心；"
+           f"竞价 {concept} 高开 ≥50% 且 {lead['name']} 溢价 ≥2% → 不抢跑、只按已确认的计划执行；"
            f"高开 40–50% → 严格按池子执行、不扩池；<40% → 放弃开仓。"
            f"我把分歧写进预案：只要竞价量 ≥1.2x，就不提前降档。",
-           refs=[{"label": "预案", "value": "三档 · 观察池 6 只", "field": "plan.scenarios"},
+           refs=[{"label": "预案", "value": "三档 · 观察池", "field": "plan.scenarios"},
                   {"label": "情绪龙头", "value": f"{lead['name']} {lead['chg']:+.2f}%",
                    "field": "market_emotion_leaders[0]"}],
            at=["ReviewAgent", "RiskAgent"], card_id=j1.get("id"), tag="预案待确认"),
@@ -136,9 +139,9 @@ def build_discussion(snap: dict, cards: list[dict], now: datetime | None = None)
            at=["RiskAgent"], tag="已修订"),
         _m(8, date, "JournalAgent", "日志", t[7],
            f"今日挂起 {len(cards)} 条判断，全部带 when/why/how 证据与证伪条件；"
-           f"下一验证节点 {nxt} 09:15 竞价。偏差库今日 0 条（无持仓、无执行）。",
+           f"下一验证节点 {next_check}。偏差库今日 0 条（无持仓、无执行）。",
            refs=[{"label": "挂起", "value": f"{len(cards)} 条", "field": "judgements"},
-                 {"label": "下一节点", "value": f"{nxt} 09:15", "field": "verification.next_check"}],
+                 {"label": "下一节点", "value": next_check, "field": "verification.next_check"}],
            tag="留痕"),
     ]
     return msgs

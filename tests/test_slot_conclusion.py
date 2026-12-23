@@ -160,6 +160,32 @@ def test_slot_specific_line_uses_live_facts():
     assert any("尾盘" in x for x in c3["do"])
 
 
+def test_open30_empty_holdings_never_says_reduce_position():
+    """空仓时不能一边写“当前空仓”，一边写“先减仓”。"""
+    c = sc.build(_payload(holdings=[]), _market(), slot="open30", now=_t(9, 45))
+    do = "\n".join(c["do"])
+    assert "当前空仓" in do
+    assert "先减仓" not in do
+    assert "停止开新仓" in do
+
+
+def test_open30_with_holdings_still_says_reduce():
+    holdings = [{"code": "300308", "name": "中际旭创", "action": "持有",
+                 "reason": "浮盈", "stop": 480.0}]
+    c = sc.build(_payload(holdings=holdings), _market(), slot="open30", now=_t(9, 45))
+    assert any("先减仓" in x for x in c["do"])
+
+
+def test_intraday_static_ratio_is_not_labeled_shrink_or_given_impossible_target():
+    """0.17x 是累计/全天均时，标题/依据不能叫缩量。"""
+    c = sc.build(_payload(), _market(liquidity={"ratio": 0.17, "amount_yi": 2405}),
+                 slot="open30", now=_t(9, 45))
+    assert "缩量" not in c["headline"]
+    by = {b["k"]: b for b in c["basis"]}
+    assert by["量能"]["v"] == "0.17x"
+    assert "非同时点" in by["量能"]["note"] and "缩量" not in by["量能"]["note"]
+
+
 @pytest.mark.parametrize("action,tone", [
     ("OPEN", "attack"), ("SMALL", "probe"), ("CONFIRM_ONLY", "confirm"),
     ("HOLD_ONLY", "hold"), ("NO_TRADE", "none"),

@@ -189,7 +189,8 @@ function WindowChecklist({ action, phase }: { action: ActionPayload | null; phas
 function PlansPanel({ action }: { action: ActionPayload | null }) {
   const plans = action?.plans ?? []
   // 动作条说"不能开新仓"时，计划只能是观察位，不能摆成买入指令
-  const canOpenNow = action?.playbook?.can_open_new !== false
+  // 未知/加载中按“不可开仓”，不能让 NO_TRADE 的观察位显示成明日计划。
+  const canOpenNow = action?.playbook?.can_open_new === true
   return (
     <Card
       title={canOpenNow ? '明日计划' : '明日观察位'}
@@ -208,8 +209,9 @@ function PlansPanel({ action }: { action: ActionPayload | null }) {
             title="盈亏比 =（目标−买点中值）/（买点中值−止损），低于 1.5 不值得做">
             {p.rr != null ? p.rr.toFixed(1) : '—'}
           </span>
-          <span className="faint">仓 {Math.round((p.size?.pct ?? 0) * 100)}%</span>
-          {!canOpenNow && <span className="tag3 warn" title="动作条判定不可开新仓，这里只是回调观察位">观察</span>}
+          {canOpenNow
+            ? <span className="faint">仓 {Math.round((p.size?.pct ?? 0) * 100)}%</span>
+            : <span className="tag3 warn" title="动作条判定不可开新仓，这里只是回调观察位">仅观察</span>}
         </div>
       ))}
       {!canOpenNow && plans.length > 0 && (

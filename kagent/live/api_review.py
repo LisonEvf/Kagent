@@ -42,6 +42,9 @@ def review_source_snapshot(data: dict) -> dict:
         "liquidity": market.get("liquidity") or {},
         "structure": market.get("structure") or {},
         "theme_lines": market.get("theme_lines") or {},
+        # W4 四维必须跟今日一起对比。此前漏传后 today.market_read 恒为 {}，
+        # 结果 5 个维度全部被标为不可比，_insight 却仍可能输出“无显著变化”。
+        "market_read": market.get("market_read") or {},
     }
 
 
@@ -65,15 +68,26 @@ def settle() -> dict:
 def settlements() -> dict:
     """已结算的复盘结果 + 准确率统计。
 
-    ``accuracy`` 只统计"复盘成立 vs 复盘错"，**不含"市场变了"**——
-    后者不是复盘的锅，混进准确率会让复盘看起来比实际差。
+    ``accuracy`` 是**严格命中率** = hit / (hit + partly + miss)：partly 是已判定
+    的“部分偏差”，必须进分母；**不含“市场变了”(changed)**——后者不是复盘的锅，
+    单列展示，不当作判断错。
     """
     from kagent.live import review_settlement as rs
 
     mine = rs.latest_settlements()
+    try:
+        from kagent.live import review_digest as rd
+        from kagent.live import review_source as rsrc
+        by_day = rsrc._daily_summaries()
+        audits = rd.audit(by_day)
+        usable_days = sorted(d for d in (audits.get("usable_days") or []))
+    except Exception:  # noqa: BLE001 - 复核失败时宁可不给准确率
+        usable_days = []
     return {
         "ok": True,
-        "stats": rs.stats(),
+        "stats": rs.stats(only_days=set(usable_days)),
+        "raw_stats": rs.stats(),
+        "usable_days": usable_days,
         "items": sorted(mine.values(), key=lambda x: str(x.get("as_of") or "")),
     }
 

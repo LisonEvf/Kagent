@@ -45,7 +45,7 @@ def main() -> None:
     ap.add_argument("--entry-mode", default="", choices=["", "limit", "open"],
                     help="强制覆盖 plan 的入场方式（limit=区间挂单 / open=T+1 开盘价）")
     ap.add_argument("--benchmark", action="store_true",
-                    help="同时生成三组对照基准（计划等权 / 涨停池等权 / 全 A 等权）")
+                    help="同时生成对照基准（计划等权 / 涨停池等权 / 全 A 等权 / 超跌反弹参考组等权）")
     ap.add_argument("--plan-source", default="proxy", choices=["proxy", "judgement", "empty"],
                     help="标的来源：proxy=涨停池代理口径（默认，与历史版本一致）；"
                          "judgement=Kagent 自查（逐日重算 regime/门控/入场模板）；"
@@ -114,7 +114,7 @@ def main() -> None:
                 backtest._to_day_results(res["per_day"]), bmap)
         # D15-14：此前 bench_report 只打印、**没有写进报告** → JSON 里
         # ``vs_benchmark.available`` 永远是 False。现在把「计划标的等权」
-        # 写进 summary（三组对照打印在 stdout，完整数据留在 bench_report）。
+        # 写进 summary（对照打印在 stdout，完整数据留在 bench_report）。
         res["summary"]["vs_benchmark"] = bench_report.get(
             "plan_equal", {"available": False, "note": "无 plan_equal 基准"})
         res["benchmarks"] = bench_report
@@ -182,7 +182,8 @@ def main() -> None:
         print("\n-- 对照基准（回答：这份收益是好还是坏）--")
         labels = {"plan_equal": "计划标的等权",
                   "pool_equal": "涨停池等权",
-                  "market_equal": "全 A 等权"}
+                  "market_equal": "全 A 等权",
+                  "oversold_rebound_equal": "超跌反弹参考组等权"}
         for name, vb in bench_report.items():
             label = labels.get(name, name)
             if not vb.get("available"):

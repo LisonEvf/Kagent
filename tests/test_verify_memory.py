@@ -351,16 +351,81 @@ def test_memory_failure_does_not_break_bootstrap(monkeypatch, temp_history):
     assert body["memory"] is not None
 
 
-def test_accuracy_dedupes_card_trail_rows(temp_history):
-    """D15-20：同一张卡的 trail 多行只能算一次（按 card_id 取最新状态）。"""
+def test_accuracy_ignores_intraday_trail_rows(temp_history):
+    """准确率只认日终唯一卡；盘中的 CONFIRMED 徽章不能覆盖日终 SUSPENDED。"""
     card = {"id": "J-DUP", "seq": 3, "title": "t", "confidence": 0.6,
             "stance": "ATTACK", "status": "SUSPENDED"}
     memory_mirror.record([card], "2026-12-01")
     changed = {**card, "status": "CONFIRMED"}
     assert memory_mirror.record([changed], "2026-12-01", force=True) == 1
     s = memory_mirror.accuracy()[3]
-    assert s["decided"] == 1, "按行计数会把同一张卡算两次"
-    assert s["confirmed"] == 1 and s["total"] == 1
+    assert s["total"] == 1, "按行计数会把同一张卡算两次"
+    assert s["decided"] == 0, "trail 的临时 CONFIRMED 不能算进日终准确率"
+    assert s["confirmed"] == 0
+
+
+def test_accuracy_uses_latest_eod_and_excludes_today_before_close(temp_history,
+                                                                 monkeypatch):
+    """日终行才计入；未收盘时今天的 eod 也不计入。"""
+    monkeypatch.setattr(memory_mirror, "_after_close", lambda: False)
+    card = {"id": "J-OLD", "seq": 3, "title": "t", "confidence": 0.6,
+            "stance": "ATTACK", "status": "CONFIRMED"}
+    memory_mirror.record([card], "2026-12-01")
+    today = {**card, "id": "J-TODAY", "status": "FALSIFIED"}
+    memory_mirror.record([today], memory_mirror.datetime.now().date().isoformat())
+    s = memory_mirror.accuracy()[3]
+    assert s["total"] == 1 and s["decided"] == 1 and s["confirmed"] == 1
+
+
+def test_after_close_eod_can_supersede_morning_provisional_eod(temp_history,
+                                                               monkeypatch):
+    """09:15 误写的 eod 只是临时快照；15:05 后必须能追加真正的日终并结案。"""
+    import kagent.live.memory_mirror as mm
+    from kagent.live import verdict_ledger
+
+    monkeypatch.setenv("KAGENT_VERDICT_LEDGER_PATH", str(temp_history.parent / "verdict.jsonl"))
+
+    class _Ledger:
+        pass
+    # verdict_ledger 路径在 import 时读取 env；用其内部设置路径的方式隔离
+    monkeypatch.setattr(verdict_ledger, "DEFAULT_PATH", temp_history.parent / "verdict.jsonl")
+
+    card = {"id": "J-EOD", "seq": 3, "title": "t", "confidence": 0.5,
+            "stance": "OBSERVE", "status": "SUSPENDED"}
+    # 模拟旧 bug：早盘把临时状态写成 eod
+    assert mm.record([card], "2026-12-14", at="2026-12-14T09:15:00") == 1
+    assert mm.accuracy()[3]["decided"] == 0
+
+    # 收盘后：旧 eod 不是最终；允许追加真正的 eod，并结案/记校准
+    monkeypatch.setattr(mm, "_after_close", lambda: True)
+    final = {**card, "status": "CONFIRMED"}
+    assert mm.record([final], "2026-12-14", at="2026-12-14T15:06:00") == 1
+    rows = [r for r in mm._read_all(limit=None) if r.get("card_id") == "J-EOD"]
+    assert [r.get("status") for r in rows] == ["SUSPENDED", "CONFIRMED"]
+    assert rows[-1]["at"].startswith("2026-12-14T15:06")
+    assert len(verdict_ledger.records(card_id="J-EOD")) == 1
+    assert mm.accuracy()[3]["confirmed"] == 1
+    # 真正的日终再写一次 → 幂等
+    assert mm.record([final], "2026-12-14", at="2026-12-14T15:07:00") == 0
+
+
+def test_pulse_mirror_stage_never_writes_eod_before_close(monkeypatch):
+    """pulse 盘中写 trail；15:05 后才写 eod（并自动结案）。"""
+    from types import SimpleNamespace
+
+    from kagent.live import api as live_api
+    from kagent.live import memory_mirror
+
+    seen: list[dict] = []
+    monkeypatch.setattr(memory_mirror, "record",
+                        lambda cards, as_of, **kw: seen.append({"as_of": as_of, **kw}))
+    ctx = SimpleNamespace(data={"judgements": []}, as_of="2026-12-14")
+    monkeypatch.setattr(memory_mirror, "_after_close", lambda: False)
+    live_api._stage_memory_mirror(ctx)
+    assert seen[-1] == {"as_of": "2026-12-14", "force": True}
+    monkeypatch.setattr(memory_mirror, "_after_close", lambda: True)
+    live_api._stage_memory_mirror(ctx)
+    assert seen[-1] == {"as_of": "2026-12-14"}
 
 
 def test_accuracy_reads_full_history_not_max_read_window(temp_history):

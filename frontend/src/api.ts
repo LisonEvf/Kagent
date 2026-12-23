@@ -1,6 +1,6 @@
 /** 后端 API 客户端（/api/v2，经 Vite proxy 到 FastAPI）。 */
 
-import type { ActionPayload, AnalysisState, AuctionPayload, Bootstrap, DecisionAction, FillsResponse, HistoryDayDetail, HistoryStats, HistoryTimeline, Judgement, MarketSlice, PaperAccount, AnalysisSummary, AnalysisTrace, StockAnalysis, StockAnalysisJob, StockAnalysisLatest, StockDetail, TickPayload, IndexTickResponse, TradeTypesPayload, WatchList, IvDayResponse, IvStockResponse, IvStatusResponse, IvScanMetaResponse, IvChartResponse, IvInferResponse, VolStructureResponse, WatchArchiveDay, WatchArchiveDates, SlotConclusionDay } from './types'
+import type { ActionPayload, AnalysisState, AuctionPayload, Bootstrap, DecisionAction, FillsResponse, HistoryDayDetail, HistoryStats, HistoryTimeline, Judgement, MarketSlice, PaperAccount, AnalysisSummary, AnalysisTrace, StockAnalysis, StockAnalysisJob, StockAnalysisLatest, StockDetail, TickPayload, IndexTickResponse, TradeTypesPayload, WatchList, IvDayResponse, IvStockResponse, IvStatusResponse, IvScanMetaResponse, IvChartResponse, IvInferResponse, VolStructureResponse, WatchArchiveDay, WatchArchiveDates, SlotConclusionDay, FollowWatchDay } from './types'
 
 const TIMEOUT_MS = 20000
 // 个股分析相关请求走更长的超时：它们是**轮询**而不是长调用，
@@ -204,6 +204,9 @@ export interface ReviewResult {
     hit: number
     miss: number
     changed: number
+    partly?: number
+    resolved?: number
+    sample_basis?: string
     accuracy: number | null
     by_verdict: Record<string, number>
     by_dim: Record<string, Record<string, number>>
@@ -388,6 +391,86 @@ export interface LlmTestResponse {
   latency_ms?: number
   sample?: string
   error?: string
+}
+
+/** 系统自评（只读）：有效日终样本 / 校准与调权闸门。 */
+export interface OutcomeMetrics {
+  generated_at: string
+  as_of: string
+  definition: string
+  canonical: {
+    basis: string
+    eod_cards: number
+    n_decided: number
+    confirmed: number
+    falsified: number
+    hit_rate: number | null
+    wilson_95: [number, number] | null
+    brier: number | null
+    ece: number | null
+    avg_confidence: number | null
+    sufficient: boolean
+    min_required: number
+    verdict: string
+  }
+  diagnostics: {
+    legacy_preclose_eod: {
+      basis: string
+      n_decided: number
+      confirmed: number
+      falsified: number
+      hit_rate: number | null
+      brier: number | null
+      ece: number | null
+      sufficient: boolean
+      min_required: number
+    }
+    invalid_ids: number
+    judgement_rows: number
+    unique_eod_cards: number
+    eod_after_close: number
+    eod_preclose: number
+    date_range: string[]
+  }
+  gates: {
+    calibration?: {
+      n: number
+      min_required: number
+      sufficient: boolean
+      ece: number | null
+      affects_gating: boolean
+      note: string
+      error?: string
+    }
+    weights?: {
+      samples: number
+      min_required: number
+      can_apply: boolean
+      current_equals_baseline: boolean
+      reason: string
+      error?: string
+    }
+    human_decisions?: {
+      n: number
+      accept: number
+      ignore: number
+      feeds_learning: boolean
+      note: string
+    }
+    review?: {
+      usable_days: number
+      all_days: number
+      resolved: number
+      hit: number
+      partly: number
+      miss: number
+      changed: number
+      accuracy: number | null
+      raw_accuracy: number | null
+      raw_days: number
+    }
+  }
+  note: string
 }
 
 /** 自持上下文：情绪 / 规则概率 / 分时强弱 / 多日博弈 / 经验（只读状态聚合，不预测）。 */
@@ -903,6 +986,10 @@ export const api = {
   selfContext(code: string): Promise<SelfContextBrief> {
     return request(`/api/v2/context/brief?code=${encodeURIComponent(code)}`, undefined, ANALYSIS_TIMEOUT_MS)
   },
+  /** 系统自评：有效日终/校准/调权闸门（只读） */
+  outcomeMetrics(): Promise<OutcomeMetrics> {
+    return request('/api/v2/context/outcome', undefined, ANALYSIS_TIMEOUT_MS)
+  },
   /** 题材线资金流聚合（/api/v2/flow/themes）：资金流模式的数据源 */
   flowThemes(): Promise<{
     available: boolean
@@ -1028,5 +1115,16 @@ export const api = {
   /** 有时段结论档案的日期（最近优先） */
   slotConclusionDates(): Promise<{ dates: string[]; latest: string | null }> {
     return request('/api/v2/slot-conclusion/dates')
+  },
+
+  /** 跟风观察（C-0001 只读观察板）：某交易日的强封板 / 出货不顺利代理 / 昨日验证 */
+  followWatch(date?: string): Promise<FollowWatchDay> {
+    const q = date ? `?date=${encodeURIComponent(date)}` : ''
+    return request<FollowWatchDay>(`/api/v2/follow-watch${q}`, undefined, 60000)
+  },
+
+  /** 跟风观察：有归档的交易日（升序） */
+  followWatchDates(): Promise<{ dates: string[]; latest: string | null }> {
+    return request('/api/v2/follow-watch/dates')
   },
 }

@@ -1160,8 +1160,37 @@ class LiveMarketService:
 
         # 流动性：两市成交额（上证指数 + 深证成指口径）
         today_amt = breadth["amount_yi"]
-        liq_ratio = daily[-1]["amt_ratio"] if daily else 1.0
+        liq_ratio_full_day = daily[-1]["amt_ratio"] if daily else 1.0
+        liq_ratio = liq_ratio_full_day
         liq_state = "EXPANDING" if liq_ratio >= 1.15 else ("CONTRACTING" if liq_ratio <= 0.85 else "NEUTRAL")
+        # 2026-12-23：盘中累计/前5日全天均不是同时点。用 data/intraday 的
+        # 前5日同一 HH:MM 累计成交额重算 ratio_same_time；有它就用它替代
+        # 方向性的 ratio/state（旧值保留在 ratio_full_day 供审计）。
+        _now = datetime.now()
+        try:
+            from kagent.data.calendar import is_trading_day
+
+            _same_day = trade_date == _now.date().isoformat()
+            _intraday_partial = bool(
+                is_trading_day(_now) and _same_day
+                and _now.hour * 60 + _now.minute < 15 * 60)
+        except Exception:  # noqa: BLE001 - 日历失败保守按无同时点处理
+            _intraday_partial = False
+        _same_time_meta = None
+        if (_intraday_partial
+                and _now.hour * 60 + _now.minute >= 9 * 60 + 30):
+            try:
+                from kagent.live import same_time as _same_time
+
+                _meta = _same_time.compute(trade_date, today_amt, now=_now)
+                if _meta.get("available"):
+                    _same_time_meta = _meta
+                    liq_ratio = float(_meta["ratio"])
+                    liq_state = str(_meta.get("state") or "NEUTRAL")
+            except Exception as exc:  # noqa: BLE001 - 同时点失败回退旧口径
+                from kagent.runtime import faults
+
+                faults.record("live.snapshot.same_time_ratio", exc, kind="degraded")
 
         # 大小盘
         zz = next((x for x in indexes if x["code"] == "000852"), {"chg": 0.0})
@@ -1290,6 +1319,14 @@ class LiveMarketService:
                 "amount_yi": today_amt,
                 "ratio": liq_ratio,
                 "state": liq_state,
+                # 同时点口径（盘中）；旧全天静态值仍保留供审计/收盘使用。
+                "ratio_basis": ("same_time_intraday" if _same_time_meta
+                                else "full_day_static"),
+                "ratio_full_day": liq_ratio_full_day,
+                "ratio_same_time": (_same_time_meta["ratio"]
+                                    if _same_time_meta else None),
+                "ratio_same_time_meta": _same_time_meta,
+                "intraday_partial": _intraday_partial,
                 "main_net_yi": breadth["main_net_yi"],
             },
             "size_bias": {"spread": spread, "state": size_state,
@@ -1317,6 +1354,9 @@ class LiveMarketService:
             # 以 "_" 开头表示「内部字段」，API 输出前会剥离，不改变对外契约。
             "_rows": rows,
             "_prev_limit_up": _prev_lu,
+            # 盘中快照的成交额是“今日累计”，不是收盘值；卡片/分析必须据此
+            # 停止把累计/全天均倍数当缩量信号。
+            "_intraday_partial": _intraday_partial,
             # 候选池：结构行的最小子集（不含成交额榜/龙头明细），供「同主线可购买候选」使用
             "_candidates": candidate_rows(pool),
         }
@@ -2005,6 +2045,29 @@ def next_trading_day(now: datetime | None = None, n: int = 1) -> str:
         # 往后递推 n-1 个
         return _next(now.date(), n - 1)
     return _next(now, n)
+
+
+def next_phase_check(now: datetime | None = None) -> str:
+    """下一个**尚未到点**的时间轴检查节点（YYYY-MM-DD HH:MM）。
+
+    ``next_trading_day()`` 在 15:00 前返回“今天”，它表达的是“下一个交易日”，
+    不是“下一次验证”。旧代码拿它拼 ``09:15``，于是 09:44 的页头还写
+    “下一验证 09:15 · 已到点”。这里按当日时间轴向前找下一个节点：
+    盘前 08:30 → 竞价 09:15 → 开盘 09:30 → 盘中 10:00 → 尾盘 14:00 →
+    收盘 15:00 → 三档预案 16:30；过 16:30 或非交易日回到下一交易日 09:15。
+    """
+    from kagent.data.calendar import is_trading_day
+
+    now = now or datetime.now()
+    if not is_trading_day(now):
+        return f"{next_trading_day(now)} 09:15"
+    hm = now.hour * 60 + now.minute
+    today = now.date().isoformat()
+    for target in (8 * 60 + 30, 9 * 60 + 15, 9 * 60 + 30, 10 * 60,
+                   14 * 60, 15 * 60, 16 * 60 + 30):
+        if hm < target:
+            return f"{today} {target // 60:02d}:{target % 60:02d}"
+    return f"{next_trading_day(now)} 09:15"
 
 
 def session_phase(now: datetime | None = None) -> tuple[str, str]:

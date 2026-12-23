@@ -46,6 +46,7 @@ export function TopBar({
   onOpenAlerts,
   unseenAlerts,
   onOpenSearch,
+  onOpenFollowWatch,
   more,
   desktop = false,
   barRef,
@@ -56,6 +57,8 @@ export function TopBar({
   onOpenAlerts: () => void
   unseenAlerts: number
   onOpenSearch?: () => void
+  /** 跟风观察（只读观察板）：强封板→次日跟风 / 出货不顺利→诱多证伪 */
+  onOpenFollowWatch?: () => void
   /** 历史与工具菜单（复盘/扫描/档案/调权/顾问） */
   more?: MoreActions
   /**
@@ -166,6 +169,16 @@ export function TopBar({
       {onOpenSearch && (
         <button type="button" className="chip3 btn" onClick={onOpenSearch} title="搜索标的（全市场）" aria-label="搜索标的">
           <IconSearch /><span className="hide-narrow-txt">搜索</span>
+        </button>
+      )}
+      {onOpenFollowWatch && (
+        <button
+          type="button"
+          className="chip3 btn hide-narrow"
+          onClick={onOpenFollowWatch}
+          title="跟风观察：强封板→次日跟风 / 出货不顺利→诱多证伪 / 昨日名单今日兑现 · 只读观察板"
+        >
+          <span className="fw-topdot" aria-hidden="true" />跟风观察
         </button>
       )}
       {more && <MoreMenu actions={more} />}

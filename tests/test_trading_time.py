@@ -22,7 +22,7 @@ from datetime import datetime
 
 import pytest
 
-from kagent.live.service import next_trading_day, session_phase
+from kagent.live.service import next_phase_check, next_trading_day, session_phase
 
 # 2026-12-09 是周三（交易日）
 D = datetime(2026, 12, 9)
@@ -69,6 +69,32 @@ def test_next_trading_day_n_parameter():
 def test_next_trading_day_never_returns_today_after_close():
     """已收盘时不能返回今天，否则「次日验证」会验证一个已结束的日子。"""
     assert next_trading_day(at(16, 0)) != "2026-12-09"
+
+
+@pytest.mark.parametrize("hh,mm,expect", [
+    (5, 53, "2026-12-09 08:30"),
+    (8, 30, "2026-12-09 09:15"),
+    (9, 15, "2026-12-09 09:30"),
+    (9, 20, "2026-12-09 09:30"),
+    (9, 30, "2026-12-09 10:00"),
+    (9, 44, "2026-12-09 10:00"),
+    (10, 0, "2026-12-09 14:00"),
+    (11, 30, "2026-12-09 14:00"),
+    (14, 0, "2026-12-09 15:00"),
+    (15, 0, "2026-12-09 16:30"),
+    (16, 30, "2026-12-10 09:15"),
+    (20, 0, "2026-12-10 09:15"),
+])
+def test_next_phase_check_is_always_in_the_future(hh, mm, expect):
+    """下一验证必须是尚未到点的节点；09:44 不能再显示 09:15「已到点」。"""
+    got = next_phase_check(at(hh, mm))
+    assert got == expect
+    assert datetime.strptime(got, "%Y-%m-%d %H:%M") > at(hh, mm)
+
+
+def test_next_phase_check_weekend_rolls_to_monday_open_auction():
+    sat = datetime(2026, 12, 12, 10, 0)
+    assert next_phase_check(sat) == "2026-12-14 09:15"
 
 
 # ---------------------------------------------------------------- 交易时段

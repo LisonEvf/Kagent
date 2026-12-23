@@ -621,6 +621,8 @@ export interface DiscussionMessage {
   tone: 'normal' | 'warn' | 'block' | 'evidence'
   card_id: string | null
   tag: string
+  /** true = 当前快照模板生成的情景推演，不是历史落库发言/实时 LLM 讨论 */
+  simulated?: boolean
 }
 
 export interface VerificationPoint {
@@ -2351,4 +2353,127 @@ export interface FocusPayload {
     n_sealed_excluded?: number
   }
   note: string
+}
+
+// ───────── 跟风观察（/api/v2/follow-watch，C-0001 研究落成的只读观察板）─────────
+
+/** 封死涨停：强封板 → 次日跟风候选。 */
+export interface FollowSealItem {
+  code: string
+  name: string
+  /** 实际连板数（首板=1） */
+  streak: number
+  /** 基准分档：首板 / 2板 / 3板 / 4板+ */
+  bucket: string
+  one_word: boolean
+  /** 一字 / 未开板 / 开板回封 / null（分钟数据缺） */
+  quality: string | null
+  first_seal: string | null
+  open_times: number | null
+  chg_pct: number | null
+  amount_yi: number | null
+  vol_ratio: number | null
+  chg_20d_pct: number | null
+  /** 该分类在 C-0001 主样本里的次日高开率（%），不是个股预测 */
+  ref_rate: number
+  ref_label: string
+  tags: string[]
+}
+
+/** 命中「出货不顺利」价量代理的股票（不是高开诱多信号）。 */
+export interface FollowDistItem {
+  code: string
+  name: string
+  patterns: string[]
+  chg_pct: number | null
+  high_chg_pct: number | null
+  upper_shadow_pct: number | null
+  vol_ratio: number | null
+  chg_20d_pct: number | null
+  amount_yi: number | null
+  ref_rate: number
+  ref_rate_hi: number
+  ref_label: string
+}
+
+export interface FollowMarket {
+  n: number
+  limit_up: number
+  fail_limit: number
+  touched: number
+  fail_rate: number | null
+  max_streak: number
+  up_ratio: number | null
+  median_chg_pct: number | null
+  amount_yi: number | null
+  /** 当日全市场高开率（同日基准） */
+  gap_up_rate: number | null
+  /** 当日全市场高开股中「开→收<0」的占比（解释条件高开低走时用） */
+  gap_pos_fade_rate: number | null
+}
+
+export interface FollowVerifyAgg {
+  n: number
+  matched: number
+  gap_up_rate: number | null
+  avg_gap_pct: number | null
+  avg_o2c_pct: number | null
+  avg_chg_pct: number | null
+  promotion_rate: number | null
+  promoted_n: number
+  fade_rate: number | null
+  fade_rate_cond: number | null
+  ref_rate: number | null
+}
+
+export interface FollowVerifyLuItem {
+  code: string
+  name: string
+  streak: number | null
+  bucket: string | null
+  quality: string | null
+  one_word: boolean | null
+  gap_pct: number | null
+  o2c_pct: number | null
+  chg_pct: number | null
+  is_lu: boolean
+}
+
+export interface FollowVerify {
+  prev_date: string
+  lu: FollowVerifyAgg | null
+  dist: FollowVerifyAgg | null
+  lu_items: FollowVerifyLuItem[] | null
+}
+
+export interface FollowCalibration {
+  study: string
+  sample: string
+  definition: string
+  all: number
+  seal: Record<string, number>
+  seal_ex_one: Record<string, number>
+  dist: Record<string, number>
+  fade: Record<string, number>
+}
+
+export interface FollowWatchDay {
+  date: string
+  built_at: string
+  source: string
+  calibration_version: string
+  market: FollowMarket
+  seal: FollowSealItem[]
+  dist: FollowDistItem[]
+  dist_counts: Record<string, number>
+  verify: FollowVerify | null
+  dates: string[]
+  latest: string
+  calibration: FollowCalibration
+  dist_patterns: string[]
+  dist_defs: Record<string, string>
+  seal_defs: Record<string, string>
+  notes: string[]
+  stale: boolean
+  snapshot_date: string | null
 }

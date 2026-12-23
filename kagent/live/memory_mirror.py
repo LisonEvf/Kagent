@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from datetime import datetime
 
 from kagent.paths import data_root
@@ -29,6 +30,7 @@ HISTORY_PATH = data_root() / "memory" / "judgement_history.jsonl"
 MAX_READ = 400          # 最多回看多少条记录
 MIN_SAMPLES = 5         # 统计准确率所需的最少样本
 TRAIL_MIN_DELTA = 0.05  # 盘中轨迹写入门槛：置信度变化 ≥ 该值才落一行（D12-04）
+_SEAL_LOCK = threading.RLock()
 
 # 主题名（用于历史镜的可读标签）
 THEME_LABEL = {
@@ -96,6 +98,7 @@ def record(cards: list[dict], as_of: str, at: str | None = None,
     if eod is None:
         eod = not force
     stamp = at or datetime.now().isoformat(timespec="seconds")
+    after_close = _after_close()
     existing = set()
     eod_existing: set = set()          # 只看日终行（轨迹行不算，见下方注释）
     last_by_card: dict[str, dict] = {}
@@ -111,7 +114,10 @@ def record(cards: list[dict], as_of: str, at: str | None = None,
             # 原先把轨迹行也算进 ``existing``，于是「盘中先写一版、收盘再写终版」
             # 这个最正常的顺序里，终版被静默跳过（实测 eod write=0），
             # 历史只剩盘中中间态、当天这张卡也不会结案。
-            if _mode_of(row) != "trail":
+            # 收盘后允许用“真正的日终”覆盖/追加今晨误写的 eod（同键再写一条，
+            # _final_eod_rows 取最后一条）。条件：已有 eod 是 15:05 前写的。
+            # 盘中/测试时钟下仍按旧规则：有 eod 即幂等。
+            if _mode_of(row) != "trail" and (not after_close or _row_is_final(row)):
                 eod_existing.add((row.get("as_of"), row.get("card_id")))
 
     written = 0
@@ -185,6 +191,13 @@ def record(cards: list[dict], as_of: str, at: str | None = None,
 
 def _seal_if_new(card: dict, as_of: str, status: str,
                  flipped: bool | None = None) -> None:
+    """串行化“查重 → 结案 → 记校准样本”，避免并发线程同时查重后各写一遍。"""
+    with _SEAL_LOCK:
+        _seal_if_new_locked(card, as_of, status, flipped=flipped)
+
+
+def _seal_if_new_locked(card: dict, as_of: str, status: str,
+                        flipped: bool | None = None) -> None:
     """把一张已有结论的卡写进证伪档案（幂等）。
 
     :param flipped: 该卡当天是否出现过相反结论；``None`` 时自行按历史判定。
@@ -318,7 +331,7 @@ def seq_by_card() -> dict[str, int]:
 
 
 def accuracy() -> dict:
-    """按主题统计历史判定准确率。
+    """按主题统计历史判定准确率（**仅用唯一日终行**）。
 
     - ``decided``：已出结论（CONFIRMED / FALSIFIED）的样本数；
     - ``confirmed_rate``：采信率；
@@ -326,17 +339,7 @@ def accuracy() -> dict:
     """
     # D15-20：要**全量**（默认 _read_all 只读最近 MAX_READ=400 行 → 只剩 ~25 张卡，
     # 准确率被最近几天主导）。765 行全量 → 55 张卡。
-    rows = _read_all(limit=None)
-    # D15-20：同一张卡盘中会被 trail 记多次（D12-04 故意保留轨迹）→ 按行计数
-    # 会把同一张卡算 N 次：实测 765 行 → 195 confirmed / 13 falsified；
-    # **按 card_id 取最新一条** 是 21 / 5（55 张卡）。「历史镜」的准确率不能
-    # 把一张卡算 N 次。取**最后一条**（含最新 status / confidence）。
-    latest: dict[str, dict] = {}
-    for r in rows:
-        cid = str(r.get("card_id") or r.get("id") or "")
-        if cid:
-            latest[cid] = r
-    rows = list(latest.values())
+    rows = _final_eod_rows(include_today=_after_close())
     by_seq: dict[int, dict] = {}
     for r in rows:
         try:
@@ -384,9 +387,66 @@ def accuracy() -> dict:
     return out
 
 
+def _after_close() -> bool:
+    """今天是否已过最终快照窗（15:05 后）。
+
+    15:00:xx 的行情仍可能未定稿；未到 15:05 时今日的 eod 行也是临时快照，
+    不能进准确率，也不能成为最终结案。
+    """
+    now = datetime.now()
+    return now.hour * 60 + now.minute >= 15 * 60 + 5
+
+
+def _row_is_final(row: dict) -> bool:
+    """该 eod 行是否写在 15:05 之后（旧记录/缺 at 的 eod 视为最终，避免重复）。"""
+    at = str(row.get("at") or "")
+    try:
+        hh, mm = at.split("T", 1)[1][:5].split(":")
+        return int(hh) * 60 + int(mm) >= 15 * 60 + 5
+    except (IndexError, ValueError):
+        return True
+
+
+def _final_eod_rows(*, include_today: bool | None = None,
+                    rows: list[dict] | None = None) -> list[dict]:
+    """唯一日终行：**去掉盘中 trail**，同 (as_of, card_id) 只留最后一条 eod。
+
+    审计实测 ``accuracy()`` 取“文件最后一行”时，85 张卡里 69 张最后一行是
+    trail（12-22 的日终 5 张全 SUSPENDED，却被盘中 4 张 CONFIRMED 覆盖），
+    把 88.4% 做成了“最后看到的徽章率”。准确率必须只认日终卡（mode=eod，
+    旧记录 mode 为空视为 eod）；未收盘时今天的 eod 也要排除。
+    """
+    src = _read_all(limit=None) if rows is None else rows
+    if include_today is None:
+        include_today = _after_close()
+    today = datetime.now().date().isoformat()
+    try:
+        from kagent.live import verdict_ledger
+
+        invalid = set(verdict_ledger.invalid_ids())
+    except Exception:  # noqa: BLE001 - 读取 invalid 失败时不额外过滤
+        invalid = set()
+    latest: dict[tuple[str, str], dict] = {}
+    for r in src:
+        if r.get("mode") == "trail":
+            continue
+        cid = str(r.get("card_id") or r.get("id") or "")
+        as_of = str(r.get("as_of") or "")
+        if not cid:
+            continue
+        # 已标 invalid（测试夹具/盘前坏数据）不能进入任何准确率/历史镜。
+        if cid in invalid:
+            continue
+        if not include_today and as_of == today:
+            continue
+        latest[(as_of, cid)] = r
+    return list(latest.values())
+
+
 def recent_lines(days: int = 3, limit: int = 8) -> list[dict]:
     """取最近若干天的**已出结论**记录（供「上次怎么走的」参考）。"""
-    rows = [r for r in _read_all() if r.get("status") in ("CONFIRMED", "FALSIFIED")]
+    rows = [r for r in _final_eod_rows()
+            if r.get("status") in ("CONFIRMED", "FALSIFIED")]
     if not rows:
         return []
     dates = sorted({r.get("as_of") for r in rows}, reverse=True)[:days]
@@ -424,7 +484,7 @@ def build_mirror(seq: int | None = None) -> dict:
         "recent": recent,
         "notes": notes,
         "calibrated": bool(focus and focus["sufficient"]),
-        "samples": len(_read_all()),
+        "samples": len(_final_eod_rows()),
     }
 
 

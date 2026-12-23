@@ -313,6 +313,32 @@ def records(card_id: str = "", *, since: str = "", limit: int = 500) -> list[dic
     return rows[-limit:]
 
 
+def unique_seals(since: str = "") -> list[dict]:
+    """有效且**唯一**的结案记录：同一 ``(as_of, card_id)`` 只保留首条。
+
+    账本是 append-only 审计日志，重复 seal 不能删除；但统计必须用唯一实体，
+    否则 4 张卡×3 会同时撑大 ``stats().hit_rate`` 和 review_weights 的样本闸门
+    （审计实测 83.3% → 去重后 75%，samples 21 → 13 < 20）。
+
+    同键后续若确有不同结论，应通过 ``amend()`` 表达；这里保留首条原始结案。
+    旧记录缺 ``as_of`` 时退化为按 card_id 去重；缺 card_id 的行不参与去重。
+    """
+    inv = invalid_ids()
+    seen: dict[tuple[str, str], dict] = {}
+    for r in _read_all():
+        if r.get("kind") != KIND_SEAL:
+            continue
+        cid = str(r.get("card_id") or "")
+        if not cid or cid in inv:
+            continue
+        key = (str(r.get("as_of") or "")[:10], cid)
+        seen.setdefault(key, r)
+    rows = list(seen.values())
+    if since:
+        rows = [r for r in rows if str(r.get("as_of") or "") >= since[:10]]
+    return rows
+
+
 def effective(card_id: str, as_of: str = "") -> dict | None:
     """某条判断的**最终状态**：结案 + 其后的 amend/note 合并。
 
@@ -346,11 +372,7 @@ def effective(card_id: str, as_of: str = "") -> dict | None:
 
 def stats(since: str = "") -> dict[str, Any]:
     """统计：命中率、按主题/归因的分布（第 6 步复盘加权的输入）。"""
-    inv = invalid_ids()
-    rows = [r for r in _read_all() if r.get("kind") == KIND_SEAL]
-    rows = [r for r in rows if str(r.get("card_id") or "") not in inv]
-    if since:
-        rows = [r for r in rows if str(r.get("as_of") or "") >= since[:10]]
+    rows = unique_seals(since=since)
     by_outcome: dict[str, int] = {}
     by_theme: dict[str, dict[str, int]] = {}
     by_cause: dict[str, int] = {}

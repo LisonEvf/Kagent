@@ -49,12 +49,14 @@ def test_too_few_cards_is_flagged():
     rows = [row("J1", 0.5, "震荡"), row("J2", 0.5, "震荡")]
     a = rd.audit_day("2026-12-08", rows)
     assert any("样本不足" in i for i in a.issues)
+    assert a.usable is False
 
 
 def test_inconsistent_structure_is_flagged():
     rows = [row(f"J{i}", 0.5, "情绪高潮" if i < 3 else "震荡") for i in range(5)]
     a = rd.audit_day("2026-12-08", rows)
     assert any("结构记录不一致" in i for i in a.issues)
+    assert a.usable is False
 
 
 def test_high_intraday_drift_is_flagged():
@@ -65,6 +67,7 @@ def test_high_intraday_drift_is_flagged():
     a = rd.audit_day("2026-12-08", rows)
     assert a.confidence_drift == pytest.approx(0.5)
     assert any("漂移过大" in i for i in a.issues)
+    assert a.usable is False, "5 张卡+结构齐全也不能抵消 drift>0.25"
 
 
 def test_eod_preferred_over_trail_for_confidence():
@@ -102,15 +105,46 @@ def test_regime_break_detected():
     assert "口径" in res["regime_breaks"][0]["note"]
 
 
-def test_all_days_remain_comparable():
-    """**不再按字段排除日子。**
-
-    用户指出「降级没有意义」：字段缺不缺只影响"拿什么数据去结算"，
-    不决定那天复盘到底对不对。可信度一律由次日实际走势结算给出，
-    所以所有有档案的日子都参与对比，结算结果另行呈现。
-    """
+def test_unusable_days_are_not_comparable():
+    """复核不通过的日子保留在档案中，但不能进入可比基线/准确率分母。"""
     res = rd.audit(_by_day())
-    assert res["comparable_days"] == ["2026-11-27", "2026-12-02", "2026-12-03"]
+    assert res["comparable_days"] == []
+    assert res["usable_days"] == []
+    assert res["unusable_days"] == ["2026-11-27", "2026-12-02", "2026-12-03"]
+    assert res["all_days"] == ["2026-11-27", "2026-12-02", "2026-12-03"]
+
+
+def test_clean_day_is_comparable_and_settled_verdict_counts(monkeypatch):
+    """只有无 issue 的干净日才进 comparable_days 和 verdict 分项。"""
+    from kagent.live import review_settlement as rs
+
+    monkeypatch.setattr(rs, "latest_settlements", lambda: {
+        "2026-12-08": {"verdict": "partly", "summary": "部分偏差", "next_day": "2026-12-09"},
+    })
+    res = rd.audit({"2026-12-08": [row(f"J{i}", 0.5, "情绪高潮") for i in range(5)]})
+    assert res["comparable_days"] == ["2026-12-08"]
+    assert res["partly_days"] == ["2026-12-08"]
+    assert [d["as_of"] for d in res["settled_days"]] == ["2026-12-08"]
+
+
+def test_unusable_settlement_becomes_insufficient_evidence(monkeypatch):
+    """有原始结算但数据复核失败（如 drift>0.25）→ 不能计入 hit/miss。"""
+    from kagent.live import review_settlement as rs
+
+    monkeypatch.setattr(rs, "latest_settlements", lambda: {
+        "2026-12-08": {"verdict": "hit", "summary": "复盘成立", "next_day": "2026-12-09"},
+    })
+    rows = [row(f"J{i}", 0.5, "情绪高潮", mode="eod") for i in range(4)]
+    rows += [row("J0", 0.9, "情绪高潮", mode="trail"),
+             row("J1", 0.2, "情绪高潮", mode="trail")]
+    res = rd.audit({"2026-12-08": rows})
+    day = res["days"][0]
+    assert day["usable"] is False
+    assert day["verdict"] == "insufficient"
+    assert day["raw_verdict"] == "hit"
+    assert res["hit_days"] == [] and res["settled_days"] == []
+    assert res["insufficient_days"] == ["2026-12-08"]
+    assert res["raw_verdict_counts"]["hit"] == 1
 
 
 def test_verdict_comes_from_settlement_not_field_check():
@@ -255,6 +289,87 @@ def test_multiple_changes_verdict():
     res = rd.compare(_today(limit_up=140, amount_yi=11000), [_base()])
     assert res["verdict"] == "变化"
     assert res["changed_count"] >= 2
+
+
+def _mr(*, breadth="narrow", sentiment="cooling", liquidity="contracting",
+        mainline_style="observed"):
+    return {"dimensions": {
+        "breadth": {"state": breadth},
+        "sentiment": {"state": sentiment},
+        "liquidity": {"state": liquidity},
+        "mainline_style": {"state": mainline_style},
+    }}
+
+
+def test_incomparable_does_not_claim_no_change_or_follow_plan():
+    """不可比维度存在时，不能把“未检验”写成“均无显著变化/按既有计划执行”。"""
+    res = rd.compare(
+        _today(market_read=_mr(sentiment="unknown")),
+        [_base(market_read=_mr())],
+    )
+    assert res["verdict"].startswith("延续")
+    assert "market_read.sentiment" in res["incomparable_dims"]
+    joined = " ".join(res["insights"])
+    assert "按既有计划执行" not in joined
+    assert "均无显著变化" not in joined
+    assert "不可比" in joined
+    assert "不能判定为“无显著变化”" in joined or "没有足够证据" in joined
+
+
+def test_market_read_given_on_both_sides_is_compared():
+    """today/base 都带 market_read 时，四维应真正进入 comparison（不是永远不可比）。"""
+    res = rd.compare(
+        _today(market_read=_mr(breadth="narrow")),
+        [_base(market_read=_mr(breadth="broad"))],
+    )
+    dims = {c["dim"]: c for c in res["changes"]}
+    assert dims["market_read.breadth"]["prev"] == "broad"
+    assert dims["market_read.breadth"]["now"] == "narrow"
+    assert dims["market_read.breadth"]["changed"] is True
+    assert "market_read.breadth" not in res["incomparable_dims"]
+
+
+def test_review_source_snapshot_keeps_market_read():
+    """端到端还原今日快照时不能漏掉 market_read（本次 P0 的根因）。"""
+    from kagent.live.api_review import review_source_snapshot
+
+    mr = _mr()
+    got = review_source_snapshot({
+        "meta": {"trade_date": "2026-12-23"},
+        "market": {"market_read": mr, "breadth": {"up": 1},
+                   "liquidity": {}, "structure": {}, "theme_lines": {}},
+    })
+    assert got["market_read"] == mr
+    assert got["as_of"] == "2026-12-23"
+
+
+def test_audit_summary_counts_partly(monkeypatch):
+    """15 个已结算日必须加总为 hit+partly+miss+changed，不能漏 partly。"""
+    from kagent.live import review_settlement as rs
+
+    monkeypatch.setattr(rs, "latest_settlements", lambda: {
+        "2026-12-08": {"verdict": "partly", "summary": "部分偏差",
+                       "next_day": "2026-12-09"},
+    })
+    res = rd.audit({"2026-12-08": [row(f"J{i}", 0.5, "情绪高潮") for i in range(5)]})
+    assert res["partly_days"] == ["2026-12-08"]
+    assert "部分偏差 1" in res["summary"]
+
+
+def test_review_source_comparable_baseline_uses_audit_usable_days(monkeypatch):
+    """review_source.build 的可比基线必须是 audit=usable 的日子；不能退回全部 digests。"""
+    from kagent.live import review_source as rsrc
+
+    clean = [row(f"J{i}", 0.5, "情绪高潮", as_of="2026-12-08") for i in range(5)]
+    bad = [row(f"J{i}", 0.5, "", as_of="2026-12-09") for i in range(5)]
+    monkeypatch.setattr(rsrc, "settle_all", lambda: {"ran": False})
+    monkeypatch.setattr(rsrc, "_daily_summaries",
+                        lambda: {"2026-12-08": clean, "2026-12-09": bad})
+    out = rsrc.build()
+    assert out["comparable_n"] == 1
+    assert out["audit"]["comparable_days"] == ["2026-12-08"]
+    assert out["audit"]["all_days"] == ["2026-12-08", "2026-12-09"]
+    assert out["settlement_stats"]["sample_basis"] == "only_usable_days"
 
 
 # ---------------------------------------------------------------- 转折点

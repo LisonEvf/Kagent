@@ -55,6 +55,21 @@ def test_market_read_is_four_parallel_dimensions_without_composite_score():
     assert out["dimensions"]["mainline_style"]["facts"]["style"]["state"] == "small_hot"
 
 
+def test_intraday_static_amount_ratio_cannot_be_contraction():
+    """盘中累计/前5日全天均不是同时点量能比：四维量能不能判收缩。"""
+    out = build_market_read(_snap(
+        _intraday_partial=True,
+        liquidity={"amount_yi": 2405.0, "ratio": 0.17,
+                   "state": "CONTRACTING", "main_net_yi": 0.0},
+    ))
+    liq = out["dimensions"]["liquidity"]
+    assert liq["state"] == "unknown"
+    assert "待归一" in liq["label"]
+    assert liq["facts"]["ratio_basis"] == "full_day_static"
+    assert "非同时点" in liq["note"]
+    assert "不能据此判缩量/放量" in liq["note"]
+
+
 def test_market_read_empty_data_is_unknown_not_weak_or_cooling():
     out = build_market_read({"as_of": "2026-12-17 15:05:00"})
     assert out["available"] is False

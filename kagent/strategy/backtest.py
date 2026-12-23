@@ -400,7 +400,7 @@ def _to_day_results(per_day: list[dict]) -> list[DayResult]:
 
 
 def build_benchmarks(days: list[dict], ds=None) -> dict[str, dict[str, dict[str, float]]]:
-    """为每个交易日生成三组对照基准（第 0c 步）。
+    """为每个交易日生成对照基准（第 0c 步）。
 
     返回 ``{基准名: {date: {code: 次日收益%}}}``：
 
@@ -409,14 +409,19 @@ def build_benchmarks(days: list[dict], ds=None) -> dict[str, dict[str, dict[str,
     | ``plan_equal`` | 当日**计划标的**等权、次日收盘计（不管买不买得到） | 策略的择时/选价有没有加分？ |
     | ``pool_equal`` | 当日**涨停池**全部等权、次日收盘计 | 连「全买」都不如，就说明筛选是负贡献 |
     | ``market_equal`` | 当日**全 A** 等权、次日收盘计 | 相对大盘的超额 |
+    | ``oversold_rebound_equal`` | 当日命中超跌反弹参考标准的票等权、次日收盘计 | 只做参考，回答「如果那天买这类样本会怎样」；不是策略 |
 
-    三组都用**同一个 T+1 收盘窗口**，与策略的默认持有期对齐；策略若带止盈止损，
+    所有组都用**同一个 T+1 收盘窗口**，与策略的默认持有期对齐；策略若带止盈止损，
     那就是「策略 in 真实规则」 vs 「基准 in 朴素持有」，比较意图是明确的。
+    ``oversold_rebound_equal`` 只作参考线（reference_only）：它的成员来自
+    ``kagent.analysis.oversold_rebound`` 的公开启发式，不进入任何选股/仓位逻辑。
 
     :param ds: ``history_dataset.Dataset``；给 ``market_equal`` 用（需要全 A 日 K）。
     """
     out: dict[str, dict[str, dict[str, float]]] = {
-        "plan_equal": {}, "pool_equal": {}, "market_equal": {}}
+        "plan_equal": {}, "pool_equal": {}, "market_equal": {},
+        "oversold_rebound_equal": {},
+    }
 
     def _ret_map(bars: list[dict]) -> dict[str, float]:
         """一次遍历算出 {date: 次日收盘收益%}。
@@ -442,9 +447,28 @@ def build_benchmarks(days: list[dict], ds=None) -> dict[str, dict[str, dict[str,
 
     # 全 A 的次日收益表只算一次（按 code），避免在日循环里重扫
     mkt_maps: dict[str, dict[str, float]] = {}
+    rebound_maps: dict[str, dict[str, float]] = {}
     if ds is not None:
         for code, bars in ds.klines.items():
             mkt_maps[str(code)] = _ret_map(list(bars or []))
+
+        # 参考线不是策略：用同一套公开阈值，在历史日 K 上复算「超跌 + 收阳收回」。
+        # 排除 ST / 北交所与 live 参考池对齐；不参与 plans / 成交。
+        from kagent.analysis.oversold_rebound import is_oversold_rebound_bar
+        from kagent.data.limit_rules import board_of, is_st
+
+        for code, bars in ds.klines.items():
+            name = ds.names.get(str(code), "")
+            if not bars or is_st(name) or board_of(str(code)) == "BJ":
+                continue
+            ret_map = mkt_maps.get(str(code)) or {}
+            for i in range(20, len(bars) - 1):
+                if not is_oversold_rebound_bar(bars, i):
+                    continue
+                date = str(bars[i].get("d") or "")
+                r = ret_map.get(date)
+                if date and r is not None:
+                    rebound_maps.setdefault(date, {})[str(code)] = r
 
     for day in days:
         date = str(day.get("date") or "")
@@ -476,6 +500,9 @@ def build_benchmarks(days: list[dict], ds=None) -> dict[str, dict[str, dict[str,
                     d_mkt[code] = r
             if d_mkt:
                 out["market_equal"][date] = d_mkt
+        d_rebound = rebound_maps.get(date)
+        if d_rebound:
+            out["oversold_rebound_equal"][date] = d_rebound
     return out
 
 

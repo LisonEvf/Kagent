@@ -311,7 +311,8 @@ def build(snap: dict | None = None, cards: list[dict] | None = None,
         _log_degraded("review.build.settle_all", exc)
 
     by_day = _daily_summaries()
-    audits = rd.audit(by_day)
+    audit_result = rd.audit(by_day)
+    audits = {d["as_of"]: d for d in audit_result.get("days") or []}
 
     digests = [_day_digest(d, rows) for d, rows in sorted(by_day.items())]
     # W4：历史日也挂上同一份四维读数（如当日 archive 已有）；旧档案没有这一项
@@ -326,12 +327,15 @@ def build(snap: dict | None = None, cards: list[dict] | None = None,
     except Exception as _exc:  # noqa: BLE001 - 历史对比缺字段不影响今日页
         _log_degraded("review.build.market_read_history", _exc)
     # 全部日子都可对比：可信度由结算给，不由字段检查给
-    usable = digests
+    # 只有通过 review_digest.audit_day 的数据复核（结构完整/一致、无高漂移）
+    # 才能进入可比基线；旧实现直接等于全部 digests（17 天里 0 天真正可用）。
+    usable = [g for g in digests
+              if (audits.get(g["as_of"]) or {}).get("usable")]
 
     today = snapshot_digest(snap, cards, regime) if snap else None
 
     result: dict[str, Any] = {
-        "audit": audits,
+        "audit": audit_result,
         "history": digests,
         "comparable_n": len(usable),
     }
@@ -347,7 +351,9 @@ def build(snap: dict | None = None, cards: list[dict] | None = None,
     try:
         from kagent.live import review_settlement as rs
 
-        result["settlement_stats"] = rs.stats()
+        usable_set = {d for d, a in audits.items() if a.get("usable")}
+        result["settlement_stats"] = rs.stats(only_days=usable_set)
+        result["settlement_stats_raw"] = rs.stats()
         result["settlements"] = sorted(
             rs.latest_settlements().values(), key=lambda x: str(x.get("as_of") or ""))
     except Exception:  # noqa: BLE001

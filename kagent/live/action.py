@@ -89,8 +89,17 @@ def build_windows(snap: dict, cards: list[dict]) -> list[dict]:
     _ml = role_rules.resolve_market_leaders(snap)
     lead = _ml[0] if _ml else {"name": "情绪龙头（未确认）", "chg": 0.0}
     main = hot[0]
-    verify_lu = max(6, int(main["limit_ups"] * 0.4))
+    main_limit_ups = int(main.get("limit_ups") or 0)
+    verify_lu = max(6, int(main_limit_ups * 0.4))
     limit_floor = int(b["limit_up"] * 0.6)
+    fail_rate = b.get("fail_rate")
+    fail_txt = (f"{float(fail_rate):.0%}" if isinstance(fail_rate, (int, float))
+                else "待采集（盘中）")
+    same_time_ratio = liq.get("ratio_same_time", liq.get("same_time_ratio"))
+    try:
+        same_time_ratio = float(same_time_ratio)
+    except (TypeError, ValueError):
+        same_time_ratio = None
     phase, _ = session_phase()
     states = _window_states(phase)
 
@@ -120,13 +129,14 @@ def build_windows(snap: dict, cards: list[dict]) -> list[dict]:
             "id": "open30", "label": "开盘 30 分钟", "time": "09:30–10:00", "state": states[1],
             "goal": "验证抱团是否延续，决定加仓还是撤退",
             "look": [
-                {"k": f"{main['name']}板块涨停", "v": f"今日收盘 {main['limit_ups']} 家", "target": f"≥{verify_lu} 家", "state": "baseline"},
-                {"k": "炸板率", "v": "待采集（盘中）", "target": "≤20%，>25% 证伪", "state": "pending"},
+                {"k": f"{main['name']}板块涨停", "v": f"当前 {main_limit_ups} 家", "target": f"≥{verify_lu} 家", "state": "baseline"},
+                {"k": "炸板率", "v": fail_txt, "target": "≤20%，>25% 证伪",
+                 "state": "live" if fail_txt != "待采集（盘中）" else "pending"},
                 {"k": "情绪龙头封板时间", "v": "待采集", "target": "不晚于昨日", "state": "pending"},
             ],
             "do": [
                 f"板块涨停 ≥{verify_lu} 家且炸板率 ≤20% → 抱团延续，可加第二笔",
-                "炸板率 >25% 或板块涨停腰斩 → 停止加仓，持仓减半",
+                "炸板率 >25% 或板块涨停腰斩 → 有持仓则减半；空仓则停止开新仓、等待",
                 f"涨停家数跌破 {limit_floor} → 过热判断采信，仓位上限降到 40%",
             ],
             "avoid": ["不在 9:45 前追高（首波冲高最常见的诱多点）"],
@@ -137,7 +147,11 @@ def build_windows(snap: dict, cards: list[dict]) -> list[dict]:
             "goal": "盯风格切换与诱多诱空；做 T 全天盘中可做（09:30–15:00）",
             "look": [
                 {"k": "中证1000 − 上证50", "v": f"今日 {spread:+.2f}pct", "target": "≥1pct 持续 30 分钟=风格未变", "state": "baseline"},
-                {"k": "两市成交同比", "v": f"今日 {liq['ratio']:.2f}x", "target": "10:30 ≥0.9x", "state": "baseline"},
+                ({"k": "两市成交同比（同时点）", "v": f"今日 {same_time_ratio:.2f}x",
+                  "target": "10:30 ≥0.9x", "state": "live"}
+                 if same_time_ratio is not None else
+                 {"k": "两市成交（累计/前5日全天均）", "v": f"今日 {liq['ratio']:.2f}x",
+                  "target": "非同时点，盘中不设目标", "state": "baseline"}),
                 {"k": "异动板块数", "v": "待采集", "target": "≥3 只同时异动才算切换", "state": "pending"},
             ],
             "do": [

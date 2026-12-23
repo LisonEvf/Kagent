@@ -44,6 +44,7 @@ import { AttentionModal } from '../components/AttentionModal'
 import { HistoryPage } from '../components/HistoryPage'
 import { AlertHistory } from '../components/AlertHistory'
 import { WatchArchivePanel } from '../components/WatchArchivePanel'
+import { FollowWatchPanel } from '../components/FollowWatchPanel'
 import { VerdictLedger } from '../components/VerdictLedger'
 import { WeightPanel } from '../components/WeightPanel'
 import { AdvisorPanel } from '../components/AdvisorPanel'
@@ -164,6 +165,7 @@ export default function App() {
   const [searchSeed, setSearchSeed] = useState('')
   const [showHistory, setShowHistory] = useState(false)
   const [showWatchArchive, setShowWatchArchive] = useState(false)
+  const [showFollowWatch, setShowFollowWatch] = useState(false)
   const [showLedger, setShowLedger] = useState(false)
   const [showWeights, setShowWeights] = useState(false)
   const [showAdvisors, setShowAdvisors] = useState(false)
@@ -419,11 +421,13 @@ export default function App() {
         onOpenAlerts={() => setShowAlertHistory(true)}
         unseenAlerts={unseenAlerts}
         onOpenSearch={() => { setSearchSeed(''); setShowSearch(true) }}
+        onOpenFollowWatch={() => setShowFollowWatch(true)}
         desktop={desktop}
         barRef={barRef}
         more={{
           history: () => setShowHistory(true),
           watchArchive: () => setShowWatchArchive(true),
+          followWatch: () => setShowFollowWatch(true),
           review: () => setShowReview(true),
           ivScan: () => setShowIvScan(true),
           ivChart: () => { setIvChartCode(''); setShowIvChart(true) },
@@ -590,6 +594,15 @@ export default function App() {
 
       {/* ─────── 浮层（暂时沿用旧组件，PR2–PR5 逐个迁走） ─────── */}
       {showLedger && <VerdictLedger onClose={() => setShowLedger(false)} />}
+        {showFollowWatch && (
+          <FollowWatchPanel
+            onClose={() => setShowFollowWatch(false)}
+            onOpenStock={(code, name) => {
+              setShowFollowWatch(false)
+              openInStage(code, name)
+            }}
+          />
+        )}
         {showWatchArchive && (
           <WatchArchivePanel
             onClose={() => setShowWatchArchive(false)}

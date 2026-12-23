@@ -149,6 +149,31 @@ def test_stats_empty_hit_rate_is_none_not_zero():
     assert vl.stats()["hit_rate"] is None
 
 
+def test_stats_dedupes_same_card_repeated_seals():
+    """4 张卡×3 重复 seal 不能算成 12 个独立样本。"""
+    for _ in range(3):
+        vl.seal(card("A", theme=1), as_of="2026-12-21", outcome=vl.OUTCOME_CONFIRMED)
+    vl.seal(card("B", theme=1), as_of="2026-12-21", outcome=vl.OUTCOME_FALSIFIED,
+            cause=vl.CAUSE_JUDGEMENT)
+    s = vl.stats()
+    assert s["total"] == 2 and s["settled"] == 2
+    assert s["by_outcome"]["confirmed"] == 1
+    assert s["hit_rate"] == pytest.approx(0.5)
+    assert len(vl.unique_seals()) == 2
+
+
+def test_review_weights_uses_unique_cards_not_duplicate_rows():
+    """重复 seal 不能把 review_weights 的 samples 撑过 can_apply 门槛。"""
+    for _ in range(3):
+        vl.seal(card("A", theme=1), as_of="2026-12-21", outcome=vl.OUTCOME_CONFIRMED)
+    vl.seal(card("B", theme=1), as_of="2026-12-21", outcome=vl.OUTCOME_FALSIFIED,
+            cause=vl.CAUSE_JUDGEMENT)
+    from kagent.strategy import review_weights
+    r = review_weights.analyze()
+    assert r["samples"] == 2
+    assert r["can_apply"] is False
+
+
 # ---------------------------------------------------------------- 待补录
 
 

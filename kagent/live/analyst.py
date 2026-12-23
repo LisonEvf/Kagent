@@ -22,6 +22,7 @@ import json
 import os
 import time
 from datetime import datetime
+from math import isfinite
 
 from kagent.config import settings
 from kagent.live.narrator import (
@@ -50,6 +51,29 @@ PROFILES: dict[str, dict] = {
 
 PROMPT_ID = "P_PHASE_01"
 _FALLBACK_CONF = 0.55
+
+
+def _num(value) -> float | None:
+    """把可能是 None/NaN/字符串的数值安全转成有限 float。"""
+    try:
+        x = float(value)
+    except (TypeError, ValueError):
+        return None
+    return x if isfinite(x) else None
+
+
+def _fmt(value, spec: str, fallback: str = "—") -> str:
+    x = _num(value)
+    return fallback if x is None else format(x, spec)
+
+
+def _same_time_ratio(liq: dict) -> float | None:
+    """只认同时点量能比；全天静态 ratio 不可当盘中方向依据。"""
+    for key in ("ratio_same_time", "same_time_ratio"):
+        x = _num(liq.get(key))
+        if x is not None:
+            return x
+    return None
 
 
 def _daily_budget() -> int:
@@ -138,7 +162,10 @@ class PhaseAnalyst:
             "source": "template", "model": "",
         })
 
-        if self.enabled() and self._budget_left():
+        # 数据未就绪时（如集合竞价前无报价/无涨跌样本）不调用 LLM：
+        # 否则模型只能把 0 家/0% 当事实编一句“分析”。仍写入状态，避免
+        # 每个 pulse 重复失败（26 次 TypeError 的另一半原因）。
+        if result.get("data_ready", True) and self.enabled() and self._budget_left():
             llm = self._try_llm(phase, snap, tick, extra, prof)
             if llm:
                 result.update(llm)
@@ -164,82 +191,150 @@ class PhaseAnalyst:
     # ---- 模板（离线也每阶段出文）----
     def build_template(self, phase: str, snap: dict, tick: dict | None,
                        extra: dict) -> dict:
-        b = snap["breadth"]
-        liq = snap["liquidity"]
-        idx = {x["code"]: x for x in snap.get("indexes", [])}
+        b = snap.get("breadth") or {}
+        liq = snap.get("liquidity") or {}
+        idx = {x.get("code"): x for x in (snap.get("indexes") or [])
+               if isinstance(x, dict)}
         cyb = idx.get("399006", {})
-        kc = idx.get("000688", {})
-        hot = (snap.get("hot_concepts") or [{}])[0]
+        hot = (snap.get("hot_concepts") or [{}])[0] or {}
+        tick = tick or {}
+        t_idx = {x.get("code"): x for x in (tick.get("indexes") or [])
+                 if isinstance(x, dict)}
+        cyb_t = t_idx.get("399006", {})
+
+        prof = self.profile(phase)
+        up_ratio = _num(b.get("up_ratio"))
+        # 盘前/集合竞价无报价时，_norm_index_quotes 会写 chg=None；此时
+        # breadth 也可能是 n=0/up_ratio=None。没有有效样本就明确“数据未就绪”，
+        # 不把 0 当事实，也不要让 None 进 f-string 的 :+.2f 格式化。
+        if (_num(b.get("n")) or 0) <= 0 or up_ratio is None:
+            return {
+                "headline": f"{prof['role']}：数据未就绪，暂不判断",
+                "view": "无有效涨跌样本或报价，暂不输出方向判断；待有效快照后再评估。",
+                "confidence": 0.0,
+                "evidence": ["有效快照尚未就绪：breadth.n / 上涨占比缺失"],
+                "falsify": "",
+                "data_ready": False,
+            }
+
         from kagent.live import roles as role_rules
 
         _ml = role_rules.resolve_market_leaders(snap)
         lead = _ml[0] if _ml else {}
-        structure = snap["structure"]["type"]
-        tick = tick or {}
-        t_idx = {x["code"]: x for x in tick.get("indexes", [])}
-        cyb_t = t_idx.get("399006", {})
+        structure = str((snap.get("structure") or {}).get("type") or "未知")
 
+        same_time_ratio = _same_time_ratio(liq)
+        amount = _num(liq.get("amount_yi"))
+        ratio = _num(liq.get("ratio"))
+        fail_rate = _num(b.get("fail_rate"))
+        up_n = _num(b.get("up"))
+        limit_up = _num(b.get("limit_up"))
+        limit_down = _num(b.get("limit_down"))
+
+        index_line = (
+            f"上证 {_fmt(idx.get('000001', {}).get('chg'), '+.2f', '待开盘')}%"
+            f"，创业板 {_fmt(cyb.get('chg'), '+.2f', '待开盘')}%"
+        )
+        breadth_line = (
+            f"涨停 {_fmt(limit_up, '.0f', '—')} 家 / 跌停 {_fmt(limit_down, '.0f', '—')} 家"
+            f"，上涨占比 {_fmt(up_ratio, '.0%')}"
+        )
+        if phase == "CLOSE_JOURNAL":
+            vol_line = (
+                f"两市成交 {_fmt(amount, ',.0f', '—')} 亿元（收盘口径；前5日全天均 {_fmt(ratio, '.2f')}x）"
+            )
+        else:
+            vol_line = (
+                f"两市成交 {_fmt(amount, ',.0f', '—')} 亿元"
+                f"（累计 / 前5日全天均 {_fmt(ratio, '.2f')}x，非同时点，不作盘中方向依据）"
+            )
         common = [
-            f"上证 {idx.get('000001', {}).get('chg', 0):+.2f}%，创业板 {cyb.get('chg', 0):+.2f}%",
-            f"涨停 {b['limit_up']} 家 / 跌停 {b['limit_down']} 家，上涨占比 {b['up_ratio']:.0%}",
-            f"两市成交 {liq['amount_yi']:,.0f} 亿元（五日均 {liq['ratio']:.2f}x）",
+            index_line,
+            breadth_line,
+            vol_line,
         ]
-        if tick:
-            common.insert(0, f"逐笔：创业板 {cyb_t.get('chg', 0):+.2f}%（{tick.get('t')}）")
+        tick_chg = _num(cyb_t.get("chg"))
+        if tick and tick_chg is not None and tick.get("t"):
+            common.insert(0, f"逐笔：创业板 {tick_chg:+.2f}%（{tick.get('t')}）")
 
         if phase == "AUCTION":
             ratio = extra.get("board_ratio")
             open_pct = extra.get("leader_open")
             evidence = []
-            if ratio is not None:
-                evidence.append(f"{extra.get('board_name', '主线')}高开家数占比 {ratio * 100:.1f}%")
-            if open_pct is not None:
-                evidence.append(f"{lead.get('name', '情绪龙头（未确认）')}竞价 {open_pct:+.2f}%")
+            board_ratio = _num(ratio)
+            leader_open = _num(open_pct)
+            if board_ratio is not None:
+                evidence.append(f"{extra.get('board_name', '主线')}高开家数占比 {board_ratio * 100:.1f}%")
+            if leader_open is not None:
+                evidence.append(f"{lead.get('name', '情绪龙头（未确认）')}竞价 {leader_open:+.2f}%")
             evidence.extend(common[:2])
             headline = (
-                f"竞价：主线高开 {ratio * 100:.0f}%，情绪龙头 {open_pct:+.2f}%"
-                if ratio is not None and open_pct is not None else f"竞价：{structure}结构待确认"
+                f"竞价：主线高开 {board_ratio * 100:.0f}%，情绪龙头 {leader_open:+.2f}%"
+                if board_ratio is not None and leader_open is not None else f"竞价：{structure}结构待确认"
             )
             view = (
                 "板块高开达标但情绪龙头溢价不足 → 只做半仓确认，9:45 看板块涨停再加"
-                if (ratio or 0) >= 0.5 and (open_pct or 0) < 2 else
+                if (board_ratio or 0) >= 0.5 and (leader_open or 0) < 2 else
                 "竞价达标 → 可按计划开首笔，不追高开 >5%"
-                if (ratio or 0) >= 0.5 else
+                if (board_ratio or 0) >= 0.5 else
                 "高开不足 → 只做观察池核心，不开新标的"
             )
         elif phase == "OPEN_VERIFY":
-            headline = f"开盘验证：{structure}，涨停 {b['limit_up']} 家，量能 {liq['ratio']:.2f}x"
-            view = (
-                f"涨停家数较昨日池仍有扩张，量能 {liq['ratio']:.2f}x → 抱团暂未瓦解，可加第二笔"
-                if liq["ratio"] >= 1.0 else
-                "量能不足且涨停未扩张 → 停止加仓，持仓减半观察"
-            )
+            headline = f"开盘验证：{structure}，涨停 {_fmt(limit_up, '.0f', '—')} 家，涨占 {_fmt(up_ratio, '.0%')}"
+            if same_time_ratio is not None:
+                headline += f"，同时点量能 {same_time_ratio:.2f}x"
+                view = (
+                    f"同时点量能 {same_time_ratio:.2f}x、涨停 {_fmt(limit_up, '.0f', '—')} 家"
+                    f"、炸板率 {_fmt(fail_rate, '.0%')} → 量能偏强，但只按结构“{structure}”与当前闸门执行，不追高"
+                    if same_time_ratio >= 1.0 else
+                    f"同时点量能 {same_time_ratio:.2f}x、涨停 {_fmt(limit_up, '.0f', '—')} 家"
+                    f"、炸板率 {_fmt(fail_rate, '.0%')} → 量能偏弱，不追高，以结构/闸门为准"
+                )
+            else:
+                view = (
+                    f"上涨占比 {up_ratio:.0%}、涨停 {_fmt(limit_up, '.0f', '—')} 家"
+                    f"、炸板率 {_fmt(fail_rate, '.0%')}；盘中量能口径未做同时点归一，"
+                    f"不作方向依据 → 以结构“{structure}”与当前闸门为准"
+                )
             evidence = common
         elif phase == "INTRADAY_MONITOR":
-            headline = f"盘中：{structure}，上涨 {b['up']} 家，主线 {hot.get('name', '—')} 涨停 {hot.get('limit_ups', 0)} 家"
-            view = (
-                f"主线仍在（{hot.get('name', '—')} {hot.get('limit_ups', 0)} 家涨停），但量能 {liq['ratio']:.2f}x，"
-                "不加仓、只做持仓管理"
-                if liq["ratio"] < 1.0 else
-                f"量能 {liq['ratio']:.2f}x 配合主线，持有为主，回踩买点再考虑加"
+            headline = (
+                f"盘中：{structure}，上涨 {_fmt(up_n, '.0f', '—')} 家，"
+                f"主线 {hot.get('name', '—')} 涨停 {_fmt(hot.get('limit_ups'), '.0f', '—')} 家"
             )
-            evidence = common + [f"主线 {hot.get('name', '—')} 涨停 {hot.get('limit_ups', 0)} 家"]
+            if same_time_ratio is not None:
+                view = (
+                    f"主线仍在（{hot.get('name', '—')} {_fmt(hot.get('limit_ups'), '.0f', '—')} 家涨停），"
+                    f"同时点量能 {same_time_ratio:.2f}x，只做持仓管理、不追高"
+                    if same_time_ratio < 1.0 else
+                    f"同时点量能 {same_time_ratio:.2f}x 配合主线，持有为主，回踩买点再考虑加"
+                )
+            else:
+                view = (
+                    f"上涨 {_fmt(up_n, '.0f', '—')} 家、涨停 {_fmt(limit_up, '.0f', '—')} 家；"
+                    "盘中量能口径未做同时点归一，不作方向依据 → 只按结构与闸门，不押单一方向"
+                )
+            evidence = common + [f"主线 {hot.get('name', '—')} 涨停 {_fmt(hot.get('limit_ups'), '.0f', '—')} 家"]
         elif phase == "T_WINDOW":
-            headline = f"尾盘：涨停 {b['limit_up']} 家，量能 {liq['ratio']:.2f}x，处理持仓"
-            view = (
-                "尾盘不炸但量能收缩 → 不留满仓过夜，浮盈持仓止损上移成本"
-                if liq["ratio"] < 1.0 else
-                "量能维持 → 持仓可留，做 T 仓位当日了结"
-            )
+            headline = f"尾盘：涨停 {_fmt(limit_up, '.0f', '—')} 家，处理持仓"
+            if same_time_ratio is not None:
+                headline += f"，同时点量能 {same_time_ratio:.2f}x"
+                view = (
+                    "尾盘不炸但同时点量能偏弱 → 不留满仓过夜，浮盈持仓止损上移成本"
+                    if same_time_ratio < 1.0 else
+                    "同时点量能维持 → 持仓可留，做 T 仓位当日了结"
+                )
+            else:
+                view = "盘中量能口径未做同时点归一，不以单一量能判断留仓；按持仓风控与闸门处理"
             evidence = common
         elif phase == "CLOSE_JOURNAL":
-            headline = f"收盘：{structure}，涨停 {b['limit_up']} / 跌停 {b['limit_down']}"
+            headline = f"收盘：{structure}，涨停 {_fmt(limit_up, '.0f', '—')} / 跌停 {_fmt(limit_down, '.0f', '—')}"
             view = (
                 f"结构 {structure} 与盘中判断一致；明日验证 {hot.get('name', '主线')} 高开家数与量能"
             )
             evidence = common
         else:
-            headline = f"复盘：{structure}，涨停 {b['limit_up']} 家"
+            headline = f"复盘：{structure}，涨停 {_fmt(limit_up, '.0f', '—')} 家"
             view = f"结构 {structure}；明天先看竞价，不追高开 >5%"
             evidence = common
 
@@ -252,7 +347,8 @@ class PhaseAnalyst:
             "view": view,
             "confidence": conf,
             "evidence": evidence[:4],
-            "falsify": f"若 {hot.get('name', '主线')} 涨停跌回 {max(3, int((hot.get('limit_ups') or 0) * 0.4))} 家以下，则本判断证伪",
+            "falsify": f"若 {hot.get('name', '主线')} 涨停跌回 {max(3, int((_num(hot.get('limit_ups')) or 0) * 0.4))} 家以下，则本判断证伪",
+            "data_ready": True,
         }
 
     # ---- LLM（可选）----

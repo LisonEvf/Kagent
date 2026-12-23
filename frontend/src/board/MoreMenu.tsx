@@ -18,6 +18,8 @@ import { IconMore } from './Icons'
 export interface MoreActions {
   history: () => void
   watchArchive: () => void
+  /** 跟风观察（C-0001 研究落成的只读观察板） */
+  followWatch: () => void
   review: () => void
   ivScan: () => void
   ivChart: () => void
@@ -138,6 +140,8 @@ export function MoreMenu({ actions }: { actions: MoreActions }) {
       </button>
       {open && (
         <div ref={popRef} id="more-tools-menu" className="mm-pop" role="menu" aria-label="历史与工具" onKeyDown={onPopKeyDown}>
+          <div className="mm-group" role="group" aria-label="观察">观察</div>
+          {item('跟风观察', '强封板→次日跟风 / 出货不顺利→诱多证伪 / 昨日名单今日兑现 · 只读观察板', actions.followWatch)}
           <div className="mm-group" role="group" aria-label="回看">回看</div>
           {item('历史记忆', '回顾历史市场与判断（Ctrl+H）', actions.history, 'Ctrl+H')}
           {item('关注档案', '每个时段的关注标的（冻结快照）+ 当时结论（做什么/不做什么）+ 为什么纳入 / 为什么退出', actions.watchArchive)}

@@ -333,6 +333,11 @@ def create_app(store: MemoryStore, event_bus: EventBus,
     from kagent.live.api_context import router as context_router
 
     app.include_router(context_router)
+    # 跟风观察（Follow-Watch）：C-0001 研究落成的只读观察板块
+    # 强封板→次日高开基准 / 出货不顺利代理→诱多证伪 / 昨日名单今日兑现
+    from kagent.live.api_follow import router as follow_watch_router
+
+    app.include_router(follow_watch_router)
 
     # ---------- 健康 / 状态 ----------
 

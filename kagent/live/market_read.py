@@ -17,6 +17,13 @@ from __future__ import annotations
 
 from typing import Any
 
+from kagent.analysis.oversold_rebound import (
+    DEFAULT_CLOSE_POS_MIN,
+    DEFAULT_MIN_UNIVERSE,
+    DEFAULT_OVERSOLD_20D,
+    DEFAULT_TOP_N,
+    build_oversold_rebound_reference,
+)
 from kagent.rules.thresholds import threshold_config
 
 MARKET_READ_VERSION = "market-read-v1"
@@ -126,6 +133,7 @@ def _sentiment_dim(snap: dict) -> dict:
 def _liquidity_dim(snap: dict) -> dict:
     liq = snap.get("liquidity") or {}
     ratio = _num(liq.get("ratio"))
+    same_time = _num(liq.get("ratio_same_time") or liq.get("same_time_ratio"))
     state = str(liq.get("state") or "UNKNOWN")
     if ratio is None:
         return _dim("unknown", _LIQUIDITY_LABEL["UNKNOWN"], available=False,
@@ -133,10 +141,31 @@ def _liquidity_dim(snap: dict) -> dict:
                            "state": state},
                     missing=["liquidity.ratio"],
                     note="缺量能比，量能状态未知")
+    facts = {"amount_yi": liq.get("amount_yi"), "ratio": ratio,
+             "state": state, "ratio_basis": "same_time" if same_time is not None else "full_day_static"}
+    if same_time is not None:
+        # 同时点 ratio 才是盘中方向信号；旧 state 可能来自全天静态口径。
+        state = ("EXPANDING" if same_time >= 1.15
+                 else "CONTRACTING" if same_time <= 0.85 else "NEUTRAL")
+        label = _LIQUIDITY_LABEL.get(state, _LIQUIDITY_LABEL["UNKNOWN"])
+        facts["ratio_same_time"] = same_time
+        facts["ratio_full_day"] = liq.get("ratio_full_day")
+        facts["state"] = state
+        meta = liq.get("ratio_same_time_meta") or {}
+        return _dim(state.lower(), label, available=True, facts=facts,
+                    note=(f"同时点口径：当前累计 / 前{meta.get('prior_days') or 'N'}日"
+                          f"同一时刻（{meta.get('minute') or '—'}）累计均额；"
+                          "不是全天同比"))
+    # 盘中累计成交额 / 前 5 日全天均额不是同一个时点的量能比；此时只能
+    # 说“待归一”，不能把 0.17x 写成“量能收缩”。收盘后（_intraday_partial=False）
+    # 或拿到 ratio_same_time 时，才给出收缩/扩张状态。
+    if bool(snap.get("_intraday_partial")) and same_time is None:
+        return _dim("unknown", "量能待归一", available=True,
+                    facts=facts,
+                    note="盘中累计成交额 / 前5日全天均额，非同时点；不能据此判缩量/放量（等同时点口径或收盘）")
     label = _LIQUIDITY_LABEL.get(state, _LIQUIDITY_LABEL["UNKNOWN"])
     return _dim(state.lower(), label, available=True,
-                facts={"amount_yi": liq.get("amount_yi"), "ratio": ratio,
-                       "state": state},
+                facts=facts,
                 note="收盘口径：当日成交额 / 前5个交易日全天均额（全天静态，不是同时点）")
 
 
@@ -220,6 +249,22 @@ def build_market_read(snap: dict, *, structure_ref: dict | None = None,
     missing: list[str] = []
     for name, d in dims.items():
         missing.extend(f"{name}.{x}" for x in d.get("missing") or [])
+    # 超跌反弹参考（reference_only）：只把形态摊开，不参与上面四维、动作或评分。
+    # 阈值统一走 threshold_config；缺 _rows 时 helper 自己返回 unknown，不猜 0。
+    _over = threshold_config("market_read.oversold_rebound.chg_20d_max",
+                             DEFAULT_OVERSOLD_20D)
+    _pos = threshold_config("market_read.oversold_rebound.close_pos_min",
+                            DEFAULT_CLOSE_POS_MIN)
+    _minu = threshold_config("market_read.oversold_rebound.min_universe",
+                             DEFAULT_MIN_UNIVERSE)
+    _topn = threshold_config("market_read.oversold_rebound.top_n", DEFAULT_TOP_N)
+    oversold_ref = build_oversold_rebound_reference(
+        snap,
+        oversold_20d=float(_over if _over is not None else DEFAULT_OVERSOLD_20D),
+        close_pos_min=float(_pos if _pos is not None else DEFAULT_CLOSE_POS_MIN),
+        min_universe=int(_minu if _minu is not None else DEFAULT_MIN_UNIVERSE),
+        top_n=int(_topn if _topn is not None else DEFAULT_TOP_N),
+    )
     return {
         "version": MARKET_READ_VERSION,
         "as_of": snap.get("as_of") or "",
@@ -236,6 +281,7 @@ def build_market_read(snap: dict, *, structure_ref: dict | None = None,
                           if isinstance(structure_ref, dict) else None),
             "legacy_breadth_label": ({**legacy_ref, "reference_only": True}
                                      if isinstance(legacy_ref, dict) else None),
+            "oversold_rebound": oversold_ref,
         },
     }
 

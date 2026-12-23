@@ -52,6 +52,7 @@ from kagent.live.service import (
     candidate_rows,  # noqa: F401 - 模块级再导出（见上方说明），不要删
     is_lunch_break,
     market_open_now,
+    next_phase_check,
     next_trading_day,
     session_phase,
 )
@@ -155,6 +156,10 @@ MAX_NARRATIVE_FAILS = 3
 _pulse_state: dict = {"seq": 0, "phase": "", "collected_at": "", "alerts_seq": 0,
                       "last_run": "", "duration_ms": 0}
 _pulse_lock = threading.Lock()
+# action / bootstrap 都是重构建：并发请求（前端首屏 + pulse 里 4 次 action()）
+# 必须单飞，避免同一秒内重复扫全市场/重复算策略。锁只包构建，不包返回。
+_action_build_lock = threading.Lock()
+_bootstrap_build_lock = threading.Lock()
 
 # D11-10：上一交易日的动作档位（滞回输入）。按交易日隔离——跨日重置，
 # 否则昨天的「开仓」会把今天的档位黏住。
@@ -367,7 +372,7 @@ def strategy_context(snap: dict, svc) -> dict:
     return {"regime": rg, "factors": factors, "service": svc, "snap": snap}
 
 
-def _alternatives_for(snap: dict, svc) -> dict:
+def _alternatives_for(snap: dict, svc, *, with_setups: bool = True) -> dict:
     """龙头封死时的替代候选 + 入场模板（2026-12-16 接线修复，D15-30）。
 
     旧链路有两个互相打架的预筛，导致「能买 + 赔率够」的机会被吞：
@@ -428,11 +433,18 @@ def _alternatives_for(snap: dict, svc) -> dict:
                     f"（全量 {HOT_CONCEPT_MEMBERS} 档）· 快照候选池")
     out["hot_members_n"] = len(rows)
     # ---- 入场模板（中军蓄势 / 回踩确认）----
-    try:
-        out["setups"] = _setups_for(rows, svc, hot, today=str(snap.get("as_of") or ""))
-    except Exception as exc:  # noqa: BLE001 - 模板失败不影响替代候选
-        out["setups"] = {"available": False, "items": [],
-                         "note": f"入场模板不可用（{type(exc).__name__}）"}
+    # 2026-12-23 性能修复：模板会对粗筛候选逐只补日 K；当方法开关/regime/门控
+    # 任一不允许开新仓时，setup 根本不会进入 plan/allocations，NO_TRADE 仍扫
+    # 全市场 1437 只是纯浪费。此时只保留轻量的替代候选（watch_only），跳过模板。
+    if not with_setups:
+        out["setups"] = {"available": True, "items": [], "skipped": True,
+                         "note": "仅观察模式：未允许自动开仓，跳过入场模板的逐只日K扫描"}
+    else:
+        try:
+            out["setups"] = _setups_for(rows, svc, hot, today=str(snap.get("as_of") or ""))
+        except Exception as exc:  # noqa: BLE001 - 模板失败不影响替代候选
+            out["setups"] = {"available": False, "items": [],
+                             "note": f"入场模板不可用（{type(exc).__name__}）"}
     return out
 
 
@@ -808,17 +820,21 @@ def attach_strategy(payload: dict, snap: dict, cards: list[dict], ctx: dict) -> 
             p["kelly"]["reasons"].append("该标的今天买不到 → 建议仓位归零")
 
     gate_obj = gating.gate(cards)
-    alternatives = _alternatives_for(snap, ctx.get("service"))
+    from kagent.strategy import method_switches
+
+    _setup_allowed = bool(
+        rg.can_open_new and gate_obj.factor > 0
+        and method_switches.setup_alloc_enabled()
+        and method_switches.automation_allowed()
+    )
+    alternatives = _alternatives_for(
+        snap, ctx.get("service"), with_setups=_setup_allowed)
     # L2：只有市场状态与判断门控都允许开仓、且预算>0 时，才把 top 可成交模板候选
     # 并入策略计划池；今天（NO_TRADE / gate factor 0）走不到这里，行为不变。
     # 龙头 plans 保持在前，setup 排后，真正的 allocation 仍由 build_playbook 决定。
     # W1：模板候选进入分配链需要独立的 setup 开关；默认关闭。
     # 注册表里没有它时这不影响展示，只是不再生成 allocations/纸面买单。
-    from kagent.strategy import method_switches
-
-    if (rg.can_open_new and gate_obj.factor > 0
-            and method_switches.setup_alloc_enabled()
-            and method_switches.automation_allowed()):
+    if _setup_allowed:
         _setup_budget = round(max(0.0, rg.max_total * gate_obj.factor), 3)
         if _setup_budget > 0:
             _mode = playbook.MODE_OF_REGIME.get(rg.state, playbook.MODE_CONFIRM)
@@ -993,7 +1009,13 @@ def _bootstrap(snap: dict, cards: list[dict] | None = None) -> dict:
             {**c, "_structure": c.get("_structure") or structure_type}
             for c in cards
         ]
-        memory_mirror.record(enriched, snap.get("as_of", ""))
+        # 旧实现每次 bootstrap 都写 eod → 09:15 盘前就把临时状态当“日终”并
+        # 自动结案/记校准样本（12-21 08:53、12-23 09:15 的坏样本均来自此）。
+        # 15:05 前只写 trail（不结案）；收盘后才写最终 eod。
+        if memory_mirror._after_close():
+            memory_mirror.record(enriched, snap.get("as_of", ""))
+        else:
+            memory_mirror.record(enriched, snap.get("as_of", ""), force=True)
         mirror = memory_mirror.build_mirror()
     except Exception:  # noqa: BLE001 - 记忆层失败绝不影响判断卡
         mirror = {"accuracy": {}, "recent": [], "notes": [], "calibrated": False, "samples": 0}
@@ -1041,7 +1063,7 @@ def _bootstrap(snap: dict, cards: list[dict] | None = None) -> dict:
                           "enabled": narrator.enabled(),
                           "provider_info": narrator.describe()},
         },
-        "phase": {"name": phase, "note": phase_note, "next_check": f"{next_trading_day()} 09:15"},
+        "phase": {"name": phase, "note": phase_note, "next_check": next_phase_check()},
         "market": {
             "date": snap["as_of"],
             "structure": snap["structure"],
@@ -1527,11 +1549,19 @@ def bootstrap(force: bool = False) -> dict:
         hit = _cache.get("bootstrap")
         if hit and now - hit[0] < ttl:
             return hit[1]
-    snap = get_service().market_snapshot(force=force)
-    payload = _bootstrap(snap)
-    _cache["bootstrap"] = (now, payload)
-    _schedule_enrich(snap, payload["judgements"])
-    return payload
+    with _bootstrap_build_lock:
+        # 等锁期间，前一个构建可能已把缓存写好；重新检查，避免重复构建。
+        now = time.time()
+        if not force:
+            hit = _cache.get("bootstrap")
+            if hit and now - hit[0] < ttl:
+                return hit[1]
+        snap = get_service().market_snapshot(force=force)
+        payload = _bootstrap(snap)
+        # 时间戳必须取构建完成时：旧实现取入口 now，慢构建一返回就已过期。
+        _cache["bootstrap"] = (time.time(), payload)
+        _schedule_enrich(snap, payload["judgements"])
+        return payload
 
 
 @router.get("/narrative")
@@ -1887,29 +1917,37 @@ def action() -> dict:
     hit = _cache.get("action")
     if hit and now - hit[0] < ttl:
         return hit[1]
-    data = bootstrap()
-    svc = get_service()
-    snap = svc.market_snapshot()
-    # fills 传全量历史（不按日过滤）：当日执行状态由 build_action 内部按 as_of 筛，
-    # 而 T+1 建仓状态推断（t1.position_state）需要看到历史买入回单
-    payload = build_action(snap, data["judgements"], svc.stock,
-                           holdings_store.list_holdings(),
-                           fills_store.list_fills())
-    attach_strategy(payload, snap, data["judgements"], strategy_context(snap, svc))
-    try:
-        from kagent.live import candidate_radar
+    with _action_build_lock:
+        # 单飞：并发请求等锁期间，如果 pulse 或前一个请求已构建完，直接复用。
+        now = time.time()
+        hit = _cache.get("action")
+        if hit and now - hit[0] < ttl:
+            return hit[1]
+        data = bootstrap()
+        svc = get_service()
+        snap = svc.market_snapshot()
+        # fills 传全量历史（不按日过滤）：当日执行状态由 build_action 内部按 as_of 筛，
+        # 而 T+1 建仓状态推断（t1.position_state）需要看到历史买入回单
+        payload = build_action(snap, data["judgements"], svc.stock,
+                               holdings_store.list_holdings(),
+                               fills_store.list_fills())
+        attach_strategy(payload, snap, data["judgements"], strategy_context(snap, svc))
+        try:
+            from kagent.live import candidate_radar
 
-        # 只读雷达：把模板命中的当前状态（买点区内/接近/高于/跌破/不可成交）
-        # 与剧本门控一起带给 UI；不改变 allocations / 纸面 / 下单。
-        payload["candidate_radar"] = candidate_radar.view(payload)
-    except Exception as exc:  # noqa: BLE001 - 雷达失败不能影响行动台
-        from kagent.runtime import faults as _faults
-        _faults.record("api.action.candidate_radar", exc, kind="degraded")
-    # 时段结论：把 playbook / 门控 / 结构·情绪·量能 事实写成「现在做什么 / 不做什么」
-    # 的一句结论（只读派生）。失败只记 faults，不影响行动台。
-    _attach_slot_conclusion(payload, data)
-    _cache["action"] = (now, payload)
-    return payload
+            # 只读雷达：把模板命中的当前状态（买点区内/接近/高于/跌破/不可成交）
+            # 与剧本门控一起带给 UI；不改变 allocations / 纸面 / 下单。
+            payload["candidate_radar"] = candidate_radar.view(payload)
+        except Exception as exc:  # noqa: BLE001 - 雷达失败不能影响行动台
+            from kagent.runtime import faults as _faults
+            _faults.record("api.action.candidate_radar", exc, kind="degraded")
+        # 时段结论：把 playbook / 门控 / 结构·情绪·量能 事实写成「现在做什么 / 不做什么」
+        # 的一句结论（只读派生）。失败只记 faults，不影响行动台。
+        _attach_slot_conclusion(payload, data)
+        # 关键：完成时间，不是入口时间。构建 39.8s > TTL 30s 的旧写法会写即过期，
+        # 导致 pulse 每次 action() 都重建、全部线程排队（09:36–09:42 卡死）。
+        _cache["action"] = (time.time(), payload)
+        return payload
 
 
 @router.get("/candidate-radar")
@@ -2346,7 +2384,12 @@ def _stage_memory_mirror(ctx: PulseContext) -> None:
     """D12-04：盘中轨迹落盘，事后再复盘能看到 14:09 到底变了什么。"""
     from kagent.live import memory_mirror
 
-    memory_mirror.record(ctx.data.get("judgements") or [], ctx.as_of, force=True)
+    # 15:05 后写最终 eod（并自动结案）；之前只写 trail，绝不把盘前/盘中当“日终”。
+    cards = ctx.data.get("judgements") or []
+    if memory_mirror._after_close():
+        memory_mirror.record(cards, ctx.as_of)
+    else:
+        memory_mirror.record(cards, ctx.as_of, force=True)
 
 
 def _stage_ledger_freeze(ctx: PulseContext) -> None:
@@ -2705,7 +2748,7 @@ def _market_block(snap: dict) -> dict:
             "next_trading_day": next_trading_day(),
         },
         "phase": {"name": phase, "note": phase_note,
-                  "next_check": f"{next_trading_day()} 09:15"},
+                  "next_check": next_phase_check()},
         "market": {
             "date": snap["as_of"],
             "structure": snap["structure"],
@@ -3033,6 +3076,51 @@ def _paper_review(eng) -> dict:
 # 数据源三处合流：每日快照摘要（live/archive）+ 判断历史（memory_mirror）
 # + 信号账本（strategy/ledger）。回放兑现用日 K，与凯利胜率同一套口径。
 
+def _overlay_rebuilt_market(snapshots: dict[str, dict]) -> int:
+    """把收盘重建的实际宽度/成交额盖到历史快照上（只读补全，不改原文件）。
+
+    历史页旧实现直接读 ``data/memory/daily/<date>.json``，其中 12-03/04/09/10/11/14
+    是 08:53/09:28/10:41 的盘中/盘前快照（0 涨停、184 亿成交、n=1140 等），
+    与复盘结算使用的 ``review_actuals_rebuilt.json`` 打架。以重建的收盘值为准；
+    结构/题材无法从日线重建，保留原快照并标 ``data_source=rebuilt_close``。
+    """
+    try:
+        from kagent.live import actuals_rebuild
+
+        rebuilt = actuals_rebuild.load() or {}
+    except Exception:  # noqa: BLE001 - 没有重建文件就保持旧行为
+        return 0
+    n = 0
+    for d, act in rebuilt.items():
+        snap = snapshots.get(d)
+        if not isinstance(snap, dict) or not isinstance(act, dict):
+            continue
+        b = dict(snap.get("breadth") or {})
+        for k in ("n", "up", "down", "flat", "up_ratio", "limit_up",
+                  "limit_down", "median", "mean"):
+            if act.get(k) is not None:
+                b[k] = act[k]
+        snap["breadth"] = b
+        liq = dict(snap.get("liquidity") or {})
+        new_amt = act.get("amount_yi")
+        if new_amt is not None:
+            old_amt = liq.get("amount_yi")
+            try:
+                same = bool(old_amt) and abs(float(old_amt) / float(new_amt) - 1) < 0.02
+            except (TypeError, ValueError, ZeroDivisionError):
+                same = False
+            liq["amount_yi"] = new_amt
+            if not same:
+                # 旧 ratio/state 是盘中累计口径，不能和新收盘成交额拼在一起。
+                liq["ratio"] = None
+                liq["state"] = "UNKNOWN"
+        snap["liquidity"] = liq
+        snap["_rebuilt_actual"] = {"source": act.get("source"),
+                                   "built_at": act.get("built_at")}
+        n += 1
+    return n
+
+
 def _history_bundle() -> dict:
     """一次读齐历史页需要的原始数据（不在此处解析，交给 ``memory.history``）。"""
     from kagent.memory import history as memory_history
@@ -3040,6 +3128,7 @@ def _history_bundle() -> dict:
 
     svc = get_service()
     snapshots = archive.load_all()
+    _overlay_rebuilt_market(snapshots)
     cards_by_date: dict[str, list[dict]] = {}
     for d, s in snapshots.items():
         cards_by_date[d] = [

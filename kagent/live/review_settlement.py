@@ -371,10 +371,12 @@ def backfill(fetch_actual, review_days: list[dict]) -> list[dict]:
     return out
 
 
-def stats() -> dict[str, Any]:
+def stats(*, only_days: set[str] | None = None) -> dict[str, Any]:
     """复盘准确率统计：**这是"历史判断能不能提升决策"的直接证据**。"""
     latest = latest_settlements()
     rows = list(latest.values())
+    if only_days is not None:
+        rows = [r for r in rows if str(r.get("as_of") or r.get("date") or "") in only_days]
     by_verdict: dict[str, int] = {}
     by_dim: dict[str, dict[str, int]] = {}
     for r in rows:
@@ -387,10 +389,14 @@ def stats() -> dict[str, Any]:
             slot[vd] = slot.get(vd, 0) + 1
 
     settled = sum(by_verdict.get(k, 0) for k in ("hit", "miss", "partly"))
-    # "复盘对"= hit；"复盘错"= miss（changed 不算错，那是市场换了）
+    # "严格命中" = hit / (hit + partly + miss)。partly 是"对了一部分"的
+    # 已判定结果，不能从分母里踢掉——那会把 2/10 做成 2/7=28.6%；
+    # changed 单列，不当作判断错（但也不能悄悄从总天数里消失）。
     hits = by_verdict.get("hit", 0)
     misses = by_verdict.get("miss", 0)
-    acc = (hits / (hits + misses)) if (hits + misses) else None
+    partly = by_verdict.get("partly", 0)
+    resolved = hits + partly + misses
+    acc = (hits / resolved) if resolved else None
     return {
         "total": len(rows),
         "by_verdict": by_verdict,
@@ -398,7 +404,11 @@ def stats() -> dict[str, Any]:
         "settled": settled,
         "hit": hits,
         "miss": misses,
+        "partly": partly,
         "changed": by_verdict.get("changed", 0),
+        "resolved": resolved,
+        "accuracy_basis": "hit / (hit + partly + miss)，changed 不计入；严格命中",
+        "sample_basis": ("only_usable_days" if only_days is not None else "all_latest_settlements"),
         "accuracy": round(acc, 4) if acc is not None else None,
     }
 

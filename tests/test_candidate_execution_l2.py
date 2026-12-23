@@ -66,7 +66,7 @@ def _patch_attach(monkeypatch, alternatives: dict):
     from kagent.memory import history as memory_history
     from kagent.strategy import ledger as signal_ledger
 
-    monkeypatch.setattr(live_api, "_alternatives_for", lambda snap, svc: alternatives)
+    monkeypatch.setattr(live_api, "_alternatives_for", lambda snap, svc, **kw: alternatives)
     monkeypatch.setattr(live_api.fills_store, "list_fills", lambda: [])
     monkeypatch.setattr(live_api.holdings_store, "list_holdings", lambda: [])
     monkeypatch.setattr(signal_ledger, "freeze", lambda **kw: 0)
@@ -146,6 +146,39 @@ def test_attach_strategy_default_guard_blocks_everything_without_explicit_switch
     assert pb["method_guard"]["active"] is True
     assert pb["alternatives"]["watch_only"] is True
     assert out["method_guard"] == pb["method_guard"]
+
+
+def test_attach_strategy_skips_setup_kline_scan_when_not_allowed(monkeypatch):
+    """NO_TRADE/方法闸门关闭时，不能为不会进入分配的 setup 逐只补日K。"""
+    from kagent.memory import history as memory_history
+    from kagent.strategy import ledger as signal_ledger
+
+    _clear_guard_env(monkeypatch)
+    seen: list[bool] = []
+
+    def fake_alternatives(snap, svc, **kw):
+        seen.append(bool(kw.get("with_setups")))
+        return {"items": [{"name": "候选", "chg": 2.0, "vol_ratio": 1.2}],
+                "setups": {"items": []}}
+
+    monkeypatch.setattr(live_api, "_alternatives_for", fake_alternatives)
+    monkeypatch.setattr(live_api.fills_store, "list_fills", lambda: [])
+    monkeypatch.setattr(live_api.holdings_store, "list_holdings", lambda: [])
+    monkeypatch.setattr(signal_ledger, "freeze", lambda **kw: 0)
+    monkeypatch.setattr(memory_history, "stats",
+                        lambda **kw: {"kelly_inputs": {"chosen": "prior", "from_ledger": {}}})
+
+    rg, cards = _allowed_ctx()
+    live_api.attach_strategy(_payload(), {"as_of": "2099-01-03", "hot_concepts": []},
+                             cards, {"regime": rg, "service": None})
+    assert seen[-1] is False, "默认方法闸门关闭：不应跑模板日K扫描"
+
+    monkeypatch.setenv("KAGENT_ALLOC_AUTOMATION", "1")
+    monkeypatch.setenv("KAGENT_REGIME_TRUSTED", "1")
+    monkeypatch.setenv("KAGENT_SETUP_ALLOC_ENABLED", "1")
+    live_api.attach_strategy(_payload(), {"as_of": "2099-01-04", "hot_concepts": []},
+                             cards, {"regime": rg, "service": None})
+    assert seen[-1] is True, "开关全开且可开仓：setup 需要模板扫描"
 
 
 def test_attach_strategy_master_switches_on_but_setup_switch_off_keeps_setups_out(monkeypatch):

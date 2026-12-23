@@ -581,6 +581,116 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
         "fallback_used": True,
     }
 
+    # 盘中累计/全天均量能比不可比：不能拿 0.17x 给 J3 判“收缩 → DEFEND 高分”，
+    # 否则它会在 09:41 直接成为 gate.veto_card，把全天锁成不开新仓。
+    _same_time = liq.get("ratio_same_time", liq.get("same_time_ratio"))
+    _intraday_static = bool(snap.get("_intraday_partial")) and _same_time is None
+    if _intraday_static:
+        j3["title"] = f"盘中量能口径待归一（累计/全天均 {ratio:.2f}x），暂不作方向"
+        j3["claim"] = (
+            f"结论：盘中累计成交 {_yi(liq['amount_yi'])}，是前5日全天均值的 {ratio:.2f} 倍；"
+            "该口径没有做同时点归一，不能据此判放量/缩量或减量博弈，等收盘或同时点数据复核。"
+        )
+        j3["stance"] = "OBSERVE"
+        j3["confidence"] = round(min(max(j3_conf, 0.30), 0.55), 3)
+        j3["confidence_prev"] = None
+        j3["confidence_delta"] = None
+        j3["status_label"] = f"挂起 · 量能待归一（{j3['next_check']} 复核）"
+        j3["why"]["text"] = (
+            f"① 两市累计成交 {_yi(liq['amount_yi'])}，前5日全天均倍数 {ratio:.2f}x"
+            "（累计/全天均，非同时点，方向不可判）；"
+            f"② 前一交易日 {_yi(prev_amt)}，单日放大 "
+            f"{((liq['amount_yi'] / prev_amt - 1) * 100 if prev_amt else 0):+.1f}%；"
+            f"③ 全A 主力净流入合计 {liq['main_net_yi']:+.1f} 亿（派生口径）。"
+        )
+        j3["how"]["verify"] = (
+            "盘中累计/全天均口径不做放量/缩量确认；等 ratio_same_time（同时点量能比）"
+            "或收盘后按全天成交额复核。"
+        )
+        j3["rules"] = [
+            {"id": "R_LIQ_01", "ok": None,
+             "detail": f"累计/全天均 {ratio:.2f}x：非同时点，量能方向未判定"},
+            {"id": "R_FLOW_01", "ok": None, "detail": "资金流标注项，不参与触发"},
+        ]
+        j3["metrics"][1]["tone"] = "flat"
+        j3["falsify"] = [f"{nxt} 收盘后按全天成交额与5日均值复核（盘中不做缩量证伪）"]
+        j3["confirm"] = [f"{nxt} 收盘后全天成交额与5日均值复核"]
+    elif _same_time is not None:
+        # 有真正的同时点量能比（data/intraday 前5日同一 HH:MM 累计均额）。
+        # 不能再套“五日均值倍数 / 较前一交易日放大 x%”的旧文案：那是全天口径，
+        # 与盘中累计成交额直接相比会再次制造“-53% 只是早盘”的假判断。
+        _sr = float(_same_time)
+        _meta = liq.get("ratio_same_time_meta") or {}
+        _avg_st = float(_meta.get("avg_same_time_yi") or 0.0)
+        _mins = str(_meta.get("minute") or "")
+        _pdays = int(_meta.get("prior_days") or 0)
+        _s_exp = _sr >= 1.15
+        _s_con = _sr <= 0.85
+        _live_conf = _card_confidence([
+            (0.85, _signed(_sr, 1.0, 0.5)),
+            (0.15, _signed(liq["amount_yi"], 15000, 8000)),
+        ])
+        j3["title"] = (f"两市同时点放量 {_sr:.2f}x，增量资金确认" if _s_exp
+                       else (f"两市同时点收缩 {_sr:.2f}x，降低进攻预期" if _s_con
+                             else f"同时点量能持平（{_sr:.2f}x），存量博弈"))
+        j3["claim"] = (
+            f"结论：盘中累计成交 {_yi(liq['amount_yi'])}，是前{_pdays or 'N'}日同一时刻"
+            f"（{_mins or '—'}）累计均额 {_yi(_avg_st)}的 {_sr:.2f} 倍。"
+            + ("这是同时点放量，不是拿早盘累计去比全天均额。" if _s_exp
+               else "同时点量能收缩，任何突破都要打折扣。" if _s_con
+               else "同时点量能没有方向，突破容易假。")
+        )
+        # 0.85–1.15 是中性带：文案写“量能没有方向”，stance 也不能给 DEFEND。
+        j3["stance"] = (_stance_of(_signed(_sr, 1.0, 0.5), _live_conf, strong_at=0.60)
+                        if (_s_exp or _s_con) else "OBSERVE")
+        j3["confidence"] = round(_live_conf, 3)
+        j3["confidence_prev"] = None
+        j3["confidence_delta"] = None
+        j3["when"]["trigger"] = (
+            f"{_mins or '当前'} 同时点量能 {_sr:.2f}x（前{_pdays or 'N'}日同刻均额 "
+            f"{_yi(_avg_st)}）；10:30 / 14:00 再看同刻能否站稳 0.9x / 1.0x"
+        )
+        j3["why"]["text"] = (
+            f"① 盘中累计成交 {_yi(liq['amount_yi'])}；前{_pdays or 'N'}日同一时刻（{_mins or '—'}）"
+            f"累计均额 {_yi(_avg_st)}，同时点量能 {_sr:.2f}x；"
+            f"② 前一日全天 {_yi(prev_amt)}（仅背景，不与盘中累计直接比）；"
+            f"③ 全A 主力净流入合计 {liq['main_net_yi']:+.1f} 亿（成分股求和，派生口径）。"
+        )
+        j3["how"]["verify"] = (
+            "10:30 与 14:00 各取一次同一时刻的历史均值重算同时点量能："
+            "≥0.9x / ≥1.0x 才算扩张；<0.75x 才证伪。全天同比不看盘中累计。"
+        )
+        j3["how"]["method"] = (
+            f"口径：当前累计成交额 / 前{_pdays or 'N'}日 data/intraday 同一 HH:MM 累计成交额均值"
+            "（price×vol×100 全A汇总）；不是全天同比。"
+        )
+        j3["metrics"][1] = {"label": "同时点量能比", "value": f"{_sr:.2f}x",
+                            "tone": "up" if _s_exp else "flat"}
+        j3["evidence"][0]["why"] = f"前一日全天 {_yi(prev_amt)}（背景；盘中累计不可直接比）"
+        j3["evidence"][1].update({
+            "label": "同时点量能比", "value": f"{_sr:.2f}x",
+            "when": f"{date} {_mins or '—'}", "source": "data/intraday 前N日同刻累计",
+            "why": "同时点口径；≥1.15x 扩张 / ≤0.85x 收缩；非全天同比",
+        })
+        j3["rules"][0] = {"id": "R_LIQ_01", "ok": _s_exp,
+                          "detail": f"同时点量能 {_sr:.2f}x → "
+                                    f"{'扩张' if _s_exp else '收缩' if _s_con else '中性'}"}
+        j3["breakdown"][0].update({"label": "同时点量能比",
+                                   "score": round(_signed(_sr, 1.0, 0.5), 2),
+                                   "note": f"{_sr:.2f}x（同时点，流动方向主信号）"})
+        _full_day_ratio = liq.get("ratio_full_day")
+        _full_avg = (float(liq["amount_yi"]) / float(_full_day_ratio)
+                     if isinstance(_full_day_ratio, (int, float)) and _full_day_ratio > 0 else None)
+        j3["falsify"] = [
+            f"{nxt} 10:30 同时点量能 <0.75x（前{_pdays or 'N'}日同刻均额约 {_yi(_avg_st)}）",
+        ]
+        if _full_avg:
+            j3["falsify"].append(
+                f"{nxt} 全天成交跌破 {_full_avg * 0.8:,.0f} 亿（前5日全天均额×0.8）")
+        j3["confirm"] = [
+            f"{nxt} 10:30 同时点量能 ≥0.9x 且 14:00 同刻 ≥1.0x",
+        ]
+
     # ---------- J4 大小盘风格 ----------
     def j4_fn(row: dict) -> float:
         return _card_confidence([

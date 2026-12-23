@@ -4,6 +4,7 @@ import type { Market, SentimentCycle } from '../types'
 import { Sparkline } from './Sparkline'
 import { palette } from '../theme'
 import { pct, toneOf, yi } from '../format'
+import { getOversoldRebound, oversoldReboundLine, oversoldReboundTitle } from '../board/oversoldRebound'
 
 /** 情绪周期阶段的中文名与配色（阶段判定在后端，前端只负责如实显示）。 */
 const PHASE_LABEL: Record<string, string> = {
@@ -89,6 +90,8 @@ export function MarketPulse({
     mainline?: { label?: string }
     style?: { label?: string }
   }
+  // 超跌反弹只是参考标准：后端 reference_only，不参与四维/评分/剧本。
+  const reboundRef = getOversoldRebound(mr)
   const total = Math.max(b.up + b.down + b.flat, 1)
   const upPct = (b.up / total) * 100
   const flatPct = (b.flat / total) * 100
@@ -232,6 +235,17 @@ export function MarketPulse({
                   {' '}· 主线 <b>{msFacts.mainline?.label ?? '—'}</b>
                   {' '}/ 风格 <b>{msFacts.style?.label ?? '—'}</b>
                   <span className="faint"> · 无综合分；动作看剧本</span>
+                </span>
+              </div>
+            </div>
+          )}
+          {reboundRef && (
+            <div className="bar-row" style={{ marginTop: 6 }} title={oversoldReboundTitle(reboundRef)}>
+              <div className="t">
+                <span>超跌反弹参考</span>
+                <span>
+                  <b>{oversoldReboundLine(reboundRef)}</b>
+                  <span className="faint"> · 仅参考，不进评分/仓位</span>
                 </span>
               </div>
             </div>

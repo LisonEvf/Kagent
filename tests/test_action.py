@@ -190,6 +190,24 @@ def test_windows_have_five_slots_and_actions():
     assert "竞价" in wins[0]["label"]
 
 
+def test_windows_use_live_fail_rate_and_no_static_ratio_target():
+    """清单不能把已算好的炸板率写成待采集，也不能把全天均口径当盘中目标。"""
+    snap = make_snapshot()
+    snap["breadth"]["fail_rate"] = 0.25
+    snap["liquidity"]["ratio"] = 0.17
+    wins = build_windows(snap, build_judgements(snap))
+    open30 = next(w for w in wins if w["id"] == "open30")
+    look = {x["k"]: x for x in open30["look"]}
+    assert look["炸板率"]["v"] == "25%" and look["炸板率"]["state"] == "live"
+    assert look["芯片板块涨停"]["v"].startswith("当前 ")
+    assert "收盘" not in look["芯片板块涨停"]["v"]
+    assert any("有持仓则减半；空仓则停止开新仓" in x for x in open30["do"])
+    intraday = next(w for w in wins if w["id"] == "intraday")
+    flow = next(x for x in intraday["look"] if "两市成交" in x["k"])
+    assert "累计/前5日全天均" in flow["k"]
+    assert "不设目标" in flow["target"] and "0.9x" not in flow["target"]
+
+
 def test_build_action_assembles_everything():
     snap = make_snapshot()
     cards = build_judgements(snap)

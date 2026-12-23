@@ -6,8 +6,11 @@
 - 分钟复盘：`MINUTE_REVIEW.md`
 - 5 分钟量能结构（v1 pilot，盘后参考假设；入口：个股页「量能结构」页签）：`VOLUME_STRUCTURE.md`
 - 入场模板候选雷达（L1，只读观察；独立于观察池/自选，不是买入建议）：`CANDIDATE_RADAR.md`
+- 超跌反弹参考标准（reference_only，只读；不是选股模板或交易信号）：`OVERSOLD_REBOUND_REFERENCE.md`
 - 阶段关注档案（每个时间段的关注标的冻结 + 进出场原因留痕；回看入口「更多 → 关注档案」）：`WATCH_ARCHIVE.md`
+- 自我提升与结果口径（优化路线 + 预注册实验）：`OPTIMIZATION_PLAN.md` · `EXPERIMENT_PLAN.md`
 - 聚焦观察（剔除封死涨停，只看「加速上涨 / 题材线引领」的观察名单标的）：`FOCUS_WATCH.md`
+- 跟风观察（C-0001 落成的只读观察板：强封板→次日跟风基准 / 出货不顺利→诱多证伪 / 昨日验证；入口：顶栏「跟风观察」或「更多 → 观察」）：`FOLLOW_WATCH.md`
 - 时段结论（各时段「现在做什么 / 不做什么」的结论 + 冻结存档，回看点时间轴即读当时那份）：`SLOT_CONCLUSION.md`
 - 测试：`TESTING.md`
 - 桌面打包：`DESKTOP.md`

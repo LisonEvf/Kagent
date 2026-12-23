@@ -1,12 +1,12 @@
-"""用**有效**结案重建置信度校准样本（D15-25，Stage 3 前置）。
+"""用**有效且唯一**结案重建置信度校准样本（D15-25 / Round 2 去重）。
 
-背景：``data/calibration.json`` 的 5 条全是 ``(0.4, true)`` —— 对不上任何一条
-seal 的 confidence（0.3~0.9），是 D12-14 接线时的手工冒烟残留，不是结案样本
-（``saved_at=2026-12-14T22:04``，最后一次 seal 是 09:15）。本脚本：
+旧实现逐行读 seal，4 张卡×3 条重复会被记 12 次，把 n=12 撑到 24、命中率
+66.7%→83.3%（ECE 反而 0.3934→0.4615）。现在只取 ``verdict_ledger.unique_seals``
+（排除 invalid + 按 (as_of, card_id) 去重），样本才代表独立判断卡。
 
-1. 取 ``verdict_ledger`` 的有效 seal（排除 invalid 标记的测试夹具/坏数据）；
-2. 用它们的 ``(confidence, outcome == confirmed)`` 重建 ``structure`` 校准样本；
-3. 备份旧文件到 ``data/calibration.pre_d1525.json`` 后写入。
+1. 取唯一有效 seal（invalid 标记的测试夹具/坏数据日不进样本）；
+2. 用其 ``(confidence, outcome == confirmed)`` 重建 ``structure`` 校准样本；
+3. 旧文件先备份为 ``calibration.pre_round2.json`` 再写入。
 
 用法：``python -m scripts.rebuild_calibration [--dry-run]``
 """
@@ -25,13 +25,8 @@ from kagent.metrics.calibration import CalibrationStore
 
 
 def _valid_samples() -> list[tuple[float, bool]]:
-    inv = vl.invalid_ids()
     out: list[tuple[float, bool]] = []
-    for r in vl.records(limit=5000):
-        if r.get("kind") != "seal":
-            continue
-        if str(r.get("card_id") or "") in inv:
-            continue
+    for r in vl.unique_seals():
         oc = str(r.get("outcome") or "")
         if oc not in (vl.OUTCOME_CONFIRMED, vl.OUTCOME_FALSIFIED):
             continue
@@ -66,7 +61,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if path.exists():
-        bak = path.with_name("calibration.pre_d1525.json")
+        bak = path.with_name("calibration.pre_round2.json")
         if not bak.exists():
             shutil.copy2(path, bak)
             print(f"旧文件已备份 -> {bak.name}")

@@ -114,9 +114,11 @@ export function VerdictLedger({ onClose }: { onClose: () => void }) {
         <div className="vl-body">
           <section className="vl-pending">
             <div className="vl-sec-head">
-              <b>待补录</b>
+              <b>待日终结案</b>
               <span className="faint">
-                {pending.length > 0 ? `${pending.length} 条待结案 · 到期 ${pending[0]?.due ?? '—'}` : '全部已结案'}
+                {pending.length > 0
+                  ? `${pending.length} 条待结案 · 到期 ${pending[0]?.due ?? '—'} · 盘中徽章(如 CONFIRMED)只是 provisional，收盘后自动结案`
+                  : '全部已结案'}
               </span>
             </div>
             {pending.length === 0 && !busy && (

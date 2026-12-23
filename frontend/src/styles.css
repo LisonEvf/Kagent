@@ -1208,6 +1208,15 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
 .feed-head .live i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; animation: breathe 2s infinite; }
 
 .feed-filters { display: flex; gap: 5px; padding: 8px 12px; border-bottom: 1px solid var(--line-soft); flex-wrap: wrap; }
+.feed-simnote {
+  margin: 8px 12px 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  color: var(--dim);
+  font-size: 11px;
+  line-height: 1.55;
+}
 .fchip {
   height: 21px;
   padding: 0 8px;

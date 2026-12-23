@@ -26,6 +26,11 @@ import { RECIPES, type PhaseKey } from './usePhaseRecipe'
 import { useFocus } from './useFocus'
 import { WatchCard, kindsLabel, isPullbackWaiting } from '../components/WatchCard'
 import { SlotConclusionCard } from './SlotConclusion'
+import {
+  getOversoldRebound,
+  oversoldReboundLine,
+  oversoldReboundTitle,
+} from './oversoldRebound'
 
 /** 回看节点 id → 时段标签（与 watch_archive 的时段一致） */
 const REVIEW_LABEL: Record<string, string> = {
@@ -84,7 +89,7 @@ function IndexMini({ ix, tick }: { ix: IndexQuote; tick: IndexTickResponse | nul
 }
 
 /** 需要关注的标的卡：分时缩略图 + 关键点位 */
-function TargetCard({ code, kind, plan, hold, canOpenNow = true }: {
+function TargetCard({ code, kind, plan, hold, canOpenNow = false }: {
   code: string
   kind: 'plan' | 'hold'
   plan?: TradePlan
@@ -204,13 +209,16 @@ export function PhaseReport({ data, phase }: { data: Bootstrap; phase: PhaseKey 
   }, [reviewKey, reviewDay, data.meta.trade_date])
   const b = data.market.breadth
   const liq = data.market.liquidity
+  const orbRef = getOversoldRebound(data.market.market_read)
   const win = (action?.windows ?? []).find((w) => w.id === PHASE_WIN[phase]) ?? action?.windows?.[0]
   const plans = action?.plans ?? []
   const holdings = action?.holdings ?? []
   const pb = action?.playbook
   // 剧本不允许开仓（HOLD_ONLY / 预算 0）时，计划只能标「观察位」——
   // 不能继续拿 actionability 的「可买」当买入信号（D15-30）。
-  const canOpenNow = pb ? (pb.can_open_new !== false && (pb.max_total ?? 0) > 0) : true
+  // 行动台还没回来时不能默认“可以开仓”：旧默认 true 会在加载窗里把
+  // 观察位/建仓建议混在一起。未知一律按“不可开仓/等待数据”渲染。
+  const canOpenNow = pb ? (pb.can_open_new !== false && (pb.max_total ?? 0) > 0) : false
   const label = (reviewKey ? REVIEW_LABEL[reviewKey] : undefined) ?? RECIPES[phase]?.label ?? phase
   const indexes = data.market.indexes ?? []
   // 没有计划/持仓时：从观察池 L2 + 市场情绪龙头 + 成交额活跃股里取几只当「现在盯这些」
@@ -343,6 +351,13 @@ export function PhaseReport({ data, phase }: { data: Bootstrap; phase: PhaseKey 
               <b className="lv">上涨 {Math.round((b.up_ratio ?? 0) * 100)}% · 中位 {pct(b.median)}</b>
               <span className="lt">炸板率 {b.fail_rate != null ? `${Math.round(b.fail_rate * 100)}%` : '—'}</span>
             </div>
+            {orbRef && (
+              <div className="lookrow faint" title={oversoldReboundTitle(orbRef)}>
+                <span className="lk">超跌反弹参考</span>
+                <b className="lv">{oversoldReboundLine(orbRef)}</b>
+                <span className="lt">仅参考，不进评分/仓位</span>
+              </div>
+            )}
           </div>
         </div>
       )}

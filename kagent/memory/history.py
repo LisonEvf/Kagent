@@ -97,6 +97,9 @@ def market_from_snapshot(snap: dict) -> dict:
     hot = [h.get("name") for h in (snap.get("hot_concepts") or [])[:3]]
     return {
         "source": "snapshot",
+        "data_source": ("rebuilt_close" if snap.get("_rebuilt_actual")
+                        else "snapshot"),
+        "snapshot_saved_at": snap.get("saved_at"),
         "date": snap.get("as_of"),
         "indices": {k: {"name": INDEX_LABEL[k], "chg": (idx.get(v) or {}).get("chg")}
                     for k, v in INDEX_CODES.items()},
@@ -418,8 +421,30 @@ def stats(*, fills: list[dict], ledger_rows: list[dict], client,
     }
 
     # ---- ③ 判断层：主题采信率 vs 平均置信度（校准） ----
+    # 只用唯一日终卡：judgement_history 里同一张卡被 trail 重记几十次，行级
+    # 统计把“同一张卡持续 CONFIRMED”当成几十个独立样本（审计实测 99.7%）。
     by_theme: dict[str, dict] = {}
-    for h in history:
+    final_by_key: dict[tuple[str, str], dict] = {}
+    now = datetime.now()
+    today = now.date().isoformat()
+    try:
+        from kagent.live import verdict_ledger
+
+        invalid = set(verdict_ledger.invalid_ids())
+    except Exception:  # noqa: BLE001
+        invalid = set()
+    for idx, h in enumerate(history):
+        if h.get("mode") == "trail":
+            continue
+        cid = str(h.get("card_id") or h.get("id") or "")
+        as_of = str(h.get("as_of") or "")
+        if as_of == today and now.hour < 15:
+            continue
+        if cid and cid in invalid:
+            continue
+        key = (as_of, cid) if cid else ("", f"row-{idx}")
+        final_by_key[key] = h
+    for h in final_by_key.values():
         theme = h.get("theme") or "其他"
         slot = by_theme.setdefault(theme, {"theme": theme, "total": 0, "confirmed": 0,
                                            "falsified": 0, "conf_sum": 0.0, "conf_n": 0})
@@ -465,6 +490,7 @@ def stats(*, fills: list[dict], ledger_rows: list[dict], client,
         "trade": trade.to_dict(),
         "strategy": strategy,
         "themes": themes,
+        "themes_basis": "unique_daily_cards (as_of, card_id; trail excluded; today before close excluded)",
         "kelly_inputs": kelly_inputs,
         "ledger_rows": len(ledger_rows),
     }

@@ -120,7 +120,10 @@ def audit_day(as_of: str, rows: list[dict]) -> DayAudit:
             f"日内置信度漂移过大（{drift:.2f} > {MAX_INTRADAY_DRIFT}），"
             "该日结论不稳定，仅作参考")
 
-    a.usable = len(a.issues) == 0 or (a.cards >= MIN_CARDS_PER_DAY and bool(a.structure))
+    # 可用 = 数据复核无任何 issue：结构缺失/不一致、卡数不足、日内置信度漂移
+    # >0.25 都让这天无法作为“历史可比值”。旧式 ``cards>=5 and structure`` 会把
+    # 5 天 drift 全部 >0.25 的日子仍标 usable，再用它们算“可比值/准确率”。
+    a.usable = len(a.issues) == 0
     return a
 
 
@@ -159,8 +162,17 @@ def audit(by_day: dict[str, list[dict]]) -> dict[str, Any]:
         a = audits[d]
         item = a.to_dict()
         st = settled.get(d) or {}
-        item["verdict"] = str(st.get("verdict") or "unknown")
-        item["summary"] = str(st.get("summary") or "尚未结算（等次日实际走势）")
+        raw_verdict = str(st.get("verdict") or "unknown")
+        raw_summary = str(st.get("summary") or "尚未结算（等次日实际走势）")
+        if raw_verdict != "unknown" and not a.usable:
+            # 有原始结算，但数据不通过复核 → 不能把它当 hit/miss/changed 使用。
+            item["raw_verdict"] = raw_verdict
+            item["raw_summary"] = raw_summary
+            item["verdict"] = "insufficient"
+            item["summary"] = "证据不足，不参与命中率：" + "；".join(a.issues[:2])
+        else:
+            item["verdict"] = raw_verdict
+            item["summary"] = raw_summary
         item["data_issues"] = list(a.issues)     # 只作数据完好度提示
         item["next_day"] = str(st.get("next_day") or "")
         days.append(item)
@@ -178,25 +190,50 @@ def audit(by_day: dict[str, list[dict]]) -> dict[str, Any]:
                 "note": "置信度均值断层，疑似评分口径变化（仅供排查，不排除该日）",
             })
 
-    settled_days = [d for d in days if d["verdict"] != "unknown"]
+    usable_days = [d["as_of"] for d in days if d["usable"]]
+    unusable_days = [d["as_of"] for d in days if not d["usable"]]
+    settled_days = [d for d in days if d["verdict"] in ("hit", "partly", "miss", "changed")]
     hit_days = [d["as_of"] for d in days if d["verdict"] == "hit"]
     miss_days = [d["as_of"] for d in days if d["verdict"] == "miss"]
+    partly_days = [d["as_of"] for d in days if d["verdict"] == "partly"]
     changed_days = [d["as_of"] for d in days if d["verdict"] == "changed"]
     pending = [d["as_of"] for d in days if d["verdict"] == "unknown"]
+    insufficient_days = [d["as_of"] for d in days if d["verdict"] == "insufficient"]
+    raw_verdict_counts: dict[str, int] = {}
+    for d in days:
+        rv = str(d.get("raw_verdict") or d["verdict"])
+        raw_verdict_counts[rv] = raw_verdict_counts.get(rv, 0) + 1
+    _raw_txt = " / ".join(
+        f"{label} {raw_verdict_counts.get(key, 0)}"
+        for key, label in (("hit", "成立"), ("partly", "部分偏差"),
+                           ("miss", "错"), ("changed", "换挡"), ("unknown", "待结算"))
+        if raw_verdict_counts.get(key, 0)
+    )
 
     return {
         "days": days,
-        "comparable_days": sorted(d["as_of"] for d in days),   # 全部可参与对比
+        "all_days": sorted(d["as_of"] for d in days),
+        # 只有通过复核的日子才能进入“可比基线”；旧实现把 17 天全列进来。
+        "comparable_days": sorted(usable_days),
+        "usable_days": sorted(usable_days),
+        "unusable_days": sorted(unusable_days),
         "settled_days": settled_days,
         "hit_days": hit_days,
         "miss_days": miss_days,
+        "partly_days": partly_days,
         "changed_days": changed_days,
         "pending_days": pending,
+        "insufficient_days": insufficient_days,
+        "raw_verdict_counts": raw_verdict_counts,
         "regime_breaks": breaks,
         "summary": (
             f"{len(days)} 个交易日有复盘档案；"
+            f"通过数据复核、可参与对比 {len(usable_days)} 天；"
             f"已用次日实际走势结算 {len(settled_days)} 天"
-            f"（复盘成立 {len(hit_days)} / 复盘错 {len(miss_days)} / 市场变了 {len(changed_days)}）"
+            f"（复盘成立 {len(hit_days)} / 部分偏差 {len(partly_days)}"
+            f" / 复盘错 {len(miss_days)} / 市场变了 {len(changed_days)}）"
+            + (f"；证据不足、不进分母 {len(insufficient_days)} 天"
+               f"（原始结算：{_raw_txt}，仅审计）" if insufficient_days else "")
             + (f"；{len(pending)} 天待结算" if pending else "")
         ),
     }
@@ -378,20 +415,38 @@ def compare(today: dict, history: list[dict]) -> dict[str, Any]:
         "changes": changes,
         "changed_count": len(changed_dims),
         "incomparable_dims": [c["dim"] for c in incomparable],
-        "insights": _insight(verdict, changed_dims, base, today, incomparable),
+        "insights": _insight(verdict, changed_dims, base, today, incomparable,
+                             changes=changes),
     }
 
 
 def _insight(verdict: str, changed: list[dict], base: dict, today: dict,
-             incomparable: list[dict] | None = None) -> list[str]:
+             incomparable: list[dict] | None = None,
+             *, changes: list[dict] | None = None) -> list[str]:
     """从变化中提炼**可操作**的结论。每条都要能指向具体依据。"""
     out: list[str] = []
     dims = {c["dim"]: c for c in changed}
+    incomparable = incomparable or []
 
     if verdict.startswith(STRUCTURE_SAME):
-        out.append(
-            f"今日相对 {base.get('as_of')} 结构、宽度、量能、主线均无显著变化——"
-            "**按既有计划执行即可**，不需要因为盘面换了做法。")
+        if incomparable:
+            # 只要还有不可比维度，就不能把“未检验”说成“没变化”，更不能让用户
+            # 按一个可能已经被门控否决的计划执行。只陈述真正可比的维度。
+            inc_names = "、".join(c["label"] for c in incomparable)
+            comparable = [c["label"] for c in (changes or [])
+                          if not c.get("incomparable")]
+            if comparable:
+                out.append(
+                    f"可比的 {'、'.join(comparable)} 未变，但 {inc_names} 不可比——"
+                    "不能判定为“无显著变化”，也不能据此沿用旧计划。")
+            else:
+                out.append(
+                    f"{inc_names} 不可比，本次没有足够证据判断是否延续；"
+                    "不要据此调整动作。")
+        else:
+            out.append(
+                f"今日相对 {base.get('as_of')} 结构、宽度、量能、主线均无显著变化——"
+                "**按既有计划执行即可**，不需要因为盘面换了做法。")
     else:
         if "structure" in dims:
             c = dims["structure"]
@@ -439,8 +494,8 @@ def _insight(verdict: str, changed: list[dict], base: dict, today: dict,
     if incomparable:
         names = "、".join(c["label"] for c in incomparable)
         out.append(
-            f"注意：{names} 这一维历史缺失，本次对比没有覆盖它。"
-            "要让它可比，需从今天起保证每日档案写入结构字段（已修复）。")
+            f"注意：{names} 不可比（历史缺失、今日字段缺失或分类体系不同），"
+            "本次对比没有覆盖这些维度；不能把“未检验”当作“没变化”。")
     return out
 
 

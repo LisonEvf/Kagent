@@ -2079,3 +2079,48 @@ CV-01 10 个、TL-01 11 个，原因是 W3 的「最高实际连板，全部并�
   `insufficient_followthrough` 4 条；`no_limit_up` 6 条；线内龙头总数 8→3。
   全市场情绪龙头仍首开股份4板。
 - 回归：全量 6 个新进程 `400×6=2400 passed, 2 deselected`。
+
+## D16-01 跟风观察（Follow-Watch）：把 C-0001 研究落成只读观察板块（2026-12-23 盘后）
+
+用户原话（C-0001 结论交付后）：「**开辟一个板块，专门用于关注这种**」——即把
+「今天强封板→明天高开跟风 / 今天出货不顺利→明天高开诱多？」做成 App 里每天能看、
+能对账的板块。**只读观察，不是买入建议**：不写观察池、不进 allocations / paper / 告警。
+
+- **新模块**：`kagent/live/follow_watch.py`（`CALIBRATION` / `build_live_day` /
+  `summarize_verify` / `board` / `ensure_live_day`）＋ `kagent/live/api_follow.py`
+  （`GET /api/v2/follow-watch?date=`、`/api/v2/follow-watch/dates`），在
+  `kagent/api/app.py` 注册。前端 `frontend/src/components/FollowWatchPanel.tsx`
+  ＋ `frontend/src/follow-watch.css`；入口 = 顶栏「跟风观察」（≥1500px）与
+  「更多 → 观察 → 跟风观察」；`api.followWatch()`、`types.ts::FollowWatchDay`。
+- **三个区**（对照 C-0001 终稿）：`01 强封板·次日跟风`（35 只涨停：身位、一字、封板质量
+  [首封/开板回封，分钟口径探索性]、量价、该分类**研究参考·次日高开率**）；
+  `02 出货不顺利·诱多证伪`（六类代理：炸板 / 长上影 / 长上影+放量 / 放量滞涨 /
+  冲高回落≥3% / 高位放量阴线；可点击筛选；明示「研究：29–33% < 基线 38.1% → 不是高开诱多信号」）；
+  `03 昨日验证`（昨日涨停池 / 昨日代理名单 → 今日高开率、gap、开→收、晋级率、条件高开低走率，
+  并带「研究参考（按昨日身位/代理加权）」「当日全市场高开股低走率」作分母参照 + 逐只兑现表）。
+- **数据**：`data/cache/follow_watch/days/<date>.json`（66 日：2026-09-14~2026-12-23）。
+  构建 `scripts/build_follow_watch.py`（`python -X utf8 -m scripts.build_follow_watch`，约 2.5 分钟；
+  读 `data/history/kline`≤12-14 + `data/history/recent/kline`>12-14 + `data/intraday` + `data/settings/pool/limit_up_*.json`）。
+  为补齐窗口一次性抓了 `data/history/recent`（`python -m scripts.build_history_dataset --days 40 --out data/history/recent`，
+  实际 53 日 2026-10-12~12-23；不改旧 kline）。
+- **口径（与终稿主表有意的两处收紧）**：① 涨停判定优先用 live 归档 `limit_up_<date>.json`
+  （2026-11-27~12-23 共 19 日；今日与快照 `is_limit_up` 集合完全一致）；更早日期日线重算 +
+  ST 修正（ST 主板 5% 且 chg≤5.5%，或 10%；其余剔 chg>lim+5pp 异常）；② 一字按 `h=l=c` 识别
+  （修掉按取整涨停价算 `one_word` 漏 282 例的问题）；③ 炸板 = 最高触及涨停价且收盘未封 ——
+  **含「高开炸板回绿」**（原 `touched` 要求 chg>0，会漏掉开盘=涨停、收盘翻绿的炸板）。
+  因此研究基准按同口径重算：全市场 38.11%；首板/2板/3板/4板+/一字 = 61.24/63.86/67.52/71.99/86.50%，
+  剔一字 = 60.59/60.15/59.63/65.43%；六代理 = 29.80/33.27/30.52/29.06/32.84/30.74%。
+  **与终稿主表原口径（60.3/62.7/66.6/71.0/85.2、炸板 29.6）差 ≤1.5pp、方向一致**；文档与页面
+  `calibration.definition` 均写明。前端「研究参考」对非一字取**剔一字**基准、对一字取 86.5%（买不到）。
+- **昨日验证与官方口径对齐**：12-23 页面 `verify.lu`：36 只 / 高开率 41.67% / 平均 gap +1.22% /
+  平均收盘 +1.41% / 晋级 6 只 16.67% —— 与 snapshot `limit_up_premium`（pool_n=36、avg_open=1.22、
+  avg_close=1.41、promotion_rate=16.67）逐项一致；`verify.dist`：343 只 / 高开率 24.78% / gap −0.84%。
+- **live 自动补当天**：`board()` 读 `data/cache/live/market_snapshot.json`；若快照日 > 归档最新日，
+  `build_live_day(snapshot, prev_day)` 现算（含分钟封板质量）并落盘；`KAGENT_API_TEST_MODE=1` 不落盘。
+- **验证**：`pytest tests/test_follow_watch.py -q` → 12 passed；`npm run typecheck` 通过；
+  重启后端（原 PID 25964 → 新 PID 17896）后 `GET /api/v2/follow-watch` → date 2026-12-23、seal 35、dist 254、dates 66；
+  `?date=bad`→400、未知日→404；浏览器点开面板实测三区渲染正常（截图核对）。
+  ⚠ 重启后端会清空进程内纸面账户 / 告警历史（内存态），本日盘后无持仓、无影响。
+- **已知边界**：历史为日线重算（与 live 快照可能差 1–3 只，最新 19 日用官方涨停池）；分钟封板质量
+  是探索性（分钟收盘价口径、可能漏计开板）；单日验证不构成统计检验；不识别主力意图；不外推。
+  详见 `docs/FOLLOW_WATCH.md`（已挂 `docs/INDEX.md`、`docs/METHOD_STATUS.md`）。

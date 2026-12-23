@@ -48,7 +48,9 @@ export function PhaseJudgement({ data, phase }: {
   const holdings = action?.holdings ?? []
   const plans = action?.plans ?? []
   // 剧本不允许开仓（HOLD_ONLY / 预算 0）时，计划只能叫「观察」，不能叫建仓建议。
-  const canOpen = pb ? (pb.can_open_new !== false && (pb.max_total ?? 0) > 0) : true
+  // action 未到时不能默认允许开仓；canOpenNow 未知按 false，避免把
+  // “建仓建议/建仓观察 + 仓 N%”渲染在一个可能已被门控否决的时段里。
+  const canOpen = pb ? (pb.can_open_new !== false && (pb.max_total ?? 0) > 0) : false
 
   const rows: Row[] = []
   for (const h of holdings) {
@@ -75,7 +77,7 @@ export function PhaseJudgement({ data, phase }: {
     const actionable = canOpen && tradable
     rows.push({
       key: `p-${p.code}`, kind: 'plan', code: p.code, name: p.name,
-      word: `${actionable ? '建仓建议' : '建仓观察'} · ${p.stance || '计划'}`,
+      word: `${actionable ? '建仓建议' : canOpen ? '建仓观察' : '计划观察'} · ${p.stance || '计划'}`,
       tone: actionable ? 'up' : 'amber',
       chg: p.chg,
       levels: [
@@ -83,7 +85,7 @@ export function PhaseJudgement({ data, phase }: {
         { k: '止损', v: `${p.stop.price}`, tone: 'down' },
         { k: '目标', v: `${p.target.t1}/${p.target.t2}` },
         { k: '盈亏比', v: p.rr != null ? p.rr.toFixed(1) : '—' },
-        { k: '仓', v: `${Math.round((p.size?.pct ?? 0) * 100)}%` },
+        ...(canOpen ? [{ k: '仓', v: `${Math.round((p.size?.pct ?? 0) * 100)}%` }] : []),
       ],
       note: [p.stance_reason, act && !tradable ? act.next_day_note : ''].filter(Boolean).join(' · '),
     })

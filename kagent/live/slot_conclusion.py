@@ -128,7 +128,7 @@ def _dedupe(items: list[str]) -> list[str]:
 # ------------------------------------------------------------------ 结论文本
 
 
-def _market_tone(market: dict) -> tuple[str, str]:
+def _market_tone(market: dict, slot: str | None = None) -> tuple[str, str]:
     """返回 (market_brief, structure_type)。只读事实，不判新结论。"""
     structure = market.get("structure") or {}
     if isinstance(structure, str):
@@ -137,15 +137,20 @@ def _market_tone(market: dict) -> tuple[str, str]:
     sent = _dict(market.get("sentiment"))
     sent_cn = _SENT_CN.get(str(sent.get("phase") or ""), "")
     liq = _dict(market.get("liquidity"))
-    ratio = _num(liq.get("ratio"))
+    same_time = _num(liq.get("ratio_same_time") or liq.get("same_time_ratio"))
+    ratio = same_time if same_time is not None else _num(liq.get("ratio"))
     parts = [x for x in (stype, sent_cn) if x]
-    if ratio is not None:
+    # 只有同时点量能比（或收盘后的全天量能）才能用“缩量/放量”；
+    # 盘中拿“累计/前5日全天均”叫缩量会把 0.17x 的算术必然当结论。
+    if ratio is not None and (same_time is not None or slot == "close"):
         if ratio < 0.85:
             parts.append(f"缩量 {ratio:.2f}x")
         elif ratio >= 1.15:
             parts.append(f"放量 {ratio:.2f}x")
         else:
             parts.append(f"量能 {ratio:.2f}x")
+    elif ratio is not None:
+        parts.append(f"量能累计/全天均 {ratio:.2f}x")
     return " · ".join(parts), stype
 
 
@@ -296,6 +301,10 @@ def _slot_line(slot: str | None, market: dict, pb: dict, holdings: list[dict]) -
         if fr is None:
             return "开盘 30 分钟：先看炸板率与主线是否延续，再决定加不加"
         if fr > 0.25:
+            if not holdings:
+                # 空仓没有“先减仓”可言；否则用户会在“当前空仓”同屏读到
+                # “停止加仓，先减仓”，这是实际线上发生的自相矛盾。
+                return f"开盘 30 分钟：炸板率 {fr:.0%} 已超 25% → 当前空仓：停止开新仓，空仓等待"
             return f"开盘 30 分钟：炸板率 {fr:.0%} 已超 25% → 停止加仓，先减仓"
         if fr > 0.20:
             return f"开盘 30 分钟：炸板率 {fr:.0%} 偏高 → 不加仓，只按计划确认"
@@ -367,7 +376,8 @@ def _avoid_lines(pb: dict, market: dict, holdings: list[dict], blocked: list[dic
 
 
 def _basis(market: dict, pb: dict, plans: list[dict], holdings: list[dict],
-           blocked: list[dict], allocations: list[dict]) -> list[dict]:
+           blocked: list[dict], allocations: list[dict],
+           slot: str | None = None) -> list[dict]:
     """依据（k = 维度 / v = 读数 / note = 说明）。全部来自入参，不新算判断。"""
     out: list[dict] = []
 
@@ -403,12 +413,17 @@ def _basis(market: dict, pb: dict, plans: list[dict], holdings: list[dict],
             " · ".join(mbits))
 
     liq = _dict(market.get("liquidity"))
-    ratio = _num(liq.get("ratio"))
+    same_time = _num(liq.get("ratio_same_time") or liq.get("same_time_ratio"))
+    ratio = same_time if same_time is not None else _num(liq.get("ratio"))
     amount = _num(liq.get("amount_yi"))
     if ratio is not None:
-        state = "缩量" if ratio < 0.85 else ("放量" if ratio >= 1.15 else "平量")
-        add("量能", f"{ratio:.2f}x",
-            state + (f" · 成交 {amount:,.0f} 亿" if amount is not None else ""))
+        if same_time is not None or slot == "close":
+            state = "缩量" if ratio < 0.85 else ("放量" if ratio >= 1.15 else "平量")
+            note = state + (f" · 成交 {amount:,.0f} 亿" if amount is not None else "")
+        else:
+            note = ("累计/前5日全天均，非同时点，仅收盘可比"
+                    + (f" · 成交 {amount:,.0f} 亿" if amount is not None else ""))
+        add("量能", f"{ratio:.2f}x", note)
 
     breadth = _dict(market.get("breadth"))
     up_ratio = _num(breadth.get("up_ratio"))
@@ -559,7 +574,7 @@ def build(payload: dict | None, bootstrap: dict | None = None, *,
     can_open = bool(pb.get("can_open_new")) and max_total > 0 and action in (
         "OPEN", "SMALL", "CONFIRM_ONLY")
 
-    market_brief, _stype = _market_tone(market)
+    market_brief, _stype = _market_tone(market, slot=slot)
     headline = _headline(pb, market_brief, tradable_n=tradable_n,
                          allocation_n=len(allocations))
     verdict = str(pb.get("action_label") or _ACTION_FALLBACK.get(action) or "数据不足")
@@ -579,7 +594,7 @@ def build(payload: dict | None, bootstrap: dict | None = None, *,
         do.append(f"盯聚焦 {len(fitems)} 只：{names} 等（加速 / 题材线引领，只是观察优先级）")
 
     avoid = _avoid_lines(pb, market, holdings, blocked, slot=slot, can_open=can_open)
-    basis = _basis(market, pb, plans, holdings, blocked, allocations)
+    basis = _basis(market, pb, plans, holdings, blocked, allocations, slot=slot)
     if not pb:
         basis = basis or [{"k": "数据", "v": "缺 playbook", "note": "等 action() 就绪后再看"}]
 

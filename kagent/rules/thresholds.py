@@ -72,6 +72,12 @@ _DEFAULTS: dict[str, float | int] = {
     # ---- W4：市场读数（四维事实；不是动作阈值）----
     "market_read.breadth.broad_up_ratio": 0.70,
     "market_read.breadth.weak_up_ratio": 0.35,
+    # ---- 超跌反弹参考标准（reference_only；不是动作阈值）----
+    # 20日涨跌幅 ≤ 此值记作超跌；当日收阳且收盘位置 ≥ close_pos_min 记作收阳收回。
+    "market_read.oversold_rebound.chg_20d_max": -20.0,
+    "market_read.oversold_rebound.close_pos_min": 0.60,
+    "market_read.oversold_rebound.min_universe": 100,
+    "market_read.oversold_rebound.top_n": 20,
     # ---- W4：RuleEngine 的结构参考标签（唯一样本化结构引擎；reference_only）----
     "rule.structure.puzhang_advance": 3500,
     "rule.structure.puzhang_limit_up": 60,

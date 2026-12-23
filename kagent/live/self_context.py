@@ -329,12 +329,39 @@ def experience_block(code: str = "") -> dict:
     try:
         from kagent.live import review_settlement as rs
         settle = rs.latest_settlements()
+        # 经验上下文只认 audit_day.usable 的复盘日；不可用日（结构缺失/不一致、
+        # 高 drift）只能在 raw_audit 里留档，不能作为“以前这么做对不对”的经验。
+        usable_days: set[str] = set()
+        try:
+            from kagent.live import review_digest as rd
+            from kagent.live import review_source as rsrc
+
+            audits = rd.audit(rsrc._daily_summaries())
+            usable_days = set(audits.get("usable_days") or [])
+        except Exception:  # noqa: BLE001 - 复核失败时宁可不注入经验
+            usable_days = set()
         counts: dict[str, int] = {}
-        for row in settle.values():
+        for d, row in settle.items():
+            if d not in usable_days:
+                continue
             v = str(row.get("verdict") or "")
             if v:
                 counts[v] = counts.get(v, 0) + 1
-        out["review"] = {"days": len(settle), **counts}
+        out["review"] = {
+            "days": sum(counts.values()),
+            "usable_days": len(usable_days),
+            "all_days": len(settle),
+            **counts,
+        }
+        raw_counts: dict[str, int] = {}
+        for row in settle.values():
+            v = str(row.get("verdict") or "")
+            if v:
+                raw_counts[v] = raw_counts.get(v, 0) + 1
+        out["review_raw_audit"] = {
+            "days": len(settle), **raw_counts,
+            "note": "不可用日的原始结算，仅审计；不进经验上下文",
+        }
     except Exception as exc:  # noqa: BLE001
         missing.append("review")
         out["review"] = {"error": f"{type(exc).__name__}: {exc}"}

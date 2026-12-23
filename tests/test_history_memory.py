@@ -270,6 +270,58 @@ def test_history_themes_calibration(fake_bars):
     assert theme["calibration"] == pytest.approx(round(1 / 3 - 0.8, 3))   # 负 = 过度自信
 
 
+def test_history_themes_use_unique_eod_cards_not_trail_rows(fake_bars):
+    """同一张卡的 trail/重复 eod 不能把主题确认率撑成 99.7%。"""
+    from kagent.memory import history as mh
+
+    hist = [
+        {"as_of": "2026-12-21", "card_id": "J-1", "theme": "板块轮动",
+         "confidence": 0.9, "status": "CONFIRMED", "mode": "eod"},
+        {"as_of": "2026-12-21", "card_id": "J-1", "theme": "板块轮动",
+         "confidence": 0.9, "status": "CONFIRMED", "mode": "eod"},
+        {"as_of": "2026-12-21", "card_id": "J-1", "theme": "板块轮动",
+         "confidence": 0.5, "status": "FALSIFIED", "mode": "trail"},
+        {"as_of": "2026-12-22", "card_id": "J-2", "theme": "板块轮动",
+         "confidence": 0.4, "status": "FALSIFIED", "mode": "eod"},
+    ]
+    st = mh.stats(fills=[], ledger_rows=[], client=None, history=hist)
+    theme = next(t for t in st["themes"] if t["theme"] == "板块轮动")
+    assert theme["total"] == 2 and theme["decided"] == 2
+    assert theme["confirmed"] == 1 and theme["falsified"] == 1
+    assert theme["confirmed_rate"] == pytest.approx(0.5)
+    assert "unique_daily_cards" in st["themes_basis"]
+
+
+def test_history_overlay_rebuilt_close_values(monkeypatch):
+    """历史页要拿重建收盘值，不能显示 08:53 的 0 涨停/184 亿成交。"""
+    from kagent.live import actuals_rebuild
+    from kagent.live import api as live_api
+    from kagent.memory.history import market_from_snapshot
+
+    snaps = {"2026-12-04": {
+        "as_of": "2026-12-04", "saved_at": "2026-12-04T09:28:30",
+        "breadth": {"limit_up": 13, "up_ratio": 0.5302, "n": 5449, "up": 2889},
+        "liquidity": {"amount_yi": 184.9, "ratio": 0.14, "state": "CONTRACTING"},
+        "structure": {"type": "混沌"},
+    }}
+    rebuilt = {"2026-12-04": {
+        "limit_up": 38, "up_ratio": 0.33, "n": 5578, "up": 1840,
+        "amount_yi": 20400.9, "source": "history_kline_rebuilt",
+        "built_at": "2026-12-15T19:32:01",
+    }}
+    monkeypatch.setattr(actuals_rebuild, "load", lambda: rebuilt)
+    assert live_api._overlay_rebuilt_market(snaps) == 1
+    s = snaps["2026-12-04"]
+    assert s["breadth"]["limit_up"] == 38 and s["breadth"]["n"] == 5578
+    assert s["liquidity"]["amount_yi"] == 20400.9
+    assert s["liquidity"]["ratio"] is None and s["liquidity"]["state"] == "UNKNOWN"
+    m = market_from_snapshot(s)
+    assert m["data_source"] == "rebuilt_close"
+    assert m["snapshot_saved_at"] == "2026-12-04T09:28:30"
+    assert m["breadth"]["limit_up"] == 38 and m["liquidity"]["amount_yi"] == 20400.9
+    assert m["structure"] == "混沌"
+
+
 def test_history_timeline_orders_dates_desc(fake_bars):
     from kagent.memory import history as mh
 

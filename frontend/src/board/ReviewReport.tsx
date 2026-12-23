@@ -21,7 +21,13 @@ import { PhaseExtras } from './PhaseExtras'
 import { MinuteReview } from './MinuteReview'
 import { useStore } from '../store/useStore'
 import { SlotConclusionCard } from './SlotConclusion'
+import { SelfImprovementPanel } from '../components/SelfImprovementPanel'
 import type { PhaseKey } from './usePhaseRecipe'
+import {
+  getOversoldRebound,
+  oversoldReboundLine,
+  oversoldReboundTitle,
+} from './oversoldRebound'
 
 const STATUS_LABEL: Record<string, string> = {
   SUSPENDED: '挂起', PENDING: '待定', REVISED: '已修正', CONFIRMED: '已采信', FALSIFIED: '已证伪',
@@ -71,6 +77,7 @@ export function ReviewReport({
 
   const b = data.market.breadth
   const m = data.market
+  const orbRef = getOversoldRebound(m.market_read)
   const stats = review?.settlement_stats
   const settles = (review?.settlements ?? []).slice().reverse()
   const changes = review?.comparison?.changes ?? []
@@ -109,6 +116,12 @@ export function ReviewReport({
         <div className="rv-tile"><span className="k">炸板率</span><b>{b.fail_rate != null ? `${Math.round(b.fail_rate * 100)}%` : '—'} <span className="faint">{b.fail_limit ?? '—'}/{b.touched_limit ?? '—'}</span></b></div>
         <div className="rv-tile"><span className="k">平均证据分</span><b>{avgConf != null ? avgConf.toFixed(2) : '—'}</b></div>
       </div>
+
+      {orbRef && (
+        <div className="rv-insight" title={oversoldReboundTitle(orbRef)}>
+          <b>超跌反弹参考（仅参考）</b>：{oversoldReboundLine(orbRef)}
+        </div>
+      )}
 
       {/* ①.5 盘中时间线：分钟事件 → 题材强度 → 可溯源叙事（分钟复盘中间件） */}
       <MinuteReview date={data.meta.trade_date} />
@@ -165,7 +178,16 @@ export function ReviewReport({
               ? `已结算 ${stats.total} 天 · 成立 ${stats.hit} · 错 ${stats.miss} · 换挡 ${stats.changed} · 部分偏差 ${(stats.by_verdict?.partly ?? 0)}`
               : loading ? '加载中…' : '无结算数据'}
           </span>
-          {stats?.accuracy != null && <span className="rv-acc">纯命中率 {Math.round(stats.accuracy * 100)}%（不含换挡）</span>}
+          {stats?.accuracy != null && (
+            <span className="rv-acc" title="严格命中率 = 成立 ÷（成立 + 部分偏差 + 错）；市场换挡单列，不计入">
+              严格命中率 {Math.round(stats.accuracy * 100)}%（成立 {stats.hit}/已判定 {stats.resolved ?? (stats.hit + stats.miss + (stats.by_verdict?.partly ?? 0))}；不含换挡）
+            </span>
+          )}
+          {stats?.sample_basis === 'only_usable_days' && stats.total === 0 && (
+            <span className="rv-acc">
+              0 天通过数据复核（结构/卡数/置信度漂移任一 issue 即不合格）；下方原始结算仅作审计，不进命中率
+            </span>
+          )}
           <span className="grow" />
           {err && <span className="down">加载失败：{err}</span>}
         </div>
@@ -201,6 +223,9 @@ export function ReviewReport({
           </button>
         )}
       </div>
+
+      {/* ③b 系统自评：把“有没有变好”的证据放进项目内部（只读、不调参） */}
+      <SelfImprovementPanel />
 
       {/* ④ 对比上一有效复盘 */}
       {changes.length > 0 && (

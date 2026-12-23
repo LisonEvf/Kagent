@@ -148,7 +148,7 @@ def test_resettle_keeps_latest():
 
 
 def test_accuracy_excludes_market_changes():
-    """准确率只算 hit/(hit+miss)，**换挡不计入分母**。"""
+    """严格命中率 = hit/(hit+partly+miss)；换挡单列，不计入分母。"""
     rs.settle_day("2026-12-01", expected(), actual())
     rs.settle_day("2026-12-02", expected(structure="混沌"), actual())
     rs.settle_day("2026-12-03", expected(limit_up=10, up_ratio=0.2),
@@ -158,6 +158,22 @@ def test_accuracy_excludes_market_changes():
     assert st["miss"] == 1
     assert st["changed"] == 1
     assert st["accuracy"] == pytest.approx(0.5)
+
+
+def test_accuracy_counts_partly_in_denominator():
+    """partly 是已判定的部分偏差，不能踢出分母（旧口径 2/7=28.6% → 2/10=20%）。"""
+    rs.settle_day("2026-12-01", expected(), actual())
+    rs.settle_day("2026-12-02", expected(structure="混沌", limit_up=45, up_ratio=0.38),
+                  actual(limit_up=91, up_ratio=0.92))  # partly
+    rs.settle_day("2026-12-03", expected(structure="混沌"), actual())             # miss
+    rs.settle_day("2026-12-04", expected(limit_up=10, up_ratio=0.2),
+                  actual(limit_up=120, up_ratio=0.95))                           # changed
+    st = rs.stats()
+    assert st["hit"] == 1 and st["partly"] == 1 and st["miss"] == 1
+    assert st["changed"] == 1
+    assert st["resolved"] == 3
+    assert st["accuracy"] == pytest.approx(1 / 3, abs=1e-4)
+    assert "changed" in st["accuracy_basis"]
 
 
 def test_accuracy_none_without_samples():

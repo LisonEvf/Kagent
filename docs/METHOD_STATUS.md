@@ -1,6 +1,6 @@
 # 方法状态登记表（W0）
 
-> 末次更新：2026-12-17 · D15-44（W0–W4）
+> 末次更新：2026-12-23 · Round 2–4：账本去重/坏盘前样本清理/严格命中率/同时点量能比
 > 规则：`证据等级=未验证` 的方法可以展示作研究，**不得自动进 actions/allocations/paper（paper）**。
 > 全部开关的权威实现：`kagent/strategy/method_switches.py`。
 
@@ -16,11 +16,24 @@
 | LLM 单票分析 | 研究观点 | LLM 的 structure/sentiment/plan 文本，单独账本，不参与规则分/仓位 | 另行评估（W6） | 否 |
 | 强势角色 / 题材线 / focus | W3 `strength-roles-v1.2`（D15-45/46） | 市场情绪龙头=全市场涨停池**实际连板≥2**的最高板（可并列）；线内龙头**最多一只**（最高板中首封最早，线内涨停≥3才算有带动）；首板线只留先锋/跟风；中军按成交额≥2亿；focus 只读排序 | 定义/契约单测，无独立 OOS | 否 |
 | `market_read`（四维市场读数） | W4 `market-read-v1` | 宽度 / 情绪阶段 / 量能 / 主线+风格并列事实；无综合总分、`is_decision=false`，空数据=unknown | 仅规则描述；不是预测 | 否（唯一动作入口仍是 playbook） |
+| 超跌反弹参考（`market_read.reference_only.oversold_rebound`） | `oversold-rebound-reference-v1` | 20日涨跌幅≤-20%为超跌；当日收阳且收盘位置≥0.6为收阳收回；参考池排除ST/北交/新股；缺数据=unknown | **未校准启发式**；仅 reference_only，未做预注册 OOS | 否（不进评分/仓位/模板/纸面） |
+| 跟风观察 Follow-Watch（C-0001 落成） | `follow-watch-v1` | 强封板（身位/一字/封板质量）→ 次日高开基准；六类「出货不顺利」价量代理 → 次日高开（研究：低于基线）；昨日名单→今日兑现对账。只读观察 | 描述性历史频率 + 单日对账，**非预测/非因果**；未过预注册 OOS，仅本回放窗口 | 否（不写观察池 / allocations / paper / 告警） |
 | 情绪周期 `sentiment_cycle` | W4 | 三态 conditions；缺 seal=unavailable；无命中=unknown；`stage_level` 是标签序码不是概率 | 规则分类，未校准；不进仓位 | 否 |
 | 持仓止损/风险提醒 | 保留 | 由 holdings 与规则评估直接产生，不依赖上述新仓模型 | 规则提醒不等于收益承诺 | 仅提示；本轮未改 |
-| 自动因子权重 / LLM 自学习 | 冻结 | `review_weights` 当前 samples=9 < min=20，`can_apply=False`；主题映射仍有问题 | 不可用 | 否 |
+| 自动因子权重 / LLM 自学习 | 冻结 | 去重+剔除坏数据后 `review_weights` 当前 samples=9 < min=20，`can_apply=False`；主题映射仍有问题 | 不可用 | 否 |
 
 ## 本次安全边界
+
+### 当前可信口径（2026-12-23 Round 2 清理后）
+
+- **证伪档案**：原始 38 条 seal；剔除 18 条 invalid（14 条旧测试/坏数据 + 4 条 12-21/12-23 盘前坏快照）并按 `(as_of, card_id)` 去重后，**12 张：8 confirmed / 4 falsified = 66.7%**（n=12，样本不足，不能外推）。
+- **自动调权**：只用有效唯一 seal 的 `wrong_judgement` → samples=9 < min=20，`can_apply=False`。
+- **置信度校准**：`data/calibration.json` 从被重复撑大的 n=24（20/24=83.3%，ECE 0.4615）重建为 **n=12（8/12=66.7%，ECE 0.3934）**；仍 <30，不生效。旧文件完整备份在 `var/audit-20261223/backup_round2/`。
+- **历史复盘**：按 `audit_day` 严格复核（结构缺失/不一致、卡数不足、日内置信度漂移>0.25 任一命中即 unusable），17 天中 **0 天通过**；因此 `comparable_days=[]`，原 15 天的 hit/partly/miss/changed 仅作为 `raw_verdict_counts` 审计保留，不进可比基线/准确率。
+- **日终结案**：只有 15:05 后写出的 eod 才进入历史准确率/自动结案；盘前和盘中的 bootstrap/pulse 只写 trail。此前 12-21 08:53、12-23 09:15 的“eod confirmed”均由这个时钟 bug 产生，已标记 invalid 并从校准/账本统计排除。
+- **历史镜**：只认唯一 eod 卡（排除 trail 与未收盘的今日）→ 当前 10 张已决：7 confirmed / 3 falsified = 70%；单主题样本均 <5，不显示准确率结论。旧口径“最后一条 trail”的 88.4% 已停用。
+- **复盘严格命中率**：`hit / (hit + partly + miss)`；`changed` 单列不计入。旧 `hit/(hit+miss)` 会漏 partly（2/10 被做成 2/7=28.6%）。
+- **盘中量能比（Round 4）**：`liquidity.ratio` 在交易时段优先采用**同时点口径** = 当前累计成交额 / 前5个交易日 `data/intraday` 同一 HH:MM 的累计成交额均值；旧「累计/前5日全天均」保留在 `ratio_full_day` 与 `ratio_basis=full_day_static`。同时点不可用（文件不足/启动前）时 J3 与阶段分析明确“待归一、不作方向”，不再拿 0.17x 当缩量。
 
 - `KAGENT_ALLOC_AUTOMATION=0` 与 `KAGENT_REGIME_TRUSTED=0` 是总闸：任一关闭时，`attach_strategy`
   出的 `playbook.action=NO_TRADE`、`can_open_new=false`、`max_total=0`、`allocations=[]`，

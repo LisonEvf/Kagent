@@ -108,6 +108,9 @@ def _isolate_all_data_writes(tmp_path_factory):
         (hd_mod, "CACHE_DIR", tmp / "cache" / "history"),
         (tlh_mod, "_DIR", tmp / "history" / "theme_lines"),
         (vl_mod, "DEFAULT_PATH", tmp / "memory" / "verdict_log.jsonl"),
+        # INVALID_PATH 必须一起隔离：accuracy()/history-stats 现在按 invalid 过滤，
+        # 不隔离会读到生产 data 里的 J-0/J-1 等 invalid，导致测试里的同名字段被误删。
+        (vl_mod, "INVALID_PATH", tmp / "memory" / "verdict_invalid.jsonl"),
         (flips_mod, "DEFAULT_PATH", tmp / "memory" / "flips.jsonl"),
         (settle_mod, "DEFAULT_PATH", tmp / "memory" / "review_settlement.jsonl"),
         (fw_mod, "DEFAULT_PATH", tmp / "settings" / "factor_weights.json"),
