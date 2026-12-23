@@ -8,7 +8,7 @@
  */
 
 import type { Judgement } from '../types'
-import { actionWord, evidenceScore, reliabilityOf } from './judgeWords'
+import { evidenceScore, reliabilityOf, tendencyOf } from './judgeWords'
 
 type Calibration = {
   raw?: number
@@ -27,7 +27,8 @@ function shortTime(v?: string | null): string {
 
 export function JudgementEvidence({ j }: { j: Judgement }) {
   const r = reliabilityOf(j.status)
-  const w = actionWord(j)
+  const t = tendencyOf(j.stance)
+  const falsified = j.status === 'FALSIFIED'
   const score = evidenceScore(j)
   const evidence = j.evidence ?? []
   const ok = evidence.filter((e) => e.quality === 'ok').length
@@ -38,13 +39,17 @@ export function JudgementEvidence({ j }: { j: Judgement }) {
     <div className="evp">
       <div className="evp-top">
         <span className={`cf-status ${r.tone}`}><i aria-hidden="true">{r.icon}</i>{r.label}</span>
-        {j.status !== 'FALSIFIED' && <span className={`cf-act ${w.tone}`}>{w.text}</span>}
+        {!falsified && <span className={`evp-tend tend-${t.tone}`}>{t.label}</span>}
         <span className="evp-score">证据分 <b>{score.toFixed(2)}</b><em>非概率</em></span>
         <span className="grow" />
         <span className="evp-src">{j.agent_role || j.agent} · {j.agent}</span>
       </div>
 
       <div className="evp-title">{j.title}</div>
+      <p className={`evp-so${falsified ? ' muted' : ` tend-${t.tone}`}`}>
+        <em>{falsified ? '不采用' : '所以'}</em>
+        {falsified ? '已证伪，不作为依据。' : t.soWhat}
+      </p>
       <p className="evp-claim">{j.claim}</p>
 
       {j.why?.text && (

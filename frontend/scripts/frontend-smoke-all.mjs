@@ -338,7 +338,7 @@ await run('S01', '壳层/首屏', '首屏主看板、7 个时间轴节点、主�
   const timeline = await page.locator('.tl3').count()
   expect(timeline === 7, `时间轴节点 ${timeline} 个（应为 7）`)
   expect(await page.locator('.rvrep, .phrep').count() >= 1, '主舞台无复盘/阶段报告')
-  expect(t.includes('今日建议'), '决策带缺少今日建议')
+  expect(t.includes('今日建议') || t.includes('下一交易日'), '决策带缺少主结论')
   return { timelineNodes: timeline, title: norm(await page.locator('.rv-date').first().innerText().catch(() => '')) }
 })
 

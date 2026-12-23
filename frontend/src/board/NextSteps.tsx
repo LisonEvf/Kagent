@@ -1,14 +1,16 @@
 /**
- * 下一步：下一验证 + 明日观察位 / 持仓处置（主区唯一的“计划”入口）。
+ * 验证与观察：下一验证 + 两张观察名单 + 持仓处置。
  *
- * 替换原来散在 PhaseExtras 的 WindowChecklist / PlansPanel / VerifyPanel 与 pjudge：
- *   - 只保留一个「明日观察位」列表（默认 3 行，紧凑；长依据 / 证伪 / evidence 进摘要）
- *   - 验证要点以各判断的 falsify / confirm 为准（唯一口径），旧 verification.stages 不再在复盘主区铺开
- *   - 点「依据」/「验证要点」→ evidence layer 固定摘要；关掉后点行可看个股
+ * D16-03（docs/UI_DECISION_CLARITY_PLAN.md）：
+ *   - A. 盘中重点盯（bootstrap.focus）：不封板；只看强度，不买
+ *   - B. 计划观察（action.plans）：研究模式 / 不可执行时写「只看 · 不买」；
+ *        已封死涨停的只讲「不追一字，只看开板回踩」；不再写「只做竞价确认」
+ *   - 验证要点以各判断的 falsify / confirm 为准（唯一口径）；旧 verification.stages 不进场
+ *   - 证据仍是被动的：点「依据」/「验证要点」→ evidence layer；点行看个股
  */
 
 import { useMemo, useRef } from 'react'
-import type { Bootstrap, TradePlan, HoldingPlan, Judgement } from '../types'
+import type { Bootstrap, TradePlan, HoldingPlan, Judgement, FocusItem } from '../types'
 import { useStore } from '../store/useStore'
 import { useFocus } from './useFocus'
 import { pct, toneOf } from '../format'
@@ -36,10 +38,10 @@ export function VerificationEvidence({ judgements }: { judgements: Judgement[] }
               <b>{j.title}</b>
               <span>{nextText(j.next_check)}</span>
             </div>
-        {(j.falsify ?? []).map((f) => (
+            {(j.falsify ?? []).map((f) => (
               <div className="evp-verify-line falsify" key={`f-${f}`}><em>证伪</em><span>{f}</span></div>
             ))}
-        {(j.confirm ?? []).map((c) => (
+            {(j.confirm ?? []).map((c) => (
               <div className="evp-verify-line confirm" key={`c-${c}`}><em>确认</em><span>{c}</span></div>
             ))}
           </div>
@@ -59,25 +61,32 @@ export function VerificationEvidence({ judgements }: { judgements: Judgement[] }
 
 function PlanEvidence({ p, canOpen, actionabilityLabel }: { p: TradePlan; canOpen: boolean; actionabilityLabel?: string }) {
   const act = p.actionability
+  const actionable = canOpen && act?.tradable !== false
+  const intentWord = actionable ? p.stance : (act?.level === 'SEALED' ? (act.label || '已封死涨停') : '不买')
   return (
     <div className="evp evp-plan">
       <div className="evp-top">
-        <span className="cf-status reference"><i aria-hidden="true">◇</i>{canOpen ? '明日计划' : '观察位'}</span>
-        <span className="evp-score">{p.stance}</span>
+        <span className="cf-status reference"><i aria-hidden="true">◇</i>{actionable ? '明日计划' : canOpen ? '建仓观察' : '只看 · 不买'}</span>
+        <span className="evp-score">{intentWord}</span>
         <span className="grow" />
         <span className="evp-src">{p.name} {p.code}</span>
       </div>
-      <div className="evp-title">{p.name} · {p.stance}</div>
+      <div className="evp-title">{p.name} · {intentWord}</div>
       {p.stance_reason && <p className="evp-claim">{p.stance_reason}</p>}
       {act?.next_day_note && <div className="evp-sec"><span className="evp-k">可买性</span><p>{act.next_day_note}</p></div>}
       {actionabilityLabel && <div className="evp-note">{actionabilityLabel}</div>}
       <div className="evp-sec">
-        <span className="evp-k">入场</span>
-        <p>买点 {p.entry?.zone?.join('–') ?? '—'} · {p.entry?.trigger ?? '—'}<br />{p.entry?.basis ?? ''}</p>
+        <span className="evp-k">{actionable ? '入场' : '观察参数'}</span>
+        <p>
+          {actionable ? '买点' : '回踩观察区'} {p.entry?.zone?.join('–') ?? '—'} · {p.entry?.trigger ?? '—'}<br />{p.entry?.basis ?? ''}
+        </p>
       </div>
       <div className="evp-sec">
-        <span className="evp-k">止损 / 目标</span>
-        <p>止损 {p.stop?.price ?? '—'}（{p.stop?.basis ?? '—'}）<br />目标 {p.target?.t1 ?? '—'} / {p.target?.t2 ?? '—'}（{p.target?.basis ?? '—'}）</p>
+        <span className="evp-k">{actionable ? '止损 / 目标' : '失效位 / 目标参考'}</span>
+        <p>
+          {actionable ? '止损' : '失效位'} {p.stop?.price ?? '—'}（{p.stop?.basis ?? '—'}）<br />
+          {actionable ? '目标' : '目标参考'} {p.target?.t1 ?? '—'} / {p.target?.t2 ?? '—'}（{p.target?.basis ?? '—'}）
+        </p>
       </div>
       {(p.falsify ?? []).length > 0 && (
         <div className="evp-sec">
@@ -98,10 +107,12 @@ function PlanEvidence({ p, canOpen, actionabilityLabel }: { p: TradePlan; canOpe
         </div>
       )}
       <div className="evp-boundary">
-        计划只是观察位，不是买入指令；是否可买以今日门控与「今日动作」为准。点击行可看个股分时。
+        {actionable
+          ? '计划只是预案，不是买入指令；是否可买以执行日门控与顶栏主结论为准。点击行可看个股分时。'
+          : '当前不可执行：只看，不买。计划参数仅用于研究观察，不是买入指令。点击行可看个股分时。'}
       </div>
       <div className="evp-foot">
-        <span>计划观察 · 仅作预案</span>
+        <span>{actionable ? '计划观察 · 仅作预案' : '只看 · 不买 · 仅作观察'}</span>
         <span className="grow" />
         <span>Esc 或点击外部关闭</span>
       </div>
@@ -114,12 +125,20 @@ function PlanRow({ p, canOpen }: { p: TradePlan; canOpen: boolean }) {
   const btnRef = useRef<HTMLButtonElement>(null)
   const act = p.actionability
   const actionable = canOpen && act?.tradable !== false
-  const badge = actionable ? '建仓建议' : canOpen ? '建仓观察' : '计划观察'
+  const badge = actionable ? '建仓建议' : canOpen ? '建仓观察' : '只看 · 不买'
   const toneCls = actionable ? 'up' : 'amber'
+  const intentLabel = actionable ? p.stance : (act?.level === 'SEALED' ? (act.label || '已封死涨停') : '不买')
+  const zoneText = p.entry?.zone?.join('–') ?? '—'
   const id = `plan-${p.code}`
   const active = layer.activeId === id
   const pinned = active && layer.activeMode === 'pinned'
-  const content = <PlanEvidence p={p} canOpen={canOpen} actionabilityLabel={act ? `${act.label}${act.entry_unreachable ? ' · 入场不可达' : ''}` : undefined} />
+  const content = (
+    <PlanEvidence
+      p={p}
+      canOpen={canOpen}
+      actionabilityLabel={act ? `${act.label}${act.entry_unreachable ? ' · 入场不可达' : ''}` : undefined}
+    />
+  )
   const label = `计划依据：${p.name}`
 
   return (
@@ -127,18 +146,18 @@ function PlanRow({ p, canOpen }: { p: TradePlan; canOpen: boolean }) {
       <button
         type="button"
         className="cf-plan-main"
-        aria-label={`${badge} ${p.stance}。${p.name} ${p.code}，${pct(p.chg)}。买点 ${p.entry?.zone?.join('–') ?? '—'}，止损 ${p.stop?.price ?? '—'}，目标 ${p.target?.t1 ?? '—'}/${p.target?.t2 ?? '—'}。点击看个股。`}
+        aria-label={`${badge} ${intentLabel}。${p.name} ${p.code}，${pct(p.chg)}。${actionable ? '买点' : '回踩观察区'} ${zoneText}，${actionable ? '止损' : '失效位'} ${p.stop?.price ?? '—'}，${actionable ? '目标' : '目标参考'} ${p.target?.t1 ?? '—'}/${p.target?.t2 ?? '—'}。点击看个股。`}
         onClick={() => useFocus.getState().openStock(p.code, p.name)}
       >
         <span className={`cf-plan-badge ${toneCls}`}>{badge}</span>
-        <span className="cf-plan-stance">{p.stance}</span>
+        <span className="cf-plan-stance">{intentLabel}</span>
         <span className="cf-plan-name">{p.name}<code>{p.code}</code></span>
         <span className={`cf-plan-chg ${toneOf(p.chg)}`}>{pct(p.chg)}</span>
         <span className="cf-plan-levels">
-          <span><i>买点</i><b>{p.entry?.zone?.join('–') ?? '—'}</b></span>
-          <span><i>止损</i><b className="down">{p.stop?.price ?? '—'}</b></span>
-          <span><i>目标</i><b>{p.target?.t1 ?? '—'}/{p.target?.t2 ?? '—'}</b></span>
-          <span><i>盈亏比</i><b>{p.rr != null ? p.rr.toFixed(1) : '—'}</b></span>
+          <span><i>{actionable ? '买点' : '回踩观察区'}</i><b>{zoneText}</b></span>
+          <span><i>{actionable ? '止损' : '失效位'}</i><b className="down">{p.stop?.price ?? '—'}</b></span>
+          <span><i>{actionable ? '目标' : '目标参考'}</i><b>{p.target?.t1 ?? '—'}/{p.target?.t2 ?? '—'}</b></span>
+          <span><i>{actionable ? '盈亏比' : '参考盈亏比'}</i><b>{p.rr != null ? p.rr.toFixed(1) : '—'}</b></span>
         </span>
       </button>
       <button
@@ -153,6 +172,26 @@ function PlanRow({ p, canOpen }: { p: TradePlan; canOpen: boolean }) {
         onMouseLeave={() => layer.hoverLeave(id)}
       >
         依据
+      </button>
+    </li>
+  )
+}
+
+function FocusRow({ f }: { f: FocusItem }) {
+  const labels = (f.signal_labels ?? []).filter(Boolean)
+  return (
+    <li className="cf-plan cf-focus-row" data-focus-code={f.code}>
+      <button
+        type="button"
+        className="cf-plan-main"
+        aria-label={`盘中重点盯 ${f.name} ${f.code}，${pct(f.chg)}，${labels.join(' · ') || '聚焦观察'}。只看，不买。点击看个股。`}
+        title={(f.why ?? []).join('\n') || undefined}
+        onClick={() => useFocus.getState().openStock(f.code, f.name)}
+      >
+        <span className="cf-plan-badge amber">重点</span>
+        <span className="cf-plan-stance">{labels.join(' · ') || '聚焦观察'}</span>
+        <span className="cf-plan-name">{f.name}<code>{f.code}</code></span>
+        <span className={`cf-plan-chg ${toneOf(f.chg)}`}>{pct(f.chg)}</span>
       </button>
     </li>
   )
@@ -184,6 +223,7 @@ export function NextSteps({ data }: { data: Bootstrap }) {
   const canOpen = pb ? (pb.can_open_new !== false && (pb.max_total ?? 0) > 0) : false
   const plans = action?.plans ?? []
   const holdings = action?.holdings ?? []
+  const focus = data.focus?.items ?? []
   const nextCheck = data.verification?.next_check || data.phase?.next_check
   const firstStage = data.verification?.stages?.[0]?.label
   const nextLabel = firstStage ? `${nextText(nextCheck)} · ${firstStage}` : nextText(nextCheck)
@@ -195,11 +235,17 @@ export function NextSteps({ data }: { data: Bootstrap }) {
     () => data.judgements.reduce((n, j) => n + (j.falsify?.length ?? 0) + (j.confirm?.length ?? 0), 0),
     [data.judgements],
   )
+  const allSealed = plans.length > 0 && plans.every((p) => p.actionability?.level === 'SEALED' || p.actionability?.tradable === false)
+  const planSub = canOpen
+    ? '按计划分批；单笔不超过上限'
+    : allSealed
+      ? '均已封死涨停 · 不追一字，只看开板回踩'
+      : '只看 · 不买 · 不追高开'
 
   return (
-    <section className="cf-next" aria-label="下一步">
+    <section className="cf-next" aria-label="验证与观察">
       <div className="cf-next-head">
-        <b>下一步</b>
+        <b>验证与观察</b>
         <span className="cf-next-time">下一验证 <strong>{nextLabel}</strong></span>
         <button
           ref={verifyBtn}
@@ -214,11 +260,7 @@ export function NextSteps({ data }: { data: Bootstrap }) {
           验证要点 {count} 条 <span aria-hidden="true">ⓘ</span>
         </button>
         <span className="grow" />
-        {pb && (
-          <span className={`cf-next-gate ${canOpen ? 'up' : 'amber'}`}>
-            {pb.action_label || pb.action} · {canOpen ? `可开新仓 ${pb.new_positions?.count ?? 0} 只` : '不开新仓'}
-          </span>
-        )}
+        <span className="cf-next-notbuy">不是买入清单</span>
       </div>
 
       {holdings.length > 0 && (
@@ -228,13 +270,24 @@ export function NextSteps({ data }: { data: Bootstrap }) {
         </div>
       )}
 
-      {plans.length > 0 && (
-        <div className="cf-next-block">
+      {focus.length > 0 && (
+        <div className="cf-next-block cf-watch-focus">
           <div className="cf-next-sub">
-            <b>{canOpen ? '明日计划' : '明日观察位'}</b>
+            <b>盘中重点盯</b>
+            <span>{focus.length} 只</span>
+            <em>不封板 · 只看强度，不买</em>
+          </div>
+          <ul className="cf-plans">{focus.map((f) => <FocusRow key={f.code} f={f} />)}</ul>
+          {data.focus?.note && <div className="cf-watch-note">{data.focus.note}</div>}
+        </div>
+      )}
+
+      {plans.length > 0 && (
+        <div className="cf-next-block cf-watch-plans">
+          <div className="cf-next-sub">
+            <b>{canOpen ? '明日计划' : '计划观察'}</b>
             <span>{plans.length} 只</span>
-            <em>{canOpen ? '按计划分批；单笔不超过上限' : '仅观察 · 不开新仓 · 不追高开'}</em>
-            {pb?.action_label && <span className="cf-next-action">{pb.action_label}</span>}
+            <em>{planSub}</em>
           </div>
           <ul className="cf-plans">
             {plans.slice(0, 4).map((p) => <PlanRow key={p.code} p={p} canOpen={canOpen} />)}
@@ -242,8 +295,8 @@ export function NextSteps({ data }: { data: Bootstrap }) {
         </div>
       )}
 
-      {plans.length === 0 && holdings.length === 0 && (
-        <div className="cf-next-empty faint">此刻没有持仓或计划；按上方时段结论执行。</div>
+      {plans.length === 0 && holdings.length === 0 && focus.length === 0 && (
+        <div className="cf-next-empty faint">此刻没有持仓、观察名单或计划；按上方执行边界执行。</div>
       )}
     </section>
   )

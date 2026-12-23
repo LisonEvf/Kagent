@@ -83,10 +83,10 @@ await step('看板首屏', async () => {
   return `判断条=${strip}`
 })
 
-await step('动作条 + 今日建议', async () => {
+await step('动作条 + 决策条', async () => {
   const a = await p.locator('.actbanner').count()
   const s = await p.locator('.stancebar .stword').first().innerText().catch(() => '')
-  if (!a || !s) throw new Error('缺少动作条或今日建议')
+  if (!a || !s) throw new Error('缺少动作条或决策条')
   return `actbanner=${a} 建议=${s}`
 })
 

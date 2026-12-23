@@ -1,18 +1,17 @@
 /**
- * 整体判断（右栏 · 整天层面）——主区「今日复盘结论」的轻量索引。
+ * 整体判断（右栏 · 整天层面）——主区“为什么这样判断”的轻量索引。
  *
- * 信息层级（见 docs/UI_CONCLUSION_FIRST_PLAN.md）：
- *   - 不做第二份完整卡：没有 claim、why、metrics，也没有第二遍「已采信」
- *   - 与主区同序：已采信 → 待验证 → 已证伪；组内证据分降序（共享 useJudgeSort）
+ * D16-03（docs/UI_DECISION_CLARITY_PLAN.md）：
+ *   - 与主区同序：偏空 → 偏多 → 背景；已证伪最后；组内共享 useJudgeSort
+ *   - 行 = 状态图标 + 标题 + 状态词 + 证据分 + 下一验证；不再有独立一套动作词
  *   - hover / :focus-visible → 证据摘要；点击 / Enter → EvidenceDrawer
- *   - 滚动证据时它是始终可见的 5 条索引
  */
 
 import { useRef } from 'react'
 import type { Bootstrap, Judgement } from '../types'
 import { useEvidenceLayer } from './EvidenceLayer'
 import { JudgementEvidence } from './JudgementEvidence'
-import { actionWord, groupJudgements, reliabilityOf, scoreText } from './judgeWords'
+import { groupJudgementsByTendency, reliabilityOf, scoreText, tendencyOf } from './judgeWords'
 import { useJudgeSort } from './useJudgeSort'
 
 function nextText(s?: string | null): string {
@@ -23,12 +22,14 @@ function nextText(s?: string | null): string {
 function RailRow({ j, onOpen }: { j: Judgement; onOpen: (j: Judgement) => void }) {
   const layer = useEvidenceLayer()
   const r = reliabilityOf(j.status)
-  const w = actionWord(j)
+  const t = tendencyOf(j.stance)
+  const falsified = j.status === 'FALSIFIED'
   const liRef = useRef<HTMLLIElement>(null)
   const active = layer.activeId === j.id
   const content = <JudgementEvidence j={j} />
   const label = `判断证据摘要：${j.title}`
   const popId = `ev-pop-${j.id}`
+  const soPart = falsified ? '已证伪，不作为依据。' : `${t.label}。所以：${t.soWhat}。`
 
   return (
     <li
@@ -42,7 +43,7 @@ function RailRow({ j, onOpen }: { j: Judgement; onOpen: (j: Judgement) => void }
         type="button"
         className="jr-main"
         aria-haspopup="dialog"
-        aria-label={`${r.label}。${w.text}。${j.title}。证据分 ${scoreText(j)}，非概率。下一验证 ${nextText(j.next_check)}。点击查看证据链。`}
+        aria-label={`${r.label}。${soPart}${j.title}。证据分 ${scoreText(j)}，非概率。下一验证 ${nextText(j.next_check)}。点击查看证据链。`}
         aria-describedby={active ? popId : undefined}
         onClick={() => { layer.close(); onOpen(j) }}
         onFocus={(e) => {
@@ -57,7 +58,7 @@ function RailRow({ j, onOpen }: { j: Judgement; onOpen: (j: Judgement) => void }
           <span className="jr-title">{j.title}</span>
         </span>
         <span className="jr-meta">
-          {j.status !== 'FALSIFIED' && <span className={`jr-act ${w.tone}`}>{w.text}</span>}
+          <span className={`jr-status ${r.tone}`}>{r.label}</span>
           <span className="jr-score">证据 {scoreText(j)}</span>
           <span className="grow" />
           <span className="jr-next">下一验证 {nextText(j.next_check)}</span>
@@ -75,21 +76,27 @@ export function JudgeRail({
   onOpen: (j: Judgement) => void
 }) {
   const [sort] = useJudgeSort()
-  const groups = groupJudgements(data.judgements, sort)
+  const { groups, falsified } = groupJudgementsByTendency(data.judgements, sort)
+  const confirmed = data.judgements.filter((j) => reliabilityOf(j.status).group === 'confirmed').length
   const pending = data.judgements.filter((j) => reliabilityOf(j.status).group === 'pending').length
 
   return (
     <div className="jr-index">
       <div className="jr-bar">
-        <span className="jr-bar-hint">悬停 / 聚焦看摘要 · 点击看证据链</span>
+        <span className="jr-bar-hint">悬停看摘要 · 点击看证据链</span>
         <span className="grow" />
-        {pending > 0 && <span className="jr-count">待验证 <b>{pending}</b></span>}
+        <span className="jr-count">已采信 {confirmed} · 待验证 {pending}</span>
       </div>
 
       {groups.map((g) => (
-        <section className={`jr-group ${g.group}`} key={g.group} aria-label={`${g.info.label} ${g.items.length} 条`}>
+        <section
+          className={`jr-group ${g.key}`}
+          key={g.key}
+          data-tendency={g.key}
+          aria-label={`${g.info.label} ${g.items.length} 条：${g.info.note}`}
+        >
           <div className="jr-gh">
-            <span className={`cf-status ${g.info.tone}`}><i aria-hidden="true">{g.info.icon}</i>{g.info.label}</span>
+            <span className={`cfl-tend tend-${g.info.tone}`}>{g.info.label}</span>
             <span className="jr-gh-count">{g.items.length}</span>
             <span className="jr-gh-note">{g.info.note}</span>
           </div>
@@ -98,6 +105,19 @@ export function JudgeRail({
           </ul>
         </section>
       ))}
+
+      {falsified.length > 0 && (
+        <section className="jr-group falsified" data-group="falsified" aria-label={`已证伪 ${falsified.length} 条：已被验证点证伪，不作为依据`}>
+          <div className="jr-gh">
+            <span className="cf-status falsified"><i aria-hidden="true">×</i>已证伪</span>
+            <span className="jr-gh-count">{falsified.length}</span>
+            <span className="jr-gh-note">已被验证点证伪 · 不作为依据</span>
+          </div>
+          <ul className="jr-list">
+            {falsified.map((j) => <RailRow key={j.id} j={j} onOpen={onOpen} />)}
+          </ul>
+        </section>
+      )}
 
       {data.judgements.length === 0 && (
         <div style={{ padding: 12, fontSize: 12.5, color: 'var(--faint)' }}>暂无判断</div>

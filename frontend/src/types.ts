@@ -952,6 +952,14 @@ export interface Playbook {
   sector_exposure?: Array<{ group: string; label: string; weight: number; codes: string[] }>
   /** D11-08：板块暴露上限触发的裁剪记录 */
   sector_trims?: Array<{ code: string; name: string; group: string; before: number; after: number; reason: string }>
+  /** 方法闸门（例如研究观察期暂停自动分配）：独立的权限说明，不是动作词 */
+  method_guard?: {
+    active?: boolean
+    reason_code?: string
+    summary?: string
+    switches?: Record<string, boolean>
+    suppressed?: { action?: string; action_label?: string; can_open_new?: boolean; max_total?: number; allocations_n?: number }
+  }
   gaps: string[]
 }
 

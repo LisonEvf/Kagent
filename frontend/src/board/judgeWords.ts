@@ -51,6 +51,95 @@ export const TONE_CLASS: Record<WordTone, string> = {
   up: 'up', down: 'down', amber: 'amber', cyan: 'cyan', violet: 'violet',
 }
 
+// ───────────────────────── 倾向 / 作用（读者先问的“所以呢”） ─────────────────────────
+
+export type TendencyKey = 'bearish' | 'bullish' | 'background'
+export type TendencyTone = 'down' | 'up' | 'neutral'
+
+export interface TendencyInfo {
+  key: TendencyKey
+  /** 行/组上的词：偏空 / 偏多 / 背景 */
+  label: string
+  tone: TendencyTone
+  /** 组头副标题：支持防守，不买 / 支持关注机会 / 不构成开仓理由 */
+  note: string
+  /** 行内“所以”：固定展示映射，不新增判断，不读取 status */
+  soWhat: string
+}
+
+const TENDENCY: Record<TendencyKey, TendencyInfo> = {
+  bearish: {
+    key: 'bearish', label: '偏空', tone: 'down',
+    note: '支持防守，不买', soWhat: '不买；反弹不追。',
+  },
+  bullish: {
+    key: 'bullish', label: '偏多', tone: 'up',
+    note: '支持关注机会', soWhat: '可关注；等买点 / 确认。',
+  },
+  background: {
+    key: 'background', label: '背景', tone: 'neutral',
+    note: '不构成开仓理由', soWhat: '不构成开仓理由。',
+  },
+}
+
+export function tendencyOf(stance: string | null | undefined): TendencyInfo {
+  if (stance === 'DEFEND') return TENDENCY.bearish
+  if (stance === 'ATTACK') return TENDENCY.bullish
+  return TENDENCY.background
+}
+
+export interface TendencyGroupView<T> {
+  key: TendencyKey
+  info: TendencyInfo
+  items: T[]
+}
+
+const TENDENCY_ORDER: TendencyKey[] = ['bearish', 'bullish', 'background']
+const STATUS_RANK: Record<ReliabilityGroup, number> = { confirmed: 0, pending: 1, falsified: 2 }
+
+type Groupable = Pick<Judgement, 'status' | 'stance' | 'seq' | 'confidence' | 'next_check'> & { evidence_strength?: number | null }
+
+/**
+ * 判断卡主分组：按倾向（偏空 → 偏多 → 背景），不再按验证状态分组。
+ *
+ * 为什么：验证状态回答“这条有多可信”，读者先问的是“这条让我怎么做”。
+ * 今天 `板块分化 0.68`（背景）原本排第一，`情绪退潮`（偏空、待验证）排最后；
+ * 状态改为每行徽章，组内仍 已采信 → 待验证；已证伪单独列出，不进入“所以”分组。
+ */
+export function groupJudgementsByTendency<T extends Groupable>(
+  list: T[],
+  sort: 'conf' | 'time' = 'conf',
+): { groups: TendencyGroupView<T>[]; falsified: T[] } {
+  const buckets: Record<TendencyKey, T[]> = { bearish: [], bullish: [], background: [] }
+  const falsified: T[] = []
+  for (const j of list) {
+    const rg = reliabilityOf(j.status).group
+    if (rg === 'falsified') falsified.push(j)
+    else buckets[tendencyOf(j.stance).key].push(j)
+  }
+
+  const byTime = (a: T, b: T) => (a.next_check || '').localeCompare(b.next_check || '')
+  const byEvidence = (a: T, b: T) => evidenceScore(b) - evidenceScore(a)
+  const liveSort = (a: T, b: T) => {
+    const sr = STATUS_RANK[reliabilityOf(a.status).group] - STATUS_RANK[reliabilityOf(b.status).group]
+    if (sr !== 0) return sr
+    const d = sort === 'time' ? byTime(a, b) : byEvidence(a, b)
+    return d !== 0 ? d : a.seq - b.seq
+  }
+  for (const k of TENDENCY_ORDER) buckets[k].sort(liveSort)
+  falsified.sort((a, b) => {
+    const d = sort === 'time' ? byTime(a, b) : byEvidence(a, b)
+    return d !== 0 ? d : a.seq - b.seq
+  })
+
+  return {
+    groups: TENDENCY_ORDER.filter((k) => buckets[k].length > 0).map((k) => ({
+      key: k, info: TENDENCY[k], items: buckets[k],
+    })),
+    falsified,
+  }
+}
+
 // ───────────────────────── 验证状态（事实层，主视觉） ─────────────────────────
 
 export type ReliabilityGroup = 'confirmed' | 'pending' | 'falsified'

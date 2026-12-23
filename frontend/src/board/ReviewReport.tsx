@@ -1,15 +1,16 @@
 /**
  * 复盘报告（盘后）：结论优先，证据被动。
  *
- * 结构（docs/UI_CONCLUSION_FIRST_PLAN.md）：
+ * 结构（docs/UI_DECISION_CLARITY_PLAN.md / UI_CONCLUSION_FIRST_PLAN.md）：
  *   日头（日期 + 结构 + 较上日 + 复盘审计）
- *   → 今日复盘结论（唯一详细判断账本；状态分组；默认全部收起）
- *   → 时段结论（now do / now not；依据 8 项进摘要）
- *   → 下一步（下一验证 + 明日观察位 / 持仓）
+ *   → 执行边界（slot_conclusion 的 do / avoid；不重复 verdict / headline）
+ *   → 为什么这样判断（5 条判断按倾向分组；状态做行徽章；默认全部收起）
+ *   → 验证与观察（下一验证 + 盘中重点盯 / 计划观察 / 持仓）
  *   → 证据与过程（默认折叠：盘中时间线 / 历史结算 / 自评校准 / 较上日变化）
  *
- * 不再出现：rv-tiles（与顶栏重复）、rv-insight 平铺、rv-audit 平铺、WindowChecklist、
- * PlansPanel、VerifyPanel 与 pjudge 的重复计划行。
+ * 主结论只在顶栏「决策条」；主区不再输出第二套 verdict / headline。
+ * 不再出现：rv-tiles、rv-insight 平铺、rv-audit 平铺、WindowChecklist、PlansPanel、
+ * VerifyPanel 与 pjudge 的重复计划行。
  */
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
@@ -24,6 +25,7 @@ import { SlotConclusionCard } from './SlotConclusion'
 import { SelfImprovementPanel } from '../components/SelfImprovementPanel'
 import { useStore } from '../store/useStore'
 import { useEvidenceLayer } from './EvidenceLayer'
+import { reliabilityOf } from './judgeWords'
 import {
   getOversoldRebound,
   oversoldReboundLine,
@@ -114,7 +116,7 @@ function StructureEvidence({ m }: { m: Bootstrap['market'] }) {
         <p>{st.decided_by || '—'} · {st.reference_only ? 'reference_only（参考，不是动作）' : '规则判定'}{st.missing_inputs?.length ? ` · 缺失输入：${st.missing_inputs.join('、')}` : ''}</p>
       </div>
       <div className="evp-boundary">
-        结构是规则引擎给出的参考标签，不是交易动作；今日动作看顶栏「今日建议」与时段结论。
+        结构是规则引擎给出的参考标签，不是交易动作；下一交易日动作看顶栏决策条与下方执行边界。
         评分是证据打分，不是概率；完整输入与规则命中见证据链。
       </div>
       <div className="evp-foot">
@@ -325,15 +327,17 @@ export function ReviewReport({
         </InfoTrigger>
       </div>
 
-      <section className="cf-block cf-claims-block" aria-label="今日复盘结论">
+      {action?.slot_conclusion && <SlotConclusionCard conclusion={action.slot_conclusion} boundary />}
+
+      <section className="cf-block cf-claims-block" aria-label="为什么这样判断">
         <div className="cf-block-h">
-          <h3>今日复盘结论</h3>
-          <span className="cf-block-sub">{data.judgements.length} 条判断 · 悬停/聚焦看证据摘要 · 点击看完整证据链</span>
+          <h3>为什么这样判断</h3>
+          <span className="cf-block-sub">
+            {data.judgements.length} 条判断 · {data.judgements.filter((j) => reliabilityOf(j.status).group === 'confirmed').length} 条已采信 / {data.judgements.filter((j) => reliabilityOf(j.status).group === 'pending').length} 条待验证 · 按倾向分组 · 悬停 / 聚焦看摘要，点击看证据链
+          </span>
         </div>
         <JudgementLedger judgements={data.judgements} onOpen={(j) => onEvidence(j, 'input')} />
       </section>
-
-      {action?.slot_conclusion && <SlotConclusionCard conclusion={action.slot_conclusion} />}
 
       <NextSteps data={data} />
 

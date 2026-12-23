@@ -89,7 +89,7 @@
 }
 .cf-block-sub { color: var(--faint); font-size: 12px; line-height: 1.55; }
 
-/* ─────────── 今日复盘结论：判断账本 ─────────── */
+/* ─────────── 为什么这样判断：判断账本 ─────────── */
 .cfl { display: flex; flex-direction: column; gap: 6px; }
 .cfl-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
 .cfl-bar-note { color: var(--faint); font-size: 12px; line-height: 1.5; }
@@ -101,7 +101,7 @@
 .cfl-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .cfl-row { display: flex; align-items: center; gap: 2px; border-bottom: 1px solid var(--line-soft); }
 .cfl-row:last-child { border-bottom: 0; }
-.cfl-group.pending .cfl-row { border-bottom-color: rgba(223, 174, 92, .14); }
+.cfl-row.pending { border-bottom-color: rgba(223, 174, 92, .14); }
 .cfl-row.is-active { background: rgba(122, 185, 255, .045); border-radius: 8px; }
 .cfl-main {
   all: unset;
@@ -109,8 +109,8 @@
   flex: 1 1 auto;
   min-width: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  grid-template-areas: "title title title" "act score next";
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-areas: "title title title title" "status so score next";
   align-items: baseline;
   column-gap: 10px;
   row-gap: 2px;
@@ -124,8 +124,19 @@
 .cfl-main:hover { background: rgba(255, 255, 255, .025); }
 .cfl-main:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .cfl-title { grid-area: title; min-width: 0; font-size: 15px; font-weight: 600; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }
-.cfl-group.pending .cfl-title { color: var(--dim); font-weight: 500; font-size: 14.5px; }
-.cfl-group.falsified .cfl-title { color: var(--faint); font-weight: 500; }
+.cfl-row.pending .cfl-title { color: var(--dim); font-weight: 500; font-size: 14.5px; }
+.cfl-row.falsified .cfl-title { color: var(--faint); font-weight: 500; }
+.cfl-status { grid-area: status; justify-self: start; font-size: 12px; padding: 1px 7px; }
+.cfl-so { grid-area: so; min-width: 0; font-size: 12.5px; font-weight: 500; line-height: 1.5; color: var(--dim); overflow-wrap: anywhere; }
+.cfl-so em { margin-right: 5px; font-style: normal; font-size: 12px; font-weight: 600; color: var(--faint); }
+.cfl-so.muted { color: var(--faint); }
+.cfl-so.tend-down em { color: var(--down); }
+.cfl-so.tend-up em { color: var(--up); }
+.cfl-so.tend-neutral em { color: var(--faint); }
+.cfl-tend { font-size: 12.5px; font-weight: 700; letter-spacing: .04em; white-space: nowrap; }
+.cfl-tend.tend-down { color: var(--down); }
+.cfl-tend.tend-up { color: var(--up); }
+.cfl-tend.tend-neutral { color: var(--dim); }
 .cfl-act { grid-area: act; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
 .cfl-score { grid-area: score; justify-self: end; font-family: var(--font-num); font-size: 12px; color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .cfl-next { grid-area: next; justify-self: end; font-size: 12px; color: var(--faint); white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -181,6 +192,9 @@
   line-height: 1.5;
 }
 .sc-headline { font-family: var(--font-display); font-size: 18px; font-weight: 600; line-height: 1.45; letter-spacing: .005em; }
+.sc-head-boundary { align-items: baseline; gap: 4px 10px; }
+.sc-boundary-title { font-family: var(--font-display); font-size: 17px; font-weight: 600; line-height: 1.45; color: var(--text); }
+.cf-report > .sc-card.sc-boundary { padding-top: 12px; padding-bottom: 10px; }
 .sc-stamp { font-size: 12px; }
 .sc-scope { font-size: 12px; }
 .cf-report .sc-cols { gap: 10px; }
@@ -241,6 +255,10 @@
 .cf-next-sub em { font-style: normal; font-size: 12px; color: var(--faint); }
 .cf-next-sub .cf-next-action { color: var(--pending); font-family: var(--font-ui); }
 .cf-next-empty { font-size: 12.5px; }
+.cf-next-notbuy { font-size: 12px; color: var(--faint); white-space: nowrap; }
+.cf-watch-note { padding: 1px 4px 0; font-size: 12px; line-height: 1.55; color: var(--faint); }
+.cf-focus-row .cf-plan-main { grid-template-areas: "badge stance name chg"; }
+.cf-focus-row .cf-plan-stance { color: var(--dim); }
 .cf-plans { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .cf-plan { display: flex; align-items: center; gap: 2px; border-top: 1px solid var(--line-soft); }
 .cf-plan:first-child { border-top: 0; }
@@ -377,9 +395,13 @@
 .jr-mark.pending, .jr-mark.revised { color: var(--pending); }
 .jr-mark.falsified { color: var(--falsified); }
 .jr-index .jr-title { min-width: 0; font-size: 14.5px; font-weight: 600; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }
-.jr-group.pending .jr-title { color: var(--dim); font-weight: 500; }
-.jr-group.falsified .jr-title { color: var(--faint); font-weight: 500; }
+.jr-item.pending .jr-title { color: var(--dim); font-weight: 500; }
+.jr-item.falsified .jr-title { color: var(--faint); font-weight: 500; }
 .jr-index .jr-meta { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; padding-left: 21px; font-size: 12px; color: var(--faint); line-height: 1.5; }
+.jr-status { font-size: 12px; font-weight: 600; white-space: nowrap; }
+.jr-status.confirmed { color: var(--confirmed); }
+.jr-status.pending, .jr-status.revised { color: var(--pending); }
+.jr-status.falsified { color: var(--falsified); }
 .jr-index .jr-act { font-size: 12px; font-weight: 600; }
 .jr-index .jr-score,
 .jr-index .jr-next { font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
@@ -388,7 +410,7 @@
 .jr-gh-count { font-family: var(--font-num); font-size: 12.5px; font-weight: 600; color: var(--dim); }
 .jr-gh-note { font-size: 11.5px; line-height: 1.5; color: var(--faint); }
 .jr-group + .jr-group { border-top: 1px solid var(--line-soft); margin-top: 2px; }
-.jr-index .jr-count { font-size: 12px; color: var(--faint); }
+.jr-index .jr-count { font-size: 12px; color: var(--faint); white-space: nowrap; }
 .jr-index .jr-count b { font-family: var(--font-num); margin-left: 2px; font-size: 12.5px; font-weight: 600; color: var(--text); }
 
 /* ─────────── 证据摘要 popover ─────────── */
@@ -416,6 +438,16 @@
 .evp-score em { margin-left: 3px; font-style: normal; font-size: 11.5px; color: var(--faint); }
 .evp-src { color: var(--faint); font-size: 11.5px; line-height: 1.5; }
 .evp-title { font-size: 15px; font-weight: 600; line-height: 1.45; color: var(--text); }
+.evp-tend { font-size: 12px; font-weight: 700; letter-spacing: .03em; }
+.evp-tend.tend-down { color: var(--down); }
+.evp-tend.tend-up { color: var(--up); }
+.evp-tend.tend-neutral { color: var(--dim); }
+.evp-so { margin: 0; font-size: 13px; font-weight: 500; line-height: 1.55; color: var(--dim); }
+.evp-so em { margin-right: 6px; font-style: normal; font-size: 12px; font-weight: 600; color: var(--faint); }
+.evp-so.tend-down em { color: var(--down); }
+.evp-so.tend-up em { color: var(--up); }
+.evp-so.tend-neutral em { color: var(--faint); }
+.evp-so.muted { color: var(--faint); }
 .evp-claim { margin: 0; font-size: 13px; line-height: 1.65; color: var(--dim); overflow-wrap: anywhere; }
 .evp-sec { display: flex; align-items: flex-start; gap: 8px; }
 .evp-k { flex: 0 0 56px; padding-top: 1px; font-size: 12px; color: var(--faint); line-height: 1.6; }
@@ -465,14 +497,59 @@
 .evp-verify-line.confirm em { color: var(--confirmed); background: rgba(57, 200, 167, .10); }
 .evp-verify-line span { color: var(--dim); }
 
+/* ─────────── 决策条：全页唯一主结论（时间 / 做什么 / 为什么 / 什么会改变 / 权限） ─────────── */
+@media (min-width: 1181px) {
+  .app3 { grid-template-rows: 48px auto 36px minmax(0, 1fr); }
+}
+.decisionbar { height: auto; min-height: 44px; padding-top: 6px; padding-bottom: 6px; align-items: center; }
+.decisionbar .stancebar.decision-brief {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: auto;
+  min-height: 30px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 3px;
+  overflow: visible;
+  white-space: normal;
+  line-height: 1.45;
+}
+.decisionbar .stancebar .db-row { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 10px; min-width: 0; }
+.decisionbar .stancebar .db-row1 { row-gap: 2px; }
+.decisionbar .stancebar .db-scope { font-size: 12px; }
+.db-why { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; font-size: 12px; color: var(--faint); }
+.db-why-item { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; }
+.db-why-item i { font-style: normal; color: var(--faint); }
+.db-why-item b { font-weight: 600; color: var(--dim); }
+.db-perm {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .02);
+  color: var(--dim);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: nowrap;
+}
+.db-perm.amber { color: var(--pending); border-color: rgba(223, 174, 92, .4); background: rgba(223, 174, 92, .07); }
+.db-perm i { font-style: normal; font-size: 10px; line-height: 1; }
+.db-change { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 2px 7px; min-width: 0; font-size: 12px; line-height: 1.55; }
+.db-change-k { color: var(--dim); font-weight: 600; white-space: nowrap; }
+.db-change-v { color: var(--dim); overflow-wrap: anywhere; }
+.db-change-caveat { color: var(--pending); white-space: nowrap; }
+.db-change-total { color: var(--faint); white-space: nowrap; }
+
 /* ─────────── 弹层层级：让 drawer 内再开的浮层压过 drawer / backdrop ─────────── */
 .vl-overlay { z-index: 130; }
 
 /* ─────────── 响应式 ─────────── */
 @media (max-width: 1180px) {
   .cf-head-change { flex: 1 1 100%; white-space: normal; order: 5; }
-  .cfl-main { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title title" "act score" "next next"; }
-  .cfl-next { justify-self: start; }
   .cfl-pin { height: 32px; padding: 0 10px; }
   .ev-pop { font-size: 13px; }
 }
@@ -484,9 +561,19 @@
   .cf-fold-body { padding-left: 14px; padding-right: 14px; }
   .cf-plan-main { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "badge name chg" "stance stance stance" "levels levels levels"; }
   .cf-self-grid { grid-template-columns: minmax(0, 1fr); }
-  .cfl-main { padding: 9px 4px; }
+  .cfl-main {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "title title title" "status so so" "score next next";
+    padding: 9px 4px;
+  }
+  .cfl-next { justify-self: end; }
+  .cfl-pin { height: 32px; }
   .cfl-title { font-size: 15px; }
   .cfl-pin { padding: 0 9px; }
+  .decisionbar .stancebar .db-row { gap: 3px 8px; }
+  .db-why { gap: 2px 8px; }
+  .db-change { font-size: 12px; }
+  .db-change-total { display: none; }
   .ev-pop { padding: 11px 12px 10px; max-height: calc(100dvh - 16px); }
   .evp-audit-grid { grid-template-columns: minmax(0, 1fr); }
   .evp-k { flex-basis: 46px; }

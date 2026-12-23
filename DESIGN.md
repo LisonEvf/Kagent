@@ -169,12 +169,12 @@ The palette is restrained, but state-rich: ink and paper carry structure, bone a
 
 ## Layout
 
-The application shell is three fixed rows over a three-column workspace: a 48px top bar, 44px decision band and 36px timeline above `minmax(0, 1fr)`.
+The application shell is three rows over a three-column workspace: a 48px top bar, an auto-height decision bar (61px at 1366, 195px at 390) and a 36px timeline above `minmax(0, 1fr)`.
 
 - At 1440px the workspace is 252px observation pool / flexible report / 332px insight rail. At 1366px it becomes 244 / flexible / 320; from 1800px it opens to 288 / flexible / 372; 1500–1799px uses 264 / flexible / 344.
 - The report uses 16–18px outer padding, 20px inner sheet padding, 10–12px row rhythm and 14–16px block separation. Dense tables are allowed to run materially wider than prose.
 - The right rail holds both 整体判断 and 团队讨论 as tabs within one column. This is a structural move, not a collapse state: the main report gains roughly 200px at 1366px.
-- Below 1180px the workspace stacks in reading order: stage, observation pool, insight rail. The centre still leads with 今日复盘结论, so narrow screens reach conclusions before evidence; below 760px claim rows wrap and secondary top-bar figures leave the bar. The document must never scroll horizontally.
+- Below 1180px the workspace stacks in reading order: stage, observation pool, insight rail. The centre still leads with 执行边界 then 为什么这样判断, so narrow screens reach intent and reasons before evidence; below 760px judgement rows wrap and secondary top-bar figures leave the bar. The document must never scroll horizontally.
 
 **The Report First Rule.** Preserve at least 800px for the centre report at the primary desktop sizes; bring secondary rails in as columns only as space allows. A sidebar never wins a width argument with the report.
 
@@ -182,13 +182,16 @@ The application shell is three fixed rows over a three-column workspace: a 48px 
 
 The default screen is conclusion + conditions. Evidence is summoned, never resident.
 
-- **Four layers.** L0 conclusion/action: 今日建议, 今日复盘结论, 时段结论的 now-do/now-not, 明日观察位. L1 conditions: verification status, action inclination, evidence score, next validation, falsify/confirm entry. L2 evidence/data: why, metrics, evidence fields, minute events, change tables — folded or on hover/focus. L3 audit: settlement detail, self-evaluation, calibration, raw JSON. Nothing at L2/L3 sits in the first view by default.
-- **Reliability is its own axis.** Verification state groups the ledger: 已采信 → 待验证 → 已证伪. A status is never used as the action word. Action inclination comes from stance + evidence score and stays visible on every row (准备动手 / 准备撤退 / 观望·待确认 / 观望). Evidence score is shown as the raw `证据 0.43` with the note "not a probability"; it is never a percentage. Historical hit rate is audit-only while n<30.
+- **Five layers.** L0 one main conclusion: the top decision bar (`下一交易日 12-24 · 空仓等待，不买`) with why chips, permission badge and “什么会改变”. L1 intent details: 执行边界 (现在做 / 现在不做) then 为什么这样判断 (倾向 + 所以). L2 watch & verification: 验证与观察 (A 盘中重点盯 / B 计划观察 / 下一验证). L3 evidence/data: why, metrics, evidence fields, minute events, change tables — folded or hover/focus. L4 audit: settlement detail, self-evaluation, calibration, raw JSON. Nothing at L3/L4 sits in the first view by default.
+- **Three axes must stay separate.** (1) 主结论 / 操作意图: 空仓等待，不买 / 尽快退出 / 分批建仓 … only in the top decision bar. (2) 模式 / 权限: 研究观察 · 自动分配暂停 / 可开新仓 0 — an independent badge, never an action word. (3) 倾向 / 作用: 偏空 / 偏多 / 背景 for each judgement, with a fixed 所以 (`不买；反弹不追。` / `可关注；等买点 / 确认。` / `不构成开仓理由。`).
+- **Reliability is a row badge, not a group.** Verification state (已采信 / 待验证 / 已证伪 / 已修正) never becomes an action word. Judgements are grouped by 倾向: 偏空 → 偏多 → 背景; inside a group 已采信 → 待验证, then evidence score. 已证伪 goes in a separate last group and is “不作为依据”. Evidence score is the raw `证据 0.43`, marked non-probability; never a percentage. Historical hit rate is audit-only while n<30.
 - **Status visual grammar.** Use placement, icon shape, border style and weight before hue: 已采信 = check + solid tinted pill; 待验证 = hollow/dashed copper pill and lighter title (never a red or brighter card); 已证伪 = low-saturation ×; 参考 = dashed neutral, outside the ledger. Confirmed teal and down-green are nearly identical; never rely on colour alone.
 - **Evidence is passive.** Hover or :focus-visible on a judgement row opens a read-only summary (`role=tooltip`, `pointer-events:none`) with claim, why, metrics, falsify/confirm and key evidence fields/source/quality. Click/Enter opens EvidenceDrawer; a separate `摘要` button pins the summary for touch and keyboard. The summary does not repeat text already visible in the row. `依据 8 项`, structure reasons and `复盘审计` are triggers into the same layer.
-- **Always visible.** Status, action inclination, evidence score (raw), next validation time and the falsify count/entry stay in the row; never hide the validation time or truncate the score. The hover summary is never the only path to evidence.
-- **First screen (1366×768).** Date header (56–64px) → 今日复盘结论 (five rows, grouped, all collapsed by default) → 时段结论 (headline + now-do/now-not; 依据 behind a trigger) → 下一步 (next validation + 明日观察位) → 证据与过程 (closed: 盘中时间线, 历史复盘结算, 系统自评/校准, 较上一日变化).
-- **No second evidence ribbon.** The old six-cell metric ribbon is redundant with the top bar; its numbers live in the 复盘审计 popover or a folded data row. Rule-basement, PlansPanel and VerifyPanel duplicates are gone; plans appear once under 下一步.
+- **Always visible.** In each judgement row: status badge, 所以, evidence score (raw), next validation time, falsify count. In the top decision bar: scope (下一交易日 12-24), conclusion word, why chips, permission, what would change. Never hide the validation time or truncate the score. The hover summary is never the only path to evidence.
+- **First screen (1366×768).** Decision bar (61px, two rows) → report header → 执行边界 (现在做 / 现在不做, 依据 behind a trigger) → 为什么这样判断 (偏空 first; five rows, all collapsed) → 验证与观察 (下一验证 + 盘中重点盯 / 计划观察) → 证据与过程 (closed: 盘中时间线, 历史复盘结算, 系统自评/校准, 较上一日变化).
+- **Time words follow the trading day.** At offhours use `复盘日 12-23` for the review and `下一交易日 12-24` for execution; never say 今天 / 今日上限 for tomorrow’s action. During the session the decision bar switches to `今日`. `研究观察 · 自动分配暂停` is a permission state, not a stance.
+- **Two watch lists, never one buy list.** `盘中重点盯` is `bootstrap.focus` (sealed limit-ups removed; accelerating / theme-leading; watch only). `计划观察` is `action.plans` (today all sealed: do not chase; watch for 开板回踩). Research / non-executable mode badges plans `只看 · 不买`, renames `买点/止损/目标` to `回踩观察区/失效位/目标参考`, and headers say `不是买入清单`.
+- **No second evidence ribbon.** The old six-cell metric ribbon is redundant with the top bar; its numbers live in the 复盘审计 popover or a folded data row. Rule-basement, PlansPanel and VerifyPanel duplicates are gone; plans appear once under 验证与观察. `action.windows` / `verification.stages` thresholds are not quoted in the review main path — the top “what would change” uses the first falsify condition of the leading DEFEND judgement.
 
 ## Elevation & Depth
 
@@ -209,12 +212,12 @@ Corners are restrained and purposeful: 14px for report sheets and modal frames, 
 ## Components
 
 - **Top bar / navigation.** 48px ink bar with a 15px tracked KAGENT wordmark, separated market facts in 13px UI text, Bahnschrift numbers, and 32px bordered action chips. Hover steps to Paper; focus uses the 2px Signal Blue outline. Secondary figures hide before 1500px instead of clipping.
-- **Decision band.** 44px band: a serif 22px recommendation word in its state colour, a plain 13px qualifier, then position gauge and holding cards. Holding cards are true buttons with an 8px radius, a full tinted border for their zone, and a visible hover state.
+- **Decision bar.** The one persistent main conclusion, two rows high (61px at 1366). Row 1: `下一交易日 12-24 · 周四`, serif 22px `空仓等待，不买` in state colour, why chips (`结构 撤退 / 情绪 退潮 / 量能 0.95x / 上涨占比 13%`), then the independent `研究观察 · 自动分配暂停` permission badge. Row 2: `什么会改变` from the leading DEFEND judgement’s falsify condition, `研究模式：仍不自动开仓`, `共 17 条要点`, then the position gauge and `可开新仓 / 当前持仓`. Holding cards sit beside it; they are true buttons with an 8px radius, a full tinted border for their zone, and a visible hover state.
 - **Closing-bell timeline.** 36px ruler of seven 13px nodes. Hover fills Paper; the current node gets an inset Signal Blue underline and a blue time; the next node is copper. The selected review node is marked with a copper underline. Nothing animates on scroll.
-- **Report sheet.** One 14px-radius paper surface. A 28px serif date, a neutral 结构参考 pill, the valid 较上日 changes and a 复盘审计 ⓘ trigger form a 56–64px header. 今日复盘结论 follows immediately; 时段结论, 下一步 and the collapsed 证据与过程 blocks come after. Sections are separated by horizontal rules, not nested cards. There is no six-cell metric ribbon.
-- **Claim ledger.** Grouped by verification state. Each row is a full-width two-line button: title (conclusion), then action word + evidence score (raw, non-probability) + next validation + falsify count; a sibling `摘要` button pins the evidence summary. Rows are 50–64px tall, default all collapsed. Hover/focus opens the read-only summary; click/Enter opens EvidenceDrawer. The active row keeps the Signal Blue focus ring; no claim prose, why or metrics live inside the row.
+- **Report sheet.** One 14px-radius paper surface. A 28px serif date, a neutral 结构参考 pill, the valid 较上日 changes and a 复盘审计 ⓘ trigger form a 56–64px header. 执行边界 (do / avoid, no repeated verdict or headline; the top decision bar is the only verdict) follows immediately, then 为什么这样判断, 验证与观察 and the collapsed 证据与过程 blocks. Sections are separated by horizontal rules, not nested cards. There is no six-cell metric ribbon.
+- **Judgement ledger (为什么这样判断).** Grouped by 倾向: 偏空 2 → 偏多 → 背景 3; 已证伪 is a separate last group. Each row is a full-width button: title; then status badge + `所以` + evidence score (raw, non-probability) + next validation + falsify count; a sibling `摘要` button pins the evidence summary. Status stays per row (已采信 4 / 待验证 1); within a group, confirmed before pending. Rows are default all collapsed; hover/focus opens the read-only summary with 倾向 + 所以 at the top; click/Enter opens EvidenceDrawer. The active row keeps the Signal Blue focus ring; no claim prose, why or metrics live inside the row.
 - **Settlement ledger.** Folded under 证据与过程; the header reads 已结算 / 成立 / 错 / 换挡 / 严格命中. Expanded, compact dated rows read `label expected → actual verdict` on one baseline; the first three show, then all (currently 16) via 展开全部 N 条. Hit/miss/changed colours ride on the verdict word, not a stripe.
-- **Insight rail.** 44px header with two 14px tabs (整体判断, 团队讨论). 整体判断 is a light index of the same five conclusions: verification icon, title, action word, evidence score, next validation — no claim, no second status label. Groups follow 已采信 → 待验证; hover/focus opens the same evidence summary; click opens EvidenceDrawer. Discussion messages read at 14px with 1.65 line-height.
+- **Insight rail.** 44px header with two 14px tabs (整体判断, 团队讨论). 整体判断 mirrors the main ledger: 偏空 → 偏多 → 背景; 已证伪 last; row = status mark + title + status word + evidence score + next validation. No action word, no claim and no 所以 in the rail. Hover/focus opens the same evidence summary; click opens EvidenceDrawer. Discussion messages read at 14px with 1.65 line-height.
 - **Observation pool.** 44px header; section eyebrows at 12px, theme-line titles at 13px medium with single-line ellipsis and full text in `title`; stock rows are 48px buttons with 14px names, 14px tabular change and 12px code/amount metadata. Hover fills Paper; selected rows get a Signal Blue tinted full border. Toggles and sort select are 28px high.
 - **Controls and overlays.** Buttons and inputs use 8px radius and 30–32px height; text fields and the search bar have 14px modal frames. Modals and drawers reuse Paper/Ink, 14px frames and the drawer shadow. Status tags are pills; no control relies on hover alone for keyboard access.
 
@@ -227,7 +230,10 @@ Corners are restrained and purposeful: 14px for report sheets and modal frames, 
 - Use 1px rules, tonal paper steps and whitespace to separate sections; reserve the report shadow for the sheet.
 - Write control names from the product's own language: 整体判断, 团队讨论, 复盘报告, 时段报告, 证据链.
 - Preserve the visible 2px `:focus-visible` Signal Blue outline and the `prefers-reduced-motion` fallback.
-- Put 今日复盘结论 at the top of the report, grouped by verification state; keep evidence behind hover/focus summaries and the EvidenceDrawer.
+- Put the next-trading-day intent in the top decision bar: `下一交易日 12-24 · 空仓等待，不买`, with why chips, permission badge and “什么会改变”. Then 执行边界 → 为什么这样判断 → 验证与观察.
+- Use direct verbs for intent: `空仓等待，不买 / 空仓等确认 / 持有等确认 / 只管理持仓 / 尽快退出 / 分批建仓`. Use `偏空 / 偏多 / 背景` only for judgement tendency.
+- Keep `研究观察 · 自动分配暂停` as a permission badge; never turn it into an action word. At offhours use `下一交易日 12-24` / `执行日上限`; never `今天` / `今日上限`.
+- Group judgements by 倾向 (偏空 → 偏多 → 背景); keep 已采信/待验证/已证伪 as row badges; every judgement says `所以`. `已经证伪` is separate and not used as a reason.
 - Scope 已采信 to "today's verification points all hit"; never present evidence score as a probability, a win rate or a percentage.
 
 ### Don't:
@@ -239,3 +245,6 @@ Corners are restrained and purposeful: 14px for report sheets and modal frames, 
 - Don't reorder or hide facts on narrow screens without leaving the same data available in the stacked layout.
 - Don't show evidence rows, minute timelines, settlement tables or self-evaluation in the default first view.
 - Don't put claim prose, why/metrics, or a second status word in the right-rail index.
+- Don't use `持币观望 / 随时准备撤退 / 观望·待确认 / 只做竞价确认` as main-path words; they mix stance, action and permission. Don't say `今天不动手` after the close.
+- Don't quote `action.windows` or `verification.stages` thresholds in the review main path when they conflict with the judgement card’s falsify / confirm; use the judgement card.
+- Don't present `focus` and `plans` as one buy list: 盘中重点盯 (not sealed; watch only) and 计划观察 (sealed; wait for 开板回踩) are different lists.

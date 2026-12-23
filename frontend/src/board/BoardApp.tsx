@@ -449,6 +449,7 @@ export default function App() {
           data={data}
           action={action}
           hasHoldings={(action?.holdings?.length ?? 0) > 0}
+          holdingsCount={action?.holdings?.length ?? 0}
           actionError={actionError}
           onRetry={() => void loadAction()}
         />

@@ -52,7 +52,7 @@ function groupOf(k: string): BasisGroup {
 }
 
 /** 依据 popover 的内容：把 8 项拆成 依据 / 约束 / 状态 三组，避免一堆 chip 同权平铺。 */
-export function BasisEvidence({ c }: { c: SlotConclusion }) {
+export function BasisEvidence({ c, boundary = false }: { c: SlotConclusion; boundary?: boolean }) {
   const groups: BasisGroup[] = ['依据', '约束', '状态']
   return (
     <div className="evp evp-basis">
@@ -62,7 +62,7 @@ export function BasisEvidence({ c }: { c: SlotConclusion }) {
         <span className="grow" />
         <span className="evp-src">{c.scope || '当前时段'}</span>
       </div>
-      <div className="evp-title">时段结论的依据</div>
+      <div className="evp-title">{boundary ? '执行边界的依据' : '时段结论的依据'}</div>
       {groups.map((g) => {
         const rows = (c.basis ?? []).filter((b) => groupOf(b.k) === g)
         if (rows.length === 0) return null
@@ -95,21 +95,25 @@ export function BasisEvidence({ c }: { c: SlotConclusion }) {
 }
 
 export function SlotConclusionCard({
-  conclusion, archive, review = false,
+  conclusion, archive, review = false, boundary = false,
 }: {
   conclusion: SlotConclusion
   archive?: SlotConclusionArchiveInfo | null
   /** 回看模式：展示冻结快照的来源与时间 */
   review?: boolean
+  /** 复盘主区：只保留「执行边界」的 do / avoid，不再重复 verdict / headline（主结论在顶栏） */
+  boundary?: boolean
 }) {
   const c = conclusion
   const layer = useEvidenceLayer()
   const btnRef = useRef<HTMLButtonElement>(null)
-  const id = `basis-${c.date || 'x'}-${(c.slot || c.verdict || 'slot').replace(/\s+/g, '_')}`
+  const id = boundary
+    ? `basis-${c.date || 'x'}-boundary`
+    : `basis-${c.date || 'x'}-${(c.slot || c.verdict || 'slot').replace(/\s+/g, '_')}`
   const pinned = layer.activeId === id && layer.activeMode === 'pinned'
   const active = layer.activeId === id
-  const content = <BasisEvidence c={c} />
-  const label = '时段结论的依据'
+  const content = <BasisEvidence c={c} boundary={boundary} />
+  const label = boundary ? '执行边界的依据' : '时段结论的依据'
 
   const frozen = review && archive?.state === 'frozen'
   const stamp = review
@@ -119,32 +123,47 @@ export function SlotConclusionCard({
         ? `进行中 · 尚未冻结 · ${hms(archive?.last_observed_at)} 更新`
         : '存档'
     : `更新于 ${hms(c.at)} · 时段结束后自动冻结存档`
+  // 复盘主区：「盯聚焦 N 只」已由「验证与观察」的 A 名单独立承载；不在这里重复。
+  const doItems = boundary ? (c.do ?? []).filter((x) => !x.startsWith('盯聚焦')) : (c.do ?? [])
+  // 复盘主区：「不开新仓」已由 do 的「不挂新单」说了；avoid 中再重复一次会变成长清单。
+  const avoidItems = boundary ? (c.avoid ?? []).filter((x) => !x.startsWith('不开新仓（门控')) : (c.avoid ?? [])
 
   return (
     <section
-      className={`sc-card tone-${c.tone || 'unknown'}${review ? ' review' : ''}`}
-      aria-label="时段结论"
+      className={`sc-card tone-${c.tone || 'unknown'}${review ? ' review' : ''}${boundary ? ' sc-boundary' : ''}`}
+      aria-label={boundary ? '执行边界' : '时段结论'}
       data-testid="slot-conclusion"
     >
-      <header className="sc-head">
-        <span className="sc-kicker">{review ? '该时段结论' : '时段结论'}</span>
-        <span className="sc-verdict sc-verdict-neutral">{c.verdict || '—'}</span>
-        <b className="sc-headline">{c.headline}</b>
-        <span className="grow" />
-        <span className="sc-stamp faint" title={frozen ? FROZEN_REASON[String(archive?.frozen_reason || '')] || '' : c.at}>
-          {stamp}
-        </span>
-      </header>
-      {c.scope && <div className="sc-scope faint">{c.scope}</div>}
+      {boundary ? (
+        <header className="sc-head sc-head-boundary">
+          <span className="sc-kicker">执行边界</span>
+          <b className="sc-boundary-title">{c.scope || '下一交易日执行'}</b>
+          <span className="grow" />
+          <span className="sc-stamp faint" title={c.at}>{stamp}</span>
+        </header>
+      ) : (
+        <>
+          <header className="sc-head">
+            <span className="sc-kicker">{review ? '该时段结论' : '时段结论'}</span>
+            <span className="sc-verdict sc-verdict-neutral">{c.verdict || '—'}</span>
+            <b className="sc-headline">{c.headline}</b>
+            <span className="grow" />
+            <span className="sc-stamp faint" title={frozen ? FROZEN_REASON[String(archive?.frozen_reason || '')] || '' : c.at}>
+              {stamp}
+            </span>
+          </header>
+          {c.scope && <div className="sc-scope faint">{c.scope}</div>}
+        </>
+      )}
 
       <div className="sc-cols">
         <div className="sc-col do">
           <h5>现在做</h5>
-          <ul>{(c.do ?? []).map((x) => <li key={x}>{x}</li>)}</ul>
+          <ul>{doItems.map((x) => <li key={x}>{x}</li>)}</ul>
         </div>
         <div className="sc-col avoid">
           <h5>现在不做</h5>
-          <ul>{(c.avoid ?? []).map((x) => <li key={x}>{x}</li>)}</ul>
+          <ul>{avoidItems.map((x) => <li key={x}>{x}</li>)}</ul>
         </div>
       </div>
 

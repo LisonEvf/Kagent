@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import type { EvidenceTab, IvHit, Judgement } from '../types'
-import { actionWord, evidenceScore, reliabilityOf } from '../board/judgeWords'
+import { evidenceScore, reliabilityOf, tendencyOf } from '../board/judgeWords'
 
 const TABS: Array<{ id: EvidenceTab; label: string }> = [
   { id: 'input', label: '自动输入' },
@@ -124,7 +124,9 @@ export function EvidenceDrawer({
                 <i aria-hidden="true">{reliabilityOf(judgement.status).icon}</i>
                 {reliabilityOf(judgement.status).label}
               </span>
-              <span>{actionWord(judgement).text}</span>
+              {judgement.status !== 'FALSIFIED' && (
+                <span className={`evp-tend tend-${tendencyOf(judgement.stance).tone}`}>{tendencyOf(judgement.stance).label}</span>
+              )}
               <span>证据分 <b>{evidenceScore(judgement).toFixed(2)}</b>（非概率）</span>
             </div>
           </div>
