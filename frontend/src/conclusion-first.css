@@ -543,6 +543,21 @@
 .db-change-v { color: var(--dim); overflow-wrap: anywhere; }
 .db-change-caveat { color: var(--pending); white-space: nowrap; }
 .db-change-total { color: var(--faint); white-space: nowrap; }
+.stancebar.review-mode { justify-content: center; }
+.db-review-title { font-family: var(--font-display); font-size: 18px; font-weight: 600; color: var(--text); }
+.db-live-btn {
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--line-soft);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dim);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+.db-live-btn:hover { border-color: var(--line-strong); background: var(--panel2); color: var(--text); }
+.db-live-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* ─────────── 弹层层级：让 drawer 内再开的浮层压过 drawer / backdrop ─────────── */
 .vl-overlay { z-index: 130; }

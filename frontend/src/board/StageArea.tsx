@@ -97,7 +97,7 @@ export function StageArea({ data, onDecide, onEvidence, decisions }: {
           主位 = 时段工作区（v5, D15-26）：
             复盘阶段 → ReviewReport（判断卡并入复盘报告）
             其他时段 → PhaseReport（做什么/不做什么 + 关注标的缩略图 + 关键点位 + 大盘分时）
-          主图下方 → PhaseJudgement（当前时段的具体判断：持仓处置 / 建仓建议）
+          当前时段的具体判断已并入报告（ReviewReport 的验证与观察 / PhaseReport 的现在盯这些标的）
         */}
         <PhaseWorkspace
           data={data}

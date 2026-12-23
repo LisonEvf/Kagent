@@ -116,6 +116,7 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
     ])
     if j1_dir >= 0.15:
         j1_title = f"主线抱团：{hot_names}"
+        j1_takeaway = "可关注主线；等买点，不追高。"
         j1_claim = (
             f"结论：市场把 {hot_names} 当成主线在抱团——涨停 {b['limit_up']} 家集中在同一批"
             f"芯片/算力概念里（{hot[0]['name'] if hot else '科技'}板块涨停 {sector_lu_today} 家），"
@@ -138,6 +139,7 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
         ]
     elif j1_dir <= -0.15:
         j1_title = f"主线转弱：{hot_names} 高标分化"
+        j1_takeaway = "不买；高标反弹不追。"
         j1_claim = (
             f"结论：{hot_names} 这条主线正在转弱——科创50 {_pct(kc['chg'])}、创业板 {_pct(cyb['chg'])}，"
             f"量能仅 {ratio:.2f}x（五日均值），涨停 {b['limit_up']} 家、跌停 {b['limit_down']} 家。"
@@ -162,6 +164,7 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
         ]
     else:
         j1_title = f"主线方向不明：{hot_names} 震荡"
+        j1_takeaway = "方向不明；不追涨杀跌。"
         j1_claim = (
             f"结论：{hot_names} 方向不明——科创50 {_pct(kc['chg'])}、创业板 {_pct(cyb['chg'])}，"
             f"量能 {ratio:.2f}x，涨停 {b['limit_up']} 家。科技强度与量能都不足以支撑"
@@ -181,6 +184,7 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
         "agent_role": "复盘",
         "title": j1_title,
         "claim": j1_claim,
+        "takeaway": j1_takeaway,
         "stance": _stance_of(j1_dir, j1_conf),
         "status": SUSPENDED,
         "status_label": f"挂起 · 待 {nxt} 竞价",
@@ -312,6 +316,7 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
     ])
     if j2_pos <= -0.2:
         j2_title = "情绪退潮中，反弹易夭折"
+        j2_takeaway = "反弹不追；等 10:00 验证。"
         j2_claim = (
             f"结论：今天的赚钱效应在**收缩**——上涨占比 {b['up_ratio']:.0%}、中位数 {_pct(b['median'])}、"
             f"涨停 {b['limit_up']} 家 / 跌停 {b['limit_down']} 家，量能 {ratio:.2f}x（五日均值）。"
@@ -326,6 +331,7 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
         )
     elif j2_pos >= 0.2:
         j2_title = "情绪已到高潮区，次日易见分歧"
+        j2_takeaway = "不追高；等 10:00 分歧释放。"
         j2_claim = (
             f"结论：今天的赚钱效应是「宽度极端」——上涨 {b['up_ratio']:.0%}、中位数 {_pct(b['median'])}、"
             f"涨停 {b['limit_up']} 家。这种位置通常不是起点而是加速段：次日高开后若量能跟不上，"
@@ -339,6 +345,7 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
         )
     else:
         j2_title = "情绪不温不火，方向待量能选择"
+        j2_takeaway = "不追高，也不恐慌；等量能。"
         j2_claim = (
             f"结论：今天既不过热也不退潮——上涨 {b['up_ratio']:.0%}、中位数 {_pct(b['median'])}、"
             f"涨停 {b['limit_up']} 家、跌停 {b['limit_down']} 家、量能 {ratio:.2f}x。"
@@ -356,6 +363,7 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
         "agent_role": "风控",
         "title": j2_title,
         "claim": j2_claim,
+        "takeaway": j2_takeaway,
         "stance": j2_stance_tag,
         "status": SUSPENDED,
         "status_label": f"挂起 · 待 {nxt} 10:00 复核",
@@ -494,6 +502,9 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
 
     j3_conf = j3_fn(daily[-1]) if daily else 0.5
     prev_amt = daily[-2]["amt_total_yi"] if len(daily) >= 2 else liq["amount_yi"]
+    j3_takeaway = ("放量可关注；不追高。" if expanding
+                   else ("缩量；别把突破当真。" if contracting
+                         else "量能没方向；别把突破当真。"))
     j3 = {
         "id": f"J-{date.replace('-', '')}-03",
         "seq": 3,
@@ -509,6 +520,7 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
                else "这是减量博弈，任何突破都要打折扣。" if contracting
                else "量能没有方向，突破容易假。")
         ),
+        "takeaway": j3_takeaway,
         "stance": _stance_of(_signed(ratio, 1.0, 0.5), j3_conf, strong_at=0.60),
         "status": SUSPENDED,
         "status_label": f"挂起 · 待 {nxt} 10:30 复核",
@@ -702,6 +714,7 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
     # A1：标题与结论按价差方向分支（旧版把「小盘更强」写死，小盘杀跌时照样这么写）
     if spread >= 1.0:
         j4_title = "小盘/科技弹性 > 权重，风格偏向题材"
+        j4_takeaway = "风格偏题材；不追权重，盯小盘主线。"
         j4_claim = (
             f"结论：中证1000 {_pct(zz['chg'])} vs 上证50 {_pct(s50['chg'])}，价差 {spread:+.2f}pct；"
             f"科创50 {_pct(kc['chg'])}。资金在买「弹性」不买「确定性」——这种风格下"
@@ -711,6 +724,7 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
                       f"价差扩至 {spread:+.2f}pct 并维持 30 分钟")
     elif spread <= -1.0:
         j4_title = "权重抗跌 > 小盘，资金转向确定性"
+        j4_takeaway = "风格偏防守；不追小盘题材。"
         j4_claim = (
             f"结论：中证1000 {_pct(zz['chg'])} vs 上证50 {_pct(s50['chg'])}，价差 {spread:+.2f}pct；"
             f"科创50 {_pct(kc['chg'])}。资金在撤出弹性、转向确定性——"
@@ -720,6 +734,7 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
                       f"价差扩至 {spread:+.2f}pct 并维持 30 分钟")
     else:
         j4_title = "大小盘风格均衡，无明确偏向"
+        j4_takeaway = "风格无偏向；不是开仓理由。"
         j4_claim = (
             f"结论：中证1000 {_pct(zz['chg'])} vs 上证50 {_pct(s50['chg'])}，价差仅 {spread:+.2f}pct；"
             f"科创50 {_pct(kc['chg'])}。大小盘分化不明显，风格不构成交易的约束条件。"
@@ -732,6 +747,7 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
         "agent_role": "监控",
         "title": j4_title,
         "claim": j4_claim,
+        "takeaway": j4_takeaway,
         "stance": "OBSERVE",
         "status": SUSPENDED,
         "status_label": f"挂起 · 待 {nxt} 14:00 复核",

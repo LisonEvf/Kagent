@@ -166,8 +166,8 @@ function checkDecision(m, tag) {
   check('1366 no rv-tiles', m.rvTiles === 0)
   check('1366 claims = rail = status pills = 所以', m.claims >= 3 && m.railItems === m.claims && m.statusPills.length === m.claims && m.soTexts.length === m.claims, { claims: m.claims, rail: m.railItems, status: m.statusPills.length, so: m.soTexts.length })
   check('1366 tendency groups ordered bearish → background', m.groups.length >= 1 && m.groups[0].key === 'bearish' && m.groups.some((g) => g.key === 'background') && m.groups.every((g, i) => i === 0 || TEND_ORDER.indexOf(m.groups[i - 1].key) <= TEND_ORDER.indexOf(g.key)), m.groups)
-  check('1366 偏空 first (主线转弱 / 情绪退潮)', m.groups[0].count === 2 && m.soTexts[0]?.includes('不买') && m.soTexts[1]?.includes('不买'), m.groups[0])
-  check('1366 background rows say 不构成开仓理由', m.groups.find((g) => g.key === 'background')?.count === 3 && m.soTexts.slice(-3).every((x) => x.includes('不构成开仓理由')), m.soTexts)
+  check('1366 偏空 first (主线转弱 / 情绪退潮), each has specific 所以', m.groups[0].count === 2 && m.soTexts[0]?.includes('不买') && m.soTexts[1]?.includes('不追') && m.soTexts[0] !== m.soTexts[1], m.soTexts.slice(0, 2))
+  check('1366 background group note + each row has specific 所以', m.groups.find((g) => g.key === 'background')?.note === '不构成开仓理由' && m.groups.find((g) => g.key === 'background')?.count === 3 && m.soTexts.slice(-3).every((x) => x.length >= 6), m.soTexts.slice(-3))
   check('1366 rail mirrors tendency groups', m.railGroups.length === m.groups.length && m.railGroups.every((g, i) => g.key === m.groups[i].key && g.count === m.groups[i].count) && m.railStatuses.length === m.claims, m.railGroups)
   check('1366 statuses kept: 4 已采信 / 1 待验证', m.statusPills.filter((x) => x === '已采信').length === 4 && m.statusPills.filter((x) => x === '待验证').length === 1, m.statusPills)
   check('1366 boundary before 为什么 before 验证与观察', m.order.boundary != null && m.order.claims != null && m.order.next != null && m.order.boundary < m.order.claims && m.order.claims < m.order.next, m.order)
@@ -271,6 +271,22 @@ function checkDecision(m, tag) {
   await page.keyboard.press('Escape'); await page.waitForTimeout(180)
   check('1366 Esc closes keyboard tooltip', (await page.locator('.ev-pop').count()) === 0)
   check('1366 keyboard page has no console errors', errors.length === 0, errors.slice(0, 4))
+  await page.close()
+}
+
+// ───────────────────── 回看模式：顶栏不能再显示“此刻”的决策 ─────────────────────
+{
+  const { page, errors } = await openPage(1366, 768)
+  await page.locator('.tl3', { hasText: '10:00' }).click()
+  await page.waitForTimeout(900)
+  check('1366 review mode replaces latest decision', (await page.locator('.review-mode').count()) === 1 && (await page.locator('.decision-brief .stword').count()) === 0)
+  check('1366 review mode label is the archived slot', (await page.locator('.review-mode').innerText()).includes('正在回看') && (await page.locator('.review-mode').innerText()).includes('10:00'), (await page.locator('.review-mode').innerText()).replace(/\s+/g, ' ').slice(0, 90))
+  check('1366 review mode shows frozen phase report', (await page.locator('.phrep').count()) === 1 && (await page.locator('.rvrep').count()) === 0)
+  check('1366 review mode has return-live button', (await page.locator('.review-mode .db-live-btn').count()) === 1)
+  await page.locator('.review-mode .db-live-btn').click()
+  await page.waitForTimeout(900)
+  check('1366 return live restores the decision bar', (await page.locator('.review-mode').count()) === 0 && (await page.locator('.decision-brief .stword').innerText()) === '空仓等待，不买' && (await page.locator('.rvrep').count()) === 1)
+  check('1366 review-mode page has no console errors', errors.length === 0, errors.slice(0, 4))
   await page.close()
 }
 

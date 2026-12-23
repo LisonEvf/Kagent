@@ -11,7 +11,7 @@ import { useRef } from 'react'
 import type { Bootstrap, Judgement } from '../types'
 import { useEvidenceLayer } from './EvidenceLayer'
 import { JudgementEvidence } from './JudgementEvidence'
-import { groupJudgementsByTendency, reliabilityOf, scoreText, tendencyOf } from './judgeWords'
+import { groupJudgementsByTendency, reliabilityOf, scoreText, soWhatOf, tendencyOf } from './judgeWords'
 import { useJudgeSort } from './useJudgeSort'
 
 function nextText(s?: string | null): string {
@@ -23,13 +23,14 @@ function RailRow({ j, onOpen }: { j: Judgement; onOpen: (j: Judgement) => void }
   const layer = useEvidenceLayer()
   const r = reliabilityOf(j.status)
   const t = tendencyOf(j.stance)
+  const soWhat = soWhatOf(j)
   const falsified = j.status === 'FALSIFIED'
   const liRef = useRef<HTMLLIElement>(null)
   const active = layer.activeId === j.id
   const content = <JudgementEvidence j={j} />
   const label = `判断证据摘要：${j.title}`
   const popId = `ev-pop-${j.id}`
-  const soPart = falsified ? '已证伪，不作为依据。' : `${t.label}。所以：${t.soWhat}。`
+  const soPart = falsified ? '已证伪，不作为依据。' : `${t.label}。所以：${soWhat}。`
 
   return (
     <li

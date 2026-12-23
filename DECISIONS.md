@@ -2220,3 +2220,35 @@ CV-01 10 个、TL-01 11 个，原因是 W3 的「最高实际连板，全部并�
   新 `ui-hierarchy.mjs`（1366/1920/390 + 独立键盘页）全 PASS；本轮未改后端/阈值。
 - **未做 / 后续**：§8 的后端 `takeaway` / `decision_brief` 未做（当前 `所以` 是倾向固定映射，
   每卡专属一句需后端字段）；PhaseReport / 回看 / AnchorLayer 旧动作词未统一；未改 `action.windows` 等旧口径。
+
+## D16-04 续做：每卡 `takeaway`、回看模式顶栏不冒充当时、PhaseReport/旧词收口（2026-12-23 深夜）
+
+用户：D16-03 后「继续做，先不push」。继续完成 D16-03 末尾列出的后续；**仍不 push**。
+
+- **后端 `takeaway`（每卡专属“所以”）**：
+  - `cards.py`：J1 抱团/转弱/不明、J2 退潮/过热/中性、J3 放量/收缩/持平、J4 小盘/权重/均衡分别给一句；
+    `rotation_card.py` 轮动成立 / 分化分别给一句；≤24 字，不新增事实，不写概率/仓位/价格。
+  - 今天接入值：J1 `不买；高标反弹不追。`；J2 `反弹不追；等 10:00 验证。`；
+    J5 `只是板块分化；不追轮动。`；J4 `风格偏防守；不追小盘题材。`；J3 `量能没方向；别把突破当真。`
+  - 前端 `judgeWords.soWhatOf(j)` 优先 `takeaway`；旧数据缺字段回退 tendency 固定映射；不读 status。
+    `Judgement` 类型补 `takeaway?: string`；行/摘要/aria 全部走 `soWhatOf`。
+  - 新测试 `tests/test_judgement_takeaway.py`（全覆盖、默认/杀跌分支、无概率/执行词、trim）；
+    `test_live_v2 + test_cards_null_safety + 新测试` 64 passed。
+  - 为加载新字段重启一次 backend（PID 20392→24668）；纸面账户/内存告警历史重置；当前 0 持仓无影响。
+- **回看模式顶栏**（修 D16-02 遗留的“回看 10:00 但顶栏仍是此刻结论”）：
+  - `BoardApp` 订阅 `useFocus.reviewKey`；回看时 `StanceBar` 显示
+    `正在回看 | 10:00 盘中监控 | 当前显示该时段冻结报告；顶栏最新决策暂不显示，避免拿此刻充当当时。| 返回实时`；
+    隐藏最新决策字；点击返回实时恢复 `下一交易日 12-24 · 空仓等待，不买`。PhaseReport 的冻结结论成为唯一结论。
+- **PhaseReport / 回看旧词**：
+  - `PhaseReport` `TargetCard`：不可执行/封死时 badge `只看 · 不买`、意图 `已封死涨停`；
+    买点/止损/目标/盈亏比 → 回踩观察区/失效位/目标参考/参考盈亏比（与 NextSteps 同词表）。
+  - `WatchArchivePanel` 展示旧档案 `entered_why` / `why` 时把 `只做竞价确认` 规范成 `只看 · 不买`；
+    不改存档原文。
+- **清理**：删除未引用的 `BoardPanels.tsx` / `AnchorLayer.tsx` / `JudgeStrip.tsx` / `JudgeDeckMain.tsx` /
+  `PhaseJudgement.tsx`（均无 import）；`judgeWords.ts` 移除 `actionWord` / `TONE_CLASS` / `WordTone` /
+  `ActionWord`，旧词生成器清零；PhaseWorkspace/StageArea 注释同步。
+- **验收**：`ui-hierarchy` 增加回看模式 4 条断言（`正在回看` + 10:00、`.phrep`、返回实时恢复决策条、0 console）；
+  smoke 的 `soTexts` 改为每卡 takeaway（偏空两句不同、背景三句非空、组头仍 `不构成开仓理由`）。
+  typecheck ✓ / npm test 32 / build ✓ / dev+preview smoke `ok` / ui-hierarchy PASS。
+- **未做**：`decision_brief` 不另建字段（顶栏已由 playbook/slot_conclusion/judgements 派生，另存会造第二源）；
+  `action.windows` / `verification.stages` 旧口径、`watch_archive` 存档原文不改；未 push。

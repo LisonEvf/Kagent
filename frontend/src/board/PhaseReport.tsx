@@ -106,6 +106,10 @@ function TargetCard({ code, kind, plan, hold, canOpenNow = false }: {
   const avg = pts.map((p) => p.avg)
   const name = plan?.name ?? hold?.name ?? detail?.name ?? code
   const chg = plan?.chg ?? (q ? q.chg : undefined)
+  const tradable = canOpenNow && plan?.actionability?.tradable !== false
+  const planIntent = tradable
+    ? (plan?.stance ?? '计划')
+    : (plan?.actionability?.level === 'SEALED' ? (plan.actionability.label || '已封死涨停') : '只看 · 不买')
   const openDetail = () => useFocus.getState().openStock(code, name)
 
   return (
@@ -129,8 +133,8 @@ function TargetCard({ code, kind, plan, hold, canOpenNow = false }: {
             持仓 · {hold?.action}
           </span>
         ) : (
-          <span className={`tc-badge ${canOpenNow && plan?.actionability?.tradable ? 'up' : 'amber'}`}>
-            {canOpenNow ? (plan?.actionability?.label ?? plan?.stance ?? '计划') : '观察位'}
+          <span className={`tc-badge ${tradable ? 'up' : 'amber'}`}>
+            {tradable ? (plan?.actionability?.label ?? plan?.stance ?? '计划') : '只看 · 不买'}
           </span>
         )}
       </div>
@@ -141,16 +145,16 @@ function TargetCard({ code, kind, plan, hold, canOpenNow = false }: {
           {kind === 'plan' && plan && (
             <>
               {plan.entry?.zone && (
-                <span className="lv"><i className="k">买点</i><b>{plan.entry.zone[0]}–{plan.entry.zone[1]}</b></span>
+                <span className="lv"><i className="k">{tradable ? '买点' : '回踩观察区'}</i><b>{plan.entry.zone[0]}–{plan.entry.zone[1]}</b></span>
               )}
               {plan.stop?.price != null && (
-                <span className="lv"><i className="k">止损</i><b className="down">{plan.stop.price}</b></span>
+                <span className="lv"><i className="k">{tradable ? '止损' : '失效位'}</i><b className="down">{plan.stop.price}</b></span>
               )}
               {plan.target?.t1 != null && (
-                <span className="lv"><i className="k">目标</i><b>{plan.target.t1} / {plan.target.t2 ?? '—'}</b></span>
+                <span className="lv"><i className="k">{tradable ? '目标' : '目标参考'}</i><b>{plan.target.t1} / {plan.target.t2 ?? '—'}</b></span>
               )}
               {plan.rr != null && (
-                <span className="lv"><i className="k">盈亏比</i><b>{plan.rr.toFixed(1)}</b></span>
+                <span className="lv"><i className="k">{tradable ? '盈亏比' : '参考盈亏比'}</i><b>{plan.rr.toFixed(1)}</b></span>
               )}
             </>
           )}
@@ -168,7 +172,7 @@ function TargetCard({ code, kind, plan, hold, canOpenNow = false }: {
       <div className="tc-note">
         {kind === 'plan' && plan && (
           <>
-            <span>{plan.stance}{plan.stance_reason ? ` · ${plan.stance_reason}` : ''}</span>
+            <span>{planIntent}{plan.stance_reason ? ` · ${plan.stance_reason}` : ''}</span>
             {plan.actionability && !plan.actionability.tradable && (
               <span className="warn"> · {plan.actionability.next_day_note ?? ''}</span>
             )}

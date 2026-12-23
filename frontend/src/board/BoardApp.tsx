@@ -133,6 +133,7 @@ export default function App() {
   const focusMode = useFocus((s) => s.mode)
   const focusCode = useFocus((s) => s.code)
   const zen = useFocus((s) => s.zen)
+  const reviewKey = useFocus((s) => s.reviewKey)
   const openStockFocus = useFocus((s) => s.openStock)
   /** 1366 这类窄屏：进个股模式时自动折叠判断条，把宽度让给主图（用户已确认此行为） */
   const [narrow, setNarrow] = useState(() => window.innerWidth < 1440)
@@ -413,6 +414,7 @@ export default function App() {
   if (!data) return null
   const alertStock = alert?.code ? stockCache[alert.code] ?? null : null
   const holdings = action?.holdings ?? []
+  const reviewNode = reviewKey ? data.timeline.find((n) => n.id === reviewKey) : null
 
   return (
     <EvidenceLayerProvider>
@@ -452,6 +454,9 @@ export default function App() {
           holdingsCount={action?.holdings?.length ?? 0}
           actionError={actionError}
           onRetry={() => void loadAction()}
+          reviewing={Boolean(reviewKey)}
+          reviewingLabel={reviewNode ? `${reviewNode.time} ${reviewNode.label}` : reviewKey}
+          onReturnLive={() => useFocus.getState().stopReview()}
         />
         <PositionStrip
           holdings={holdings}

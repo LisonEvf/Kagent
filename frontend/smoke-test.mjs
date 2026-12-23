@@ -248,8 +248,9 @@ const report = {
     railStatuses.length === claims &&
     soTexts.length === claims &&
     soTexts[0]?.includes('不买') &&
-    soTexts[1]?.includes('不买') &&
-    soTexts.slice(2).every((x) => x.includes('不构成开仓理由')) &&
+    soTexts[1]?.includes('不追') &&
+    soTexts.every((x) => x.length >= 6) &&
+    groups.find((g) => g.key === 'background')?.note === '不构成开仓理由' &&
     falsified === 0 &&
     oldWords['持币观望'] === 0 &&
     oldWords['今天不动手'] === 0 &&

@@ -472,6 +472,8 @@ export interface Judgement {
   agent_role: string
   title: string
   claim: string
+  /** 后端生成的直白“所以”一句（≤24 字；不新增事实）。缺失时前端回退到倾向固定映射。 */
+  takeaway?: string
   stance: Stance
   status: JudgementStatus
   status_label: string

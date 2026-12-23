@@ -66,6 +66,7 @@ def build_rotation_card(snap: dict, date: str, nxt: str, b: dict, liq: dict) -> 
 
     if switching:
         title = f"板块轮动：{strong['name']} ← 资金，{weak['name']} → 失血"
+        takeaway = "轮动有方向；等确认，不追价。"
         claim = (
             f"结论：资金正在板块间切换——{strong['name']} {s_chg}"
             f"（涨停 {strong['limit_up']}/跌停 {strong['limit_down']}，板块主力 {flow_hi:+.2f} 亿），"
@@ -90,6 +91,7 @@ def build_rotation_card(snap: dict, date: str, nxt: str, b: dict, liq: dict) -> 
         stance = rot_stance
     else:
         title = f"板块分化：{strong['name']} 强于 {weak['name']}"
+        takeaway = "只是板块分化；不追轮动。"
         claim = (
             f"结论：板块分化但未构成明确轮动——最强 {strong['name']} {s_chg}，"
             f"最弱 {weak['name']} {w_chg}，价差 {spread:+.2f}pct；"
@@ -125,6 +127,7 @@ def build_rotation_card(snap: dict, date: str, nxt: str, b: dict, liq: dict) -> 
         "agent_role": "资金",
         "title": title,
         "claim": claim,
+        "takeaway": takeaway,
         "stance": stance,
         "status": SUSPENDED,
         "status_label": f"挂起 · 待 {nxt} 竞价",
@@ -210,4 +213,3 @@ def build_rotation_card(snap: dict, date: str, nxt: str, b: dict, liq: dict) -> 
         "narrative_source": "template",
         "fallback_used": True,
     }
-

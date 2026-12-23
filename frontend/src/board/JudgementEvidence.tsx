@@ -8,7 +8,7 @@
  */
 
 import type { Judgement } from '../types'
-import { evidenceScore, reliabilityOf, tendencyOf } from './judgeWords'
+import { evidenceScore, reliabilityOf, soWhatOf, tendencyOf } from './judgeWords'
 
 type Calibration = {
   raw?: number
@@ -28,6 +28,7 @@ function shortTime(v?: string | null): string {
 export function JudgementEvidence({ j }: { j: Judgement }) {
   const r = reliabilityOf(j.status)
   const t = tendencyOf(j.stance)
+  const soWhat = soWhatOf(j)
   const falsified = j.status === 'FALSIFIED'
   const score = evidenceScore(j)
   const evidence = j.evidence ?? []
@@ -48,7 +49,7 @@ export function JudgementEvidence({ j }: { j: Judgement }) {
       <div className="evp-title">{j.title}</div>
       <p className={`evp-so${falsified ? ' muted' : ` tend-${t.tone}`}`}>
         <em>{falsified ? '不采用' : '所以'}</em>
-        {falsified ? '已证伪，不作为依据。' : t.soWhat}
+        {falsified ? '已证伪，不作为依据。' : soWhat}
       </p>
       <p className="evp-claim">{j.claim}</p>
 

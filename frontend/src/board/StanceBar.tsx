@@ -126,6 +126,9 @@ export function StanceBar({
   holdingsCount,
   actionError,
   onRetry,
+  reviewing = false,
+  reviewingLabel,
+  onReturnLive,
 }: {
   data: Bootstrap
   action: ActionPayload | null
@@ -133,8 +136,27 @@ export function StanceBar({
   holdingsCount?: number
   actionError?: string | null
   onRetry?: () => void
+  /** 回看某个历史时段时：顶栏不再拿“最新决策”冒充当时结论 */
+  reviewing?: boolean
+  reviewingLabel?: string
+  onReturnLive?: () => void
 }) {
   const pb = action?.playbook
+  if (reviewing) {
+    return (
+      <div className="stancebar decision-brief review-mode" role="region" aria-label="正在回看">
+        <div className="db-row db-row1">
+          <span className="sttag">正在回看</span>
+          {reviewingLabel && <b className="db-review-title">{reviewingLabel}</b>}
+          <span className="stline">当前显示该时段冻结报告；顶栏最新决策暂不显示，避免拿此刻充当当时。</span>
+          <span className="grow" />
+          {onReturnLive && (
+            <button type="button" className="db-live-btn" onClick={onReturnLive}>返回实时</button>
+          )}
+        </div>
+      </div>
+    )
+  }
   // action 还没回来时绝不能拿默认 CONFIRM_ONLY 冒充“主结论”。
   // 冷启动 /api/v2/action 实测可慢到 ~19s；数据回来之前不显示任何仓位建议。
   if (!pb) {

@@ -371,5 +371,37 @@ B. 计划观察  3 只     均已封死涨停 · 不追一字，只看开板回�
 - 更新 `frontend/smoke-test.mjs`：决策条（scope/word/why/权限/改变条件）、倾向分组、状态徽章、`所以`、旧词清零、两张名单、`只看 · 不买`、回踩观察区/失效位、证据 hover/pin/drawer 全通过；preview 产物 + 真实后端 `ok:true`。
 - 更新 `frontend/scripts/ui-hierarchy.mjs`：1366 / 1920 / 390 全部 PASS；额外覆盖 1366 新开页 Tab 聚焦 → tooltip、390 pin 卡（366×828）在视口内、决策条可见不溢出、`边界 < 为什么 < 验证与观察` 顺序。
 - 后端只读相关 pytest 不重复；本轮未改后端代码、未改阈值/数据；`docs/UI_DECISION_CLARITY_PLAN.md` 的既有“≥50% / 0~3%”示例已在 §4.1 注记中改为按判断卡 falsify（≥60% / ≥2%）——`action.windows` 的旧阈值与 J1 判断卡冲突，主区不用。
-- 未做 §8 的后端 `takeaway` / `decision_brief` 字段：本版 `所以` 为倾向固定映射；每卡专属“所以”留作第二阶段（需改后端）。
-- 未改 `PhaseReport` / 回看 / 图表上的 `AnchorLayer` 旧动作词；复盘主路径已清零。后续可统一。
+- **D16-04 续做**：§8 的 `judgement.takeaway` 已补（5 张判断卡各分支），`所以` 优先读它、缺失才回退倾向映射；
+  `decision_brief` 没有另建字段——顶栏已由 playbook / slot_conclusion / judgements 直接派生，另存一份会制造第二源。
+  回看 / PhaseReport / 旧未引用组件已收口，见 §12。
+
+## 12. D16-04 续做（2026-12-23 深夜，用户“继续做，先不push”）
+
+- **后端 `takeaway`（每卡专属“所以”）**：
+  - `kagent/live/judgements_parts/cards.py`：J1 三个方向分支 / J2 退潮·过热·中性 / J3 放量·收缩·持平 /
+    J4 小盘·权重·均衡，分别给出 ≤24 字；`rotation_card.py`：轮动成立 / 分化两支。
+  - 今天实际值：J1 `不买；高标反弹不追。` / J2 `反弹不追；等 10:00 验证。` /
+    J5 `只是板块分化；不追轮动。` / J4 `风格偏防守；不追小盘题材。` / J3 `量能没方向；别把突破当真。`
+  - 不新增事实、不写概率/仓位/买卖价；只把该分支 `claim` 翻译成人话。前端 `soWhatOf()` 优先 `takeaway`，
+    旧数据 / 缺字段回退到倾向固定映射（偏空→不买；反弹不追。等），不读取 status。
+  - 测试：新增 `tests/test_judgement_takeaway.py`（全覆盖 + 默认/杀跌分支 + 无概率/执行词 + trim）。
+- **回看模式（顶栏不再冒充当时）**：`BoardApp` 订阅 `useFocus.reviewKey`；回看时 `StanceBar` 换为
+  `正在回看 | 10:00 盘中监控 | 当前显示该时段冻结报告；顶栏最新决策暂不显示，避免拿此刻充当当时。| 返回实时`。
+  返回实时后恢复 `下一交易日 12-24 · 空仓等待，不买`。`PhaseReport` 原本的“回看”来源提示不变。
+- **PhaseReport / 回看旧词统一**：
+  - `PhaseReport` 的 `TargetCard`：不可执行 / 封死时 badge 改 `只看 · 不买`、plan 意图改 `已封死涨停`，
+    `买点/止损/目标/盈亏比` → `回踩观察区/失效位/目标参考/参考盈亏比`（与 `NextSteps` 同词表）。
+  - `WatchArchivePanel` 显示旧档案 `entered_why` / `why` 时把 `只做竞价确认` 规范为 `只看 · 不买`；
+    不改存档原文、不重写历史。
+- **清理未引用旧组件**：删除 `BoardPanels.tsx` / `AnchorLayer.tsx` / `JudgeStrip.tsx` / `JudgeDeckMain.tsx` /
+  `PhaseJudgement.tsx`（均无 import）；从 `judgeWords.ts` 移除 `actionWord` / `TONE_CLASS` / `WordTone` /
+  `ActionWord` 以及“随时准备撤退 / 观望·待确认”旧词。复盘主路径与仓库里不再有旧动作词生成器。
+  注释里 `PhaseWorkspace` / `StageArea` 的 pjudge 描述同步更新。
+- **测试**：新增 1366 回看模式断言（顶栏换“正在回看”、`phase report` 显示、返回实时恢复、无 console error）；
+  `soTexts` 断言改为每卡专属 `takeaway`（2 偏空 + 3 背景的各句；背景组头仍为“不构成开仓理由”）。
+- **注意**：为加载后端 `takeaway` 重启了一次 `python run_backend.py 8000`（PID 20392 → 24668）；
+  进程内纸面账户 / 告警历史会清空；当前 0 持仓、无影响。
+- **实测**：1366 `.rvrep` 1498px、bodyText 3219（多出的是每卡 takeaway）；1920 1434 / 1440 1479 / 390 2264；
+  决策条 61px（390 ≈195–208）；无横向溢出。
+- **仍未做**：`decision_brief` 独立字段（有意不做，理由见 §11.3）；未改 `action.windows` / `verification.stages` 旧口径与
+  `watch_archive` 存档文本；未 push。

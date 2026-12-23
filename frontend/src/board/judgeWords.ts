@@ -1,55 +1,15 @@
 /**
- * 判断的"动作词"：全站唯一的一套说法。
+ * 判断的展示词表：
+ *   - 倾向 / 作用：偏空 / 偏多 / 背景，以及每张卡自己的「所以」
+ *   - 可靠度：已采信 / 待验证 / 已证伪 / 已修正
+ *   - 证据分 = evidence_strength 的展示别名（不是概率）
  *
- * 重要：**验证状态（status）与行动倾向（stance）是两根轴。**
- * 旧实现遇到 CONFIRMED 就直接 return「已采信」，把「随时准备撤退 / 观望·待确认 /
- * 观望」这些真正决定今天怎么做的词吞掉了，结果 5 条判断里只有挂起的那条有动作。
- * 现在 actionWord 只回答"倾向是什么"；状态由 reliabilityOf(status) 单独回答。
- *
- * 映射是**纯展示逻辑**（前端按 stance + 证据分阈值翻译），
- * 不改变后端任何判定与徽章写入规则。
+ * 验证状态（status）与倾向（stance）是两根轴：状态只做可靠性徽章，不再
+ * 变成「随时准备撤退 / 观望·待确认」这类容易被误读成账户动作的词。
+ * 纯展示逻辑，不改变后端判定与徽章写入规则。
  */
 
 import type { Judgement, JudgementStatus } from '../types'
-
-export type WordTone = 'up' | 'down' | 'amber' | 'cyan' | 'violet'
-
-export interface ActionWord {
-  text: string
-  tone: WordTone
-  /** 给 hover 卡用的一句话解释 */
-  hint: string
-}
-
-/**
- * 行动倾向（观点层，次位）。
- * 不读取 status —— 已采信/待验证只影响"这条判断有多可信"，
- * 不改变 stance 本身表达的倾向。FALSIFIED 判断由 UI 单独收进已证伪组，
- * 不展示 actionWord。
- */
-export function actionWord(
-  j: Pick<Judgement, 'stance' | 'confidence'>,
-  opts: { confirmOnly?: boolean } = {},
-): ActionWord {
-  if (opts.confirmOnly) {
-    return { text: '只做确认', tone: 'cyan', hint: '门控只做确认：不加仓，只处理持仓' }
-  }
-  if (j.stance === 'ATTACK' && j.confidence >= 0.6) {
-    return { text: '随时准备动手', tone: 'up', hint: '倾向偏多且证据分过线，触发条件满足即可执行' }
-  }
-  if (j.stance === 'DEFEND') {
-    return { text: '随时准备撤退', tone: 'down', hint: '倾向防守：结构或风控偏空，按纪律处理持仓' }
-  }
-  if (j.confidence < 0.5) {
-    return { text: '观望·待确认', tone: 'amber', hint: '倾向观察，证据分还不到出手阈值' }
-  }
-  return { text: '观望', tone: 'violet', hint: '方向有分歧，等验证' }
-}
-
-/** 判断卡与判断条共用的颜色类名 */
-export const TONE_CLASS: Record<WordTone, string> = {
-  up: 'up', down: 'down', amber: 'amber', cyan: 'cyan', violet: 'violet',
-}
 
 // ───────────────────────── 倾向 / 作用（读者先问的“所以呢”） ─────────────────────────
 
@@ -86,6 +46,15 @@ export function tendencyOf(stance: string | null | undefined): TendencyInfo {
   if (stance === 'DEFEND') return TENDENCY.bearish
   if (stance === 'ATTACK') return TENDENCY.bullish
   return TENDENCY.background
+}
+
+/**
+ * 行内“所以”：优先用后端随判断卡生成的专属 takeaway；旧数据 / 缺字段时回退到倾向固定映射。
+ * 两者都不读取 STATUS——可靠度由行徽章单独表达。
+ */
+export function soWhatOf(j: Pick<Judgement, 'stance' | 'takeaway'>): string {
+  const s = typeof j.takeaway === 'string' ? j.takeaway.trim() : ''
+  return s || tendencyOf(j.stance).soWhat
 }
 
 export interface TendencyGroupView<T> {

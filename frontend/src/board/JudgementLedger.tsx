@@ -13,7 +13,7 @@ import { useRef } from 'react'
 import type { Judgement } from '../types'
 import { useEvidenceLayer } from './EvidenceLayer'
 import { JudgementEvidence } from './JudgementEvidence'
-import { groupJudgementsByTendency, reliabilityOf, scoreText, tendencyOf } from './judgeWords'
+import { groupJudgementsByTendency, reliabilityOf, scoreText, soWhatOf, tendencyOf } from './judgeWords'
 import { useJudgeSort } from './useJudgeSort'
 
 function nextText(s?: string | null): string {
@@ -25,6 +25,7 @@ function LedgerRow({ j, onOpen }: { j: Judgement; onOpen: (j: Judgement) => void
   const layer = useEvidenceLayer()
   const r = reliabilityOf(j.status)
   const t = tendencyOf(j.stance)
+  const soWhat = soWhatOf(j)
   const falsified = j.status === 'FALSIFIED'
   const liRef = useRef<HTMLLIElement>(null)
   const pinRef = useRef<HTMLButtonElement>(null)
@@ -32,7 +33,7 @@ function LedgerRow({ j, onOpen }: { j: Judgement; onOpen: (j: Judgement) => void
   const pinned = active && layer.activeMode === 'pinned'
   const content = <JudgementEvidence j={j} />
   const popLabel = `判断证据摘要：${j.title}`
-  const soPart = falsified ? '已证伪，不作为依据。' : `${t.label}。所以：${t.soWhat}。`
+  const soPart = falsified ? '已证伪，不作为依据。' : `${t.label}。所以：${soWhat}。`
 
   const open = () => {
     if (!liRef.current) return
@@ -65,7 +66,7 @@ function LedgerRow({ j, onOpen }: { j: Judgement; onOpen: (j: Judgement) => void
         <span className={`cf-status cfl-status ${r.tone}`}><i aria-hidden="true">{r.icon}</i>{r.label}</span>
         <span className={`cfl-so ${falsified ? 'muted' : `tend-${t.tone}`}`}>
           <em>{falsified ? '不采用' : '所以'}</em>
-          {falsified ? '已证伪，不作为依据' : t.soWhat}
+          {falsified ? '已证伪，不作为依据' : soWhat}
         </span>
         <span className="cfl-score" title="证据分不是概率/胜率；原值不截断">证据 {scoreText(j)}</span>
         <span className="cfl-next">下一验证 {nextText(j.next_check)} · 证伪 {j.falsify.length}</span>

@@ -43,6 +43,11 @@ function hhmm(iso?: string | null): string {
   return m2 ? m2[1] : iso
 }
 
+/** 旧档案的计划 stance「只做竞价确认」按新词表显示；不改存档本身。 */
+function plainWhy(w: string): string {
+  return String(w).replace(/只做竞价确认/g, '只看 · 不买')
+}
+
 function slotById(day: WatchArchiveDay | null, id: string): WatchArchiveSlot | null {
   if (!day) return null
   return day.slots?.[id] ?? null
@@ -147,7 +152,7 @@ export function WatchArchivePanel({ onClose, onOpenStock }: {
         label={it.label}
         kinds={kindsLabel(it.kinds ?? [it.kind])}
         chg={typeof rawChg === 'number' ? rawChg : null}
-        why={it.focus && it.focus_why?.length ? it.focus_why : it.why}
+        why={(it.focus && it.focus_why?.length ? it.focus_why : it.why)?.map(plainWhy)}
         focus={it.focus}
         focusSignals={it.focus_signals}
         score={it.focus_score}
@@ -337,7 +342,7 @@ export function WatchArchivePanel({ onClose, onOpenStock }: {
                         {hhmm(ep.entered_at)} · {ep.entered_slot} · <b>{ep.entered_label}</b>
                       </div>
                       <ul className="wa-why">
-                        {(ep.entered_why ?? []).map((w, j) => <li key={j}>{w}</li>)}
+                        {(ep.entered_why ?? []).map((w, j) => <li key={j}>{plainWhy(w)}</li>)}
                       </ul>
                       {ep.exited_at ? (
                         <div className="wa-ep-line">
