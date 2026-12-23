@@ -1,6 +1,7 @@
 # Kagent 信息层级改造方案：结论优先，证据被动
 
-> 状态：**审查稿，待确认；本轮不改代码**。
+> 状态：**已按推荐方案实施（2026-12-23）**。基线：tag `archive/pre-conclusion-first-2026-12-23`（commit `b8416dd`）。
+> 下文第 1–8 节保留审查时的现状数据，作为改前对照；实施结果与改后实测见 §9。
 > 审查快照：2026-12-23 盘后（真实 `/api/v2/bootstrap`、`/action`、`/review` 数据）。
 > 视口：1366×768（主验收）、1440×900、1920×911；浏览器：真实 Chrome。
 > 可复核截图/原始数据：`var/ui-review/audit-*`、`var/ui-review/hierarchy-*`。
@@ -491,6 +492,90 @@ L2/L3 不删除，只是不主动占据视图。
    推荐：删 `rv-tiles`、`rv-audit` 平铺、`WindowChecklist`、`PlansPanel`（并入“下一步”）；`VerifyPanel` 合并进 falsify 入口。若你想保留任一项，请指出。
 4. **跟风观察的优先级**
    推荐：P0 先改主看板；`FollowWatch` 放 P1。**如果你这次说的“杂乱”主要就是跟风观察面板**，我把它提到 P0 先改（结论置顶、三表 tab、254 行不一次渲染）。
+
+---
+
+## 9. 实施记录（2026-12-23）
+
+**基线存档**：实施前把当时工作区（含未提交改动）提交为 `b8416dd`，并打 tag
+`archive/pre-conclusion-first-2026-12-23`。`.censorate/` 与 `data/calibration.pre_round2.json`
+是本地工具状态/备份，未进入该存档。
+
+### 9.1 已落地
+
+- **可靠性拆轴**：`judgeWords.ts` 的 `actionWord` 不再被 status 吞掉；新增
+  `reliabilityOf(status)` / `groupJudgements()`。状态分组 `已采信 → 待验证 → 已证伪`；
+  `证据分` 独立原值展示（非概率）。
+- **主区**：`ReviewReport.tsx` 重排为 `日头 → 今日复盘结论（置顶）→ 时段结论 → 下一步 →
+  证据与过程（默认折叠）`。`今日复盘结论` 默认全收起；新增 `JudgementLedger.tsx`；
+  删除 `rv-tiles`、`rv-insight` 平铺、`rv-audit` 平铺、`WindowChecklist`、`PlansPanel`、
+  `VerifyPanel` 在主区的重复。
+- **右栏**：`JudgeRail.tsx` 改为轻量索引，去掉 claim/why/metrics 与第二遍「已采信」；
+  与主区共享排序，点击开 EvidenceDrawer，hover/focus 开摘要。
+- **证据摘要层**：新增 `EvidenceLayer.tsx`（单例 portal、hover/focus、pin、Esc、点外、
+  滚动关闭、viewport clamp/flip、回焦抑制）与 `JudgementEvidence.tsx`（判断原文、why、
+  metrics、证伪/确认、字段/来源/quality、非概率边界）。`摘要` 按钮是独立可聚焦按钮。
+- **时段结论**：`SlotConclusion.tsx` 的 8 项依据收进「依据 8 项 ⓘ」popover（依据 / 约束 / 状态）；
+  `研究观察 · 自动分配暂停` 改为中性 reference 样式；不再把规则派生着成 `--confirmed`。
+- **盘中时间线**：`MinuteReview.tsx` 默认折叠为一行（分钟/主线/事件/质量提示），展开才渲染；
+  18 条/页 + 展开全部 255 条；`SelfImprovementPanel` 嵌入折叠区；历史结算默认 3 条、展开到全部（当前 16 条）。
+- **下一步**：新增 `NextSteps.tsx`，合并下一验证 / 验证要点 / 明日观察位 / 持仓处置；
+  `PhaseWorkspace` 不再在报告下方重复 `pjudge`；`PhaseReport` 的「现在盯这些标的」上移；
+  `EvidenceDrawer` 的验证 TAB 改为以判断卡 `verify_points / falsify / confirm` 为准。
+- **跟风观察**：`FollowWatchPanel.tsx` + `follow-watch.css`：3 条 takeaways 置顶；三张表 tab；
+  默认 top10；展开才挂全量；单滚动容器；研究基准折叠。初始 tbody **325 → 10**，面板文本
+  **26,371 → 2,076** 字。
+- **关注弹窗 / 观察池**：`AttentionModal.tsx` 动作 key 中文化（无 `open_chart` 等 raw key）、
+  判断块默认折叠 claim、状态/证据分按新语法；`BoardApp` 自动弹窗改为仅 `danger` 级别
+  （warn/info 留顶栏角标）；`WatchPoolRail.tsx` 标签 **23 → 11** 枚，`stability=null` 不再误标待确认。
+- **样式**：新增 `conclusion-first.css`（在 theme-v6/minute-review 之后加载）；更新 `DESIGN.md`
+  的 Information Hierarchy & Reliability Grammar、Report sheet / Claim ledger / Settlement ledger /
+  Insight rail 描述；`main.tsx` 引入新样式。
+
+### 9.2 改后实测（2026-12-23 盘后，真实后端）
+
+| 指标 | 改前 | 改后 |
+|---|---:|---:|
+| 1366×768 `.rvrep` 默认高度 | 4480px | **1422px** |
+| 1920×911 `.rvrep` 默认高度 | 3972px | **1354px** |
+| 1366 全页可见文本（body innerText） | 8558 字 | **2996 字** |
+| `今日复盘结论` 起点（1366，相对 focusbody） | 1803px / 第 3.19 屏 | **71px / 第 1 屏** |
+| 右栏可见判断 | 4 条需滚动 | **5 条全显（596/596）** |
+| 同屏 `已采信` | 16 次 | **3 次**（主区组头 + 右栏组头 + 页脚说明） |
+| `已采信 已采信` 连续重复 | 4 行 | **0** |
+| 可见动作词 | 1/5 | **5/5** |
+| 默认展开的证据区 | 时间线 1177px + 结算/自评/变化/计划等 | **0 个 fold body** |
+| hover 摘要卡 | 第 2/3 条越界 53px、18px 空洞、滚动漂移 | 5 条主区 + 5 条右栏均 `fits`（1366/1440/1920） |
+| 跟风观察初始 tbody | 325 行 | **10 行** |
+| 跟风观察面板文本 | 26,371 字 | **2,076 字** |
+| 观察池待确认标签 | 23 枚 | **11 枚** |
+
+> 1440×900：`.rvrep` 1422px、rail 728/728 全显；390×844：无横向溢出、pin 卡 366×739 在视口内、
+tap 行开 drawer。完整断言见 `frontend/scripts/ui-hierarchy.mjs`。
+
+### 9.3 验证
+
+- `npm run typecheck` 通过；`npm test` **32 passed**；`npm run build` 通过
+  （CSS 293.16kB / JS 490.11kB）。
+- `node frontend/scripts/ui-hierarchy.mjs`（1366 / 1920 / 390，真实 dev server）全部通过；
+- 更新后的 `frontend/smoke-test.mjs` 对构建产物 preview（4173）+ 真实后端通过：5 行、分组
+  4/1、5 个动作词、hover / pin / Esc / drawer / 折叠 / 搜索 / 告警历史正常、0 错误。
+- 跟风观察 50/50 检查通过（`var/ui-review/fw-verify.cjs`）。
+- 后端只读相关回归 `tests/test_verify_memory.py tests/test_slot_conclusion.py tests/test_review_digest.py`
+  → **104 passed**（本轮未改后端）。
+- 独立只读 diff 复审无 P0；已修：审计 popover 不再写死过期样本数；键盘 pin 后 Enter 跳个股会自动关摘要
+  （锚点卸载检测）；验证要点计数与内容一致（17/17）；历史结算可展开到全部 16 条；只有 danger 才自动弹、
+  warn/info 不消耗自动弹窗机会；验证时间去掉 ISO T。
+
+### 9.4 有意留到后续
+
+- `PhaseReport` 的 look / focus 候选 / 指数小图尚未全部默认折叠（本轮已把「现在盯这些标的」
+  提到结论之后，并移除重复 pjudge；复杂回看/竞价面板保持原样，避免回归）。
+- 未引用的旧判断组件（`JudgeStrip.tsx`、`JudgeDeckMain.tsx`、`PhaseJudgement.tsx`）留在仓库，
+  等下一轮确认无外部引用后再删。
+- 下一验证时间仍会在顶栏 / 行内 / 下一步出现（属于条件信息，不是证据；本轮未强行归一）。
+- 未改后端状态机、证据分公式、校准阈值与 `falsify` 数据；`VerifyPanel` 旧阈值在回看/收藏入口
+  仅作为规则底稿保留，复盘主区不再展示。
 
 ---
 

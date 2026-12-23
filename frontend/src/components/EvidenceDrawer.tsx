@@ -5,7 +5,8 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
-import type { EvidenceTab, IvHit, Judgement, VerificationPlan } from '../types'
+import type { EvidenceTab, IvHit, Judgement } from '../types'
+import { actionWord, evidenceScore, reliabilityOf } from '../board/judgeWords'
 
 const TABS: Array<{ id: EvidenceTab; label: string }> = [
   { id: 'input', label: '自动输入' },
@@ -18,7 +19,6 @@ const TABS: Array<{ id: EvidenceTab; label: string }> = [
 export function EvidenceDrawer({
   judgement,
   tab,
-  verification,
   onTab,
   onClose,
   onDecide,
@@ -26,7 +26,6 @@ export function EvidenceDrawer({
 }: {
   judgement: Judgement
   tab: EvidenceTab
-  verification: VerificationPlan
   onTab: (t: EvidenceTab) => void
   onClose: () => void
   onDecide: (action: 'doubt') => void
@@ -99,7 +98,7 @@ export function EvidenceDrawer({
     input: judgement.evidence.length,
     llm: judgement.breakdown.length + 1,
     rules: judgement.rules.length,
-    verify: verification.stages.reduce((s, st) => s + st.points.length, 0),
+    verify: (judgement.verify_points?.length ?? 0) + judgement.falsify.length + judgement.confirm.length,
     // 区间扫描条数是异步查的（按标的跨 20 日），打开 TAB 时才加载，角标不预取
     iv: 0,
   }
@@ -121,8 +120,12 @@ export function EvidenceDrawer({
             <div className="sub">
               <span>{judgement.agent}·{judgement.agent_role}</span>
               <span className="mono">{judgement.id}</span>
-              <span>证据分 <b style={{ color: 'var(--pending)' }}>{judgement.confidence.toFixed(2)}</b></span>
-              <span>{judgement.status_label}</span>
+              <span className={`cf-status ${reliabilityOf(judgement.status).tone}`}>
+                <i aria-hidden="true">{reliabilityOf(judgement.status).icon}</i>
+                {reliabilityOf(judgement.status).label}
+              </span>
+              <span>{actionWord(judgement).text}</span>
+              <span>证据分 <b>{evidenceScore(judgement).toFixed(2)}</b>（非概率）</span>
             </div>
           </div>
           <button className="dr-close" onClick={onClose} aria-label="关闭">×</button>
@@ -140,7 +143,7 @@ export function EvidenceDrawer({
           {tab === 'input' && <InputTab j={judgement} />}
           {tab === 'llm' && <LlmTab j={judgement} />}
           {tab === 'rules' && <RulesTab j={judgement} />}
-          {tab === 'verify' && <VerifyTab plan={verification} />}
+          {tab === 'verify' && <VerifyTab j={judgement} />}
           {tab === 'iv' && (
             <IvTab code={(judgement.codes && judgement.codes[0]) || ''} onOpenChart={onOpenChart} />
           )}
@@ -221,8 +224,8 @@ function LlmTab({ j }: { j: Judgement }) {
   }))
   steps.push({
     i: steps.length + 1,
-    text: `加权合成证据分 ${j.confidence.toFixed(3)}（历史同公式重算，见证据分曲线）；`
-      + `结论保持「挂起」：未通过 ${j.next_check} 验证前不写徽章。`,
+    text: `加权合成证据分 ${j.confidence.toFixed(3)}（历史同公式重算，见证据分曲线；不是概率）；`
+      + `当前验证状态：${reliabilityOf(j.status).label}（${reliabilityOf(j.status).note}）；下一验证 ${j.next_check}。`,
     refs: ['confidence_history', 'verification'],
   })
 
@@ -286,33 +289,56 @@ function RulesTab({ j }: { j: Judgement }) {
   )
 }
 
-function VerifyTab({ plan }: { plan: VerificationPlan }) {
+function VerifyTab({ j }: { j: Judgement }) {
+  const vp = j.verify_points ?? []
+  const resultLabel = (r: string): string => (
+    r === 'hit' ? '命中' : r === 'miss' ? '未命中' : r === 'unknown' ? '未到期/未知' : r
+  )
   return (
     <>
       <div className="faint" style={{ fontSize: 12, marginBottom: 8 }}>
-        假设 {plan.hypothesis_id} · 下一节点 {plan.next_check} · {plan.note}
+        下一验证 {j.next_check} · 已采信 = 当日全部确认点命中，不是次日已验证
       </div>
-      {plan.stages.map((st) => (
-        <div className="vstage" key={st.stage}>
-          <div className="vh">
-            <b>{st.label}</b>
-            <span className="faint">{st.stage}</span>
-            <span className="at">{st.at}</span>
-          </div>
+      {vp.length > 0 && (
+        <div className="vstage">
+          <div className="vh"><b>当日验证点</b><span className="faint">验证引擎 {j.status_since ? String(j.status_since).replace('T', ' ').slice(5, 16) : ''}</span></div>
           <div className="vb">
-            {st.points.map((p) => (
-              <div className="vpoint" key={p.text}>
-                <span className="st">{p.result === 'confirmed' ? '✅' : p.result === 'falsified' ? '❌' : p.result === 'warn' ? '⚠️' : '⏳'}</span>
+            {vp.map((p, i) => (
+              <div className="vpoint" key={`${p.key || p.text}-${i}`}>
+                <span className="st">{p.kind === 'falsify' ? '证伪' : '确认'}</span>
                 <span>{p.text}</span>
-                <span className="val">{p.value} · {p.result}</span>
+                <span className="val">{resultLabel(String(p.result))}{p.actual != null ? ` · ${String(p.actual)}` : ''}</span>
               </div>
             ))}
           </div>
         </div>
-      ))}
+      )}
+      {j.falsify.length > 0 && (
+        <div className="vstage">
+          <div className="vh"><b>次日证伪</b><span className="faint">以判断卡为准</span></div>
+          <div className="vb">
+            {j.falsify.map((f, i) => (
+              <div className="vpoint" key={`f-${i}`}><span className="st">证伪</span><span>{f}</span></div>
+            ))}
+          </div>
+        </div>
+      )}
+      {j.confirm.length > 0 && (
+        <div className="vstage">
+          <div className="vh"><b>次日确认</b><span className="faint">以判断卡为准</span></div>
+          <div className="vb">
+            {j.confirm.map((c, i) => (
+              <div className="vpoint" key={`c-${i}`}><span className="st">确认</span><span>{c}</span></div>
+            ))}
+          </div>
+        </div>
+      )}
+      {vp.length === 0 && j.falsify.length === 0 && j.confirm.length === 0 && (
+        <div className="cmp-empty">暂无验证清单</div>
+      )}
       <div className="llm-meta">
-        徽章只由验证 Agent 写入（AuctionAgent / Open30Agent / Sentinel）；
-        证伪不覆盖原卡，追加 verification_record 并保留原结论（plan §4 硬约束）。
+        旧规则验证计划与判断卡阈值不一致时，以判断卡的 falsify / confirm 为准；
+        徽章只由验证 Agent 写入；证伪不覆盖原卡，保留原结论。
       </div>
     </>
   )

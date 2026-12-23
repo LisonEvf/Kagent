@@ -174,9 +174,21 @@ The application shell is three fixed rows over a three-column workspace: a 48px 
 - At 1440px the workspace is 252px observation pool / flexible report / 332px insight rail. At 1366px it becomes 244 / flexible / 320; from 1800px it opens to 288 / flexible / 372; 1500–1799px uses 264 / flexible / 344.
 - The report uses 16–18px outer padding, 20px inner sheet padding, 10–12px row rhythm and 14–16px block separation. Dense tables are allowed to run materially wider than prose.
 - The right rail holds both 整体判断 and 团队讨论 as tabs within one column. This is a structural move, not a collapse state: the main report gains roughly 200px at 1366px.
-- Below 1180px the workspace stacks in reading order: stage, observation pool, insight rail. Below 760px KPI tiles fall to two columns, claim rows wrap and secondary top-bar figures leave the bar. The document must never scroll horizontally.
+- Below 1180px the workspace stacks in reading order: stage, observation pool, insight rail. The centre still leads with 今日复盘结论, so narrow screens reach conclusions before evidence; below 760px claim rows wrap and secondary top-bar figures leave the bar. The document must never scroll horizontally.
 
 **The Report First Rule.** Preserve at least 800px for the centre report at the primary desktop sizes; bring secondary rails in as columns only as space allows. A sidebar never wins a width argument with the report.
+
+## Information Hierarchy & Reliability Grammar (conclusion-first)
+
+The default screen is conclusion + conditions. Evidence is summoned, never resident.
+
+- **Four layers.** L0 conclusion/action: 今日建议, 今日复盘结论, 时段结论的 now-do/now-not, 明日观察位. L1 conditions: verification status, action inclination, evidence score, next validation, falsify/confirm entry. L2 evidence/data: why, metrics, evidence fields, minute events, change tables — folded or on hover/focus. L3 audit: settlement detail, self-evaluation, calibration, raw JSON. Nothing at L2/L3 sits in the first view by default.
+- **Reliability is its own axis.** Verification state groups the ledger: 已采信 → 待验证 → 已证伪. A status is never used as the action word. Action inclination comes from stance + evidence score and stays visible on every row (准备动手 / 准备撤退 / 观望·待确认 / 观望). Evidence score is shown as the raw `证据 0.43` with the note "not a probability"; it is never a percentage. Historical hit rate is audit-only while n<30.
+- **Status visual grammar.** Use placement, icon shape, border style and weight before hue: 已采信 = check + solid tinted pill; 待验证 = hollow/dashed copper pill and lighter title (never a red or brighter card); 已证伪 = low-saturation ×; 参考 = dashed neutral, outside the ledger. Confirmed teal and down-green are nearly identical; never rely on colour alone.
+- **Evidence is passive.** Hover or :focus-visible on a judgement row opens a read-only summary (`role=tooltip`, `pointer-events:none`) with claim, why, metrics, falsify/confirm and key evidence fields/source/quality. Click/Enter opens EvidenceDrawer; a separate `摘要` button pins the summary for touch and keyboard. The summary does not repeat text already visible in the row. `依据 8 项`, structure reasons and `复盘审计` are triggers into the same layer.
+- **Always visible.** Status, action inclination, evidence score (raw), next validation time and the falsify count/entry stay in the row; never hide the validation time or truncate the score. The hover summary is never the only path to evidence.
+- **First screen (1366×768).** Date header (56–64px) → 今日复盘结论 (five rows, grouped, all collapsed by default) → 时段结论 (headline + now-do/now-not; 依据 behind a trigger) → 下一步 (next validation + 明日观察位) → 证据与过程 (closed: 盘中时间线, 历史复盘结算, 系统自评/校准, 较上一日变化).
+- **No second evidence ribbon.** The old six-cell metric ribbon is redundant with the top bar; its numbers live in the 复盘审计 popover or a folded data row. Rule-basement, PlansPanel and VerifyPanel duplicates are gone; plans appear once under 下一步.
 
 ## Elevation & Depth
 
@@ -199,10 +211,10 @@ Corners are restrained and purposeful: 14px for report sheets and modal frames, 
 - **Top bar / navigation.** 48px ink bar with a 15px tracked KAGENT wordmark, separated market facts in 13px UI text, Bahnschrift numbers, and 32px bordered action chips. Hover steps to Paper; focus uses the 2px Signal Blue outline. Secondary figures hide before 1500px instead of clipping.
 - **Decision band.** 44px band: a serif 22px recommendation word in its state colour, a plain 13px qualifier, then position gauge and holding cards. Holding cards are true buttons with an 8px radius, a full tinted border for their zone, and a visible hover state.
 - **Closing-bell timeline.** 36px ruler of seven 13px nodes. Hover fills Paper; the current node gets an inset Signal Blue underline and a blue time; the next node is copper. The selected review node is marked with a copper underline. Nothing animates on scroll.
-- **Report sheet.** One 14px-radius paper surface. The 30px serif date and structure pill lead; reasons wrap beneath; a six-cell metric ribbon with hairline vertical dividers follows; sections are separated by horizontal rules, not nested cards. KPI numbers are Bahnschrift 19px; secondary units stay 12px.
-- **Claim ledger.** Full-width buttons on a six-column grid: status pill, action word, confidence, title, next validation and chevron. Rows are 46px tall at 1440px; the active row opens to a tonal 10px-radius body with a 14px claim, 12px falsification chips and an inline evidence link. Hover raises the row by tone only; keyboard focus keeps a visible 2px ring.
-- **Settlement ledger.** Compact dated rows; each dimension reads `label expected → actual verdict` on one baseline. The first three rows are shown; a 30px bordered button expands to six. Hit/miss/changed colours ride on the verdict word, not a stripe.
-- **Insight rail.** 44px header with two 14px tabs (整体判断, 团队讨论). The active tab is 600 weight, Bone text and a copper underline; counts are 12px Bahnschrift. The panel below is the same height as the report area and scrolls independently. Judgement entries are focusable role-button rows with an expanded 420px popover at wide sizes; discussion messages read at 14px with 1.65 line-height.
+- **Report sheet.** One 14px-radius paper surface. A 28px serif date, a neutral 结构参考 pill, the valid 较上日 changes and a 复盘审计 ⓘ trigger form a 56–64px header. 今日复盘结论 follows immediately; 时段结论, 下一步 and the collapsed 证据与过程 blocks come after. Sections are separated by horizontal rules, not nested cards. There is no six-cell metric ribbon.
+- **Claim ledger.** Grouped by verification state. Each row is a full-width two-line button: title (conclusion), then action word + evidence score (raw, non-probability) + next validation + falsify count; a sibling `摘要` button pins the evidence summary. Rows are 50–64px tall, default all collapsed. Hover/focus opens the read-only summary; click/Enter opens EvidenceDrawer. The active row keeps the Signal Blue focus ring; no claim prose, why or metrics live inside the row.
+- **Settlement ledger.** Folded under 证据与过程; the header reads 已结算 / 成立 / 错 / 换挡 / 严格命中. Expanded, compact dated rows read `label expected → actual verdict` on one baseline; the first three show, then all (currently 16) via 展开全部 N 条. Hit/miss/changed colours ride on the verdict word, not a stripe.
+- **Insight rail.** 44px header with two 14px tabs (整体判断, 团队讨论). 整体判断 is a light index of the same five conclusions: verification icon, title, action word, evidence score, next validation — no claim, no second status label. Groups follow 已采信 → 待验证; hover/focus opens the same evidence summary; click opens EvidenceDrawer. Discussion messages read at 14px with 1.65 line-height.
 - **Observation pool.** 44px header; section eyebrows at 12px, theme-line titles at 13px medium with single-line ellipsis and full text in `title`; stock rows are 48px buttons with 14px names, 14px tabular change and 12px code/amount metadata. Hover fills Paper; selected rows get a Signal Blue tinted full border. Toggles and sort select are 28px high.
 - **Controls and overlays.** Buttons and inputs use 8px radius and 30–32px height; text fields and the search bar have 14px modal frames. Modals and drawers reuse Paper/Ink, 14px frames and the drawer shadow. Status tags are pills; no control relies on hover alone for keyboard access.
 
@@ -215,6 +227,8 @@ Corners are restrained and purposeful: 14px for report sheets and modal frames, 
 - Use 1px rules, tonal paper steps and whitespace to separate sections; reserve the report shadow for the sheet.
 - Write control names from the product's own language: 整体判断, 团队讨论, 复盘报告, 时段报告, 证据链.
 - Preserve the visible 2px `:focus-visible` Signal Blue outline and the `prefers-reduced-motion` fallback.
+- Put 今日复盘结论 at the top of the report, grouped by verification state; keep evidence behind hover/focus summaries and the EvidenceDrawer.
+- Scope 已采信 to "today's verification points all hit"; never present evidence score as a probability, a win rate or a percentage.
 
 ### Don't:
 - Don't use purple or lavender gradients, gradient text, neon halos or glass blur; the dark palette is ink-blue, not neon-on-black.
@@ -223,3 +237,5 @@ Corners are restrained and purposeful: 14px for report sheets and modal frames, 
 - Don't put long prose in 11px or smaller type, and don't solve density by truncating a confidence value or hiding a validation time.
 - Don't replace the rule structure with an LLM tone or add a third semantic layer for trading direction; this is a reading surface, not an order ticket.
 - Don't reorder or hide facts on narrow screens without leaving the same data available in the stacked layout.
+- Don't show evidence rows, minute timelines, settlement tables or self-evaluation in the default first view.
+- Don't put claim prose, why/metrics, or a second status word in the right-rail index.

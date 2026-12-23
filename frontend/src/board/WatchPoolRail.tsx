@@ -15,10 +15,31 @@
  */
 
 import { useEffect, useState } from 'react'
-import type { Bootstrap, WatchItem } from '../types'
+import type { Bootstrap, ThemeLine, WatchItem } from '../types'
 import { pct, toneOf } from '../format'
 import { WatchListCard } from '../components/WatchListCard'
 import { prefetchStocks } from './useStockCache'
+
+/**
+ * 题材线的「待确认」提示（每线最多 1 枚，依据放 title，不在紧凑行里重复两枚标签）：
+ *  - stability=null 是"历史不足/未算出"，不是 0 分 —— 不因此单独打「待确认」；
+ *  - low_confidence（低凝聚）与 stability<0.5（稳定性不足）合并成一个提示；
+ *  - 只有 low_confidence 成立 / 稳定性真的 <0.5 才显示，null 不再被 `?? 0` 误伤。
+ */
+function lineConfidenceHint(ln: ThemeLine): { label: string; title: string } | null {
+  const lowCohesion = ln.low_confidence === true
+  const weakStability = typeof ln.stability === 'number' && Number.isFinite(ln.stability) && ln.stability < 0.5
+  if (!lowCohesion && !weakStability) return null
+  const reasons: string[] = []
+  if (lowCohesion) reasons.push(`低凝聚（凝聚 ${ln.cohesion.toFixed(2)}）`)
+  if (weakStability) reasons.push(`稳定性不足（${ln.stability!.toFixed(2)}）`)
+  else if (ln.stability == null) reasons.push('稳定性样本不足')
+  const note = ln.stability_note?.trim()
+  return {
+    label: '待确认',
+    title: `待确认：${reasons.join(' · ')}${note ? `。${note}` : ''}`,
+  }
+}
 
 function Row({
   code, name, chg, chgLabel, sub, role, roleTone, active, onClick, title,
@@ -153,6 +174,7 @@ export function WatchPoolRail({
         sortedLines.map((ln) => {
           const lead = ln.roles.filter((r) => r.role === '龙头' || r.role === '中军')
           const rest = ln.roles.length - lead.length
+          const hint = lineConfidenceHint(ln)
           return (
             <div className="grp watchpool-line" key={ln.line_id}>
               <button
@@ -174,8 +196,7 @@ export function WatchPoolRail({
                 <span className={`mono ${toneOf(ln.chg)}`}>{pct(ln.chg)}</span>
                 {ln.limit_up_n > 0 && <span className="tline-lu">涨停{ln.limit_up_n}</span>}
                 {ln.max_boards >= 2 && <span className="tline-boards">{ln.max_boards}板</span>}
-                {ln.low_confidence && <span className="role warn">低凝聚</span>}
-                {(ln.stability ?? 0) < 0.5 && <span className="role warn">待确认</span>}
+                {hint && <span className="role warn" title={hint.title}>{hint.label}</span>}
               </button>
               {(collapsedLines[ln.line_id] ? [] : (onlyLeaders ? lead.filter((r) => r.role === '龙头') : lead)).map((r) => {
                 const missingQuote = r.chg === 0 && (!r.amount_yi || r.amount_yi === 0)

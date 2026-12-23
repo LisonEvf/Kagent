@@ -9,6 +9,48 @@ import { useDismiss } from '../useDismiss'
 import type { Alert, DecisionAction, Judgement, StockDetail } from '../types'
 import { pct, toneOf } from '../format'
 
+/**
+ * `alert.actions` 来自后端：多数是 open_chart / accept / doubt / ignore 这样的原始 key；
+ * 少数告警（候选雷达）已经是写好的中文句子。这里统一翻成给人看的说法，
+ * 界面（含「另有 N 条」）不再出现原始 key。只做展示映射，不影响 onDecide 的参数。
+ */
+const ACTION_LABEL: Record<string, string> = {
+  open_chart: '打开分时/K线查看',
+  accept: '采纳',
+  doubt: '存疑',
+  ignore: '忽略',
+}
+
+function actionLabel(raw: unknown): string {
+  if (typeof raw !== 'string') return ''
+  const s = raw.trim()
+  if (!s) return ''
+  if (ACTION_LABEL[s]) return ACTION_LABEL[s]
+  // 已是中文的项原样透传；未知英文 key 也不裸奔到界面上。
+  if (/[\u3400-\u9fff]/.test(s)) return s
+  return '其他操作'
+}
+
+/**
+ * 验证状态 → 文案/图标（与 judgeWords 的可靠性语法同口径）。
+ * 注意：不依赖 judgeWords 的新导出，直接按传入的 judgement.status 映射。
+ */
+const STATUS_META: Record<string, { label: string; icon: string; color: string; note: string }> = {
+  CONFIRMED: { label: '已采信', icon: '✓', color: 'var(--confirmed)', note: '今日验证点全中，非次日已验证' },
+  SUSPENDED: { label: '待验证', icon: '○', color: 'var(--pending)', note: '确认点尚未全中，等下一验证' },
+  PENDING: { label: '待验证', icon: '○', color: 'var(--pending)', note: '确认点尚未全中，等下一验证' },
+  REVISED: { label: '已修正', icon: '↻', color: 'var(--revised)', note: '原判断已修正，仍待验证' },
+  FALSIFIED: { label: '已证伪', icon: '×', color: 'var(--falsified)', note: '已被验证点证伪' },
+}
+const FALLBACK_STATUS = STATUS_META.PENDING
+
+/** falsify 正常是 string[]；兼容后端偶发的单个字符串，避免 [0] 只取到首字符。 */
+function textList(v: unknown): string[] {
+  if (Array.isArray(v)) return v.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+  if (typeof v === 'string' && v.trim()) return [v]
+  return []
+}
+
 export function AttentionModal({
   alert,
   judgement,
@@ -37,6 +79,11 @@ export function AttentionModal({
   const q = stock?.quote
   const chg = q?.chg ?? 0
   const [whyAll, setWhyAll] = useState(false)
+  const [claimOpen, setClaimOpen] = useState(false)
+
+  const actionLabels = (alert.actions ?? []).map(actionLabel).filter(Boolean)
+  const statusMeta = judgement ? (STATUS_META[judgement.status] ?? FALLBACK_STATUS) : FALLBACK_STATUS
+  const falsify = judgement ? textList(judgement.falsify) : []
 
   const profit = chip ? chip.profit_ratio * 100 : null
 
@@ -79,13 +126,13 @@ export function AttentionModal({
           <div className="m-body">
             <div className="m-left">
               {/* 先给"该做什么"，再给"为什么"：决策顺序与阅读顺序一致 */}
-              {alert.actions && alert.actions.length > 0 && (
+              {actionLabels.length > 0 && (
                 <div className="m-block m-act-first">
                   <h5>动作建议</h5>
-                  <div className="m-act-line">{alert.actions[0]}</div>
-                  {alert.actions.length > 1 && (
+                  <div className="m-act-line">{actionLabels[0]}</div>
+                  {actionLabels.length > 1 && (
                     <div className="faint" style={{ fontSize: 12 }}>
-                      另有 {alert.actions.length - 1} 条：{alert.actions.slice(1, 3).join('；')}
+                      另有 {actionLabels.length - 1} 条：{actionLabels.slice(1).join('；')}
                     </div>
                   )}
                 </div>
@@ -123,12 +170,45 @@ export function AttentionModal({
                 <div className="agent-think">
                   <div className="row">
                     <span className="who">{judgement.agent} 的判断</span>
-                    <span className="faint" style={{ fontSize: 12 }}>⏳ 挂起</span>
-                    <span className="cf">证据分 {judgement.confidence.toFixed(2)}</span>
+                    <span
+                      title={`验证状态：${statusMeta.label} · ${statusMeta.note}`}
+                      style={{
+                        fontSize: 12, lineHeight: '18px', padding: '0 6px', borderRadius: 999,
+                        whiteSpace: 'nowrap',
+                        color: statusMeta.color,
+                        border: `1px ${judgement.status === 'SUSPENDED' || judgement.status === 'PENDING' ? 'dashed' : 'solid'} currentColor`,
+                      }}
+                    >
+                      <span aria-hidden="true">{statusMeta.icon}</span> {statusMeta.label}
+                    </span>
+                    <span className="cf" title="证据分，不是概率；当前未校准">证据分 {judgement.confidence.toFixed(2)}</span>
                   </div>
-                  <div className="tx">{judgement.title}：{judgement.claim}</div>
-                  <div className="tx" style={{ color: 'var(--faint)', marginTop: 4, fontSize: 12.5 }}>
-                    证伪条件：{judgement.falsify[0]}
+                  <div style={{ marginTop: 6, fontSize: 14.5, lineHeight: 1.5, fontWeight: 600, color: 'var(--text)' }}>
+                    {judgement.title}
+                  </div>
+                  {falsify.length > 0 && (
+                    <div style={{ color: 'var(--faint)', marginTop: 4, fontSize: 12.5, lineHeight: 1.55 }}>
+                      证伪条件：{falsify[0]}
+                      {falsify.length > 1 && <span>（另有 {falsify.length - 1} 条，展开完整判断查看）</span>}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    className="m-why-more"
+                    style={{ marginLeft: 0, marginTop: 6 }}
+                    aria-expanded={claimOpen}
+                    aria-controls="attention-full-claim"
+                    onClick={() => setClaimOpen((v) => !v)}
+                  >
+                    {claimOpen ? '收起完整判断' : '展开完整判断'}
+                  </button>
+                  <div id="attention-full-claim" className="tx" hidden={!claimOpen} style={{ marginTop: 6 }}>
+                    <div>{judgement.claim}</div>
+                    {falsify.length > 1 && (
+                      <ul className="m-why" style={{ marginTop: 6, fontSize: 13 }}>
+                        {falsify.map((f) => <li key={f}>{f}</li>)}
+                      </ul>
+                    )}
                   </div>
                 </div>
               )}

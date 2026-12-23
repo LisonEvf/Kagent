@@ -37,6 +37,7 @@ import { TimelineBar } from './TimelineBar'
 import { WatchPoolRail } from './WatchPoolRail'
 import { StageArea } from './StageArea'
 import { JudgeRail } from './JudgeRail'
+import { EvidenceLayerProvider, suppressEvidenceFocus } from './EvidenceLayer'
 
 import { DiscussionFlow } from '../components/DiscussionFlow'
 import { EvidenceDrawer } from '../components/EvidenceDrawer'
@@ -281,13 +282,14 @@ export default function App() {
     return () => document.removeEventListener('visibilitychange', onVisible)
   }, [])
 
-  // 关注弹窗：同一条告警永不自动弹第二次（标记持久化在 alertStore）
+  // 关注弹窗：只有 danger 级别才自动打断（默认安静）；warn/info 留在顶栏「实时告警 N 条」里。
+  // 同一条告警永不自动弹第二次（标记持久化在 alertStore）。
   useEffect(() => {
     if (!data || alertAutoShown) return
     const seen = loadSeen()
-    const candidates = data.alerts.filter((a) => a.need_confirm && !seen.has(a.id))
+    const candidates = data.alerts.filter((a) => a.need_confirm && a.level === 'danger' && !seen.has(a.id))
     if (candidates.length === 0) {
-      useStore.getState().markAutoShown()
+      // 不要因为“此刻没有 danger”就把这一枪打掉：之后轮询到的 danger 仍应自动弹一次。
       return
     }
     const rank = { danger: 0, warn: 1, info: 2 } as Record<string, number>
@@ -413,6 +415,7 @@ export default function App() {
   const holdings = action?.holdings ?? []
 
   return (
+    <EvidenceLayerProvider>
     <div className={`app3${desktop ? ' app--desktop' : ''}`}>
       <TopBar
         data={data}
@@ -623,6 +626,7 @@ export default function App() {
           onClose={() => setShowAlertHistory(false)}
           onOpen={(item) => {
             setShowAlertHistory(false)
+            const src = data.alerts.find((a) => a.id === item.id)
             openAlert({
               id: item.id,
               level: item.level as 'info' | 'warn' | 'danger',
@@ -631,12 +635,12 @@ export default function App() {
               name: item.name,
               title: item.title,
               subtitle: item.subtitle,
-              why: item.why ?? [],
+              why: src?.why ?? item.why ?? [],
               judgement_id: item.judgement_id ?? null,
               confidence: item.confidence,
               need_confirm: Boolean(item.need_confirm),
               created_at: item.created_at,
-              actions: [],
+              actions: src?.actions ?? [],
             })
             // 从历史打开也要拉一次行情，否则弹窗右侧永远停在"行情加载中…"
             if (item.code) void loadStock(item.code)
@@ -648,9 +652,8 @@ export default function App() {
         <EvidenceDrawer
           judgement={evidence.judgement}
           tab={evidence.tab}
-          verification={data.verification}
           onTab={setEvidenceTab}
-          onClose={closeEvidence}
+          onClose={() => { suppressEvidenceFocus(900); closeEvidence() }}
           onDecide={(a) => void decide(evidence.judgement.id, a)}
           onOpenChart={(c) => { setIvChartCode(c); setShowIvChart(true) }}
         />
@@ -697,5 +700,6 @@ export default function App() {
 
       {toast && <div className="toast" onClick={clearToast}>{toast}</div>}
     </div>
+    </EvidenceLayerProvider>
   )
 }

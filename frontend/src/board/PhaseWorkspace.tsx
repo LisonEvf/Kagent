@@ -18,7 +18,6 @@
 import type { Bootstrap } from '../types'
 import { PhaseReport } from './PhaseReport'
 import { ReviewReport } from './ReviewReport'
-import { PhaseJudgement } from './PhaseJudgement'
 import { useFocus } from './useFocus'
 import type { PhaseKey } from './usePhaseRecipe'
 
@@ -46,14 +45,16 @@ export function PhaseWorkspace({
       {/* ── 上半区：随时段变化（复盘报告 / 时段报告） ── */}
       <section className="ws-top">
         {isReview && !reviewing ? (
-          <ReviewReport data={data} phase={phase} onEvidence={onEvidence} />
+          <ReviewReport data={data} onEvidence={onEvidence} />
         ) : (
           <PhaseReport data={data} phase={phase} />
         )}
       </section>
 
-      {/* ── 下半区：当前时段的具体判断（持仓处置 / 建仓建议） ── */}
-      {!reviewing && <PhaseJudgement data={data} phase={phase} />}
+      {/* 当前时段的具体判断已合并进报告：
+          - 盘后：ReviewReport 的「下一步」（持仓处置 / 明日观察位）
+          - 盘中：PhaseReport 的「现在盯这些标的」（TargetCards 提到结论之后）
+          不再在报告下方重复一遍 pjudge。 */}
     </div>
   )
 }

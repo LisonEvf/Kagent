@@ -11,6 +11,7 @@ import './watch-archive.css'
 import './follow-watch.css'
 import './desktop.css'
 import './cloud.css'
+import './conclusion-first.css'
 import App from './board/BoardApp.tsx'
 import { cloudBootstrap } from './cloud'
 

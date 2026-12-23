@@ -2124,3 +2124,54 @@ CV-01 10 个、TL-01 11 个，原因是 W3 的「最高实际连板，全部并�
 - **已知边界**：历史为日线重算（与 live 快照可能差 1–3 只，最新 19 日用官方涨停池）；分钟封板质量
   是探索性（分钟收盘价口径、可能漏计开板）；单日验证不构成统计检验；不识别主力意图；不外推。
   详见 `docs/FOLLOW_WATCH.md`（已挂 `docs/INDEX.md`、`docs/METHOD_STATUS.md`）。
+
+## D16-02 复盘看板「结论优先，证据被动」：状态拆轴、判断置顶、证据进摘要层（2026-12-23 晚，用户点名实施）
+
+用户判断：当前项目杂乱，因为证据占据的视图比结论还大；证据要展示但要被动展示（例如 hover 弹出）；
+可靠结论要比猜测中/疑似的结论更显眼。要求先给方案，确认后「按建议实施」。方案与改前实测：
+`docs/UI_CONCLUSION_FIRST_PLAN.md`（改后实测见 §9）。
+
+- **基线存档**：实施前把工作区（含此前未提交的 FollowWatch / 自评 / 其他改动）提交为 `b8416dd`，
+  打 tag `archive/pre-conclusion-first-2026-12-23`；`.censorate/` 与 `data/calibration.pre_round2.json`
+  属本地工具状态/备份，未入存档。
+- **实测问题（1366×768 改前）**：`.rvrep` 4480px ≈ 7.9 屏；结论/动作 24.2%、条件 9.6%、
+  证据/数据 45.7%、审计 20.5%；`今日复盘结论` 要到第 3.19 屏，`pjudge` 第 7.98 屏；
+  `今日复盘结论` 461px 在时间线之后，右栏 5 卡与主区 5 行重复；同屏 `已采信` 16 次（4 行 × 状态词 + 动作词 × 两处）；
+  `已采信 已采信` 双写；5 条判断仅 1 条有动作词（CONFIRMED 在 actionWord 早退把 stance 吞掉）；
+  默认按证据分跨状态排序把待验证 J2 0.44 排到已采信 J1 0.43 前；`已采信` 与 `挂起` 实测近同色
+  （57,200,167 vs 54,199,160）；`证据分` 无校准、非概率；历史同时有 0%/100%/75%/38% 四套口径；
+  `JudgeRail` hover 卡第 2/3 条底部越界 53px、与行有 18px 空洞导致“查看证据链”点不到、滚动漂移、回焦重开。
+- **状态与动作拆轴**：`judgeWords.ts` 的 `actionWord` 不再被 status 吃掉；CONFIRMED 不再显示成动作词；
+  新增 `reliabilityOf(status)` / `groupJudgements()`；默认分组 已采信 → 待验证 → 已证伪，
+  组内按证据分降序（共享 `useJudgeSort`），不跨状态混排；当前 5 条动作词恢复为
+  随时准备撤退 / 随时准备撤退 / 观望·待确认 / 观望·待确认 / 观望。
+  `已采信` 组头写「今日验证点全中 · 非次日已验证」；`证据 0.43` 标「非概率」；历史可信度仅进审计。
+- **主区重排**：`ReviewReport`：日头（~56px）→ 今日复盘结论（置顶、默认全收起、分组）→ 时段结论 →
+  下一步 → 证据与过程（默认折叠：盘中时间线/历史结算/自评校准/较上日变化）。
+  新增 `JudgementLedger.tsx` / `NextSteps.tsx` / `EvidenceFold.tsx` / `EvidenceLayer.tsx` /
+  `JudgementEvidence.tsx` / `conclusion-first.css`。删 `rv-tiles`、`rv-audit`/`rv-reasons` 平铺、
+  `rv-insight` 平铺、`WindowChecklist`、`PlansPanel`、`VerifyPanel` 在主区的重复；`PhaseWorkspace`
+  不再在报告下方重复 `pjudge`；`PhaseReport` 的「现在盯这些标的」提到结论之后。
+- **证据被动展示**：`EvidenceLayer` 单例 portal 摘要卡：hover / :focus-visible → role=tooltip 只读
+  （pointer-events:none）；「摘要」按钮 pin（role=region，aria-expanded/controls）；点击行/Enter → EvidenceDrawer。
+  Esc/点外/外部滚动/resize 关闭；`innerHeight-400` 估算改为实测 clamp/flip、max-height 滚动；
+  关闭 drawer 回焦抑制、Esc 后短暂抑制 hover 重开；修复 `Maximum update depth`（定位改写 DOM，不在 layout effect setState）。
+  `依据 8 项` / 结构理由 / 复盘审计共用同一层；`SlotConclusion` 的 verdict 改中性 reference 样式。
+- **证据折叠**：`MinuteReview` 默认折叠为一行（240 分钟 · 6 主线 · 255 事件 · 质量提示），展开才渲染；
+  18 条/页 + 展开全部 255；`SelfImprovementPanel` embedded；历史结算默认 3 条、展开到全部（当前 16 条）。
+- **同语法推广**：`FollowWatchPanel`（3 takeaways 置顶、三表 tab、初始 top10 + 展开全部、单滚动、ladder 折叠、
+  研究边界一行；初始 tbody 325→10、面板文本 26,371→2,076）；`AttentionModal`（动作 key 中文化、
+  判断块 claim 折叠、状态/证据分新语法）；`WatchPoolRail`（stability=null 不再误标待确认，标签 23→11）；
+  `BoardApp` 自动弹窗仅 danger 级（warn/info 留顶栏角标）；`EvidenceDrawer` 验证 TAB 改读判断卡
+  `verify_points / falsify / confirm`，不再展示与 falsify 冲突的全局 Verify 阈值。
+- **改后实测**：1366×768 `.rvrep` 4480→**1422px**；1920×911 3972→**1354px**；1366 body innerText 8558→**2996**；
+  今日复盘结论 1803→**71px**；右栏 5/5 全显；同屏 `已采信` 16→3（两处组头 + 页脚）；`已采信 已采信` 0；
+  默认 fold body 0；5 条主区 + 5 条右栏 hover 摘要均 fit；跟风观察初始 tbody 10；观察池标签 11。
+- **验证**：`npm run typecheck` ✓；`npm test` 32 passed；`npm run build` ✓（CSS 293.16kB / JS 490.11kB）；
+  更新 `frontend/smoke-test.mjs` 对 preview 产物 + 真实后端 ✓；新增 `frontend/scripts/ui-hierarchy.mjs`
+  （1366/1920/390，全部断言通过）；`fw-verify.cjs` 50/50；后端只读相关 pytest
+  `test_verify_memory + test_slot_conclusion + test_review_digest` 104 passed。本轮未改后端。
+- **有意留后续**：PhaseReport 的 look / focus 候选 / 指数小图尚未全部默认折叠；旧未引用组件
+  （JudgeStrip / JudgeDeckMain / PhaseJudgement）待确认后删除；`VerifyPanel` 旧阈值在回看/收藏入口
+  仅作规则底稿保留。DESIGN.md 已补「Information Hierarchy & Reliability Grammar」与新的
+  Report sheet / Claim ledger / Settlement ledger / Insight rail 描述。

@@ -6,11 +6,16 @@
  *
  * 这里展示的是**结论**（后端 slot_conclusion.build 派生：verdict / headline /
  * 现在做 / 现在不做 / 依据），不是 `action.windows` 的通用规则清单。
- * - 实时：`action.slot_conclusion`（随行情刷新，时段结束后冻结进档案）
- * - 回看：`/api/v2/slot-conclusion?date=` → `slots[reviewKey]`（冻结的那一份）
+ *
+ * 信息层级（见 docs/UI_CONCLUSION_FIRST_PLAN.md）：
+ *   - 结论与 now-do / now-not 留在卡面
+ *   - 「依据 8 项」默认收起；hover / focus 或点击打开 evidence layer 的摘要卡
+ *   - 不再把 8 项依据（含结构理由、门控、仓位、计划）平铺在正文里
  */
 
+import { useRef } from 'react'
 import type { SlotConclusion } from '../types'
+import { useEvidenceLayer } from './EvidenceLayer'
 
 export interface SlotConclusionArchiveInfo {
   state?: string
@@ -38,6 +43,57 @@ const FROZEN_REASON: Record<string, string> = {
   manual: '手动冻结',
 }
 
+type BasisGroup = '依据' | '约束' | '状态'
+
+function groupOf(k: string): BasisGroup {
+  if (['门控', '仓位', '计划'].includes(k)) return '约束'
+  if (['状态'].includes(k)) return '状态'
+  return '依据'
+}
+
+/** 依据 popover 的内容：把 8 项拆成 依据 / 约束 / 状态 三组，避免一堆 chip 同权平铺。 */
+export function BasisEvidence({ c }: { c: SlotConclusion }) {
+  const groups: BasisGroup[] = ['依据', '约束', '状态']
+  return (
+    <div className="evp evp-basis">
+      <div className="evp-top">
+        <span className="cf-status reference"><i aria-hidden="true">◇</i>规则派生</span>
+        <span className="evp-score">状态 <b>{c.verdict || '—'}</b></span>
+        <span className="grow" />
+        <span className="evp-src">{c.scope || '当前时段'}</span>
+      </div>
+      <div className="evp-title">时段结论的依据</div>
+      {groups.map((g) => {
+        const rows = (c.basis ?? []).filter((b) => groupOf(b.k) === g)
+        if (rows.length === 0) return null
+        return (
+          <div className="evp-basis-group" key={g}>
+            <div className="evp-basis-h">{g}<span>{rows.length} 项</span></div>
+            <div className="evp-basis-rows">
+              {rows.map((b) => (
+                <div className="evp-basis-row" key={`${b.k}|${b.v}`}>
+                  <span className="evp-basis-k">{b.k}</span>
+                  <b className="evp-basis-v">{b.v}</b>
+                  {b.note && <span className="evp-basis-note">{b.note}</span>}
+                </div>
+              ))}
+            </div>
+          </div>
+        )
+      })}
+      <div className="evp-boundary">
+        规则派生：把已有的 playbook / 门控 / 市场事实写成当下结论，不改任何判定。
+        「结构参考」是 RuleEngine 给出的参考标签；不是对明日的预测。
+      </div>
+      <div className="evp-foot">
+        <span>口径时间 {c.date}{c.at ? ` · ${hm(c.at)}` : ''}</span>
+        <span className="grow" />
+        <span>Esc 或点击外部关闭</span>
+      </div>
+    </div>
+  )
+}
+
 export function SlotConclusionCard({
   conclusion, archive, review = false,
 }: {
@@ -47,6 +103,14 @@ export function SlotConclusionCard({
   review?: boolean
 }) {
   const c = conclusion
+  const layer = useEvidenceLayer()
+  const btnRef = useRef<HTMLButtonElement>(null)
+  const id = `basis-${c.date || 'x'}-${(c.slot || c.verdict || 'slot').replace(/\s+/g, '_')}`
+  const pinned = layer.activeId === id && layer.activeMode === 'pinned'
+  const active = layer.activeId === id
+  const content = <BasisEvidence c={c} />
+  const label = '时段结论的依据'
+
   const frozen = review && archive?.state === 'frozen'
   const stamp = review
     ? frozen
@@ -64,7 +128,7 @@ export function SlotConclusionCard({
     >
       <header className="sc-head">
         <span className="sc-kicker">{review ? '该时段结论' : '时段结论'}</span>
-        <span className={`sc-verdict ${c.tone || 'unknown'}`}>{c.verdict || '—'}</span>
+        <span className="sc-verdict sc-verdict-neutral">{c.verdict || '—'}</span>
         <b className="sc-headline">{c.headline}</b>
         <span className="grow" />
         <span className="sc-stamp faint" title={frozen ? FROZEN_REASON[String(archive?.frozen_reason || '')] || '' : c.at}>
@@ -85,15 +149,23 @@ export function SlotConclusionCard({
       </div>
 
       {(c.basis ?? []).length > 0 && (
-        <div className="sc-basis">
-          <span className="sc-basis-k">依据</span>
-          {(c.basis ?? []).map((b) => (
-            <span className="sc-b" key={`${b.k}|${b.v}`} title={b.note || ''}>
-              <i>{b.k}</i>
-              <b>{b.v}</b>
-              {b.note && <em>{b.note}</em>}
-            </span>
-          ))}
+        <div className="sc-ev-row">
+          <button
+            ref={btnRef}
+            type="button"
+            className="sc-ev-trigger"
+            aria-expanded={pinned}
+            aria-controls={active ? `ev-pop-${id}` : undefined}
+            onClick={() => {
+              if (btnRef.current) layer.togglePin(id, btnRef.current, content, label, 'below', btnRef.current)
+            }}
+            onMouseEnter={() => { if (btnRef.current) layer.hoverEnter(id, btnRef.current, content, label, 'below') }}
+            onMouseLeave={() => layer.hoverLeave(id)}
+          >
+            依据 {c.basis.length} 项 <span className="sc-ev-ico" aria-hidden="true">ⓘ</span>
+            <em>含结构 / 情绪 / 量能 / 门控 / 仓位</em>
+          </button>
+          <span className="sc-ev-note faint">悬停看摘要 · 点击固定</span>
         </div>
       )}
 

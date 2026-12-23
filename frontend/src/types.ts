@@ -475,9 +475,23 @@ export interface Judgement {
   stance: Stance
   status: JudgementStatus
   status_label: string
+  status_since?: string
   confidence: number
   confidence_prev: number | null
   confidence_delta: number | null
+  /** W4：证据分（= confidence 的同值别名）；不是概率/胜率 */
+  evidence_strength?: number
+  evidence_strength_prev?: number | null
+  evidence_strength_delta?: number | null
+  /** 证据分校准态：sufficient=false 时 calibrated=null，只显示"未校准" */
+  confidence_calibration?: {
+    raw?: number
+    calibrated?: number | null
+    delta?: number | null
+    n?: number
+    sufficient?: boolean
+    note?: string
+  } | null
   confidence_history: HistoryPoint[]
   breakdown: BreakdownRow[]
   when: { at: string; trigger: string; detail: string }
@@ -498,6 +512,16 @@ export interface Judgement {
   /** 盘内可验证的时间点（09:26 / 10:00 / 13:30 / 14:45），到点即求值。
    *  与次日验证并存：盘内抓到问题当场证伪，盘中确认只是"当前阶段成立"。 */
   intraday_points?: IntradayPoint[]
+  /** 验证引擎写回的逐点结果：已采信 = 当日全部 confirm 点 hit（不是次日已验证） */
+  verify_points?: Array<{
+    key?: string
+    kind?: string
+    text: string
+    result: 'hit' | 'miss' | 'unknown' | string
+    actual?: unknown
+    detail?: string
+    at?: string
+  }>
   intraday_phase?: string
   intraday_phase_label?: string
   intraday_summary?: { hit: number; miss: number; pending: number; note: string }

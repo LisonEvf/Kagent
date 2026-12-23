@@ -325,6 +325,28 @@ export function PhaseReport({ data, phase }: { data: Bootstrap; phase: PhaseKey 
         </div>
       )}
 
+      {/* 先给此刻该盯的：持仓处置 / 计划标的（分时缩略图 + 关键位） */}
+      {!reviewKey && (holdings.length > 0 || plans.length > 0 || fallback.length > 0) && (
+        <div className="phrep-targets">
+          <h5>现在盯这些标的 <span className="faint">分时缩略图 + 关键点位</span></h5>
+          <div className="phrep-grid">
+            {holdings.map((h) => (
+              <TargetCard key={`h-${h.code}`} code={h.code} kind="hold"
+                hold={{ name: h.name, action: h.action, reason: h.reason, cost: h.cost, close: h.close,
+                  stop: h.stop, ma20: h.ma20, pnl_pct: h.pnl_pct }} />
+            ))}
+            {plans.slice(0, 4).map((p) => (
+              <TargetCard key={`p-${p.code}`} code={p.code} kind="plan" plan={p} canOpenNow={canOpenNow} />
+            ))}
+            {holdings.length === 0 && plans.length === 0 && fallback.map((w) => (
+              <TargetCard key={`f-${w.code}`} code={w.code} kind="plan"
+                plan={{ name: w.name, chg: (w as { chg?: number }).chg ?? 0, close: 0,
+                  stance: '观察', stance_reason: (w as { sector?: string }).sector ?? '观察池' } as unknown as TradePlan} />
+            ))}
+          </div>
+        </div>
+      )}
+
       {!reviewKey && (
         <div className="phrep-cols">
           <details className="phrep-do sc-rules">
@@ -449,27 +471,6 @@ export function PhaseReport({ data, phase }: { data: Bootstrap; phase: PhaseKey 
           {archSlot === null && (
             <div className="cmp-empty">该时段没有被观测过，所以没有保留下来的关注名单（没观测 ≠ 没有关注标的）。</div>
           )}
-        </div>
-      )}
-
-      {!reviewKey && (holdings.length > 0 || plans.length > 0 || fallback.length > 0) && (
-        <div className="phrep-targets">
-          <h5>现在盯这些标的 <span className="faint">分时缩略图 + 关键点位</span></h5>
-          <div className="phrep-grid">
-            {holdings.map((h) => (
-              <TargetCard key={`h-${h.code}`} code={h.code} kind="hold"
-                hold={{ name: h.name, action: h.action, reason: h.reason, cost: h.cost, close: h.close,
-                  stop: h.stop, ma20: h.ma20, pnl_pct: h.pnl_pct }} />
-            ))}
-            {plans.slice(0, 4).map((p) => (
-              <TargetCard key={`p-${p.code}`} code={p.code} kind="plan" plan={p} canOpenNow={canOpenNow} />
-            ))}
-            {holdings.length === 0 && plans.length === 0 && fallback.map((w) => (
-              <TargetCard key={`f-${w.code}`} code={w.code} kind="plan"
-                plan={{ name: w.name, chg: (w as { chg?: number }).chg ?? 0, close: 0,
-                  stance: '观察', stance_reason: (w as { sector?: string }).sector ?? '观察池' } as unknown as TradePlan} />
-            ))}
-          </div>
         </div>
       )}
 
