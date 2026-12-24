@@ -207,7 +207,10 @@ if ($Zip) {
     Write-Step '压缩分发包'
     $zipPath = Join-Path $Root "dist\Kagent-$Edition-win64.zip"
     if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
-    Compress-Archive -Path $DistOut -DestinationPath $zipPath -CompressionLevel Optimal
+    # canonical Parquet 本身已压缩；Compress-Archive 在 Windows PowerShell 5.1 对
+    # 4.5GB+ 大包不可靠，用系统自带 bsdtar 以 store 方式写 Zip64（几秒完成、可校验）。
+    & tar.exe -a -c --options zip:compression=store -f $zipPath -C (Join-Path $Root 'dist') "Kagent-$Edition"
+    if ($LASTEXITCODE -ne 0) { throw "压缩分发包失败（tar.exe exit $LASTEXITCODE）" }
     Write-Ok "已生成 $zipPath"
 }
 

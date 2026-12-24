@@ -395,6 +395,8 @@ def test_packaging_ships_tdxview_database_and_two_edition_names():
     assert "KAGENT_BUILD_EDITION" in build
     # PyInstaller 的 EXE 名跟 APP_NAME 一致；脚本不能再检查旧的 Kagent.exe。
     assert 'Join-Path $DistOut "Kagent-$Edition.exe"' in build
+    # 4.5GB+ 的分发包不能用 Windows PowerShell 5.1 的 Compress-Archive；用 bsdtar。
+    assert "tar.exe -a -c --options zip:compression=store" in build
 
 
 def test_windows_version_resource_matches_package_version():
