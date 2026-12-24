@@ -1,5 +1,12 @@
 # 桌面客户端：本地 agent + WebView2
 
+> **2026-12-24 两版本收敛**：现在只打两个包——`local`（无后端、可自行配置 LLM）与
+> `cloud`（当前分支的云端网关版，LLM 由后端管控）。两者共用本地 agent / 前端 /
+> tdxview 数据库；构建用 `scripts\build_win.ps1 -Edition local|cloud`，产物分别在
+> `dist\Kagent-local` / `dist\Kagent-cloud`。以下描述中的「桌面客户端」默认指
+> `cloud` 版；`local` 版没有远端地址、机器码与账户入口，LLM 入口在「更多 → 模型接入」。
+> 完整对照见 [`EDITIONS.md`](EDITIONS.md)。
+
 第二轮拆分（2026-12-18）后，Windows `Kagent.exe` 是一个**自带完整 agent 的本地客户端**，
 不再只是远程页面的壳：
 
@@ -97,21 +104,22 @@ Sub2API 不可达时窗口照常起，LLM 调用会失败、账户弹窗报无�
 ## 构建
 
 ```powershell
-# 一条命令：构建前端 → 图标 → PyInstaller（完整本地 app）→ 冒烟
-.\scripts\build_win.ps1
+# 一条命令：构建前端 → 图标 → PyInstaller → 冒烟（main 默认 local；cloud 分支默认 cloud）
+.\scripts\build_win.ps1 -Edition local
 
-# 清干净重打 + 压成可分发 zip
-.\scripts\build_win.ps1 -Clean -Zip
+# 云端网关版
+.\scripts\build_win.ps1 -Edition cloud -Clean -Zip
 
 # 桌面态顶栏 / 窗口按钮回归（需 5173 vite dev + 8000 后端在跑）
 cd frontend
 npm run check:desktop
 ```
 
-产物 `dist\Kagent\`：
+产物 `dist\Kagent-<edition>\`（local / cloud）：
 
 ```
 Kagent.exe           本地 agent 入口（同进程起 uvicorn + WebView2）
+edition.txt          版本标记（local / cloud），重命名目录后仍能识别
 _internal\web\       本地前端 bundle（必须随包）
 _internal\opentdx\   行情库 + opentdx_protocol（必须随包）
 _internal\kagent\scanner_core\config\  scanner.yaml / thresholds.yaml

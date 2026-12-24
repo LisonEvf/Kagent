@@ -70,7 +70,7 @@ npm run dev        # http://localhost:5173（/api 已代理到 127.0.0.1:8000）
 | `ChipProfile.tsx` | 筹码分布：对数价格轴、60 日收盘路径、价格分箱筹码柱、现价/成本/峰/90% 区间 |
 | `MiniChart.tsx` / `Sparkline.tsx` | 纯 SVG 迷你图（弹窗与卡片用，避免图表库初始化开销） |
 | `AuctionPanel.tsx` | 竞价面板：结论、三看打勾、板块高开、龙头竞价序列、做 T 偏离 |
-| 云端 LLM 中转 | 前端不配置模型：桌面客户端用机器码 token 调云 `/api/llm/v1/*` / `/api/stream`；上游在云 `/admin` 维护多源（`llm_sources`，priority failover） |
+| LLM 配置边界 | `local` 无后端桌面版：「更多 → 模型接入」自行配置 OpenAI 兼容接口；`cloud` 云端网关版：不渲染/不挂载本地 LLM 配置，模型由后端分配 |
 | `store/useStore.ts` | 数据加载、25s 判断轮询、浮层状态、标的行情缓存、人工留痕 |
 | `api.ts` | `/api/v2` 客户端（bootstrap / judgements / stock / decision / action / holdings / llm-*） |
 

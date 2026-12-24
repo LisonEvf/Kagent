@@ -2559,3 +2559,37 @@ CV-01 10 个、TL-01 11 个，原因是 W3 的「最高实际连板，全部并�
   test_canonical_ingest + test_intraday_store + test_volume_structure + test_ivchannel +
   test_same_time_ratio + test_silent_faults` → 126 passed / 2 deselected；此前完整回归
   2,561 passed / 2 deselected。未 commit/push。
+
+## D16-14 收敛为两个发行版：无后端 local / 云端网关 cloud（2026-12-24 晚）
+
+用户决定只保留两个版本，其他功能与表现一致：
+
+1. **local（无后端桌面版）**：不连接远端，不需要 `--remote-url` / 机器码 / 遥测；
+   「更多 → 模型接入」恢复可见，用户自行配置 OpenAI 兼容 LLM 接口。
+2. **cloud（云端网关版）**：当前分支的远端链路保持不变；本地不挂载
+   `/api/v2/llm/*`，LLM 模型与 key 由后端管控。
+3. **数据源统一**：两版都使用迁入的 `kagent/data/tdxview/DataService` 与
+   `data/warehouse/2026_12_parquet`；local 不启动额外数据库/worker 服务，进程内
+   DuckDB 直接读随包 Parquet；实时层仍是同进程 opentdx 会话池。
+
+- 新增 `kagent/edition.py`：`--edition` > `KAGENT_EDITION` > 打包目录名 /
+  `edition.txt` > 分支默认（`main`=`local`，`cloud`=`cloud`）；`desktop.py` 按版本决定是否初始化 Sub2API 会话、
+  `/cloud/v1/*` 透视桥与行情遥测，`start_backend(edition=...)` 同步传给 app。
+- `create_app(..., local_llm=...)`：默认随 `client_cloud` 关闭；云版本地 LLM 配置路由
+  404；新增 `GET /api/v2/app/mode` 让前端拿到 `edition / local_llm / cloud_account`。
+- 前端 `main.tsx` 启动先 `syncAppMode()`（local 会清掉旧 WebView 里残留的云端标记），
+  `BoardApp` 在非云版渲染 `<LlmSettings />` 并在「更多」里给入口；云版仍显示
+  `CloudAccount`。`MoreMenu` 增加 `llmSettings`。
+- 云版 LLM 覆盖文件改为 `settings/llm.cloud.json`（`KAGENT_LLM_SETTINGS` 未显式设时），
+  不覆盖 local 用户自己的 `settings/llm.json`。
+- 打包：`kagent.spec` 输出 `Kagent-local` / `Kagent-cloud`，显式收
+  `collect_all("duckdb")`、`schema/` 与 canonical 仓库；`build_win.ps1` 增加
+  `-Edition local|cloud`、`-NoWarehouse`，冒烟检查 DuckDB 原生扩展 / schema / 仓库并写
+  `edition.txt`。
+- 文档：新增 `docs/EDITIONS.md`，更新 README / DESKTOP / CLOUD / INDEX。
+- 验证：定向 `test_editions + test_desktop_packaging + test_cloud_split +
+  test_cloud_gateway + test_llm_settings + test_llm_models + test_llm_switch +
+  test_llm_hard_switch + test_tdxview_bridge` → **135 passed**；前端 `npm test` 44 passed、
+  `npm run typecheck` 与 `npm run build` 通过；`ruff check kagent/edition.py
+  tests/test_editions.py` 通过；PowerShell 构建脚本语法解析通过。未实际执行 4.5GB
+  PyInstaller 打包（产物路径与 spec 内容由测试约束），未跑完整 2,561 项全量回归，未 commit/push。

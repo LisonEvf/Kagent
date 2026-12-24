@@ -16,6 +16,7 @@
 - 跟风观察（C-0001 落成的只读观察板：强封板→次日跟风基准 / 出货不顺利→诱多证伪 / 昨日验证；入口：顶栏「跟风观察」或「更多 → 观察」）：`FOLLOW_WATCH.md`
 - 时段结论（各时段「现在做什么 / 不做什么」的结论 + 冻结存档，回看点时间轴即读当时那份）：`SLOT_CONCLUSION.md`
 - 测试：`TESTING.md`
+- 两个发行版（无后端 local / 云端网关 cloud）：`EDITIONS.md`
 - 桌面打包：`DESKTOP.md`
 - 云端网关（机器码 / 充值 / LLM Token 计费）：`CLOUD.md`
 - 前端：`../frontend/README.md`

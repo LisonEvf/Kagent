@@ -72,10 +72,17 @@ python run_backend.py 8000
 cd frontend && npm install && npm run dev
 ```
 
-**默认零配置**：不接 LLM 也有完整流程。前端不再配置模型：桌面客户端把机器码直接作为
-`Authorization: Bearer` 调 Sub2API 的 `/v1/chat/completions`（首次见码自动建 0 元账户），
-模型由 Sub2API 的 `kagent_machine.model` 后端分配。`python -m kagent.cloud` 的旧云网关/
-多源上游仍保留为可选行情+LLM 服务；源码直跑时可用 `KAGENT_LLM_SETTINGS` 单源配置。
+Windows 桌面有两个版本，功能与界面一致。`main` 分支默认 **local**，`cloud` 分支默认
+**cloud**（均可用 `--edition` 覆盖）：
+
+- **无后端桌面版（local）**：双击即用，不连接远端。在「更多 → 模型接入」里自行填写
+  OpenAI 兼容接口；历史行情由进程内 `tdxview DataService` 直接读 canonical 数据库，
+  实时行情走同进程 opentdx 会话池，无需另起服务。
+- **云端网关版（cloud）**：首次带 `--remote-url` 启动；LLM / 模型与账户由远端后端
+  管控，本地不开放 LLM 配置入口。
+
+两者共用同一份 tdxview 迁移代码与 `data/warehouse/2026_12_parquet` 数据库，也没有第三套
+streamTDX 服务。构建命令与边界见 [`docs/EDITIONS.md`](docs/EDITIONS.md)。
 
 ## 边界
 

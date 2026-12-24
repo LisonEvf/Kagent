@@ -37,6 +37,9 @@ opentdx 快照）——Kagent 的实时层仍用现有的 `opentdx`（未改）�
   `scripts/ingest_canonical.py --auto`，收盘后补分钟/日线进 canonical；详见
   `docs/MARKET_DATA_PATH.md` §5。canonical 已由 725 天补到 729 天（2023-12-21..2026-12-24）。
 - 依赖：`duckdb>=1.0`（已加入 `pyproject.toml`；`numpy/pandas/pyarrow` 原已有）。
+- 桌面双版本（`docs/EDITIONS.md`）：local 无后端版与 cloud 云网关版都把 canonical
+  仓库与 `schema/` 打进 `_internal/`，在同一进程内用 DuckDB 读取，不再另启 worker 服务；
+  `build_win.ps1 -Edition local|cloud` 默认带数据库，`-NoWarehouse` 仅用于临时排查。
 
 ## 数据口径（来自 tdxview DATA.md / data_service.py）
 

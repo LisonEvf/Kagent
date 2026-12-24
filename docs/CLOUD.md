@@ -1,5 +1,11 @@
 # 云网关：公共行情 · LLM 转发 · 机器计费
 
+> **2026-12-24 两版本收敛**：只保留 `local`（无后端桌面版）与 `cloud`（云端网关版）。
+> `cloud` 版沿用下面当前分支的远程链路（Sub2API 直连 / 云网关），并在本地关闭
+> `/api/v2/llm/*`，LLM 只由后端分配；`local` 版不连远端，使用自己的「模型接入」。
+> 两版都使用 tdxview 迁移代码与 canonical 数据库（本地进程内 DuckDB，不另启服务）。
+> 构建与对照见 [`EDITIONS.md`](EDITIONS.md)。
+
 > **2026-12-18 晚更新（当前桌面端）**：`Kagent.exe` 已改为 **Sub2API 直连** ——
 > 机器码直接作 `Authorization: Bearer KAG-...` 调 Sub2API `/v1/chat/completions`
 > （不交换 `/cloud/v1/activate`，首次见码自动建 0 元账户）；客户端不获取/配置模型，
