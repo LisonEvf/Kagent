@@ -72,8 +72,10 @@ async def close_client() -> None:
     if _client is not None:
         try:
             await _client.aclose()
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults as _faults
+
+            _faults.record("silent.cloud.opentdx_proxy.close", exc, kind="degraded")
         _client = None
 
 

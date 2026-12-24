@@ -70,8 +70,10 @@ def _error_text(resp) -> str:
         doc = resp.json()
         if isinstance(doc, dict):
             return str(doc.get("message") or doc.get("error") or doc)[:300]
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        from kagent.runtime import faults as _faults
+
+        _faults.record("silent.cloud.cliproxy_admin.body", exc, kind="degraded")
     return str(getattr(resp, "text", "") or "")[:300]
 
 

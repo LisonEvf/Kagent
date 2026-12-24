@@ -77,8 +77,10 @@ def _complete_with_failover(
             try:
                 # MeteredProvider 读这个标签写 metrics.source / usage_events.source
                 provider.source_name = label
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                from kagent.runtime import faults as _faults
+
+                _faults.record("silent.cloud.llm_proxy.source_name", exc, kind="degraded")
             kwargs: dict = {
                 "temperature": temperature,
                 "max_tokens": max_tokens,

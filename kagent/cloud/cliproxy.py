@@ -95,8 +95,10 @@ def close_shared_client() -> None:
         if _client is not None:
             try:
                 _client.close()
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                from kagent.runtime import faults as _faults
+
+                _faults.record("silent.cloud.cliproxy.close", exc, kind="degraded")
             _client = None
 
 

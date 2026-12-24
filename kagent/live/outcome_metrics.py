@@ -119,7 +119,9 @@ def _gates() -> dict:
         try:
             ce = store.calibration_ece("structure")
             ece = ce.get("before") if isinstance(ce, dict) else None
-        except Exception:  # noqa: BLE001
+        except Exception as exc:    # noqa: BLE001
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.live.outcome_metrics:122', exc, kind="degraded")
             pass
         out["calibration"] = {
             "n": n, "min_required": int(MIN_SAMPLES),

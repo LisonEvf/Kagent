@@ -434,21 +434,27 @@ def system_snapshot(started_at: float | None = None) -> dict[str, Any]:
             "memory_used_mb": round(float(vm.used) / 1024 / 1024, 1),
             "memory_total_mb": round(float(vm.total) / 1024 / 1024, 1),
         })
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        from kagent.runtime import faults as _faults
+
+        _faults.record("silent.cloud.metrics.cpu_mem", exc, kind="degraded")
     try:
         out["process_rss_mb"] = round(float(_PROCESS.memory_info().rss) / 1024 / 1024, 1)
         out["process_cpu_percent"] = round(float(_PROCESS.cpu_percent(interval=None)), 1)
         out["process_memory_percent"] = round(float(_PROCESS.memory_percent()), 2)
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        from kagent.runtime import faults as _faults
+
+        _faults.record("silent.cloud.metrics.process_mem", exc, kind="degraded")
     try:
         if hasattr(os, "getloadavg"):
             out["load_avg"] = [round(float(x), 2) for x in os.getloadavg()]
         elif hasattr(psutil, "getloadavg"):
             out["load_avg"] = [round(float(x), 2) for x in psutil.getloadavg()]
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        from kagent.runtime import faults as _faults
+
+        _faults.record("silent.cloud.metrics.load_avg", exc, kind="degraded")
     return out
 
 

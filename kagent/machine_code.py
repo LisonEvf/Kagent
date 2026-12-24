@@ -111,7 +111,9 @@ def _windows_hardware_parts() -> list[str]:
             )
             if value:
                 parts.append(f"{label}:{value}")
-    except Exception:  # noqa: BLE001
+    except Exception as exc:    # noqa: BLE001
+        from kagent.runtime import faults as _faults
+        _faults.record('silent.machine_code:114', exc, kind="degraded")
         pass
 
     # 卷序列号：只读，不需要管理员权限；借 GetVolumeInformationW 的 out 参数拿。
@@ -126,7 +128,9 @@ def _windows_hardware_parts() -> list[str]:
         )
         if ok and serial.value:
             parts.append(f"volume:{int(serial.value):08X}")
-    except Exception:  # noqa: BLE001
+    except Exception as exc:    # noqa: BLE001
+        from kagent.runtime import faults as _faults
+        _faults.record('silent.machine_code:131', exc, kind="degraded")
         pass
 
     return parts

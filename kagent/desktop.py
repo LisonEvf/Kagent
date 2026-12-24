@@ -712,7 +712,9 @@ def main(argv: list[str] | None = None) -> int:
         LOGGER.error("no remote url configured (KAGENT_REMOTE_URL / --remote-url)")
         try:
             ctypes.windll.user32.MessageBoxW(None, msg, APP_TITLE, 0x10)
-        except Exception:  # noqa: BLE001 - 弹窗失败仍保留日志
+        except Exception as exc:    # noqa: BLE001 - 弹窗失败仍保留日志
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.desktop:715', exc, kind="degraded")
             pass
         return 3
     if from_arg:
@@ -735,7 +737,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         try:
             ctypes.windll.user32.MessageBoxW(None, msg, APP_TITLE, 0x10)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - 弹窗失败只记日志
+            from kagent.runtime import faults as _faults
+            _faults.record('silent.desktop:740', exc, kind="degraded")
             pass
         return 4
 

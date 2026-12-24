@@ -109,14 +109,18 @@ async def _cloud_lifespan(app):
             from . import cliproxy
 
             cliproxy.close_shared_client()
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults as _faults
+
+            _faults.record("silent.cloud.gateway.close_cliproxy", exc, kind="degraded")
         try:
             from .opentdx_proxy import close_client as close_opentdx_client
 
             await close_opentdx_client()
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults as _faults
+
+            _faults.record("silent.cloud.gateway.close_opentdx", exc, kind="degraded")
 
 
 def create_cloud_app(*, serve_frontend: bool = True):

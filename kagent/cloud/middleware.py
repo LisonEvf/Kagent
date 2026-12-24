@@ -85,8 +85,10 @@ class CloudAuthMiddleware:
         try:
             if m.note_machine(machine_code):
                 self.store.touch_machine(machine_code)
-        except Exception:  # noqa: BLE001 - 刷新 last_seen 失败不影响请求
-            pass
+        except Exception as exc:  # noqa: BLE001 - 刷新 last_seen 失败不影响请求
+            from kagent.runtime import faults as _faults
+
+            _faults.record("silent.cloud.middleware.touch_machine", exc, kind="degraded")
         # 精简云网关不再托管个人 SSE；旧 LLMClient 的 /api/stream 是普通转发，不算长连接。
         is_sse = path == "/api/v2/stream" or path == "/sse"
         if is_sse:
