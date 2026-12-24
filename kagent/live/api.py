@@ -317,6 +317,18 @@ def _start_concept_warmer_once() -> None:
 
 def warm() -> None:
     """后台预热（应用启动时调用，避免首个请求等 2–3 秒）。"""
+    # 2026-12-24：tdxview 数据源/数据库（canonical Parquet + DuckDB DataService）。
+    # 后台初始化 DuckDB 视图；缺失/失败仅记录日志，历史分时会回退本地 parquet。
+    try:
+        from kagent.data import tdxview_bridge
+
+        if tdxview_bridge.warm():
+            import logging
+
+            logging.getLogger(__name__).info("[tdxview] 本地数据源已就绪（canonical warehouse）")
+    except Exception as exc:  # noqa: BLE001 - 可选数据源不能阻塞预热
+        from kagent.runtime import faults as _faults
+        _faults.record("silent.live.api.warm.tdxview", exc, kind="degraded")
     try:
         get_service().warm()
     except Exception as exc:  # noqa: BLE001
@@ -1049,8 +1061,23 @@ def _bootstrap(snap: dict, cards: list[dict] | None = None) -> dict:
         nmeta = {"provider": narrator.describe().get("provider", "offline"),
                  "model": narrator.describe().get("model", ""),
                  "reason": "pending" if narrator.enabled() else "offline"}
+    from kagent.live.freshness import stamp as _fresh_stamp
+
+    _snap_ttl_s = None
+    try:
+        _snap_ttl_s = get_service()._snap_ttl()
+    except Exception as exc:  # noqa: BLE001 - 仅用于计算 expires_at
+        from kagent.runtime import faults as _faults
+
+        _faults.record("silent.live.api.snap_ttl", exc, kind="degraded")
+    _fresh_meta = _fresh_stamp(
+        observed_at=snap.get("collected_at"), ttl_s=_snap_ttl_s,
+        finalized=False, stale=bool(snap.get("stale")),
+        quality="ok" if snap.get("quality") == "ok" else "degraded",
+    )
     payload = {
         "meta": {
+            **_fresh_meta,
             "source": snap["source"],
             "quality": "ok" if snap.get("quality") == "ok" else "degraded",
             "collected_at": snap["collected_at"],
@@ -2094,6 +2121,14 @@ def auction_panel() -> dict:
             "竞价明细来自 opentdx stock_auction（部分标的无快照时显示 pending）",
         ],
     }
+    from kagent.live.freshness import stamp as _fresh_stamp
+
+    payload["meta"] = _fresh_stamp(
+        observed_at=snap.get("collected_at"),
+        ttl_s=15 if phase == "AUCTION" else 60,
+        finalized=False, stale=bool(snap.get("stale")),
+        source="opentdx", quality="ok" if snap.get("quality") == "ok" else "degraded",
+    )
     _cache["auction_panel"] = (now, payload)
     return payload
 
@@ -2674,15 +2709,39 @@ def monitor_simulate(kind: str = "T_OVERHEAT") -> dict:
 
 
 @router.get("/stream")
-async def stream(request: Request, since: int = 0) -> StreamingResponse:
-    """SSE：实时告警流 + 数据脉冲通知（15s 心跳）。
+async def stream(request: Request, since: int = 0, topics: str = "") -> StreamingResponse:
+    """SSE：实时告警流 + 数据脉冲通知（15s 心跳）+ 可选 tick/market 完整快照。
 
     ``type=alert`` 新告警；``type=pulse`` 后台完成了一次数据刷新（前端收到后
     再拉对应 REST 缓存，替代各自的定时轮询，D7-15）；``type=ping`` 心跳。
+
+    2026-12-24：``topics=tick,market``（可选）让客户端直接订阅行情快照，不再
+    每秒/每 15 秒轮询 REST：
+    - 连接先 ``event: stream.ready``，随后每个 topic 一份**完整 snapshot**
+      （载荷与对应 REST 端点 JSON 同构）；
+    - 只在内容变化时再发完整 snapshot（不 delta、不重放；重连总是完整快照）；
+    - 默认 ``topics`` 为空时，事件流与旧版完全一致。
     """
     import asyncio
     import json
     from kagent.api.sse import enable_sse_disconnect_listener
+
+    wanted = {t.strip().lower() for t in str(topics or "").split(",") if t.strip()}
+    unknown = wanted - {"tick", "market"}
+    if unknown:
+        raise HTTPException(status_code=400,
+                            detail=f"未知 topics：{sorted(unknown)}（支持 tick / market）")
+    want_tick = "tick" in wanted
+    want_market = "market" in wanted
+
+    def _tick_key(payload: dict) -> tuple:
+        return (payload.get("seq"), payload.get("quality"), payload.get("error"))
+
+    def _market_key(payload: dict) -> tuple:
+        root = payload.get("market") if isinstance(payload.get("market"), dict) else {}
+        structure = root.get("structure") if isinstance(root.get("structure"), dict) else {}
+        meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
+        return (meta.get("observed_at"), structure.get("type"))
 
     enable_sse_disconnect_listener(request.scope)
 
@@ -2692,6 +2751,31 @@ async def stream(request: Request, since: int = 0) -> StreamingResponse:
         last_analysis = 0
         yield "retry: 3000\n\n"
         last_ping = 0.0
+        last_tick_key = None
+        last_market_key = None
+        last_market_check = 0.0
+        if wanted:
+            ready = {"topics": sorted(wanted), "initial_state": "snapshot",
+                     "server_time": datetime.now().astimezone().isoformat(timespec="seconds")}
+            yield f"event: stream.ready\ndata: {json.dumps(ready, ensure_ascii=False)}\n\n"
+            if want_tick:
+                try:
+                    tp = _tick_payload()
+                except Exception:  # noqa: BLE001 - 逐笔层未就绪不阻塞其它 topic
+                    tp = None
+                if tp is not None:
+                    last_tick_key = _tick_key(tp)
+                    yield f"event: tick.snapshot\ndata: {json.dumps(tp, ensure_ascii=False)}\n\n"
+                    last_ping = time.time()
+            if want_market:
+                try:
+                    mp = _sse_market_payload()
+                except Exception:  # noqa: BLE001 - 快照未就绪不阻塞其它 topic
+                    mp = None
+                if mp is not None:
+                    last_market_key = _market_key(mp)
+                    yield f"event: market.snapshot\ndata: {json.dumps(mp, ensure_ascii=False)}\n\n"
+                    last_ping = time.time()
         while True:
             fresh = _alerts.since(seq)
             if fresh:
@@ -2714,10 +2798,36 @@ async def stream(request: Request, since: int = 0) -> StreamingResponse:
                                ("seq", "phase", "collected_at", "alerts_seq", "duration_ms")}}
                 yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
                 last_ping = time.time()
-            elif not fresh and time.time() - last_ping >= 15:
+            now = time.time()
+            if want_tick:
+                try:
+                    tp = _tick_payload()
+                except Exception:  # noqa: BLE001 - 单 tick 失败保持连接
+                    tp = None
+                if tp is not None:
+                    key = _tick_key(tp)
+                    if key != last_tick_key:
+                        last_tick_key = key
+                        yield (f"event: tick.snapshot\ndata: "
+                               f"{json.dumps(tp, ensure_ascii=False)}\n\n")
+                        last_ping = now
+            if want_market and now - last_market_check >= 2.0:
+                last_market_check = now
+                try:
+                    mp = _sse_market_payload()
+                except Exception:  # noqa: BLE001 - 单市场切片失败保持连接
+                    mp = None
+                if mp is not None:
+                    key = _market_key(mp)
+                    if key != last_market_key:
+                        last_market_key = key
+                        yield (f"event: market.snapshot\ndata: "
+                               f"{json.dumps(mp, ensure_ascii=False)}\n\n")
+                        last_ping = now
+            if not fresh and time.time() - last_ping >= 15:
                 yield f"data: {json.dumps({'type': 'ping', 'seq': seq})}\n\n"
                 last_ping = time.time()
-            await asyncio.sleep(2)
+            await asyncio.sleep(1.0 if want_tick else 2.0)
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
@@ -2738,10 +2848,26 @@ async def stream(request: Request, since: int = 0) -> StreamingResponse:
 def _market_block(snap: dict) -> dict:
     """与 bootstrap.market 同构的行情块（从最新快照现算，不吃 bootstrap 30s 缓存）。"""
     phase, phase_note = session_phase()
+    from kagent.live.freshness import stamp as _fresh_stamp
+
+    _snap_ttl_s = None
+    try:
+        _snap_ttl_s = get_service()._snap_ttl()
+    except Exception as exc:  # noqa: BLE001 - 仅用于计算 expires_at
+        from kagent.runtime import faults as _faults
+
+        _faults.record("silent.live.api.snap_ttl", exc, kind="degraded")
+    _quality = "ok" if snap.get("quality") == "ok" else "degraded"
+    _fresh_meta = _fresh_stamp(
+        observed_at=snap.get("collected_at"), ttl_s=_snap_ttl_s,
+        finalized=False, stale=bool(snap.get("stale")),
+        source="opentdx", quality=_quality,
+    )
     return {
         "meta": {
+            **_fresh_meta,
             "source": snap["source"],
-            "quality": "ok" if snap.get("quality") == "ok" else "degraded",
+            "quality": _quality,
             "collected_at": snap["collected_at"],
             "generated_at": datetime.now().isoformat(timespec="seconds"),
             "trade_date": snap["as_of"],
@@ -2807,12 +2933,39 @@ def _public_snap(snap: dict) -> dict:
 def market_slice() -> dict:
     """轻量行情切片（前端脉冲刷新用）：指数/宽度/量能/板块/观察池 + 脉冲状态。"""
     phase = session_phase()[0]
-    ttl = 8 if phase in TRADING_PHASES else 60
+    from kagent.live import cache_policy as _TTL
+
+    ttl = _TTL.MARKET_SLICE_LIVE if phase in TRADING_PHASES else _TTL.MARKET_SLICE_OFF
     now = time.time()
     hit = _cache.get("market_slice")
     if hit and now - hit[0] < ttl:
         return hit[1]
     snap = get_service().market_snapshot()
+    payload = _market_block(snap)
+    _cache["market_slice"] = (now, payload)
+    return payload
+
+
+def _sse_market_payload() -> dict | None:
+    """给 SSE 用的行情切片：**不冷启动全 A 构建**（快照不在内存就返回 None）。
+
+    复用 ``market_slice`` 的缓存与 ``_market_block`` 同构输出；数据未变时
+    调用方按 ``meta.observed_at`` 去重，不会每隔几秒把同一份大 payload 重发。
+    """
+    from kagent.live import cache_policy as _TTL
+
+    phase = session_phase()[0]
+    ttl = _TTL.MARKET_SLICE_LIVE if phase in TRADING_PHASES else _TTL.MARKET_SLICE_OFF
+    now = time.time()
+    hit = _cache.get("market_slice")
+    if hit and now - hit[0] < ttl:
+        return hit[1]
+    try:
+        snap = get_service().snapshot_peek()
+    except Exception:  # noqa: BLE001 - SSE 不因快照不可用而断开
+        snap = None
+    if not snap:
+        return None
     payload = _market_block(snap)
     _cache["market_slice"] = (now, payload)
     return payload
@@ -3231,7 +3384,9 @@ def index_tick(refresh: bool = False) -> dict:
 
     now = _time.time()
     cached = _INDEX_TICK_CACHE.get("payload")
-    if not refresh and cached and now - float(_INDEX_TICK_CACHE.get("at") or 0) < 30:
+    from kagent.live import cache_policy as _TTL
+
+    if not refresh and cached and now - float(_INDEX_TICK_CACHE.get("at") or 0) < _TTL.INDEX_TICK:
         return cached
 
     from opentdx.const import MARKET
@@ -3257,19 +3412,41 @@ def index_tick(refresh: bool = False) -> dict:
             pts = []
         items[code] = {"code": code, "name": name, "points": pts}
 
-    payload = {"ok": True, "as_of": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-               "items": items}
+    from kagent.live.freshness import stamp as _fresh_stamp
+
+    _observed = datetime.now().isoformat(timespec="seconds")
+    _any_points = any(bool(v.get("points")) for v in items.values())
+    payload = {"ok": True, "as_of": _observed.replace("T", " "),
+               "items": items,
+               "meta": _fresh_stamp(
+                   observed_at=_observed, ttl_s=_TTL.INDEX_TICK, finalized=False, stale=False,
+                   source="opentdx", quality="ok" if _any_points else "degraded")}
     _INDEX_TICK_CACHE["at"] = now
     _INDEX_TICK_CACHE["payload"] = payload
     return payload
 
 
+def _tick_payload() -> dict:
+    """逐笔层 payload + 统一 meta（REST ``/tick`` 与 SSE ``tick.snapshot`` 共用）。"""
+    if _fast is None:
+        raise HTTPException(status_code=503, detail="逐笔层未启动")
+    payload = _fast.latest()
+    from kagent.live.freshness import stamp as _fresh_stamp
+
+    quality = str(getattr(_fast, "quality", None) or payload.get("quality") or "ok")
+    meta = _fresh_stamp(
+        observed_at=payload.get("ts"),
+        ttl_s=payload.get("effective_s") or payload.get("interval_s"),
+        finalized=False, stale=quality != "ok",
+        source="opentdx", quality=quality if quality != "init" else "degraded",
+    )
+    return {**payload, "meta": meta}
+
+
 @router.get("/tick")
 def tick() -> dict:
     """1 秒逐笔层：指数/龙头/持仓报价（竞价窗口含 9:15 序列）。"""
-    if _fast is None:
-        raise HTTPException(status_code=503, detail="逐笔层未启动")
-    return _fast.latest()
+    return _tick_payload()
 
 
 @router.get("/analysis")
@@ -3544,7 +3721,9 @@ def _canonical_names() -> dict[str, str]:
                 raw = json.loads(p.read_text(encoding="utf-8"))
                 if isinstance(raw, dict):
                     return {str(k): str(v) for k, v in raw.items() if v}
-    except Exception:  # noqa: BLE001 - 简称别名只是搜索增强，坏了不能影响搜索
+    except Exception as exc:    # noqa: BLE001 - 简称别名只是搜索增强，坏了不能影响搜索
+        from kagent.runtime import faults as _faults
+        _faults.record('silent.live.api:3607', exc, kind="degraded")
         pass
     return {}
 

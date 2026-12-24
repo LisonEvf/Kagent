@@ -40,37 +40,27 @@ DEFAULT_LIMIT = int(os.environ.get("IV_LIVE_LIMIT", "0"))
 DEFAULT_BUDGET_S = float(os.environ.get("IV_LIVE_BUDGET_S", "120"))
 
 _lock = threading.Lock()
-_clients: list = []
+_pool = None
 
 
 def enabled() -> bool:
     return os.environ.get("IV_LIVE_INTRADAY", "1") == "1"
 
 
-def _clients_pool() -> list:
-    """进程内 N 条独立连接（DEC-03：不跨进程共享，单进程内可复用）。"""
-    global _clients
+def _clients_pool():
+    """进程内 N 条独立连接——统一 gateway 的 ``iv-scan`` 车道（不是另一套协议）。"""
+    global _pool
     with _lock:
-        if _clients:
-            return _clients
+        if _pool is not None:
+            return _pool
         try:
-            import opentdx
-        except ImportError:
-            return []
-        n = max(1, DEFAULT_WORKERS)
-        for _ in range(n):
-            try:
-                c = opentdx.TdxClient()
-                if hasattr(c, "connect"):
-                    try:
-                        c.connect()
-                    except Exception as exc:  # noqa: BLE001 - 惰性连接也算可用
-                        from kagent.runtime import faults as _faults
-                        _faults.record('silent.ivchannel.intraday:67', exc, kind="degraded")
-                _clients.append(c)
-            except Exception as exc:  # noqa: BLE001
-                log.warning("[iv] 分时连接创建失败：%s", exc)
-        return _clients
+            from kagent.data.gateway import get_pool
+
+            _pool = get_pool("iv-scan", size=max(1, DEFAULT_WORKERS))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("[iv] 分时连接创建失败：%s", exc)
+            return None
+        return _pool
 
 
 def _fetch_one(client, sym: str, end_hm: str) -> list[dict]:
@@ -151,11 +141,11 @@ def fetch_universe(
     stats["requested"] = len(want)
 
     out: dict[str, list[dict]] = {}
-    nw = max(1, workers or len(pool))
+    nw = max(1, workers or getattr(pool, "size", DEFAULT_WORKERS))
 
     def _job(item):
-        idx, sym = item
-        return sym, _fetch_one(pool[idx % len(pool)], sym, end_hm)
+        _idx, sym = item
+        return sym, _fetch_one(pool, sym, end_hm)
 
     try:
         with cf.ThreadPoolExecutor(max_workers=nw) as ex:
@@ -185,16 +175,16 @@ def fetch_universe(
 
 
 def close() -> None:
-    global _clients
+    global _pool
     with _lock:
-        pool, _clients = _clients, []
-    for c in pool:
-        try:
-            if hasattr(c, "close"):
-                c.close()
-        except Exception as exc:  # noqa: BLE001
-            from kagent.runtime import faults as _faults
-            _faults.record('silent.ivchannel.intraday:196', exc, kind="degraded")
+        _pool = None
+    try:
+        from kagent.data.gateway import release_pool
+
+        release_pool("iv-scan")
+    except Exception as exc:  # noqa: BLE001
+        from kagent.runtime import faults as _faults
+        _faults.record('silent.ivchannel.intraday:196', exc, kind="degraded")
 
 
 __all__ = ["enabled", "fetch_universe", "close"]

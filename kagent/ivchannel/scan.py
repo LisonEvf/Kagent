@@ -304,15 +304,13 @@ class IvScanner:
         except Exception as exc:  # noqa: BLE001
             log.info("[iv] 快照取标的清单失败，退回本地文件：%s", exc)
         try:
-            import pyarrow.parquet as pq
+            from kagent.data import intraday_store
 
-            from kagent.ivchannel.coverage import intraday_dir
-
-            files = sorted(intraday_dir().glob("*.parquet"))
-            if not files:
+            days = intraday_store.available_days()
+            if not days:
                 return []
-            tbl = pq.read_table(files[-1], columns=["symbol_key"])
-            return sorted(set(tbl.column("symbol_key").to_pylist()))
+            rows = intraday_store.load_day_rows(days[-1], columns=["symbol_key"]) or []
+            return sorted({str(r.get("symbol_key")) for r in rows if r.get("symbol_key")})
         except Exception as exc:  # noqa: BLE001
             log.warning("[iv] 标的清单回退失败：%s", exc)
             return []

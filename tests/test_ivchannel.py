@@ -1008,6 +1008,38 @@ def test_chart_aggregate_buckets_preserve_volume():
     assert agg[0]["l"] == min(r["price"] for r in rows[:5])
 
 
+def test_chart_aggregate_anchors_buckets_to_session_not_row_index():
+    """缺行/半日不得错位：从 10:33 开始的行必须落进 10:30 的 5 分钟桶。"""
+    from kagent.live.api_iv_chart import _aggregate
+
+    rows = [{"t": f"10:{m:02d}", "price": 10.0 + i * 0.01, "vol": 100.0, "avg": 10.0}
+            for i, m in enumerate(range(33, 38))]
+    agg = _aggregate(rows, 5)
+    assert [b["t"] for b in agg] == ["10:30", "10:35"]
+    assert [b["bar_count"] for b in agg] == [2, 3]
+    assert agg[0]["bucket_start"] == "10:30" and agg[0]["bucket_end"] == "10:35"
+    assert agg[1]["bucket_start"] == "10:35" and agg[1]["bucket_end"] == "10:40"
+    assert sum(b["v"] for b in agg) == 500.0, "聚合不得丢量"
+    assert all(b["ohlc_quality"] == "CLOSE_ONLY" for b in agg)
+
+
+def test_chart_aggregate_60m_bucket_end_labels_do_not_cross_lunch():
+    """60m 桶用交易时段锚定：块首 09:30/10:30/13:00/14:00，块尾 10:30/11:30/14:00/15:00。"""
+    from kagent.live.api_iv_chart import _aggregate
+
+    rows = []
+    for i in range(240):
+        h, m = (divmod(9 * 60 + 30 + i, 60) if i < 120
+                else divmod(13 * 60 + i - 120, 60))
+        rows.append({"t": f"{h:02d}:{m:02d}", "price": 10.0 + i * 0.001,
+                     "vol": 10.0, "avg": 10.0})
+    agg = _aggregate(rows, 60)
+    assert [b["t"] for b in agg] == ["09:30", "10:30", "13:00", "14:00"]
+    assert [b["bucket_end"] for b in agg] == ["10:30", "11:30", "14:00", "15:00"]
+    assert [b["bar_count"] for b in agg] == [60, 60, 60, 60]
+    assert sum(b["v"] for b in agg) == 2400.0
+
+
 def test_chart_auction_uses_0930_bar():
     """竞价 = 09:30 那一根（DEC-15：含集合竞价撮合量）。"""
     from kagent.live.api_iv_chart import _auction

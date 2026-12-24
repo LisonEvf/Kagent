@@ -118,11 +118,23 @@ def build_snapshot(
     from kagent.scanner_core.bars import build_day_bars, interval_slices
     from kagent.scanner_core.config import load_interval_table
 
+    from kagent.data import intraday_store
+
     src = intraday_dir or _default_intraday_dir()
-    files = sorted(src.glob("*.parquet"))
-    files = [f for f in files if f.stem < hday][-lookback:]
-    if not files:
-        raise FileNotFoundError(f"{src} 下没有 {hday} 之前的日文件")
+    if intraday_dir is None and not intraday_store.legacy_mode():
+        # 2026-12-24：生产默认从 canonical DataService 取历史分钟（canonical 未覆盖
+        # 的尾部日期在 store 内回退旧 parquet）。
+        day_files: list[tuple[str, object]] = [
+            (d, None) for d in intraday_store.available_days(before=hday)[-lookback:]
+        ]
+        if not day_files:
+            raise FileNotFoundError(f"canonical/legacy 都没有 {hday} 之前的分钟数据")
+    else:
+        files = sorted(src.glob("*.parquet"))
+        files = [f for f in files if f.stem < hday][-lookback:]
+        if not files:
+            raise FileNotFoundError(f"{src} 下没有 {hday} 之前的日文件")
+        day_files = [(f.stem, f) for f in files]
 
     ivs = load_interval_table()
     slices = interval_slices(ivs)
@@ -131,13 +143,16 @@ def build_snapshot(
     days: list[str] = []
     mats: list[np.ndarray] = []
     syms_ref: list[str] | None = None
-    for f in files:
+    for day, f in day_files:
         try:
-            import pyarrow.parquet as pq
+            if f is None:
+                rows = intraday_store.load_day_rows(day) or []
+            else:
+                import pyarrow.parquet as pq
 
-            rows = pq.read_table(
-                f, columns=["symbol_key", "time", "price", "vol", "avg"]
-            ).to_pylist()
+                rows = pq.read_table(
+                    f, columns=["symbol_key", "time", "price", "vol", "avg"]
+                ).to_pylist()
             bars = build_day_bars(rows)
         except Exception as exc:  # noqa: BLE001
             from kagent.runtime import faults as _faults
@@ -159,7 +174,7 @@ def build_snapshot(
                 k = idx.get(sym)
                 if k is not None:
                     aligned[i, j] = sums[k]
-        days.append(f.stem)
+        days.append(day)
         mats.append(aligned)
 
     if not mats or syms_ref is None:

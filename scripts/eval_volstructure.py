@@ -34,7 +34,6 @@ from kagent.scanner_core.bars import build_day_bars
 from kagent.scanner_core.features import compute_context
 
 ROOT = Path(__file__).resolve().parents[1]
-INTRADAY = paths.intraday_dir()
 CACHE_DIR = ROOT / "var" / "analysis" / "volstructure"
 COST_ROUNDTRIP_PCT = 0.41
 N_BUCKETS = 48
@@ -47,7 +46,9 @@ def _bare(sym: object) -> str:
 
 
 def _all_days() -> list[str]:
-    return sorted(p.stem for p in INTRADAY.glob("*.parquet"))
+    from kagent.data import intraday_store
+
+    return intraday_store.available_days()
 
 
 def _signal_days(days: list[str]) -> list[str]:
@@ -62,14 +63,16 @@ def _signal_days(days: list[str]) -> list[str]:
 # ───────────────────────── 日缓存：5 分钟桶 + 原始价 ─────────────────────────
 
 def _build_day(day: str) -> dict:
-    """从 data/intraday/{day}.parquet 构建整日矩阵（缓存到 var/analysis/volstructure/days）。"""
-    import pyarrow.parquet as pq
+    """从 intraday_store（canonical DataService 优先）构建整日矩阵（缓存到 var/analysis/volstructure/days）。"""
+    from kagent.data import intraday_store
 
     t0 = time.time()
-    tbl = pq.read_table(
-        str(INTRADAY / f"{day}.parquet"),
+    tbl = intraday_store.load_day_frame(
+        day,
         columns=["symbol_key", "time", "price", "vol", "avg"],
-    ).to_pandas()
+    )
+    if tbl is None or tbl.empty:
+        raise FileNotFoundError(f"{day} 无分钟数据（canonical/legacy）")
     cnt = tbl.groupby("symbol_key", observed=True)["price"].size()
     keep = set(cnt[cnt == 240].index)
     if len(keep) < len(cnt):

@@ -40,6 +40,7 @@ import opentdx
 from opentdx import ADJUST, BOARD_TYPE, MARKET, PERIOD
 
 from kagent.live import pool_store
+from kagent.live import cache_policy as _TTL
 from kagent.live.chips import chip_distribution
 
 from kagent.paths import data_root
@@ -478,7 +479,11 @@ class LiveMarketService:
     # ---- client
     def client(self):
         if self._client is None:
-            client = opentdx.TdxClient()
+            from kagent.data.gateway import make_session_pool
+
+            # 2026-12-24：单共享 socket（全进程串行）→ 每调用租借的会话池。
+            # 并发不再靠「不要改成并发」的注释来维持；同一会话仍一次只服务一个调用。
+            client = make_session_pool()
             # 首连握手：opentdx 新建连接后第一次请求可能被丢（返回 None），
             # 先用一次廉价调用把连接打热，避免首屏快照拿到空数据。
             try:
@@ -556,6 +561,11 @@ class LiveMarketService:
         打在本条缓存上；降级兜底读磁盘时，质量标记同样随缓存条目走。
         这样「这份数据可不可信」跟着**数据本身**，而不是 service 上的一个
         共享可变字段（旧实现的 ``self.quality`` 会被其它 key 的成功取数冲掉）。
+
+        2026-12-24：single-flight 从「所有 key 共用一把 ``_build_lock``」改为
+        **per-key**（``_key_lock(key)``）——慢的全 A 快照构建（几十秒）不再
+        阻塞股票详情/竞价等其它 key 的构建。``_build_lock`` 字段保留兼容
+        （测试/旧调用可能仍设置它），但不再作为跨 key 的互斥锁。
         """
         now = time.time()
         with self._lock:
@@ -563,7 +573,7 @@ class LiveMarketService:
             if hit and now - hit[0] < ttl:
                 return hit[1]
         # 单飞：并发请求（预热线程 + 首个请求）只跑一次真实取数
-        with self._build_lock:
+        with self._key_lock(key):
             with self._lock:
                 hit = self._mem.get(key)
                 if hit and time.time() - hit[0] < ttl:
@@ -582,6 +592,8 @@ class LiveMarketService:
                 # 磁盘兜底同样标记为降级（它毕竟是旧数据）
                 self._mark_quality(value, "degraded",
                                    f"实时取数失败，回退磁盘缓存：{self.degraded_reason}")
+                if isinstance(value, dict):
+                    value["stale"] = True
             else:
                 q = self._take_quality()
                 self.quality = q["quality"]
@@ -591,6 +603,82 @@ class LiveMarketService:
             if disk:
                 self._write_disk(key, value)
             return value
+
+    def _key_lock(self, key: str) -> threading.Lock:
+        """每个语义 key 一把互斥锁（按需创建）；延迟建以免旧测试夹具缺字段。"""
+        with self._lock:
+            locks = getattr(self, "_flight_locks", None)
+            if locks is None:
+                locks = {}
+                self._flight_locks = locks
+            lock = locks.get(key)
+            if lock is None:
+                lock = threading.Lock()
+                locks[key] = lock
+            return lock
+
+    def prune_disk_cache(self, *, max_age_days: int | None = None,
+                         max_files: int | None = None) -> dict:
+        """清过期/超量的磁盘缓存（启动预热时调用；也可手动跑）。
+
+        - 超过 ``max_age_days``（默认 14）的文件删除（离线降级只对最近数据有意义）；
+        - 剩余仍超过 ``max_files``（默认 1500）时按 mtime 最旧优先删；
+        - 原子写失败残留的 ``*.tmp`` 一并清掉。
+
+        返回 ``{"removed": n, "kept": m, "removed_bytes": b}``。
+        """
+        from kagent.config import settings
+
+        age_days = settings.cache_max_age_days if max_age_days is None else max_age_days
+        cap = settings.cache_max_files if max_files is None else max_files
+        now = time.time()
+        removed = 0
+        removed_bytes = 0
+        try:
+            cache_dir = Path(self.cache_dir)
+            if not cache_dir.exists():
+                return {"removed": 0, "kept": 0, "removed_bytes": 0}
+            files: list[tuple[float, int, Path]] = []
+            for p in cache_dir.glob("*.json"):
+                try:
+                    st = p.stat()
+                except OSError:
+                    continue
+                files.append((st.st_mtime, st.st_size, p))
+            # 1) 过期（只删 *.json；tmp 单独清）
+            keep: list[tuple[float, int, Path]] = []
+            for mtime, size, p in files:
+                if age_days and age_days > 0 and now - mtime > age_days * 86400:
+                    try:
+                        p.unlink()
+                        removed += 1
+                        removed_bytes += size
+                    except OSError:
+                        keep.append((mtime, size, p))
+                else:
+                    keep.append((mtime, size, p))
+            # 2) 容量上限：最旧的先删
+            if cap and cap > 0 and len(keep) > cap:
+                keep.sort(key=lambda x: x[0])
+                for mtime, size, p in keep[: len(keep) - cap]:
+                    try:
+                        p.unlink()
+                        removed += 1
+                        removed_bytes += size
+                    except OSError:
+                        pass
+                keep = keep[len(keep) - cap:]
+            for p in cache_dir.glob("*.tmp"):
+                try:
+                    p.unlink()
+                    removed += 1
+                except OSError:
+                    pass
+            return {"removed": removed, "kept": len(keep), "removed_bytes": removed_bytes}
+        except Exception as exc:  # noqa: BLE001 - 清理失败不能影响预热
+            from kagent.runtime import faults as _faults
+            _faults.record("silent.live.service.prune_disk_cache", exc, kind="degraded")
+            return {"removed": removed, "kept": 0, "removed_bytes": removed_bytes}
 
     # ---- 快照质量标记（D11-07）：跟着数据走，不跟着 service 实例走 ----
     def _mark_quality(self, value: Any, quality: str, reason: str = "") -> None:
@@ -617,19 +705,20 @@ class LiveMarketService:
 
     # ---- snapshot
     def _snap_ttl(self) -> int:
-        """快照 TTL 分时段（D7-15）：竞价/开盘验证 30s、盘中 45s、收盘 120s、盘后 300s。
+        """快照 TTL 分时段（D7-15）：竞价/开盘验证/盘中 30s、收盘 120s、盘后 300s。
 
         数据刷新频率跟「数据变化速度」对齐：验证窗口每分钟都在变，盘后快照
         不再变化。后台脉冲（pulse.poll_interval）按同样节奏驱动刷新。
+        TTL 常量统一在 ``cache_policy``，这里不再散落魔法数字。
         """
         phase = session_phase()[0]
         if phase in ("AUCTION", "OPEN_VERIFY"):
-            return 30
+            return _TTL.SNAPSHOT_LIVE
         if phase in ("INTRADAY_MONITOR", "T_WINDOW"):
-            return 30
+            return _TTL.SNAPSHOT_LIVE
         if phase == "CLOSE_JOURNAL":
-            return 120
-        return max(self.ttl_s, 300)
+            return _TTL.SNAPSHOT_CLOSE
+        return max(self.ttl_s, _TTL.SNAPSHOT_OFF)
 
     def invalidate_snapshot(self) -> None:
         """让内存快照失效，下次请求重建。
@@ -681,6 +770,10 @@ class LiveMarketService:
                 age = self._disk_age(key)
                 max_stale = 60 if session_phase()[0] not in ("IDLE", "CLOSE_JOURNAL") else 4 * 3600
                 if age <= max_stale:
+                    # 从磁盘恢复的旧快照必须显式标 stale：以前它带着落盘时的
+                    # quality="ok" 直接返回，消费方只能靠自己比对 collected_at。
+                    if isinstance(disk, dict):
+                        disk["stale"] = True
                     with self._lock:
                         self._mem[key] = (time.time(), disk)
                     self._refresh_bg()
@@ -694,7 +787,7 @@ class LiveMarketService:
         它有独立的 ``kind='etf'`` 标记，不进入 breadth / 涨停 / 结构统计，
         避免影响全 A 的宽度和五档模型。搜索端点按需合并，缓存 120 秒。
         """
-        return self.cached("search_etf_rows", 120, self._build_etf_rows)
+        return self.cached("search_etf_rows", _TTL.ETF, self._build_etf_rows)
 
     def _build_etf_rows(self) -> list[dict]:
         c = self.client()
@@ -1436,11 +1529,18 @@ class LiveMarketService:
         snap = self.market_snapshot()
         # D7-15：交易时段个股缓存收紧到 45s（止损/做 T 告警不能吃 5 分钟旧价）
         phase = session_phase()[0]
-        ttl = 45 if phase in ("AUCTION", "OPEN_VERIFY", "INTRADAY_MONITOR", "T_WINDOW") \
-            else max(self.ttl_s, 300)
-        return self.cached(key, ttl, lambda: self._build_stock(code, snap, chip_window))
+        ttl = _TTL.STOCK_LIVE if phase in (
+            "AUCTION", "OPEN_VERIFY", "INTRADAY_MONITOR", "T_WINDOW") \
+            else max(self.ttl_s, _TTL.SNAPSHOT_OFF)
+        return self.cached(key, ttl, lambda: self._build_stock(code, snap, chip_window, ttl))
 
-    def _build_stock(self, code: str, snap: dict, chip_window: int | None = None) -> dict:
+    def _build_stock(self, code: str, snap: dict, chip_window: int | None = None,
+                     ttl_s: int | None = None) -> dict:
+        from kagent.live.freshness import stamp
+
+        # 真正的抓取时刻（旧 data_quality.collected_at 写的是响应时的 now()，
+        # 缓存命中时看起来比数据本身新 45s/300s）。
+        observed_at = datetime.now().isoformat(timespec="seconds")
         c = self.client()
         mk = market_of(code)
         try:
@@ -1533,6 +1633,10 @@ class LiveMarketService:
                 pass
 
         flow_main = _f(flow.get("今日主力净流入"))
+        _missing = [name for name, ok in
+                    (("quote", info), ("kline", kl), ("intraday", tick)) if not ok]
+        _stock_quality = "ok" if not _missing else "degraded"
+        _stock_quality_reason = ("核心数据缺失：" + ",".join(_missing)) if _missing else ""
         return {
             "code": code,
             "market": {MARKET.SH: "SH", MARKET.SZ: "SZ", MARKET.BJ: "BJ"}[mk],
@@ -1577,18 +1681,27 @@ class LiveMarketService:
                 "industry": industry,
                 "sector_limit_ups": limit_ups,
             },
-            "data_quality": {"source": "opentdx", "quality": self.quality,
-                             "collected_at": datetime.now().isoformat(timespec="seconds")},
+            "data_quality": {"source": "opentdx", "quality": _stock_quality,
+                             "collected_at": observed_at},
+            "meta": dict(
+                stamp(observed_at=observed_at, ttl_s=ttl_s, finalized=False,
+                      stale=False, source="opentdx", quality=_stock_quality),
+                **({"quality_reason": _stock_quality_reason} if _stock_quality_reason else {}),
+            ),
         }
 
     # ---- 竞价 / 板块高开
     def auction(self, code: str) -> dict:
         """单只标的的集合竞价快照（9:15–9:25）。竞价时段 15s 刷新（D7-15）。"""
         code = bare_code(code)
-        ttl = 15 if session_phase()[0] == "AUCTION" else 120
-        return self.cached(f"auction_{code}", ttl, lambda: self._build_auction(code))
+        ttl = (_TTL.AUCTION_AUCTION if session_phase()[0] == "AUCTION"
+               else _TTL.AUCTION_OFF)
+        return self.cached(f"auction_{code}", ttl, lambda: self._build_auction(code, ttl))
 
-    def _build_auction(self, code: str) -> dict:
+    def _build_auction(self, code: str, ttl_s: int | None = None) -> dict:
+        from kagent.live.freshness import stamp
+
+        observed_at = datetime.now().isoformat(timespec="seconds")
         c = self.client()
         mk = market_of(code)
         raw = self._retry(lambda: c.stock_auction(mk, code), tries=3, delay=0.5,
@@ -1599,12 +1712,16 @@ class LiveMarketService:
             info = info[0] if isinstance(info, list) and info else (info or {})
         except Exception:  # noqa: BLE001
             info = {}
+        quality = "ok" if info else "degraded"
         return {"code": code, "name": str(info.get("name") or ""),
-                "pre_close": _round(_f(info.get("pre_close")), 2), "items": items}
+                "pre_close": _round(_f(info.get("pre_close")), 2), "items": items,
+                "meta": stamp(observed_at=observed_at, ttl_s=ttl_s, finalized=False,
+                              stale=False, source="opentdx", quality=quality)}
 
     def board_members(self, board_symbol: str, count: int = 500) -> list[dict]:
         """板块成分股原始行情（用于「高开家数」统计）。竞价时段 60s 刷新。"""
-        ttl = 60 if session_phase()[0] == "AUCTION" else 300
+        ttl = (_TTL.BOARD_AUCTION if session_phase()[0] == "AUCTION"
+               else _TTL.REFERENCE)
         return self.cached(
             f"board_members_{board_symbol}_{count}", ttl,
             lambda: self._retry(
@@ -1614,6 +1731,15 @@ class LiveMarketService:
 
     # ---- 预热
     def warm(self) -> None:
+        # 先治理磁盘缓存：防止 data/cache/live 无限膨胀（约 127MB / 2,339 文件）。
+        try:
+            stats = self.prune_disk_cache()
+            if stats.get("removed"):
+                log.info("[cache] 启动清理：删除 %s 个缓存文件（%s bytes）",
+                         stats["removed"], stats.get("removed_bytes", 0))
+        except Exception as exc:  # noqa: BLE001 - 清理失败不影响预热
+            from kagent.runtime import faults as _faults
+            _faults.record("silent.live.service.warm.prune", exc, kind="degraded")
         try:
             self.market_snapshot()
         except Exception as exc:  # noqa: BLE001

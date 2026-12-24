@@ -225,6 +225,13 @@ async def lifespan(app: FastAPI):
     yield
 
     # 关闭
+    try:
+        from kagent.data import tdxview_bridge
+
+        tdxview_bridge.close_data_service()
+    except Exception as exc:  # noqa: BLE001 - 收尾失败不影响主进程退出
+        from kagent.runtime import faults as _faults
+        _faults.record("silent.api.app.tdxview_close", exc, kind="degraded")
     _iv_shutdown()
     await scheduler.stop()
     _scheduler_instance = None

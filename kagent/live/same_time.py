@@ -101,30 +101,51 @@ def compute(as_of: str, current_amount_yi: float | None,
     if minute > LATEST_MINUTE:
         minute = LATEST_MINUTE
         out["minute"] = minute
-    d = Path(intraday_dir) if intraday_dir else INTRADAY_DIR
-    if not d.exists():
-        out["reason"] = f"无分钟成交目录：{d}"
-        return out
-    files: list[tuple[str, Path]] = []
-    for p in d.glob("*.parquet"):
-        stem = p.stem
-        if len(stem) == 10 and stem < str(as_of)[:10]:
-            files.append((stem, p))
-    files.sort(reverse=True)
-    files = files[:max(1, int(prior_days))]
-    if len(files) < MIN_PRIOR_DAYS:
-        out["reason"] = f"历史分钟文件不足（需≥{MIN_PRIOR_DAYS}，实际 {len(files)}）"
-        return out
     vals: list[float] = []
     days: list[str] = []
-    for stem, p in files:
-        try:
-            v = _cum_at(_curve(p), minute)
-        except Exception:  # noqa: BLE001 - 单日损坏不拖垮其余
-            continue
-        if v > 0:
-            vals.append(v)
-            days.append(stem)
+    from kagent.data import intraday_store
+
+    if intraday_dir is None and not intraday_store.legacy_mode():
+        # 2026-12-24：生产默认从 canonical md.intraday_minute 聚合每日分钟成交额。
+        prior = intraday_store.available_days(before=str(as_of)[:10])[-max(1, int(prior_days)):]
+        if len(prior) < MIN_PRIOR_DAYS:
+            out["reason"] = f"历史分钟文件不足（需≥{MIN_PRIOR_DAYS}，实际 {len(prior)}）"
+            return out
+        for stem in prior:
+            try:
+                v = _cum_at(intraday_store.day_amount_curve(stem), minute)
+            except Exception as exc:  # noqa: BLE001 - 单日损坏不拖垮其余
+                from kagent.runtime import faults as _faults
+                _faults.record('silent.live.same_time.canonical', exc, kind="degraded")
+                continue
+            if v > 0:
+                vals.append(v)
+                days.append(stem)
+    else:
+        d = Path(intraday_dir) if intraday_dir else INTRADAY_DIR
+        if not d.exists():
+            out["reason"] = f"无分钟成交目录：{d}"
+            return out
+        files: list[tuple[str, Path]] = []
+        for p in d.glob("*.parquet"):
+            stem = p.stem
+            if len(stem) == 10 and stem < str(as_of)[:10]:
+                files.append((stem, p))
+        files.sort(reverse=True)
+        files = files[:max(1, int(prior_days))]
+        if len(files) < MIN_PRIOR_DAYS:
+            out["reason"] = f"历史分钟文件不足（需≥{MIN_PRIOR_DAYS}，实际 {len(files)}）"
+            return out
+        for stem, p in files:
+            try:
+                v = _cum_at(_curve(p), minute)
+            except Exception as exc:    # noqa: BLE001 - 单日损坏不拖垮其余
+                from kagent.runtime import faults as _faults
+                _faults.record('silent.live.same_time:123', exc, kind="degraded")
+                continue
+            if v > 0:
+                vals.append(v)
+                days.append(stem)
     if len(vals) < MIN_PRIOR_DAYS:
         out["reason"] = f"可用的同时点历史值不足（需≥{MIN_PRIOR_DAYS}，实际 {len(vals)}）"
         out["days"] = days

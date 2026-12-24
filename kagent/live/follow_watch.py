@@ -266,12 +266,12 @@ def _intraday_quality(date: str, lu_rows: list[dict]) -> dict[str, dict]:
     炸板召回 79.6%）。所以有则展示、无则留空，不编造。
     """
     try:
-        import pandas as pd
+        from kagent.data import intraday_store
 
-        path = data_root() / "intraday" / f"{date}.parquet"
-        if not path.exists():
+        raw = intraday_store.load_day_frame(
+            date, columns=["time", "price", "symbol_key"])
+        if raw is None or raw.empty:
             return {}
-        raw = pd.read_parquet(path, columns=["time", "price", "symbol_key"])
         raw["code"] = raw["symbol_key"].astype(str).str.split(".").str[-1].str.zfill(6)
         codes = {r["code"] for r in lu_rows}
         sub = raw[raw["code"].isin(codes)]

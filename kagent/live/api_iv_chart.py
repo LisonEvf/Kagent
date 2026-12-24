@@ -37,6 +37,8 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query
 
+from kagent.live import cache_policy as _TTL
+
 log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v2/iv", tags=["iv-channel"])
@@ -97,6 +99,9 @@ def iv_chart(
 
     target = day or date.today().strftime("%Y-%m-%d")
     is_today = target == date.today().strftime("%Y-%m-%d")
+    from kagent.live.freshness import now_iso, stamp
+
+    built_at = now_iso()
 
     # 缓存：单票单日单周期结果。当日 12s（要新鲜），历史 10 分钟（不会变）。
     # 键里带 ``day or today``：请求「今天」与显式请求「12-11」可能拿到同一批
@@ -105,7 +110,7 @@ def iv_chart(
     now = time.time()
     with _CHART_LOCK:
         hit = _CHART_CACHE.get(ck)
-        if hit and now - hit[0] < (12.0 if is_today else 600.0) \
+        if hit and now - hit[0] < (_TTL.CHART_TODAY if is_today else _TTL.CHART_HISTORY) \
                 and hit[1].get("day") == target:
             return hit[1]
 
@@ -119,6 +124,10 @@ def iv_chart(
         "chips": None,
         "iv_marks": [],
         "quality": "ok",
+        "ohlc_quality": "CLOSE_ONLY",
+        "meta": stamp(observed_at=built_at, ttl_s=_TTL.CHART_TODAY if is_today else None,
+                      finalized=not is_today, stale=False, source="local",
+                      quality="ok", units={"price": "CNY", "volume": "lot"}),
     }
 
     if _valid_code6(code) is None:
@@ -126,6 +135,7 @@ def iv_chart(
         # 前端 Math.min(...bars) 栈溢出崩溃）。
         payload["quality"] = "missing"
         payload["source"] = "local:invalid-code"
+        payload["meta"].update(quality="missing", source="local")
         return payload
 
     if is_today:
@@ -135,6 +145,7 @@ def iv_chart(
 
     payload["quality"] = quality
     payload["source"] = src
+    payload["meta"].update(quality=quality, source=str(src).split(":")[0] or "local")
     # ⚠️ 规则标注必须用**实际取到行情的那一天**，不能用请求日。
     #
     # 2026-12-12（周六）实测：请求 day=今天 → `_load_today` 回退到上一交易日
@@ -257,26 +268,17 @@ def _load_history(code: str, day: str) -> tuple[list[dict], str, str]:
         # 不是 6 位代码就不读全市场文件。否则 'sh' / '0' 的 suffix 回退会把
         # 1.3M 行全喂给 _aggregate → 前端 Math.min(...bars) 栈溢出（已复现）。
         return [], "missing", "local:invalid-code"
-    p = _data_root() / "intraday" / f"{day}.parquet"
-    if not p.exists():
-        return [], "missing", f"local:{p.name}"
+    # 历史分钟唯一源：tdxview canonical + DataService（旧 data/intraday 已退役）。
     try:
-        import pyarrow.parquet as pq
+        from kagent.data import tdxview_bridge as _tv
 
-        key = _market_key(code)
-        t = pq.read_table(p, columns=["symbol_key", "time", "price", "vol", "avg"])
-        df = t.to_pandas()
-        sub = df[df["symbol_key"].astype(str) == key]
-        if sub.empty:
-            # 兼容裸代码写法/前缀没排对时：只接**唯一**匹配，绝不把多只票拼在一起。
-            matched = df[df["symbol_key"].astype(str).str.endswith("." + bare)]
-            if matched["symbol_key"].astype(str).nunique() == 1:
-                sub = matched
-    except Exception as exc:  # noqa: BLE001
-        log.warning("[iv] 读历史分时失败 %s %s：%s", code, day, exc)
-        return [], "degraded", "local:error"
-    rows = _norm_rows(sub.to_dict("records"))
-    return rows, ("ok" if rows else "missing"), "local"
+        rows = _tv.load_day_minutes(code, day)
+    except Exception as exc:  # noqa: BLE001 - 迁入数据源失败绝不能影响本地历史读取
+        log.info("[iv] tdxview 历史分钟不可用 %s %s：%s", code, day, exc)
+        rows = None
+    if rows:
+        return rows, "ok", "tdxview:md.intraday_minute"
+    return [], "missing", "local:missing"
 
 
 def _fetch_live_intraday(code: str) -> list[dict]:
@@ -300,10 +302,9 @@ def _fetch_live_intraday(code: str) -> list[dict]:
 
 def _previous_history_day(code: str, today: str) -> tuple[str, list[dict]]:
     """最近一个"有这只票分时"的历史交易日（不含今天）。"""
-    root = _data_root() / "intraday"
-    if not root.exists():
-        return "", []
-    days = sorted((p.stem for p in root.glob("*.parquet") if p.stem < today), reverse=True)
+    from kagent.data import intraday_store
+
+    days = list(reversed(intraday_store.available_days(before=today)))
     for d in days[:8]:                      # 最多往回找 8 个交易日
         rows, _q, _src = _load_history(code, d)
         if rows:
@@ -337,21 +338,24 @@ def _load_today(code: str) -> tuple[list[dict], str, str]:
 
 
 # ───────────────────────── 聚合 ─────────────────────────
-def _aggregate(rows: list[dict], period: int) -> list[dict]:
-    """把 1 分钟原始行聚合成 N 分钟 K 线（价格用累计均价差分，不用末笔）。"""
-    if period == 1:
-        return [
-            {
-                "t": r["t"],
-                "o": r["price"],
-                "h": r["price"],
-                "l": r["price"],
-                "c": r["price"],
-                "v": r["vol"],
-                "avg": r["avg"],
-            }
-            for r in rows
-        ]
+def _bucket_end_label(start_idx: int, period: int) -> str:
+    """桶结束的墙钟标签（上午止于 11:30、下午止于 15:00）。
+
+    与仓库/上游的 60m 桶边界一致：09:30–10:30 的桶叫 10:30，而不是块首 09:30；
+    但 Kagent 前端沿用 ``t`` 为块首，这里只把结束时刻放进 ``bucket_end``，
+    不改 ``t`` 的旧语义（``_iv_marks`` 按 ``t`` 定位）。
+    """
+    if start_idx < 120:
+        minutes = 9 * 60 + 30 + start_idx + period
+        minutes = min(minutes, 11 * 60 + 30)
+    else:
+        minutes = 13 * 60 + (start_idx - 120) + period
+        minutes = min(minutes, 15 * 60)
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+
+def _aggregate_legacy(rows: list[dict], period: int) -> list[dict]:
+    """非标准分钟标签的兜底：仍按行序切块（保留旧行为）。"""
     out: list[dict] = []
     for i in range(0, len(rows), period):
         chunk = rows[i : i + period]
@@ -365,8 +369,83 @@ def _aggregate(rows: list[dict], period: int) -> list[dict]:
             "l": min(prices),
             "c": prices[-1],
             "v": sum(c["vol"] for c in chunk),
+            "avg": chunk[-1]["avg"],
+            "bucket_start": chunk[0]["t"],
+            "bar_count": len(chunk),
+            "ohlc_quality": "CLOSE_ONLY",
+        })
+    return out
+
+
+def _aggregate(rows: list[dict], period: int) -> list[dict]:
+    """把 1 分钟原始行聚合成 N 分钟 K 线。
+
+    - **按交易时段锚定的桶**：``09:30→0, 11:29→119, 13:00→120, 14:59→239``
+      （复用 ``scanner_core.bars.minute_index``），桶 = ``idx//period``。
+      旧实现按 ``range(0, len(rows), period)`` 按行号切——缺行/半日会让整个
+      上午的桶错位（10:33 的第一行会被当成 10:30 的桶首）。
+    - ``t`` 仍是**块首**标签（兼容前端与 ``_iv_marks`` 的定位）；另给
+      ``bucket_start/bucket_end/bar_count/ohlc_quality``。
+    - ``h/l`` 是块内分钟末笔价的极值（没有分钟内高低点），所以统一标
+      ``ohlc_quality="CLOSE_ONLY"``，不冒充真实 OHLC。
+    """
+    try:
+        from kagent.scanner_core.bars import index_to_label, minute_index
+    except ImportError:
+        return _aggregate_legacy(rows, period)
+
+    if period == 1:
+        out: list[dict] = []
+        for r in rows:
+            try:
+                idx = minute_index(str(r.get("t") or ""))
+            except (ValueError, TypeError):
+                return _aggregate_legacy(rows, period)
+            out.append({
+                "t": r["t"],
+                "o": r["price"],
+                "h": r["price"],
+                "l": r["price"],
+                "c": r["price"],
+                "v": r["vol"],
+                "avg": r["avg"],
+                "bucket_start": r["t"],
+                "bucket_end": _bucket_end_label(idx, 1),
+                "bar_count": 1,
+                "ohlc_quality": "CLOSE_ONLY",
+            })
+        return out
+    try:
+        keyed: list[tuple[int, dict]] = []
+        for r in rows:
+            keyed.append((minute_index(str(r.get("t") or "")), r))
+    except (ValueError, TypeError):
+        return _aggregate_legacy(rows, period)
+
+    buckets: dict[int, list[dict]] = {}
+    for idx, r in keyed:
+        buckets.setdefault(idx // period, []).append(r)
+
+    out: list[dict] = []
+    for bucket_idx in sorted(buckets):
+        chunk = buckets[bucket_idx]
+        prices = [c["price"] for c in chunk if c["price"] is not None]
+        if not prices:
+            continue
+        start_idx = bucket_idx * period
+        out.append({
+            "t": index_to_label(start_idx),
+            "o": prices[0],
+            "h": max(prices),
+            "l": min(prices),
+            "c": prices[-1],
+            "v": sum(c["vol"] for c in chunk),
             # 区间末端累计均价（口径与数仓一致）
             "avg": chunk[-1]["avg"],
+            "bucket_start": index_to_label(start_idx),
+            "bucket_end": _bucket_end_label(start_idx, period),
+            "bar_count": len(chunk),
+            "ohlc_quality": "CLOSE_ONLY",
         })
     return out
 
@@ -533,10 +612,11 @@ def _strlist(v) -> list[str]:
 @router.get("/chart/{code}/days")
 def iv_chart_days(code: str, limit: int = Query(default=30, ge=1, le=250)) -> dict:
     """该标的**有本地分时**的最近 N 个交易日（前端日期选择器用）。"""
-    root = _data_root() / "intraday"
-    if not root.exists():
+    from kagent.data import intraday_store
+
+    all_days = intraday_store.available_days()
+    if not all_days:
         return {"code": code, "days": [], "n": 0, "note": "本地无分时目录"}
-    all_days = sorted(p.stem for p in root.glob("*.parquet"))
     days = all_days[-limit:]
     return {
         "code": code,
@@ -571,8 +651,9 @@ def iv_vol_structure(
 
     target = day
     if not target:
-        root = _data_root() / "intraday"
-        days = sorted(p.stem for p in root.glob("*.parquet"))
+        from kagent.data import intraday_store
+
+        days = intraday_store.available_days()
         if not days:
             return vs.build_volume_structure(
                 code, date.today().strftime("%Y-%m-%d"), [],
@@ -652,15 +733,23 @@ def iv_bars_page(
     if period not in PERIODS:
         raise HTTPException(status_code=400, detail=f"period 必须是 {PERIODS} 之一")
 
-    days = sorted(
-        (p.stem for p in (_data_root() / "intraday").glob("*.parquet")),
-        reverse=True,
-    )
+    from kagent.data import intraday_store
+
+    days = list(reversed(intraday_store.available_days()))
     if not days:
-        return {"bars": [], "has_more": False, "next_before": None, "prev_day": None}
+        from kagent.live.freshness import now_iso, stamp
+
+        return {"bars": [], "has_more": False, "next_before": None, "prev_day": None,
+                "ohlc_quality": "CLOSE_ONLY",
+                "meta": stamp(ttl_s=None, finalized=False, stale=False,
+                              source="local", quality="missing",
+                              units={"price": "CNY", "volume": "lot"})}
 
     target = day or days[0]
     today = date.today().strftime("%Y-%m-%d")
+    from kagent.live.freshness import now_iso, stamp
+
+    built_at = now_iso()
 
     def _bars_of(d: str) -> list[dict]:
         rows, _q, _s = (_load_today(code) if d == today else _load_history(code, d))
@@ -707,6 +796,7 @@ def iv_bars_page(
             next_day = earlier_days[0]
             next_before = None      # 该日从尾部开始
 
+    _quality = "ok" if page else "missing"
     return {
         "code": code,
         "day": target,
@@ -719,7 +809,13 @@ def iv_bars_page(
         "stop_reason": None if has_more else "no-earlier-data",
         "earliest": days[-1] if days else None,
         "prev_day": next_day if next_day and next_day != target else None,
-        "quality": "ok" if page else "missing",
+        "quality": _quality,
+        "ohlc_quality": "CLOSE_ONLY",
+        "meta": stamp(observed_at=built_at,
+                      ttl_s=_TTL.CHART_TODAY if target == today else None,
+                      finalized=target != today, stale=False, source="local",
+                      quality=_quality,
+                      units={"price": "CNY", "volume": "lot"}),
     }
 
 

@@ -927,6 +927,44 @@ def test_api_bootstrap_shape(client: TestClient):
     assert sum(1 for n in tl if n.get("state") == "now") <= 1   # 至多一个「此刻」
 
 
+def test_api_market_and_bootstrap_have_unified_freshness_meta(client: TestClient):
+    """2026-12-24：/market 与 /bootstrap 的 meta 统一带新鲜度字段。"""
+    fields = ("request_id", "server_time", "observed_at", "expires_at",
+              "finalized", "stale", "source", "quality")
+    for path in ("/api/v2/market", "/api/v2/bootstrap"):
+        meta = client.get(path).json()["meta"]
+        for f in fields:
+            assert f in meta, f"{path} meta 缺 {f}"
+        assert meta["finalized"] is False
+        assert meta["stale"] is False
+        assert str(meta["request_id"]).startswith("req-")
+        # observed_at 是快照真实抓取时刻，不是 generated_at / now()
+        assert meta["observed_at"] == meta.get("collected_at")
+
+
+def test_api_tick_has_freshness_meta(client: TestClient):
+    class _Fast:
+        quality = "ok"
+
+        def latest(self):
+            return {"t": "10:00:00", "ts": "2026-11-27T10:00:00", "seq": 3,
+                    "quality": "ok", "error": "", "interval_s": 1.0,
+                    "effective_s": 1.0, "indexes": []}
+
+    import kagent.live.api as _api
+
+    old, _api._fast = _api._fast, _Fast()
+    try:
+        body = client.get("/api/v2/tick").json()
+    finally:
+        _api._fast = old
+    meta = body["meta"]
+    assert meta["observed_at"] == "2026-11-27T10:00:00"
+    assert meta["finalized"] is False and meta["stale"] is False
+    assert meta["expires_at"].startswith("2026-11-27T10:00:01")
+    assert meta["request_id"].startswith("req-")
+
+
 def test_api_judgements_lite(client: TestClient):
     r = client.get("/api/v2/judgements")
     assert r.status_code == 200

@@ -301,30 +301,21 @@ class ScannerBackend:
         return self._hist_cache[hday]
 
     def _load_history(self, hday: str, *, exclude_today: bool = True) -> dict:
-        """读近 N 个交易日分时（分时目录与回补同源，见 :func:`kagent.paths.intraday_dir`）。"""
-        root = paths.intraday_dir()
-        if not root.exists():
-            return {}
-        files = sorted(root.glob("*.parquet"))[-self.history_days * 2:]
-        out = {}
-        for f in files:
-            d = f.stem
-            # 铁律 B2：**只能用 hday 之前的数据**。原实现只排除了「当天」，
-            # 回补/重跑后目录里会出现 hday 之后的文件，会被当成基线样本——
-            # 这是典型的未来函数，必须按字符串比较整段截断。
-            if d >= hday:
-                continue
-            try:
-                import pyarrow.parquet as pq
+        """读近 N 个交易日分时（2026-12-24 起走 intraday_store → tdxview DataService）。"""
+        from kagent.data import intraday_store
 
-                rows = pq.read_table(
-                    f, columns=["symbol_key", "time", "price", "vol", "avg"]
-                ).to_pylist()
+        # 铁律 B2：只用 hday 之前的数据（available_days(before=...) 严格小于）。
+        days = intraday_store.available_days(before=hday)[-self.history_days:]
+        out = {}
+        for d in days:
+            try:
+                rows = intraday_store.load_day_rows(d) or []
             except Exception as exc:  # noqa: BLE001
                 from kagent.runtime import faults as _faults
                 _faults.record('silent.scanner_core.iv_backend:323', exc, kind="degraded")
                 continue
-            out[d] = build_day_bars(rows)
+            if rows:
+                out[d] = build_day_bars(rows)
         return dict(sorted(out.items())[-self.history_days:])
 
     def _load_context(self, hday: str) -> dict[str, ContextState]:

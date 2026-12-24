@@ -19,7 +19,6 @@
 
 from __future__ import annotations
 
-import os
 import threading
 from datetime import date
 
@@ -64,28 +63,14 @@ def _bare(sym: str) -> str:
 
 
 def _ensure_client():
-    """单例客户端（进程内一条连接）。
-
-    参考 ``kagent/data/adapter.py`` 的做法：``TdxClient()`` 后显式 ``connect()``。
-    """
+    """单例客户端（进程内一条连接）——走统一 gateway 的 ``iv-backfill`` 车道。"""
     global _client
     with _lock:
         if _client is not None:
             return _client
-        import opentdx
+        from kagent.data.gateway import get_pool
 
-        host = os.environ.get("OPENTDX_HOST")
-        port = os.environ.get("OPENTDX_PORT")
-        if host and port:
-            _client = opentdx.TdxClient(host=host, port=int(port))
-        else:
-            _client = opentdx.TdxClient()
-        if hasattr(_client, "connect"):
-            try:
-                _client.connect()
-            except Exception as exc:  # noqa: BLE001 - 惰性连接也算可用
-                from kagent.runtime import faults as _faults
-                _faults.record('silent.ivchannel.datasource:83', exc, kind="degraded")
+        _client = get_pool("iv-backfill", size=1)
         return _client
 
 
@@ -151,10 +136,11 @@ def close() -> None:
     """释放连接（进程退出时调用）。"""
     global _client
     with _lock:
-        c, _client = _client, None
+        _client = None
     try:
-        if c is not None and hasattr(c, "close"):
-            c.close()
+        from kagent.data.gateway import release_pool
+
+        release_pool("iv-backfill")
     except Exception as exc:  # noqa: BLE001
         from kagent.runtime import faults as _faults
         _faults.record('silent.ivchannel.datasource:156', exc, kind="degraded")

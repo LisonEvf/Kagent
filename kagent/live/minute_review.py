@@ -75,12 +75,6 @@ def _archive_path(date: str) -> Path:
     return paths.data_root() / "memory" / "daily" / f"{date}.json"
 
 
-def _intraday_path(date: str) -> Path:
-    from kagent import paths
-
-    return paths.intraday_dir() / f"{date}.parquet"
-
-
 def _load_json(p: Path) -> dict | None:
     try:
         if p.exists():
@@ -161,13 +155,12 @@ def _state_from_same_day_snapshot(snap: dict) -> dict:
 
 def _last_price_from_intraday(day: str) -> dict[str, float]:
     """某日全市场最后一分钟价 → ``{6位代码: price}``。用于没有快照时推前收。"""
-    p = _intraday_path(day)
-    if not p.exists():
-        return {}
-    try:
-        import pandas as pd
+    from kagent.data import intraday_store
 
-        df = pd.read_parquet(p, columns=["symbol_key", "time", "price"])
+    try:
+        df = intraday_store.load_day_frame(day, columns=["symbol_key", "time", "price"])
+        if df is None or df.empty:
+            return {}
         df = df.dropna(subset=["price"])
         df["_dk"] = df["symbol_key"].astype(str).str.rsplit(".", n=1).str[-1]
         df = df.sort_values(["_dk", "time"], kind="stable")
@@ -479,10 +472,11 @@ def _resolve_themes(date: str, snap: dict | None = None,
 def _load_intraday(date: str):
     import pandas as pd
 
-    p = _intraday_path(date)
-    if not p.exists():
+    from kagent.data import intraday_store
+
+    df = intraday_store.load_day_frame(date, columns=["symbol_key", "time", "price", "vol"])
+    if df is None or df.empty:
         return None
-    df = pd.read_parquet(p, columns=["symbol_key", "time", "price", "vol"])
     df = df.dropna(subset=["price"])
     df["code"] = df["symbol_key"].astype(str).str.rsplit(".", n=1).str[-1].str.zfill(6)
     # time 可能是 datetime.time；统一 HH:MM

@@ -256,6 +256,38 @@ def _baseline_from_mats(mats: list[np.ndarray], dates: list[str],
 @lru_cache(maxsize=64)
 def _load_same_time_baseline_cached(code: str, day: str, window: int,
                                     lookback: int, root_key: str) -> dict:
+    nb = TOTAL_MINUTES // window
+    mats: list[np.ndarray] = []
+    dates: list[str] = []
+    if root_key == "tdxview":
+        # 2026-12-24：生产默认逐只从 canonical md.intraday_minute 取（按日、按票）。
+        from kagent.data import intraday_store
+
+        for stem in intraday_store.available_days(before=day)[-lookback:]:
+            try:
+                df = intraday_store.load_symbol_day_frame(
+                    code, stem, columns=["symbol_key", "time", "vol"])
+            except Exception as exc:  # noqa: BLE001
+                from kagent.runtime import faults as _faults
+                _faults.record("silent.live.volume_structure.baseline", exc, kind="degraded")
+                continue
+            if df is None or df.empty:
+                continue
+            arr = np.zeros(TOTAL_MINUTES, dtype=np.float64)
+            for t, v in zip(df["time"].tolist(), df["vol"].tolist()):
+                try:
+                    i = minute_index(t)
+                except (ValueError, TypeError, KeyError):
+                    continue
+                x = _f(v)
+                if math.isfinite(x) and x > 0:
+                    arr[i] = x
+            if arr.sum() <= 0:
+                continue
+            mats.append(arr.reshape(nb, window).sum(axis=1))
+            dates.append(stem)
+        return _baseline_from_mats(mats, dates, lookback, window)
+
     root = Path(root_key)
     if not root.exists():
         return _baseline_from_mats([], [], lookback, window)
@@ -266,9 +298,6 @@ def _load_same_time_baseline_cached(code: str, day: str, window: int,
 
     key = _warehouse_key(code)
     files = sorted(p for p in root.glob("*.parquet") if p.stem < day)[-lookback:]
-    mats: list[np.ndarray] = []
-    dates: list[str] = []
-    nb = TOTAL_MINUTES // window
     for p in files:
         try:
             tbl = pq.read_table(
@@ -297,18 +326,22 @@ def _load_same_time_baseline_cached(code: str, day: str, window: int,
     return _baseline_from_mats(mats, dates, lookback, window)
 
 
-def load_same_time_baseline(code: str, day: str, *,
+def load_same_time_baseline(code: str, day: str, *, 
                             window: int = WINDOW_MINUTES,
                             lookback: int = LOOKBACK_DAYS) -> dict:
     """读本地分钟线，建该股分析日之前的「同时点」量能基线。
 
     只读 ``day`` 之前的交易日（字符串严格小于 day），不碰当天/之后的文件。
     """
+    import os
+
     from kagent import paths
+
+    root_key = str(paths.intraday_dir()) if os.environ.get("IV_INTRADAY_DIR") else "tdxview"
 
     return _load_same_time_baseline_cached(
         str(code), str(day), int(window), int(lookback),
-        str(paths.intraday_dir()),
+        root_key,
     )
 
 
