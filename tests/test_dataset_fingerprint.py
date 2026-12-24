@@ -71,5 +71,7 @@ def test_repo_meta_trading_days_matches_actual():
     ds = hd.load(ROOT / "data" / "history")
     m = ds.meta
     if "trading_days" in m:
-        assert m["trading_days"] == len(ds.trading_days) == 325
+        # 不写死天数（数据更新后会变）；只要求 meta 与实际 K 线同源。
+        assert m["trading_days"] == len(ds.trading_days) >= 250
         assert m.get("first") == ds.trading_days[0]
+        assert m.get("last") == ds.trading_days[-1]

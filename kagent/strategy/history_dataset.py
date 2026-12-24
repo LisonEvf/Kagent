@@ -2,7 +2,9 @@
 
 ## 分工
 
-- `scripts/build_history_dataset.py`：从 opentdx **抓**原始日 K 落盘；
+- `scripts/build_history_dataset.py`：构建原始日 K 落盘（2026-12-24 起默认 **tdxview
+  canonical 仓库** `data/warehouse/2026_12_parquet` 的 `md.bar` → 725 天 qfq 日线 +
+  旧数据集 12-21..12-23 尾部；`--source opentdx` 仍保留为回退/对照）；
 - 本模块：把落盘的日 K **重建**成 `backtest.run_backtest(days)` 能吃的结构。
 
 关键原则：**breadth / 涨停数 / 连板高度全部从原始日 K 现算**，而不是另存一份派生指标。
@@ -43,6 +45,28 @@ DEFAULT_DIR = data_root() / "history"
 MAX_BOARDS = 20
 
 
+def _is_empty_bar(bar: dict) -> bool:
+    """是否空 bar（成交量为 0 / 成交额为 0）。
+
+    2026-12-15 08:50 开盘前抓到的历史数据集里，5,582/5,585 个文件的最后一根
+    当日 bar 是 ``v=0, amount=0, o=h=l=c`` 的占位值；它没有成交、不是一天的有效
+    K 线，进入 breadth / 涨停统计会凭空多出一整天的「平盘样本」。
+
+    只剔除**显式**为零/负的字段；老夹具里没有 ``v``/``amount`` 的极简 bar 保持
+    原样（见 ``test_dataset_fingerprint``），避免把「缺字段」误当「零成交」。
+    """
+    for key in ("v", "amount"):
+        raw = bar.get(key)
+        if raw is None:
+            continue
+        try:
+            if float(raw) <= 0:
+                return True
+        except (TypeError, ValueError):
+            continue
+    return False
+
+
 @dataclass
 class Dataset:
     """一份加载进内存的历史数据集。"""
@@ -63,6 +87,9 @@ class Dataset:
     #: 数据集目录。设了且存在 ``board_kline.json`` 时，persistence 用官方概念指数
     #: 历史（与 live 的官方板块指数日 K 同源），否则回退到旧等权成员代理。
     source_dir: str = ""
+    #: 载入时剔除的空 bar 统计（``v<=0`` / ``amount<=0``，常见于开盘前抓到的当日占位 bar）。
+    #: ``{"count": int, "by_date": {date: n}}``；没有此类记录时为空。
+    data_quality: dict = field(default_factory=dict)
 
     def dates_of(self, code: str) -> list[str]:
         """该股的日期数组（惰性缓存，避免在循环里反复重建）。"""
@@ -168,6 +195,7 @@ def load(data_dir: Path | str | None = None) -> Dataset:
             f"先运行：python -m scripts.build_history_dataset --days 250 --with-boards")
 
     klines: dict[str, list[dict]] = {}
+    dropped_empty: dict[str, int] = {}
     for p in sorted(kdir.glob("*.jsonl")):
         rows = []
         try:
@@ -177,9 +205,14 @@ def load(data_dir: Path | str | None = None) -> Dataset:
                     if not line:
                         continue
                     try:
-                        rows.append(json.loads(line))
+                        bar = json.loads(line)
                     except json.JSONDecodeError:
                         continue
+                    if _is_empty_bar(bar):
+                        d = str(bar.get("d") or "")
+                        dropped_empty[d] = dropped_empty.get(d, 0) + 1
+                        continue
+                    rows.append(bar)
         except OSError:
             continue
         if rows:
@@ -224,7 +257,11 @@ def load(data_dir: Path | str | None = None) -> Dataset:
 
     return Dataset(klines=klines, boards=boards, names=names, meta=meta,
                    shares=shares, fingerprint=fingerprint(base),
-                   source_dir=str(base.resolve()))
+                   source_dir=str(base.resolve()),
+                   data_quality={
+                       "zero_volume_bars_dropped": sum(dropped_empty.values()),
+                       "zero_volume_days": dropped_empty,
+                   })
 
 
 def fingerprint(data_dir: Path | str | None = None) -> str:
@@ -747,12 +784,27 @@ def build_days(ds: Dataset, *, start: str = "", end: str = "",
 def describe(ds: Dataset) -> dict:
     """数据集自检摘要（给 CLI 与文档用）。"""
     days = ds.trading_days
+    stale_days = None
+    if days:
+        try:
+            from datetime import date
+
+            from kagent.data.calendar import prev_trading_day, trading_days_between
+
+            ref = prev_trading_day(date.today())
+            stale_days = 0 if days[-1] >= ref else max(
+                0, trading_days_between(days[-1], ref) - 1)
+        except Exception:  # noqa: BLE001 - 日历缺失只影响提示，不影响数据
+            stale_days = None
     return {
         "meta": ds.meta,
         "stocks": len(ds.klines),
         "trading_days": len(days),
         "first": days[0] if days else "",
         "last": days[-1] if days else "",
+        # 数据集落后最近一个已收盘交易日的交易日数（0 = 最新；None = 无法判断）
+        "stale_trading_days": stale_days,
+        "data_quality": ds.data_quality,
         "avg_bars": round(sum(len(v) for v in ds.klines.values()) / max(len(ds.klines), 1), 1),
         "with_boards": bool(ds.boards),
         "stocks_without_bars": 0,

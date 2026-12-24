@@ -5,7 +5,8 @@
 回测引擎 `strategy/backtest.py` 早就写好了，但**没有数据可喂**——它能证明
 "回测机制是通的"，却证明不了"参数是好的"。本脚本补齐前半段：
 
-    opentdx 全 A 日 K  →  本地数据集(JSONL)  →  breadth/因子重建  →  run_backtest(days)
+    tdxview canonical `md.bar`（默认）  →  本地数据集(JSONL)  →  breadth/因子重建  →  run_backtest(days)
+    （`--source opentdx` 仍可用：旧直连抓取路径）
 
 ## 抓什么
 
@@ -28,7 +29,12 @@
 
     python -m scripts.build_history_dataset --days 120
     python -m scripts.build_history_dataset --days 250 --with-boards
+    python -m scripts.build_history_dataset --source tdxview --days 725
     python -m scripts.build_history_dataset --days 60 --limit 500   # 冒烟测试
+
+2026-12-24：`--source auto`（默认）有 tdxview canonical 仓库时优先用 `md.bar`（qfq 价格、
+原始成交量）；仓库未覆盖的尾部日期沿用旧 `data/history` 的日线。canonical 的 `board_member`
+视图未落地，`--with-boards` 在 tdxview 模式下沿用已有 `boards.json`，不联网抓板块。
 
 **边界**：只读行情，不下单；`opentdx` 有窗口限流，因此逐只串行 + 退避重试。
 """
@@ -95,9 +101,21 @@ def _bar(dt, o, h, lo, c, v, amount) -> dict | None:
                "v": float(v), "amount": float(amount)}
     except (TypeError, ValueError):
         return None
+    # 开盘前抓当日 K 线会得到 v=0, amount=0 的占位 bar（2026-12-15 08:50 那次
+    # 抓到 5,582/5,585 只全市场都是这种）。空 bar 没有成交、不是有效交易日，
+    # 不进数据集；读侧 ``history_dataset.load`` 也会再兜底。
+    if row["v"] <= 0 or row["amount"] <= 0:
+        return None
     if not day or row["c"] <= 0 or row["l"] <= 0 or row["h"] < row["l"]:
         return None
     return row
+
+
+def _build_from_tdxview(args) -> None:
+    """从 canonical 重建数据集（纯 Python 实现；2026-12-24 替换 pandas 版）。"""
+    from kagent.data.tdxview_history import build_history_from_tdxview
+
+    build_history_from_tdxview(args.out, int(args.days), int(args.limit or 0))
 
 
 def main() -> None:
@@ -107,7 +125,25 @@ def main() -> None:
     ap.add_argument("--with-boards", action="store_true", help="同时抓板块归属（regime 集中度因子用）")
     ap.add_argument("--out", default=str(OUT_DIR), help="输出目录")
     ap.add_argument("--sleep", type=float, default=0.0, help="每只之间的额外休眠（秒）")
+    ap.add_argument(
+        "--source", choices=("auto", "tdxview", "opentdx"), default="auto",
+        help="auto=有 tdxview canonical 仓库就用它（默认），否则回退 opentdx",
+    )
     args = ap.parse_args()
+
+    # 2026-12-24：日线主来源切到迁入的 tdxview canonical 仓库（DuckDB 只读，不联网）。
+    # 目前 auto 会优先 tdxview；显式 --source opentdx 仍可用（离线/对照用）。
+    source = args.source
+    if source == "auto":
+        try:
+            from kagent.data import tdxview_bridge
+
+            source = "tdxview" if tdxview_bridge.available() else "opentdx"
+        except Exception:  # noqa: BLE001 - 仓库缺失时照旧走 opentdx
+            source = "opentdx"
+    if source == "tdxview":
+        _build_from_tdxview(args)
+        return
 
     try:
         import opentdx
@@ -137,7 +173,8 @@ def main() -> None:
         members = members[: args.limit]
     print(f"[1/3] 全 A 成员 {len(members)} 只（{time.time() - t0:.1f}s）", flush=True)
 
-    saved, skipped, all_days = 0, 0, set()
+    saved, skipped, all_days, dropped_empty = 0, 0, set(), 0
+    saved_codes: set[str] = set()
     boards_map: dict[str, list[dict]] = {}
     names: dict[str, str] = {}
     for i, m in enumerate(members, 1):
@@ -156,6 +193,12 @@ def main() -> None:
         rows = []
         for k in kl or []:
             dt = k.get("datetime") or k.get("date")
+            try:
+                if float(k.get("vol") or 0) <= 0 or float(k.get("amount") or 0) <= 0:
+                    dropped_empty += 1
+                    continue
+            except (TypeError, ValueError):
+                pass
             bar = _bar(dt, k.get("open"), k.get("high"), k.get("low"),
                        k.get("close"), k.get("vol"), k.get("amount"))
             if bar is None or not is_trading_day(bar["d"]):
@@ -168,6 +211,7 @@ def main() -> None:
         with (kline_dir / f"{code}.jsonl").open("w", encoding="utf-8") as fh:
             for r in rows:
                 fh.write(json.dumps(r, ensure_ascii=False) + "\n")
+        saved_codes.add(code)
         all_days.update(r["d"] for r in rows)
         saved += 1
 
@@ -188,6 +232,20 @@ def main() -> None:
 
     print(f"[2/3] 日 K 落盘 {saved} 只、跳过 {skipped} 只", flush=True)
 
+    # 全量重跑时清理上一轮遗留、这一轮已不在册/取不到数据的旧文件；
+    # --limit 是冒烟/局部模式，不能据此删其它票的历史。
+    stale_files_removed = 0
+    if not args.limit:
+        for old in kline_dir.glob("*.jsonl"):
+            if old.stem not in saved_codes:
+                try:
+                    old.unlink()
+                    stale_files_removed += 1
+                except OSError:
+                    pass
+        if stale_files_removed:
+            print(f"    清理旧文件 {stale_files_removed} 个（不在本轮保存集）", flush=True)
+
     if boards_map:
         with (out_dir / "boards.json").open("w", encoding="utf-8") as fh:
             json.dump(boards_map, fh, ensure_ascii=False)
@@ -206,6 +264,9 @@ def main() -> None:
         "trading_days": len(days),
         "first": days[0] if days else "",
         "last": days[-1] if days else "",
+        "last_complete_date": days[-1] if days else "",
+        "zero_volume_bars_dropped": dropped_empty,
+        "stale_files_removed": stale_files_removed,
         "with_boards": bool(boards_map),
         "elapsed_s": round(time.time() - t0, 1),
     }

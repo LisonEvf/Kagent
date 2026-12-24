@@ -80,6 +80,32 @@ def test_load_reads_names_and_boards(tmp_path):
     assert ds.boards["600000"][0]["board_name"] == "银行"
 
 
+def test_load_drops_zero_volume_placeholder_bars(tmp_path):
+    """开盘前抓到的 v=0 占位 bar 不得进入数据集，且要留下质量统计。"""
+    bars = _bars(DAYS, [10 + i for i in range(9)])
+    bars.append({"d": "2026-12-15", "o": 10.0, "h": 10.0, "l": 10.0, "c": 10.0,
+                 "v": 0.0, "amount": 0.0})
+    ds = _mk(tmp_path, {"600000": bars})
+    assert [b["d"] for b in ds.klines["600000"]][-1] == DAYS[-1]
+    assert ds.data_quality["zero_volume_bars_dropped"] == 1
+    assert ds.data_quality["zero_volume_days"] == {"2026-12-15": 1}
+    info = hd.describe(ds)
+    assert info["last"] == DAYS[-1]
+    assert info["data_quality"]["zero_volume_bars_dropped"] == 1
+
+
+def test_load_keeps_minimal_fixture_without_volume_field(tmp_path):
+    """没有 v/amount 字段的极简夹具不能误判成「零成交」。"""
+    kdir = tmp_path / "kline"
+    kdir.mkdir()
+    (kdir / "000001.jsonl").write_text(
+        json.dumps({"d": "2026-01-02", "o": 1, "h": 1, "l": 1, "c": 1}) + "\n",
+        encoding="utf-8")
+    ds = hd.load(tmp_path)
+    assert len(ds.klines["000001"]) == 1
+    assert ds.data_quality["zero_volume_bars_dropped"] == 0
+
+
 # ---------------------------------------------------------------- 逐日重建
 
 
