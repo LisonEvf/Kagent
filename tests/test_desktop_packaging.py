@@ -364,7 +364,7 @@ def test_packaged_runtime_deps_are_not_excluded():
     import tomllib
 
     root = paths.REPO_ROOT
-    required = {"numpy", "pandas", "pyarrow"}
+    required = {"numpy", "pandas", "pyarrow", "duckdb"}
     spec_tree = ast.parse((root / "kagent.spec").read_text(encoding="utf-8"))
     optional_libs: list[str] = []
     for node in spec_tree.body:
@@ -381,6 +381,18 @@ def test_packaged_runtime_deps_are_not_excluded():
     deps = [d.lower() for d in meta["project"]["dependencies"]]
     for lib in required:
         assert any(d.startswith(lib) for d in deps), f"pyproject 未声明运行期依赖 {lib}"
+
+
+def test_packaging_ships_tdxview_database_and_two_edition_names():
+    """两个版本共用 tdxview：DuckDB、schema、canonical Parquet 与版本名都要进 spec。"""
+    text = (paths.REPO_ROOT / "kagent.spec").read_text(encoding="utf-8")
+    assert 'collect_all("duckdb")' in text
+    assert '"schema"' in text
+    assert '"data/warehouse/2026_12_parquet"' in text
+    assert 'APP_NAME = f"Kagent-{EDITION}"' in text
+    build = (paths.REPO_ROOT / "scripts" / "build_win.ps1").read_text(encoding="utf-8")
+    assert "ValidateSet('local', 'cloud')" in build
+    assert "KAGENT_BUILD_EDITION" in build
 
 
 def test_windows_version_resource_matches_package_version():

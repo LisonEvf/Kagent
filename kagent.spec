@@ -4,8 +4,9 @@
 构建入口是 ``kagent.desktop:main``（不是 run_backend.py）——桌面版把后端跑在
 进程内线程里，外壳是 pywebview 的无边框 WebView2 窗口。产物：
 
-    dist/Kagent/Kagent.exe          ← 双击启动
-    dist/Kagent/_internal/          ← 依赖（python 运行时、opentdx、前端产物…）
+    dist/Kagent-local/Kagent.exe    ← 无后端桌面版（默认）
+    dist/Kagent-cloud/Kagent.exe    ← 云端网关版
+    dist/Kagent-<edition>/_internal/ ← 依赖（Python、opentdx/duckdb、前端、tdxview 数据库…）
 
 为什么用 **one-folder 而不是 one-file**：
 
@@ -17,14 +18,20 @@
 数据目录不与 exe 混放：可写状态在 ``%LOCALAPPDATA%/Kagent/data``（见 kagent/paths.py），
 安装目录只读也不影响使用。
 
-构建：``scripts/build_win.ps1``（会先构建前端、跑图标脚本，再执行本 spec）。
+构建：``scripts/build_win.ps1 -Edition local|cloud``（会先构建前端、跑图标脚本，
+再执行本 spec；两个版本共用同一份 tdxview canonical Parquet 数据库）。
 """
 
+import os
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 ROOT = Path(SPECPATH).resolve()
+EDITION = (os.environ.get("KAGENT_BUILD_EDITION") or "local").strip().lower()
+if EDITION not in ("local", "cloud"):
+    raise SystemExit(f"[spec] KAGENT_BUILD_EDITION 只能是 local / cloud：{EDITION!r}")
+APP_NAME = f"Kagent-{EDITION}"
 
 # ─────────────────────────────────────────── 需要 PyInstaller「看见」的模块
 # ① 注册表里按字符串 import 的 agent / 工具模块（静态分析看不到字符串参数）。
@@ -44,6 +51,9 @@ hiddenimports = [
     *agent_modules,
     # ② 延迟导入、但一定会在用到时用的
     "kagent.client_cloud",
+    "kagent.edition",
+    "kagent.data.tdxview_bridge",
+    "kagent.data.tdxview.data_service",
     "kagent.live.openkph_source",
     "kagent.strategy.history_dataset",
     "kagent.live.session_archive",
@@ -102,6 +112,19 @@ stock_names = ROOT / "data" / "history" / "names.json"
 if stock_names.is_file():
     datas.append((str(stock_names), "data/history"))
 
+# tdxview DataService.health() 会从仓库根的 schema/ 读表目录；冻结后相对
+# canonical 仓库上溯三级正好是 _internal，所以 schema 也要挂在 bundle 根。
+schema_dir = ROOT / "schema"
+if schema_dir.is_dir():
+    datas.append((str(schema_dir), "schema"))
+
+# 两个版本共用同一份 tdxview canonical 数据库。本地版必须能在没有后端的机器上
+# 直接读取；云版也保留本地历史读取能力（云端另有自己的完整仓库用于公共行情）。
+# 不设 KAGENT_BUNDLE_WAREHOUSE=0 时默认随包；4.5GB 数据只在构建机本地存在。
+warehouse_dir = ROOT / "data" / "warehouse" / "2026_12_parquet"
+if os.environ.get("KAGENT_BUNDLE_WAREHOUSE", "1") != "0" and warehouse_dir.is_dir():
+    datas.append((str(warehouse_dir), "data/warehouse/2026_12_parquet"))
+
 # ─────────────────────────────────────────── 一次性收集（含子模块 + 数据 + 二进制）
 # pywebview：自带 Microsoft.Web.WebView2.Core.dll / WebView2Loader.dll，必须整包收
 pywebview_datas, pywebview_bins, pywebview_hidden = collect_all("webview")
@@ -114,6 +137,12 @@ opentdx_datas, opentdx_bins, opentdx_hidden = collect_all("opentdx")
 datas += opentdx_datas
 binaries += opentdx_bins
 hiddenimports += opentdx_hidden
+
+# tdxview DataService 的默认后端：进程内 DuckDB 直接读 canonical Parquet。
+duckdb_datas, duckdb_bins, duckdb_hidden = collect_all("duckdb")
+datas += duckdb_datas
+binaries += duckdb_bins
+hiddenimports += duckdb_hidden
 
 # opentdx 的协议实现已拆到独立的 ``opentdx_protocol`` 包（本地 opentdx 侧枝
 # 2026-12-15 的拆分）。``opentdx.*`` 的兼容层是 ``from opentdx_protocol... import *``，
@@ -195,7 +224,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="Kagent",
+    name=APP_NAME,
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -218,5 +247,5 @@ coll = COLLECT(
     strip=False,
     upx=False,
     upx_exclude=[],
-    name="Kagent",
+    name=APP_NAME,
 )
