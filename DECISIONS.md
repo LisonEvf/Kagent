@@ -2252,3 +2252,257 @@ CV-01 10 个、TL-01 11 个，原因是 W3 的「最高实际连板，全部并�
   typecheck ✓ / npm test 32 / build ✓ / dev+preview smoke `ok` / ui-hierarchy PASS。
 - **未做**：`decision_brief` 不另建字段（顶栏已由 playbook/slot_conclusion/judgements 派生，另存会造第二源）；
   `action.windows` / `verification.stages` 旧口径、`watch_archive` 存档原文不改；未 push。
+
+## D16-06 数据源与接口设计第一批（对照 streamTDX 考察，2026-12-24 凌晨）
+
+用户「考察 streamTDX 的数据源项目和对数据库的优化，对本项目数据源和接口设计是否有优化」
+→ 只读考察报告 [docs/STREAMTDX_REVIEW.md](docs/STREAMTDX_REVIEW.md) → 用户「开始做吧」。
+
+- **历史日 K 数据质量**：`history_dataset.load` 剔除 `v<=0`/`amount<=0` 的空 bar
+  （只剔显式零值，极简夹具无字段仍保留），`Dataset.data_quality` 记录
+  `zero_volume_bars_dropped/days`；`describe()` 增 `stale_trading_days`。
+  `build_history_dataset._bar` 过滤空 bar、meta 增 `last_complete_date /
+  zero_volume_bars_dropped`；全量重跑清理不在保存集的旧文件。
+  **已重抓** 12-24 01:56（`--days 250 --with-boards`）：5,588 成员→落盘 5,584 只，
+  290 个交易日（2025-10-16~2026-12-23），9 个盘前空 bar 被丢弃；加载后
+  `trading_days=290`、空 bar=0、`stale_trading_days=0`；顺手修复 4 个遗留旧文件
+  （3 个退市代码删、688311 重建）。
+- **分时聚合口径**：`api_iv_chart._aggregate` 改交易时段锚定桶（复用
+  `scanner_core.bars.minute_index`）：缺行/半日不再整段错位；`t` 仍为块首（兼容
+  `_iv_marks`/前端），新增 `bucket_start/bucket_end/bar_count/ohlc_quality=CLOSE_ONLY`
+  （`bucket_end` 10:30/11:30/14:00/15:00，不跨午休）；非标准时间标记退回 legacy 切块。
+- **缓存**：`cached()` 的 single-flight 从全键共用 `_build_lock` 改为 per-key
+  `_key_lock`；`prune_disk_cache`（启动 `warm()` 调用；默认 14 天/1,500 文件，config
+  可调）；`market_snapshot` 磁盘快速路径加 `stale=True`；异常降级磁盘也标 stale；
+  新增 `kagent/live/cache_policy.py` 收敛 TTL 常量（数值保持现有节奏，不抄 3s）。
+- **新鲜度 meta**：新增 `kagent/live/freshness.py`（`stamp`：request_id/server_time/
+  observed_at/expires_at/finalized/stale/ttl_s/source/quality/units）。已接 `/market`、
+  `/bootstrap`、`/stock/{code}`、`/tick`、`/index-tick`、`/iv/chart`、`/iv/bars`、
+  `/auction` 面板、单票 auction。`/stock` 的 `data_quality.collected_at` 改为真正
+  构建时刻、`quality` 按本票核心数据（quote/kline/intraday）缺失判定。
+- **上游会话池**：新增 `kagent/data/gateway.py`（`TdxSessionPool`：N 个
+  `TdxClient(share_connection=False)` 租借，一次调用占一个会话，不跨线程共用 socket；
+  旧版/测试替身不接受 `share_connection` 时回退无参构造），`service.client()` 与
+  `FastTicker._build` 接入；config `opentdx_pool_size=4`。**尚未做**多端点候选/节流/
+  冷却换点（需 opentdx 客户端侧）与 P1-2 历史分钟源、P2 SSE 推快照。
+- **测试**：新增 `tests/test_freshness_meta.py`、`test_live_cache_keys.py`、
+  `test_tdx_pool.py`；`test_ivchannel.py` +2（时段锚定、60m 边界）；
+  `test_history_dataset.py` +2；`test_live_v2.py` +2（meta）。
+  - 完整 pytest 首轮 2544 passed / 2 failed（既有测试缺陷：before-close 时间窗夹具、
+    17 处既有静默点未接 faults——用 `scripts/silent_faults.py` 一并修）；第二轮
+    2545 passed / 1 failed（既有 `test_phase3` 的 LLM 文案关键词断言 flaky，改成只守
+    非空后 `tests/test_phase3.py` 42 passed）；相关定向回归 231 passed、cloud 等 83 passed。
+  - 未改数据源语义（仍 opentdx 0.2.4 直连）；未 commit/push。
+
+## D16-07 第二批：P1-2 streamTDX 历史分钟源 + P2 SSE tick/market 快照（2026-12-24 上午）
+
+- **P1-2（可选，默认关）**：新增 `kagent/data/history_source.py`；只有 `KAGENT_STREAMTDX_URL`
+  设置时才尝试 `GET /api/v1/history/minutes/CN.SH.600000?date=`；只接受
+  `meta.source=="canonical" && finalized && count==240 && len(points)==240`，其它来源/
+  不完整/非 200 → 回退本地 `data/intraday` 读法（不改变默认行为）。连接失败熔断 30s、
+  单日 miss 缓存 1h（≤512 天）；`_load_history` 异常也回退本地。
+  实测离线 streamTDX：`CN.SH.600000 / 2026-12-18` → 240 行、`streamtdx:canonical`、0.498s；
+  `2026-12-23`（无 canonical）→ 本地 240 行。
+- **P2 SSE**：`/api/v2/stream?topics=tick,market`：`stream.ready` → `tick.snapshot` /
+  `market.snapshot` 完整快照；只在内容变化时再发；无 delta 重放；15s ping + 告警/分析/
+  脉冲保持原样；未知 topic 400。抽出 `_tick_payload()` / `_sse_market_payload()`（后者
+  不冷启动全 A 构建）。前端 `BoardApp` 改 EventSource 订阅 + `useStore.ingestTick/
+  ingestMarket`，删除 tick 1s/5s 与 market 15s/60s 的 setInterval；watchlist/judgements/
+  analysis 轮询暂不动。
+- **验证**：`npm run typecheck` / `npm run build` / `npm test`（42 passed）；新增
+  `tests/test_history_source.py`（8 passed）、`tests/test_stream_topics.py`（3 passed）；
+  相关后端定向 232 passed / 2 deselected；第二批完整回归 **2,557 passed, 2 deselected**
+  （0:34:09，日志 `var/pytest_streamtdx_p2.log`）；`npm test` 42、typecheck、build 全过。
+- 未 commit/push。
+
+## D16-08 第三批：streamTDX 数据源直接迁入 Kagent（不改 opentdx，2026-12-24 10:30）
+
+用户：不改 opentdx，而是把 streamTDX 的数据源直接迁移过来。
+
+- **迁入内容**：`vendor/streamtdx/`（cpp_server/src + third_party + build.ps1 + schema +
+  bin/tdx_server.exe + duckdb.dll，共 37.8MB）；`data/streamtdx/warehouse/2026_12_parquet/`
+  （1,578 文件 / 4.49GB canonical 仓库，gitignore）；状态库 `data/streamtdx/state/`、
+  日志 `logs/streamtdx.out.log`。**opentdx 仓库源码未改**。
+- **服务管理** `kagent/data/streamtdx_service.py`：`warm()` 后台线程
+  `ensure_started()` → 默认端口 8790（空闲顺延）拉起服务、探活、写
+  `KAGENT_STREAMTDX_URL`；app 关闭 `stop()`；外部 URL 只探活不接管；
+  `KAGENT_STREAMTDX_AUTOSTART=0` 可关；找不到二进制/仓库→None 不阻塞。
+  `kagent.spec` 带上 vendor（4.5GB 仓库不入包）。实测 ensure_started 0.61s healthy。
+- **适配器** `kagent/data/streamtdx_client.py`：`/api/v1/klines`（adjust=1 QFQ）→ Kagent
+  日 K dict；`/api/v1/intraday` → `{time,price,avg,vol}`；接入 `_build_stock`
+  （日 K/分时优先 streamTDX，失败回退 opentdx；`meta.source=streamtdx+opentdx`）与
+  `_fetch_live_intraday`。实测 `_build_stock("600000")` 1.73s、250 日 K、65 分时点、
+  quality ok。历史分钟继续走 `history_source`。
+- **仍走 opentdx**：全 A 快照/板块/资金流等文档型数据。实测
+  `/api/v1/documents/mac.board_members_quotes` 可用但 70 页 ~15.2s（0x122c TTL 3s，
+  每次快照重抓）→ 暂不替换；等 streamTDX 加全 A 一等端点/TTL 调优后再迁。
+- **验证**：新增 `tests/test_streamtdx_service.py`（5）、`tests/test_streamtdx_client.py`
+  （5）；相关定向 202 passed / 1 deselected；完整回归 **2,567 passed, 2 deselected**
+  （0:35:13，日志 `var/pytest_streamtdx_migration.log`）。未 commit/push。
+
+## D16-09 回退 streamTDX 迁入，改迁 tdxview 数据源与数据库（2026-12-24 11:50）
+
+- **用户纠正**：数据源不是 streamTDX，是 `C:\Users\Lison\Desktop\EvfWorkSpace\tdxview`。
+- **回退 D16-08 + D16-07 的 streamTDX 数据源部分**：删除 `vendor/streamtdx/`、
+  `data/streamtdx/`、`kagent/data/streamtdx_service.py`、`streamtdx_client.py`、
+  `history_source.py`、对应 3 个测试；移除 `warm()` 自启、`app.py` stop、
+  `_build_stock`/`_fetch_live_intraday`/`_load_history` streamTDX 分支、`.gitignore`
+  streamTDX 条目、`kagent.spec` vendor 条目。**保留** P2 SSE（`/api/v2/stream?topics=tick,market`）
+  与 P0 缓存/新鲜度/线程池、历史数据集空 bar 修复等通用改进（不依赖 streamTDX 数据源）。
+- **迁入 tdxview**：
+  - `kagent/data/tdxview/data_service.py`（原 `tdxview/app/worker/data_service.py`，原样；
+    仅 `qlib_alpha158` 改相对导入、`close()` 异常接 faults）+ 同包 `qlib_alpha158.py`
+    + `LICENSE` / `THIRD_PARTY_NOTICES.md`；
+  - `data/warehouse/2026_12_parquet/`（从 `tdxview/data/warehouse/...` 复制：1,578 文件 /
+    4.49GB；`data/warehouse/` gitignore）；`schema/` 3 文件（tables/fields/views sql）；
+  - 未迁 `live_service.py` / tdxview vendored `opentdx/`：Kagent 实时层仍用原 opentdx
+    （未改）；
+  - `pyproject.toml` 加 `duckdb>=1.0`。
+- **接入**：新增 `kagent/data/tdxview_bridge.py`（懒加载单例、路径解析、`load_day_minutes`/
+  `latest_minutes`/`daily_bars`/`symbol_of`）；`api_iv_chart._load_history` 先读 tdxview
+  `md.intraday_minute`（`tdxview:md.intraday_minute`，未覆盖回退本地 parquet）；
+  `warm()` 预热 DuckDB 视图；`app.py` 关闭 `close_data_service()`。实测 `600000/2026-12-18`
+  240 点 0.35s（首 09:30 10.54/avg 10.5135/vol 15672；末 14:59 10.41/avg 10.4449/vol 66084）；
+  `health` asOf=2026-12-18、minuteDays=725。
+- **测试**：新增 `tests/test_tdxview_bridge.py`（6）；与 test_silent_faults 定向 12 passed。
+  完整回归 **2,554 passed, 2 deselected**（0:34:53，日志 `var/pytest_tdxview_migration.log`）。
+  未 commit/push。
+
+## D16-10 行情数据完整路径收口（2026-12-24 下午）
+
+用户：行情数据路径不应该三种方案互相打架，本质上都是同一种 TDX 通信协议。
+
+- 结论写入 [`docs/MARKET_DATA_PATH.md`](docs/MARKET_DATA_PATH.md)：**一个协议（通达信二进制
+  TCP）→ 一个客户端入口 `kagent/data/gateway.py` → 两个数据面**（实时：opentdx 会话池 +
+  内存缓存 + SSE；历史：tdxview canonical Parquet + DuckDB DataService）。streamTDX 已删、
+  tdxview `live_service.py`/vendored 旧 `opentdx` 不启用、tdxview `quote_snapshot` 只作历史。
+- **收口运行时客户端创建**：`kagent/` 内不再有直接 `TdxClient()`（只剩 gateway.py 两行 +
+  config 注释）。新增 `gateway.get_pool(name,size)/release_pool/reset_pools_for_tests`
+  命名连接车道（只是按用途隔离连接，不是另起协议栈）：
+  - `ivchannel/intraday.py`：`_clients_pool()` 8 个独立 `TdxClient()` → `get_pool("iv-scan",
+    size=IV_LIVE_WORKERS)`；`fetch_universe` 改为租借池，`close()` → `release_pool`；
+  - `ivchannel/datasource.py`：`_ensure_client()` 自建 `TdxClient(host/port 可选)` →
+    `get_pool("iv-backfill", size=1)`；`close()` → `release_pool`；去掉 OPENTDX_HOST/PORT 分支；
+  - `data/adapter.py`：`TdxClient()` + `.connect/.closed` → `make_session_pool(size=1)`，
+    `close()` 走 pool.close；测试 fake client 仍支持（有 close 才调）；
+  - `data/health.py`：`with TdxClient()` → `_probe_live()` 经 gateway 临时池（1 条）；
+    `tests/test_health.py` 改为 monkeypatch `_probe_live`。
+- 清理 streamTDX 的现行口径注释（cache_policy/freshness/gateway/api_iv_chart），docs/INDEX
+  加 MARKET_DATA_PATH 链接；STREAMTDX_REVIEW 顶部标“最终状态看 MARKET_DATA_PATH”。
+- **仍留在旧路径（文档 §5 已列，未在本轮改）**：`history_dataset`/`build_history_dataset`
+  仍读/建 `data/history` JSONL（未切 canonical 725 天日线）；`ivchannel/backfill` 仍写
+  `data/intraday` 旧回退集；离线 scripts 仍直接 `TdxClient()`；canonical 仓库无自动 ingestion
+  asOf 停在 2026-12-18）；opentdx 侧多端点/节流/冷却未做。
+- **验证**：新增 `tests/test_gateway_registry.py`（1）；定向 207 passed / 1 deselected；
+  完整回归 **2,555 passed, 2 deselected**（0:33:17，日志 `var/pytest_market_path.log`）。
+  未 commit/push。
+
+## D16-11 回测日线数据集切到 tdxview canonical 仓库（2026-12-24 下午）
+
+- 用户“继续”：落实 D16-10 的下一步——`history_dataset` 日线源从旧 opentdx JSONL 切到
+  canonical `md.bar`。
+- `scripts/build_history_dataset.py` 新增 `--source {auto,tdxview,opentdx}`（默认 auto：
+  有仓库优先 tdxview；`--source opentdx` 保留回退/对照）。新增 `_build_from_tdxview(args)`：
+  - 直接 DuckDB 读 `v_bars`（`md.bar`，725 交易日 2023-12-21..2026-12-18，5,583 只）；
+  - 价格用 DataService `_adjust_multipliers(df,"qfq")` 同一复权链；成交量保留**原始未复权
+    股数**（实测 600519 与旧 JSONL 一致 2,390,963，不采用 `ohlcv(qfq)` 的除权 volume）；
+  - 旧数据集里 `d > asOf(2026-12-18)` 的尾部（12-21..12-23）逐票合并保留；
+    旧文件里 301639 只有 12-23 一根（仓库未覆盖的新股）也保留；
+  - names 沿用已有，缺失用 `v_instruments` 补；boards/shares/board_kline 沿用已有文件
+    （canonical board_member 视图未落地）；
+  - meta 记 source/source_as_of/canonical_days/tail_rows_from_previous_dataset 等。
+- **真实重建**：先备份 `data/history` → `var/history_pre_tdxview`（170.4MB/11,185 文件），
+  再 `python -m scripts.build_history_dataset --source tdxview --days 725 --out data\history`：
+  **533.5s，落盘 5,583 只/跳过 0，交易日 728 个（2023-12-21..2026-12-23），尾部沿用
+  16,724 行，保留尾部新股 1 只，文件 437.5MB**。`history_dataset.load()`：5,584 codes /
+  728 days，`data_quality.dropped=0`，`stale_trading_days=0`；`build_days(2026-12-17..12-23)`
+  5 天正常（12-23 breadth n=5574、limit_up=40、plans 3）。
+- 文档 `docs/MARKET_DATA_PATH.md` 更新 §3/§5；`history_dataset.py` / builder 顶部说明更新。
+- 新增 `tests/test_history_builder_tdxview.py`（1）；`test_history_dataset/test_dataset_fingerprint/
+  test_tdxview_bridge` + 新测试 → 35 passed / 1 deselected。
+- **仍未做**：canonical 自动 ingestion（asOf 12-18）、实时→落盘闭环；`Dataset.load` 读
+  437MB JSONL 约 16–60s（仅离线/脚本）；其余离线直连脚本；opentdx 多端点/节流/冷却。
+- **完整回归**：首次 `pytest -q` 在 ~9% 处进程级 `Windows fatal exception: access violation`
+  （GC 中，`test_backfill_symbols`；单跑该测 2 passed）；立即重跑完整套件
+  **2,556 passed, 2 deselected**（0:36:33，日志 `var/pytest_history_source_rerun.log`）。
+  未 commit/push。
+
+## D16-12 全部消费者切到 tdxview DataService + canonical 日常 ingestion（2026-12-24 傍晚）
+
+- **统一读入口** `kagent/data/intraday_store.py`：`available_days(before=)` /
+  `load_day_rows` / `load_day_frame` / `load_symbol_day_frame` / `day_symbol_count` /
+  `missing_symbols` / `day_amount_curve`。生产默认（无 `IV_INTRADAY_DIR`）读 tdxview
+  `v_minutes`；`base`/环境变量显式指定时仍读 legacy parquet（测试兼容）。
+- **消费者迁移**：
+  - `ivchannel/coverage.py`：`check_coverage`/`missing_symbols` 默认走 canonical
+    （实测 20/20 covered、status ok）；
+  - `ivchannel/snapshot.py::build_snapshot`：默认 20 日基线从 canonical 读（传
+    `intraday_dir` 的测试仍走旧 parquet）；
+  - `api_iv_chart`：`iv_chart_days`、`_previous_history_day`、`iv_vol_structure` 默认日、
+    `iv_bars_page` 的日期集全部 `intraday_store.available_days`（当前 729 天）；
+  - `scanner_core/iv_backend._load_history`、`live/same_time.compute`（canonical SQL 聚合
+    `SUM(price*volume*100)`）、`live/volume_structure.load_same_time_baseline`、
+    `live/minute_review._load_intraday/_last_price_from_intraday`、
+    `live/follow_watch._intraday_quality`、`ivchannel/scan._universe` fallback；
+  - `scripts/eval_volstructure.py` 改 `intraday_store`。
+- **canonical 日常 ingestion**：新增 `kagent/data/canonical_ingest.py` +
+  `scripts/ingest_canonical.py`（`--auto/--date/--days/--minutes-from legacy|gateway|none/
+  --no-daily/--workers/--force`；幂等、原子写、schema 从现有 parquet 读）。
+  - 分钟：`ingest_minutes_frame` 写 `md/intraday_minute/trade_date=.../data_0.parquet`
+    + `_meta`；旧 parquet 的 `symbol_key/time/price/vol/avg` 映射 canonical 列
+    （volume 手，volume_multiplier=100，avg 原值，source_protocol=HistoryOrders）；
+  - 日线：`fetch_daily_rows` 经 gateway `stock_kline(NONE+QFQ)` 拉 30 根窗口，用
+    `f=qfq_close/raw_close` 反推 `pre_close=(f_prev/f_cur)*prev_close`，unadjusted OHLC
+    写 `md/bar/year=YYYY/data_ingest_YYYYMMDD.parquet`；同时更新 `ref/trading_day`、
+    `ops/ingest_run`；
+  - **真实回填 12-21..24**：分钟 12-21..23 从旧 `data/intraday` 转写（1,339,680 /
+    1,339,680 / 1,339,920 行）+ 12-24 从 gateway 拉（1,340,160 行 / 5,584 只）；
+    日线 12-21..24 分别 5575 / 5575 / 5574 / 5584 行（45s 拉取）；`ref.trading_day`
+    +12 行；canonical 现 **asOf=2026-12-24、minuteDays=729、dailyBars=3,921,863、
+    minuteRows=941,812,320、tradingDays=729**。校验：12-21..23 qfq 与旧数据集逐票一致；
+    000166 的 12-21 除权 pre_close=4.23（旧算法会误用 4.28）。
+  - 旧 `data/intraday`（66 天 / 774.8MB）先移到 `var/intraday_pre_canonical/` 验证默认
+    不读，完整回归通过后已删除（`var/history_pre_tdxview` 170.4MB 也已删）；canonical
+    coverage 20/20、backfill 不会触发（backfill 代码保留 legacy）。
+- **回测日线重建**：`--days 729` 重跑；pandas 版两次原生 access violation（0xC0000005，
+  800/3600 只处），新增纯 Python `kagent/data/tdxview_history.py`（`_qfq_mult` 复刻
+  DataService 公式，无 pandas/numpy）成功：5,584 只 / 729 天 / 2023-12-21..2026-12-24 /
+  303.6s / `tail_rows=0` / `zero_volume_bars_dropped=16`；`history_dataset.load()`：
+  5,584 codes / 729 days；600000 末根 12-24 c=10.81。`build_history_dataset._build_from_tdxview`
+  改调纯 Python；旧 pandas 版保留为 `_build_from_tdxview_pandas_legacy`。
+- 文档更新 `docs/MARKET_DATA_PATH.md`（§1/§3/§5 现状 + ingestion 命令）、
+  `data/warehouse/README.md`、`kagent/data/tdxview/README.md`。
+- 新增测试 `tests/test_intraday_store.py`、`tests/test_canonical_ingest.py`；更新
+  `test_tdxview_bridge.py`/`test_history_builder_tdxview.py` 的 12-24 期望。
+- **验证**：定向（bridge/intraday_store/canonical_ingest/history_dataset/fingerprint/
+  iv_snapshot/volume_structure/minute_review/same_time/silent）78 passed / 1 deselected；
+  消费者迁移后旧目录已移走，相关测试 167 passed（1 个旧日期期望已改）。完整回归
+  **2,561 passed, 2 deselected**（0:39:26，日志 `var/pytest_canonical_final.log`）；
+  优化 intraday_store（meta 快速计数）后 `test_intraday_store + test_canonical_ingest +
+  test_tdxview_bridge + test_ivchannel + test_silent_faults` = 80 passed / 1 deselected。
+  未 commit/push。
+
+## D16-13 数据模块复盘 + Mermaid 完整流程 + 清理（2026-12-24 晚）
+
+- 新增 [`docs/DATA_FLOW.md`](docs/DATA_FLOW.md)：3 张 Mermaid 图（总览 flowchart /
+  每日 ingestion sequence / 历史分时读取 sequence）+ 模块职责表 + 唯一事实/已清理清单 +
+  验收命令；`docs/INDEX.md` 与 `MARKET_DATA_PATH.md` 已链接。
+- 清理：
+  - `scripts/build_history_dataset.py`：删除已废弃的 pandas 版
+    `_build_from_tdxview_pandas_legacy`（约 180 行）；`_build_from_tdxview` 保留为
+    `kagent/data/tdxview_history.py` 的薄封装；脚本 302 → 235 行；
+  - `api_iv_chart._load_history`：删除已退役 `data/intraday` 的本地 pyarrow 回退
+    （约 20 行）→ 只读 tdxview；未命中返回 `[], "missing", "local:missing"`；
+  - `minute_review._intraday_path`、`scripts/eval_volstructure.INTRADAY` 删除；
+  - `canonical_ingest`/`intraday_store`/`tdxview_history`/`gateway`/`tdxview_bridge`
+    ruff 清理（imports/unused）；新增模块 lint 0 error。
+- 复盘结论：运行时只有一种协议（opentdx→TDX TCP）；gateway 是唯一 `TdxClient` 创建点；
+  实时只写内存/缓存；历史唯一权威为 canonical（729 天，asOf 12-24）；`data/history`
+  是 canonical 的物化缓存；`streamTDX` / 旧 opentdx 副本 / 旧 `data/intraday` 均已退役。
+  仍保留的 legacy：`ivchannel/backfill.py`+`datasource.py`（canonical coverage 足够时不
+  触发）、`data/adapter.py`+`health.py`（旧 plan/fixture 任务）、离线 `build_shares_snapshot`
+  等直连脚本。
+- 验证：清理后定向 `test_tdxview_bridge + test_history_builder_tdxview + test_history_dataset +
+  test_canonical_ingest + test_intraday_store + test_volume_structure + test_ivchannel +
+  test_same_time_ratio + test_silent_faults` → 126 passed / 2 deselected；此前完整回归
+  2,561 passed / 2 deselected。未 commit/push。

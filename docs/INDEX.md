@@ -4,6 +4,9 @@
 
 - 产品：[`README.md`](../README.md) · [`PRODUCT.md`](../PRODUCT.md) · [`DESIGN.md`](../DESIGN.md)
 - 分钟复盘：`MINUTE_REVIEW.md`
+- 数据源与接口设计考察（对照 streamTDX）：`STREAMTDX_REVIEW.md`
+- 行情数据完整路径（**唯一口径**；实时/历史/数据库/未收口项）：`MARKET_DATA_PATH.md`
+- 行情数据完整流程图（**Mermaid**：总览 / ingestion / 历史查询）：`DATA_FLOW.md`
 - 5 分钟量能结构（v1 pilot，盘后参考假设；入口：个股页「量能结构」页签）：`VOLUME_STRUCTURE.md`
 - 入场模板候选雷达（L1，只读观察；独立于观察池/自选，不是买入建议）：`CANDIDATE_RADAR.md`
 - 超跌反弹参考标准（reference_only，只读；不是选股模板或交易信号）：`OVERSOLD_REBOUND_REFERENCE.md`
