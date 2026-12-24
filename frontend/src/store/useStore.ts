@@ -43,6 +43,10 @@ interface UiState {
   analysis: AnalysisState | null
   refreshMarket: () => Promise<void>
   refreshTick: () => Promise<void>
+  /** SSE market.snapshot：把 REST 同构载荷合并进当前状态（不再二次 REST） */
+  ingestMarket: (m: MarketSlice) => void
+  /** SSE tick.snapshot：把逐笔载荷合并进当前状态 */
+  ingestTick: (tick: TickPayload) => void
   refreshAnalysis: () => Promise<void>
   runAnalysis: () => Promise<void>
   setAnalysis: (a: PhaseAnalysis) => void
@@ -250,58 +254,64 @@ export const useStore = create<UiState>((set, get) => ({
   async refreshMarket() {
     try {
       const m: MarketSlice = await api.market()
-      const data = get().data
-      if (!data) return
-      set({
-        data: {
-          ...data,
-          meta: { ...data.meta, ...m.meta },
-          phase: m.phase,
-          market: m.market,
-          watchlist: m.watchlist,
-          risk: m.risk,
-        },
-        pulse: m.pulse,
-        lastSync: Date.now(),
-      })
+      get().ingestMarket(m)
     } catch {
       /* 行情切片失败静默：保留上一帧 */
     }
   },
+  ingestMarket(m: MarketSlice) {
+    const data = get().data
+    if (!data) return
+    set({
+      data: {
+        ...data,
+        meta: { ...data.meta, ...m.meta },
+        phase: m.phase,
+        market: m.market,
+        watchlist: m.watchlist,
+        risk: m.risk,
+      },
+      pulse: m.pulse,
+      lastSync: Date.now(),
+    })
+  },
   async refreshTick() {
     try {
       const tick = await api.tick()
-      const data = get().data
-      if (!data) {
-        set({ tick })
-        return
-      }
-      const byCode = new Map(tick.indexes.map((x) => [x.code, x]))
-      const leader = new Map(tick.leaders.map((x) => [x.code, x]))
-      const withTick = <T extends { code: string; close?: number; chg?: number }>(rows: T[]) =>
-        rows.map((l) => {
-          const t = leader.get(l.code)
-          return t ? { ...l, close: t.price, chg: t.chg } : l
-        })
-      set({
-        tick,
-        data: {
-          ...data,
-          market: {
-            ...data.market,
-            indexes: data.market.indexes.map((ix) => {
-              const t = byCode.get(ix.code)
-              return t ? { ...ix, close: t.price, chg: t.chg, amount_yi: t.amount_yi } : ix
-            }),
-            leaders: withTick(data.market.leaders),
-            active_amount_leaders: withTick(data.market.active_amount_leaders ?? data.market.leaders),
-            market_emotion_leaders: withTick(data.market.market_emotion_leaders ?? []),
-          },
-        },
-      })
+      get().ingestTick(tick)
     } catch {
       /* 逐笔失败保留上一帧 */
     }
+  },
+  ingestTick(tick: TickPayload) {
+    const data = get().data
+    if (!data) {
+      set({ tick })
+      return
+    }
+    const byCode = new Map(tick.indexes.map((x) => [x.code, x]))
+    const leader = new Map(tick.leaders.map((x) => [x.code, x]))
+    const withTick = <T extends { code: string; close?: number; chg?: number }>(rows: T[]) =>
+      rows.map((l) => {
+        const t = leader.get(l.code)
+        return t ? { ...l, close: t.price, chg: t.chg } : l
+      })
+    set({
+      tick,
+      data: {
+        ...data,
+        market: {
+          ...data.market,
+          indexes: data.market.indexes.map((ix) => {
+            const t = byCode.get(ix.code)
+            return t ? { ...ix, close: t.price, chg: t.chg, amount_yi: t.amount_yi } : ix
+          }),
+          leaders: withTick(data.market.leaders),
+          active_amount_leaders: withTick(data.market.active_amount_leaders ?? data.market.leaders),
+          market_emotion_leaders: withTick(data.market.market_emotion_leaders ?? []),
+        },
+      },
+    })
   },
   async refreshAnalysis() {
     try {

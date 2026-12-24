@@ -96,7 +96,6 @@ export default function App() {
   const loadBootstrap = useStore((s) => s.loadBootstrap)
   const refresh = useStore((s) => s.refresh)
   const refreshJudgements = useStore((s) => s.refreshJudgements)
-  const refreshMarket = useStore((s) => s.refreshMarket)
   const refreshTick = useStore((s) => s.refreshTick)
   const refreshAnalysis = useStore((s) => s.refreshAnalysis)
   const runAnalysis = useStore((s) => s.runAnalysis)
@@ -118,7 +117,6 @@ export default function App() {
   const loadAuction = useStore((s) => s.loadAuction)
   // 竞价数据在本骨架里还没有消费方（PR2 的竞价模式用），保留加载即可
   void useStore.getState().auction
-  const tick = useStore((s) => s.tick)
   const analysis = useStore((s) => s.analysis)
   
   const loadFills = useStore((s) => s.loadFills)
@@ -221,7 +219,21 @@ export default function App() {
 
   const lastPulseRefresh = useRef(0)
   useEffect(() => {
-    const es = new EventSource('/api/v2/stream')
+    // 2026-12-24：订阅 tick/market 完整快照（载荷与 REST 同构），不再定时轮询这两项。
+    // 默认事件（alert/message/analysis/pulse）保持原样；重连后服务端会先发完整 snapshot。
+    const es = new EventSource('/api/v2/stream?topics=tick,market')
+    es.addEventListener('tick.snapshot', (ev) => {
+      try {
+        const tick = JSON.parse((ev as MessageEvent).data)
+        useStore.getState().ingestTick(tick as never)
+      } catch { /* 坏消息忽略，等下一帧完整快照 */ }
+    })
+    es.addEventListener('market.snapshot', (ev) => {
+      try {
+        const market = JSON.parse((ev as MessageEvent).data)
+        useStore.getState().ingestMarket(market as never)
+      } catch { /* 坏消息忽略，等下一帧完整快照 */ }
+    })
     es.onmessage = (ev) => {
       try {
         const msg = JSON.parse(ev.data) as {
@@ -250,19 +262,16 @@ export default function App() {
   useEffect(() => {
     if (!hasData) return
     const trading = ['AUCTION', 'OPEN_VERIFY', 'INTRADAY_MONITOR', 'T_WINDOW'].includes(phaseName)
-    const marketTimer = window.setInterval(() => { void refreshMarket() }, trading ? 15000 : 60000)
     const cardTimer = window.setInterval(() => { void refreshJudgements() }, trading ? 30000 : 180000)
-    return () => { window.clearInterval(marketTimer); window.clearInterval(cardTimer) }
-  }, [hasData, phaseName, refreshMarket, refreshJudgements])
+    return () => { window.clearInterval(cardTimer) }
+  }, [hasData, phaseName, refreshJudgements])
 
-  const tickTrading = tick?.trading
+  // tick 由 SSE tick.snapshot 推送（1s 节拍由服务端 FastTicker 决定）；这里只做首帧兜底，
+  // 防止 EventSource 尚未连上时页面空白。
   useEffect(() => {
     if (!hasData) return
     void refreshTick()
-    const trading = tickTrading ?? ['AUCTION', 'OPEN_VERIFY', 'INTRADAY_MONITOR', 'T_WINDOW'].includes(phaseName)
-    const t = window.setInterval(() => { void refreshTick() }, trading ? 1000 : 5000)
-    return () => window.clearInterval(t)
-  }, [hasData, tickTrading, phaseName, refreshTick])
+  }, [hasData, refreshTick])
 
   useEffect(() => {
     if (!hasData) return
