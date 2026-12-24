@@ -2253,6 +2253,59 @@ CV-01 10 个、TL-01 11 个，原因是 W3 的「最高实际连板，全部并�
 - **未做**：`decision_brief` 不另建字段（顶栏已由 playbook/slot_conclusion/judgements 派生，另存会造第二源）；
   `action.windows` / `verification.stages` 旧口径、`watch_archive` 存档原文不改；未 push。
 
+## D16-05 顶栏唯一读数、快速记账回执、统一颜色语言（2026-12-23 深夜）
+
+用户三点：
+① 观察池里的涨跌停与顶部 logo 右侧提示重复，保留顶部；两市成交也上顶部，并给颜色区分强弱；
+② 个股界面录入买卖未能录入成功，检查测试并修复；
+③ 全面梳理高亮彩色提示，用统一的颜色语言，避免混乱。
+
+- **涨跌停 / 两市成交只在顶栏（`TopBar.tsx`）**：
+  - 涨停/跌停数字按方向着色（`--up` 红 / `--down` 绿），涨占与中位保持中性；
+  - 原「量能 x · 中位」chip 改为 `两市成交 <amount> · 放量/缩量/平量 <ratio>x`（宽屏带中位）；
+    `liquidityTone(state, ratio)`（`format.ts`）与全站「强=红、弱=绿、平=灰」同口径
+    （EXPANDING→放量红，CONTRACTING→缩量绿，NEUTRAL→平量灰；state 缺失时 1.15/0.85 阈值回退），
+    文字标签同时出现，不只靠颜色；`amountYi` 把 13190.2 亿写成 1.32 万亿；完整值在 title。
+  - 顶栏宽度守卫：<1900px 隐藏「中位」（仍在 title），实测 1366/1440/1600/1920 均无横向溢出。
+  - 观察池 L1 只留三大指数：`build_watchlist` 不再产出 `breadth` / `amount` 两个 metric 条目
+    （snapshot 中的数据不丢）；前端 `WatchPoolRail` / `WatchPool` 仍按 `kind === 'index'` 过滤，
+    兼容旧快照 / 旧后端。`test_live_v2.py` 的 L1 断言 5→3（三只指数）。
+  - 顶栏「仓位」不再强制 `hot`（不是告警，不上金色）。
+- **个股「记录买卖」为什么看起来没录上 + 修复（`QuickFillEntry.tsx`）**：
+  - 实测确认 POST `/api/v2/fills/one` 与落库本身成功；问题是**保存成功后立刻 `setFillOpen(false)`**
+    把表单和 `qf-msg` 一起卸载 → 无任何回执、无最近成交，且从不刷新回单 store
+    （`loadFills` 只在 BoardApp 挂载时调过一次）→ 用户以为失败。
+  - 修复：保存后保留表单并显示常驻回执（`已记账：买入 名称 代码 · 价 × 股数 · 日期 时间`），
+    重复提交显示金色「这条成交已存在（未重复记账）」；下方显示「本票最近成交」（来自回填的
+    key / items，保存前后都读一次）；成功后 `loadFills()` + `loadAction()` 刷新全局状态；
+    记账提示从「青绿 confirmed」改为骨白成功色（与「已采信」同一色语言）。
+  - 表单语义（modern-web-guidance `forms` / `accessible-error-announcement`）：div 改原生 `<form>`，
+    主按钮 `type="submit"`、其余按钮 `type="button"`，输入框 Enter 提交但在 `isComposing` 时让 IME
+    选词；校验失败把焦点送回对应输入框并置 `aria-invalid`；回执/错误已带 role=status/alert + aria-live。
+  - 校验抽到 `components/quickFillRules.ts`（买入 100 整数倍 / 卖出不限制 / 日期时间形态），
+    `fillReceiptText` 生成回执；`frontend/tests/quick-fill.test.mjs` 8 条断言。
+  - 行情刷新不再覆盖手填价格：价格预填只在换标的或用户未改过价格时生效（旧 effect 依赖
+    `defaultPrice`，后台报价一刷新就把输入的成交价改回去）；时间未手改时取「提交那一刻」而非
+    打开表单那一刻；按钮补 `type="button"`；成功/错误用 `role=status/alert` + aria-live。
+  - 新增 `tests/test_fills_api.py`（HTTP 契约：POST 落库 / 中文方向与前缀 / duplicate 200+flag /
+    非法 400 / PUT 换 key / DELETE、GET）——原先只有 `fills_store` 单测，没有路由层测试。
+  - `frontend/scripts/frontend-smoke-all.mjs` V05 改为断言：保存后 `.qf` 仍在、`.qf-msg` 含「已记账」、
+    `.qf-recent` 含刚录的那笔；再点「记录买卖」收起。
+- **统一颜色语言（`DESIGN.md` 新增 One colour language；`conclusion-first.css` / `theme-v6.css` 等）**：
+  - 涨/强/放量/偏多=红，跌/弱/缩量/偏空=绿，**选中/焦点/当前=蓝**，**待验证/待确认/等待=金**，
+    **已采信/已确认/成功=骨白 + ✓ 实心 pill（不占色相）**，已证伪=玫红，已修正=玫粉，中性=灰。
+  - 修掉「青绿≈跌绿」：已采信 pill / rail ✓+状态词 从 `--confirmed` 改骨白；AttentionModal 同口径。
+    `已修正` 在右栏原本误用金色 → 改回玫粉（与主账本一致）。
+  - 金色收窄到「未定论」：页签选中下划线（`.insight-tab.on` / `.tab.on` / `.fw-tab.on`）、
+    回看时间轴节点（`.tl3.review`）、设置预设选中点 都改信号蓝；决策条的日期范围、权限徽章、
+    「研究模式：仍不自动开仓」、顶栏仓位 由金改中性灰。当前节点/回看节点共用蓝色下划线。
+  - `MarketPulse` 的量能标签改用同一 `LIQ_LABEL` / `liquidityTone`（扩张/收缩/中性→放量/缩量/平量）。
+- **验证**：`npm test` 42（新增 10）；`pytest tests/test_fills_api.py test_fills_crud.py test_live_v2.py` 75 passed；
+  全量 pytest（见下一行结果）；`npm run build` ✓；`node smoke-test.mjs`（preview+真实后端）ok ✓；
+  `node scripts/ui-hierarchy.mjs` 全 PASS（1366/1920/390 无横向溢出）。Playwright 实测：记账后表单仍在、
+  回执「已记账：买入 广田集团 002482 · 9.87 × 100 股 · 2026-12-23 23:03」、最近成交出现该笔；
+  probes 写入的测试回单均已 DELETE 清理。dist 已重建；未 push。
+
 ## D16-06 数据源与接口设计第一批（对照 streamTDX 考察，2026-12-24 凌晨）
 
 用户「考察 streamTDX 的数据源项目和对数据库的优化，对本项目数据源和接口设计是否有优化」
