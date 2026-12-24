@@ -45,7 +45,7 @@ def test_health_dataclass_defaults():
 
 
 def test_health_live_success(monkeypatch):
-    monkeypatch.setattr("kagent.data.health.TdxClient", _GoodTdxClient)
+    monkeypatch.setattr("kagent.data.health._probe_live", lambda: None)
     h = health_check(fixture_dir=None)
     assert h.live_healthy is True
     assert h.source == "live"
@@ -54,7 +54,11 @@ def test_health_live_success(monkeypatch):
 
 def test_health_degrades_to_fixture(monkeypatch, fixture_dir):
     """live 失败但 fixture 可用 → source=fixture。"""
-    monkeypatch.setattr("kagent.data.health.TdxClient", _FakeTdxClient)
+
+    def _boom():
+        raise OSError("live 源不可用（测试注入）")
+
+    monkeypatch.setattr("kagent.data.health._probe_live", _boom)
     h = health_check(fixture_dir=fixture_dir)
     assert h.live_healthy is False
     assert h.source == "fixture"
@@ -64,7 +68,11 @@ def test_health_degrades_to_fixture(monkeypatch, fixture_dir):
 
 def test_health_degrades_when_no_fixture(monkeypatch, tmp_path):
     """live 失败且无 fixture → source=degraded。"""
-    monkeypatch.setattr("kagent.data.health.TdxClient", _FakeTdxClient)
+
+    def _boom():
+        raise OSError("live 源不可用（测试注入）")
+
+    monkeypatch.setattr("kagent.data.health._probe_live", _boom)
     missing = os.path.join(str(tmp_path), "does_not_exist")  # 不存在的目录
     h = health_check(fixture_dir=missing)
     assert h.live_healthy is False

@@ -17,7 +17,6 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from opentdx import MARKET, PERIOD
-from opentdx.tdxClient import TdxClient
 
 from kagent.contracts.market import (
     AuctionPoint,
@@ -76,7 +75,7 @@ class DataSourceEnvelope:
 class DataAdapter:
     """数据适配器：live opentdx + fixture 降级。"""
 
-    def __init__(self, fixture_dir: str | None = None, client: TdxClient | None = None) -> None:
+    def __init__(self, fixture_dir: str | None = None, client: object | None = None) -> None:
         self.fixture_dir = fixture_dir
         self._client = client
         self._fixture_stocks = os.path.join(fixture_dir, "stocks") if fixture_dir else None
@@ -92,16 +91,22 @@ class DataAdapter:
         """
         return {"SH": MARKET.SH, "SZ": MARKET.SZ, "BJ": MARKET.BJ}.get(market_of(code), MARKET.SZ)
 
-    def _ensure_client(self) -> TdxClient:
+    def _ensure_client(self):
         if self._client is None:
-            self._client = TdxClient()
-            self._client.connect()
+            from kagent.data.gateway import make_session_pool
+
+            self._client = make_session_pool(size=1)
         return self._client
 
     def close(self) -> None:
-        if self._client is not None and not self._client.closed:
-            self._client.close()
-            self._client = None
+        client, self._client = self._client, None
+        if client is not None and hasattr(client, "close"):
+            try:
+                client.close()
+            except Exception as exc:  # noqa: BLE001 - 关闭失败不影响退出
+                from kagent.runtime import faults as _faults
+
+                _faults.record("silent.data.adapter.close", exc, kind="degraded")
 
     def __enter__(self) -> "DataAdapter":
         self.health = health_check(self.fixture_dir)

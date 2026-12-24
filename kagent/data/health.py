@@ -9,8 +9,6 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 
-from opentdx.tdxClient import TdxClient
-
 
 @dataclass
 class DataSourceHealth:
@@ -29,6 +27,17 @@ class DataSourceHealth:
         return "ok" if self.live_healthy else "degraded"
 
 
+def _probe_live() -> None:
+    """通过统一 gateway 的临时会话探活（不再自己 new TdxClient）。"""
+    from kagent.data.gateway import make_session_pool
+
+    pool = make_session_pool(size=1)
+    try:
+        pool.server_info()
+    finally:
+        pool.close()
+
+
 def health_check(fixture_dir: str | None = None) -> DataSourceHealth:
     """探活 live opentdx：成功则 live_healthy=True；否则降级 fixture。
 
@@ -42,8 +51,7 @@ def health_check(fixture_dir: str | None = None) -> DataSourceHealth:
 
     start = time.time()
     try:
-        with TdxClient() as c:
-            c.server_info()
+        _probe_live()
         health.latency_ms = int((time.time() - start) * 1000)
         health.live_healthy = True
         health.source = "live"

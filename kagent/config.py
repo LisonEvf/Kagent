@@ -28,6 +28,13 @@ class Settings(BaseSettings):
 
     # ---- opentdx（plan §1.2.3：锁版本 0.2.4，仅学习用途，控制轮询频率）----
     opentdx_poll_interval_seconds: int = 300
+    # 上游会话池：每个会话一条独立 TdxClient(share_connection=False) socket。
+    # 进程内不再让全 A 快照、快层逐笔、个股页共用一条 socket 串行。
+    opentdx_pool_size: int = 4
+    # 磁盘缓存治理：启动预热时清理超过 max_age_days 的文件；剩余超过
+    # max_cache_files 时按 mtime 最旧优先删（0 表示关闭该维度）。
+    cache_max_age_days: int = 14
+    cache_max_files: int = 1500
 
     # ---- 盘中快层 ----
     fast_tick_interval_s: float = 1.0          # 逐笔层（指数/龙头/持仓）刷新间隔

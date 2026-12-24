@@ -37,6 +37,8 @@ dependencies = [
     "numpy>=2.0",
     "pandas>=2.2",
     "pyarrow>=16.0",
+    # tdxview 本地数据源（DuckDB 直接读 canonical Parquet；kagent/data/tdxview）
+    "duckdb>=1.0",
 ]
 
 [project.optional-dependencies]

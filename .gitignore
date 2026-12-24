@@ -48,6 +48,10 @@ data/history/
 data/history_smoke/
 # 回补/扫描产出的分时（每交易日 5MB+，本地生成；var/iv_snapshot 是从它算出的）
 data/intraday/
+# tdxview 迁入的 canonical Parquet 仓库（约 4.5GB；schema 在仓库根 schema/，脚本/数据服务在 kagent/data/tdxview/）
+# 数据本体不入库；只保留一个 README 指针，方便在仓库里找到它。
+data/warehouse/*
+!data/warehouse/README.md
 data/backtest_report.json
 data/regime_calibration.json
 data/regime_stability.json
