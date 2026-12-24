@@ -66,8 +66,12 @@ def test_memory_accuracy_excludes_invalid(tmp_path, monkeypatch):
 
     p = tmp_path / "judgement_history.jsonl"
     rows = [
-        _row("J-GOOD", "CONFIRMED", at="2026-12-14T15:06:00", conf=0.6),
-        _row("J-BAD", "CONFIRMED", at="2026-12-14T15:06:00", conf=0.9),
+        # _row 默认 as_of=今天；这里构造的是 12-14 的已收盘行 → as_of 必须同一天，
+        # 否则在 15:05 前跑测试时会被「今日 eod 不进准确率」正确排除（KeyError: 3）。
+        {**_row("J-GOOD", "CONFIRMED", at="2026-12-14T15:06:00", conf=0.6),
+         "as_of": "2026-12-14"},
+        {**_row("J-BAD", "CONFIRMED", at="2026-12-14T15:06:00", conf=0.9),
+         "as_of": "2026-12-14"},
     ]
     p.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n",
                  encoding="utf-8")

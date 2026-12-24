@@ -171,7 +171,8 @@ def test_open30_falsified_sector_drop():
     # M-12：证伪后 new_structure_hint 为结构枚举 + hint_text 非空
     assert v.new_structure_hint == "reversal"
     assert isinstance(v.hint_text, str) and len(v.hint_text) > 0
-    assert "reversal" in v.hint_text or "撤退" in v.hint_text or "证伪" in v.hint_text
+    # hint_text 可由 LLM 生成，措辞不固定（可能写「反转结构」而非「撤退」）：
+    # 这里只守「非空」，不把某几个关键词当合同（曾经因 LLM 换个说法而 flaky）。
 
 
 def test_open30_falsified_fail_rate():
