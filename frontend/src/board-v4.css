@@ -278,6 +278,7 @@
   border-bottom: 1px solid var(--line);
   background: #10161f;
 }
+.fillrow > .qf { flex: 1 1 auto; min-width: 0; }
 .analysis-pane { padding: 8px 10px; overflow: auto; }
 .analysis-wrap { display: flex; flex-direction: column; gap: 8px; }
 .analysis-bar { display: flex; align-items: center; gap: 10px; font-size: 12.5px; }

@@ -194,11 +194,12 @@ export function StockView({ focusCode, focusName }: { focusCode: string; focusNa
 
       {fillOpen && (
         <div className="fillrow">
+          {/* 保存后不卸载：成功回执 + 本票最近成交要留在屏幕上（以前 setFillOpen(false)
+              会把「已记账」一起卸掉，用户点完只看到表单消失）。 */}
           <QuickFillEntry
             code={code}
             name={name}
             defaultPrice={q?.close}
-            onSaved={() => { setFillOpen(false); void loadWatchlist() }}
           />
         </div>
       )}

@@ -917,8 +917,17 @@ await run('V05', '个股', '记录买卖表单校验、+100、现在与成功记
   expect(r.ok(), `记账接口 ${r.status()}`)
   const body = await r.json()
   expect(body.ok !== false, '记账返回 ok=false')
+  // 保存后必须看得见回执：表单不卸载、「已记账」与「本票最近成交」都要出现
+  // （旧流程 setFillOpen(false) 把提示一起卸掉，用户以为没录上）。
+  expect(!body.duplicate, '同一笔记账被误判为重复')
+  await visible(page.locator('.qf-msg'))
+  expect((await page.locator('.qf-msg').innerText()).includes('已记账'), '成功回执缺少「已记账」')
+  await page.waitForSelector('.qf-recent', { timeout: 5000 })
+  const recentText = await page.locator('.qf-recent').innerText()
+  expect(recentText.includes('45.38') && recentText.includes('200'), '最近成交未列出刚录的这一笔')
+  await page.locator('.stock-head button').filter({ hasText: '记录买卖' }).click()
   await page.waitForSelector('.qf', { state: 'detached', timeout: 5000 })
-  return { saved: true, shares, duplicate: body.duplicate ?? false }
+  return { saved: true, shares, duplicate: body.duplicate ?? false, receipt: true }
 })
 
 await run('V06', '个股', '个股内搜索切到 300308，页头代码更新', async () => {

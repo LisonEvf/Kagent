@@ -483,8 +483,20 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
   background: rgba(91,157,255,.1); color: var(--accent);
 }
 .qf-submit:disabled { opacity: .5; }
-.qf-msg { font-size: 12.5px; color: var(--confirmed); }
-.qf-err { font-size: 12.5px; color: var(--falsified); }
+/* 成功 = 骨白（与「已采信」同一套状态语言：不占色相，靠文字/图标确认）；
+   重复 = 金（未记新账）。 */
+.qf-msg { font-size: 12.5px; line-height: 1.5; color: var(--text); }
+.qf-msg.warn { color: var(--pending); }
+.qf-err { font-size: 12.5px; line-height: 1.5; color: var(--falsified); }
+.qf-recent {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px;
+  padding-top: 5px; border-top: 1px dashed var(--line-soft);
+  font-size: 12px; line-height: 1.5; color: var(--dim);
+}
+.qf-recent-h { color: var(--faint); }
+.qf-recent-item { display: inline-flex; align-items: baseline; gap: 5px; white-space: nowrap; }
+.qf-recent-item b.up { color: var(--up); font-weight: 600; }
+.qf-recent-item b.down { color: var(--down); font-weight: 600; }
 
 /* 回单表格的编辑 / 删除 */
 .fv-ops { white-space: nowrap; text-align: right; }
