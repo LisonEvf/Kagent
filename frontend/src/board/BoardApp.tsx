@@ -54,6 +54,7 @@ import { IvScanPage } from '../components/IvScanPage'
 import { IvChartPage } from '../components/IvChartPage'
 import { HoldingsManager } from '../components/HoldingsManager'
 import { CloudAccount } from '../components/CloudAccount'
+import { LlmSettings } from '../components/LlmSettings'
 import { isCloudClient } from '../cloud'
 import { useCollapse } from '../useCollapse'
 import { useFocus, type StockTab } from './useFocus'
@@ -449,6 +450,9 @@ export default function App() {
           weights: () => setShowWeights(true),
           advisors: () => setShowAdvisors(true),
           holdings: () => setShowHoldings(true),
+          llmSettings: !isCloudClient()
+            ? () => { void useStore.getState().openSettings() }
+            : undefined,
           cloudAccount: isCloudClient() ? () => setShowCloudAccount(true) : undefined,
         }}
       />
@@ -693,6 +697,7 @@ export default function App() {
       )}
 
       {showCloudAccount && <CloudAccount onClose={() => setShowCloudAccount(false)} />}
+      <LlmSettings />
 
       {showHistory && (
         <HistoryPage

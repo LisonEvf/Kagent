@@ -1,24 +1,19 @@
-"""Windows 桌面客户端 = 本地 Kagent agent + WebView 前端。
+"""Windows 桌面客户端（两个发行版共用入口：``local`` / ``cloud``）。
 
-第二轮拆分后的职责：
+两个版本都在进程内起本地 agent（FastAPI + 前端 bundle），个人 workspace 落
+``%LOCALAPPDATA%/Kagent/data``；区别只在是否连接远端网关：
 
-- **客户端（这个 exe）**：本地完整 agent（原 FastAPI app + 前端 bundle）+
-  个人 workspace（持仓 / 回单 / 自选 / 决策 / 复盘 / 记忆 / 定时任务，全部落
-  ``%LOCALAPPDATA%/Kagent/data``，不同 Windows 用户互不可见）。
-- **云网关**：公共行情 API + LLM 转发代理 + 机器计费控制面；
-  不再提供 holdings / action / review / 叙述等个人路由。
+- **local（无后端）**：不读 ``--remote-url``、不生成机器码、不启动行情遥测；
+  LLM 接口由用户在「更多 → 模型接入」自行配置（OpenAI 兼容）。行情历史走进程内
+  tdxview ``DataService``（DuckDB 直接读随包 canonical Parquet），实时行情仍由
+  同进程的 opentdx 会话池提供，不另起服务。
+- **cloud（云端网关版）**：沿用当前分支的流程——远端地址必填，机器码 Bearer
+  调 Sub2API，后端分配模型并管控 LLM；本地 ``/api/v2/llm/*`` 配置路由关闭；
+  ``/cloud/v1/*`` 由本机透视桥映射到远端账户接口，行情遥测按旧流程上报。
 
-启动流程：
-
-1. 读 ``--remote-url`` / ``KAGENT_REMOTE_URL`` / ``remote_url.txt`` 得到云网关；
-2. 生成 Windows 硬件机器码 —— **直接当 API Key** 用 Bearer 调 Sub2API，不交换
-   激活 token（Sub2API 第一次收到合法机器码会自动建 0 元账户）；
-3. 把本地 agent 的 LLM provider 指向 ``<gateway>/v1``（api_key 就是机器码）。
-   模型由 Sub2API 后端统一分配：客户端写一个内部占位 model，服务端覆盖为
-   ``kagent_machine.model``；上游 key 永不下发；
-4. 在临时端口起本地 agent（uvicorn 守护线程）+ 托管本地前端；WebView 加载
-   ``http://127.0.0.1:<port>/?kagent_machine=<机器码>``（本地 ``/cloud/v1/*``
-   由透视桥映射到 Sub2API 的余额/用量接口，账户弹窗照常工作）。
+版本解析见 :mod:`kagent.edition`（``--edition`` > ``KAGENT_EDITION`` > 打包目录名）。
+启动时先确定 edition，再按对应流程准备会话；之后在临时端口起本地 agent + 前端，
+WebView 加载 ``http://127.0.0.1:<port>/``（cloud 额外带 ``kagent_machine`` 参数）。
 
 ## 无边框与拖动
 
@@ -202,12 +197,19 @@ def _choose_backend_port() -> int:
     return port
 
 
-def start_backend(port: int, ready: threading.Event, log_path: Path) -> threading.Thread:
+def start_backend(
+    port: int,
+    ready: threading.Event,
+    log_path: Path,
+    *,
+    edition: str = "local",
+) -> threading.Thread:
     """在守护线程里启动本地 agent（完整 Kagent app，只绑 127.0.0.1）。
 
-    ``client_cloud=True`` 给本地 app 装 ``/cloud/v1/*`` 透视桥：账户 / 充值
-    弹窗照常打同源，桥再带机器 token 转发到远端网关。
+    ``edition=cloud`` 时给本地 app 装 ``/cloud/v1/*`` 透视桥，并关闭本地 LLM
+    配置路由（LLM 由云端后端管控）；``local`` 时完全在本机运行，保留「模型接入」。
     """
+    cloud = edition == "cloud"
 
     def run() -> None:
         try:
@@ -217,7 +219,13 @@ def start_backend(port: int, ready: threading.Event, log_path: Path) -> threadin
 
             store = InMemoryMemoryStore()
             bus = EventBus()
-            app = create_app(store, bus, serve_frontend=True, client_cloud=True)
+            app = create_app(
+                store,
+                bus,
+                serve_frontend=True,
+                client_cloud=cloud,
+                local_llm=not cloud,
+            )
 
             import uvicorn
 
@@ -685,8 +693,17 @@ def main(argv: list[str] | None = None) -> int:
     debug = "--debug" in argv or os.getenv("KAGENT_DESKTOP_DEBUG") == "1"
     log_path = _log_file()
     _setup_logging(log_path)
-    LOGGER.info("Kagent desktop starting (frozen=%s, log=%s)", getattr(sys, "frozen", False),
-                log_path)
+    from kagent.edition import CLOUD, resolve_edition
+
+    try:
+        edition = resolve_edition(argv)
+    except ValueError as exc:
+        LOGGER.error("无法确定发行版：%s", exc)
+        return 2
+    LOGGER.info(
+        "Kagent desktop starting (edition=%s, frozen=%s, log=%s)",
+        edition, getattr(sys, "frozen", False), log_path,
+    )
 
     if not _acquire_single_instance():
         LOGGER.info("another Kagent instance is already running; activating existing window")
@@ -700,63 +717,80 @@ def main(argv: list[str] | None = None) -> int:
         LOGGER.exception("pywebview 未安装；桌面模式需要 `pip install pywebview`")
         return 2
 
-    remote, from_arg = resolve_remote_url(argv)
-    if not remote:
-        msg = (
-            "未配置远程后端地址。\n\n"
-            "第一次使用请带参数启动：\n"
-            "  Kagent.exe --remote-url https://你的云端网关域名\n\n"
-            "也可以设环境变量 KAGENT_REMOTE_URL。\n"
-            "地址会被记住，下次直接双击即可。"
-        )
-        LOGGER.error("no remote url configured (KAGENT_REMOTE_URL / --remote-url)")
+    remote = None
+    machine_code = ""
+    session = None
+    if edition == CLOUD:
+        remote, from_arg = resolve_remote_url(argv)
+        if not remote:
+            msg = (
+                "未配置远程后端地址。\n\n"
+                "第一次使用请带参数启动：\n"
+                "  Kagent.exe --remote-url https://你的云端网关域名\n\n"
+                "也可以设环境变量 KAGENT_REMOTE_URL。\n"
+                "地址会被记住，下次直接双击即可。"
+            )
+            LOGGER.error("no remote url configured (KAGENT_REMOTE_URL / --remote-url)")
+            try:
+                ctypes.windll.user32.MessageBoxW(None, msg, APP_TITLE, 0x10)
+            except Exception as exc:    # noqa: BLE001 - 弹窗失败仍保留日志
+                from kagent.runtime import faults as _faults
+                _faults.record('silent.desktop:715', exc, kind="degraded")
+            return 3
+        if from_arg:
+            _save_remote_url(remote)
+
+        # 云端版与本地版的 LLM 配置分开落盘：云版由后端强制指向远端，不覆盖本地版
+        # 用户自己填的接口；本地版仍使用默认 settings/llm.json。
+        if not os.environ.get("KAGENT_LLM_SETTINGS"):
+            from kagent.paths import data_root
+
+            os.environ["KAGENT_LLM_SETTINGS"] = str(data_root() / "settings" / "llm.cloud.json")
+
+        from kagent.machine_code import ensure_machine_code
+
+        machine_code = ensure_machine_code()
         try:
-            ctypes.windll.user32.MessageBoxW(None, msg, APP_TITLE, 0x10)
-        except Exception as exc:    # noqa: BLE001 - 弹窗失败仍保留日志
-            from kagent.runtime import faults as _faults
-            _faults.record('silent.desktop:715', exc, kind="degraded")
-            pass
-        return 3
-    if from_arg:
-        _save_remote_url(remote)
+            from kagent.client_cloud import apply_session_llm_settings, begin_session
 
-    from kagent.machine_code import ensure_machine_code
-
-    machine_code = ensure_machine_code()
-    try:
-        from kagent.client_cloud import apply_session_llm_settings, begin_session
-
-        session = begin_session(remote, machine_code)
-        apply_session_llm_settings(session)
-        LOGGER.info("sub2api direct session: %s (machine=%s)", remote, machine_code)
-    except Exception as exc:  # noqa: BLE001
-        LOGGER.exception("无法初始化 Sub2API 机器码会话 %s", remote)
-        msg = (
-            f"无法初始化 Sub2API 机器码会话：\n{remote}\n\n{exc}\n\n"
-            "请检查网关地址和本机机器码。"
-        )
-        try:
-            ctypes.windll.user32.MessageBoxW(None, msg, APP_TITLE, 0x10)
-        except Exception as exc:  # noqa: BLE001 - 弹窗失败只记日志
-            from kagent.runtime import faults as _faults
-            _faults.record('silent.desktop:740', exc, kind="degraded")
-            pass
-        return 4
+            session = begin_session(remote, machine_code)
+            apply_session_llm_settings(session)
+            LOGGER.info("sub2api direct session: %s (machine=%s)", remote, machine_code)
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.exception("无法初始化 Sub2API 机器码会话 %s", remote)
+            msg = (
+                f"无法初始化 Sub2API 机器码会话：\n{remote}\n\n{exc}\n\n"
+                "请检查网关地址和本机机器码。"
+            )
+            try:
+                ctypes.windll.user32.MessageBoxW(None, msg, APP_TITLE, 0x10)
+            except Exception as exc:  # noqa: BLE001 - 弹窗失败只记日志
+                from kagent.runtime import faults as _faults
+                _faults.record('silent.desktop:740', exc, kind="degraded")
+            return 4
+    else:
+        ignored, _ = resolve_remote_url(argv)
+        if ignored:
+            LOGGER.warning("local edition ignores remote url: %s", ignored)
 
     port = _choose_backend_port()
     ready = threading.Event()
-    start_backend(port, ready, log_path)
+    start_backend(port, ready, log_path, edition=edition)
     # 本地 agent 启动 + 行情预热可能花一点时间；窗口先出来，加载态由前端负责
     ready.wait(timeout=90)
-    try:
-        from kagent.market_telemetry import start_market_telemetry
+    if edition == CLOUD and session is not None:
+        try:
+            from kagent.market_telemetry import start_market_telemetry
 
-        start_market_telemetry(session.gateway_url, session.machine_code, app_version=_version())
-    except Exception:  # noqa: BLE001 - 监控/心跳不能阻塞桌面端启动
-        LOGGER.exception("本地行情遥测启动失败")
-    url = build_shell_url(f"http://127.0.0.1:{port}/", machine_code)
+            start_market_telemetry(session.gateway_url, session.machine_code, app_version=_version())
+        except Exception:  # noqa: BLE001 - 监控/心跳不能阻塞桌面端启动
+            LOGGER.exception("本地行情遥测启动失败")
+        url = build_shell_url(f"http://127.0.0.1:{port}/", machine_code)
+    else:
+        url = f"http://127.0.0.1:{port}/"
     LOGGER.info(
-        "desktop local agent → 127.0.0.1:%s (cloud=%s, machine=%s)", port, remote, machine_code
+        "desktop local agent → 127.0.0.1:%s (edition=%s%s)", port, edition,
+        f", cloud={remote}, machine={machine_code}" if edition == CLOUD else "",
     )
 
     api = WindowApi()

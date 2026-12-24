@@ -27,6 +27,8 @@ export interface MoreActions {
   weights: () => void
   advisors: () => void
   holdings: () => void
+  /** 无后端桌面版才有：自行配置 OpenAI 兼容 LLM 接口 */
+  llmSettings?: () => void
         /** 机器码模式才有：打开机器码 / Sub2API 账户余额弹窗 */
   cloudAccount?: () => void
 }
@@ -155,6 +157,12 @@ export function MoreMenu({ actions }: { actions: MoreActions }) {
           {item('顾问', '按市场风格挂载预置顾问（留痕可回滚）', actions.advisors)}
           <div className="mm-group" role="group" aria-label="持仓">持仓</div>
           {item('持仓管理', '查看 / 删除 / 录入本地持仓（不是纸面账户成交）', actions.holdings)}
+          {actions.llmSettings && (
+            <>
+              <div className="mm-group" role="group" aria-label="模型">模型</div>
+              {item('模型接入', '本地版：配置自己的 OpenAI 兼容接口；云版由后端统一管控', actions.llmSettings)}
+            </>
+          )}
           {actions.cloudAccount && (
             <>
               <div className="mm-group" role="group" aria-label="账户">账户</div>

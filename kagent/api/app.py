@@ -268,7 +268,8 @@ def _iv_startup() -> None:
 def create_app(store: MemoryStore, event_bus: EventBus,
                serve_frontend: bool | None = None,
                cloud: bool = False,
-               client_cloud: bool = False) -> FastAPI:
+               client_cloud: bool = False,
+               local_llm: bool | None = None) -> FastAPI:
     """装配 FastAPI 应用。
 
     参数 ``store`` / ``event_bus`` 由运行时注入（lifespan 启动时创建）。
@@ -282,7 +283,13 @@ def create_app(store: MemoryStore, event_bus: EventBus,
 
     参数 ``client_cloud``：桌面客户端的本地 agent —— 把 /cloud/v1/* 账户接口
     透视转发到云网关（带机器会话 Bearer token）。只用于本地桌面运行，不启云鉴权。
+
+    参数 ``local_llm``：是否开放 /api/v2/llm/* 配置路由。无后端桌面版由用户自行配置
+    LLM，需为 True；连接云端网关的版本由后端管控 LLM，本地不再开放改写入口（默认
+    随 ``client_cloud`` 关闭）。
     """
+    if local_llm is None:
+        local_llm = not client_cloud
 
     @asynccontextmanager
     async def _deps(app: FastAPI):
@@ -303,7 +310,8 @@ def create_app(store: MemoryStore, event_bus: EventBus,
     from kagent.live.api_advisors import router as advisors_router
     from kagent.live.api_review import router as review_router
 
-    app.include_router(router_llm)
+    if local_llm:
+        app.include_router(router_llm)
     app.include_router(router_input)
     # 个股单票分析（P_STOCK_01）：一键分析 + 分析历史 + 自选持续观察
     app.include_router(stock_analysis_router)
@@ -380,6 +388,15 @@ def create_app(store: MemoryStore, event_bus: EventBus,
             "current_position": await store.work_get("current_position"),
             "risk_tone": await store.work_get("risk_tone"),
             "trade_date": await store.work_get("trade_date"),
+        }
+
+    @app.get("/api/v2/app/mode")
+    async def app_mode() -> dict:
+        """前后端共享的发行版事实：本地版可配 LLM，云版隐藏并禁用本地改写。"""
+        return {
+            "edition": "cloud" if client_cloud else "local",
+            "local_llm": bool(local_llm),
+            "cloud_account": bool(client_cloud),
         }
 
     # ---------- D2 事件流 ----------

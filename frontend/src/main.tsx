@@ -13,7 +13,7 @@ import './desktop.css'
 import './cloud.css'
 import './conclusion-first.css'
 import App from './board/BoardApp.tsx'
-import { cloudBootstrap } from './cloud'
+import { cloudBootstrap, syncAppMode } from './cloud'
 
 function showCloudBootError(message: string): void {
   const root = document.getElementById('root')
@@ -39,7 +39,8 @@ function showCloudBootError(message: string): void {
 
 async function boot(): Promise<void> {
   try {
-    // 桌面壳带 machine_code 打开页面时，先换云端 HttpOnly 会话 cookie。
+    // 先确认后端 edition：local 清掉旧云端标记，cloud 再记住机器码。
+    await syncAppMode()
     await cloudBootstrap()
   } catch (err) {
     console.error('[cloud] boot failed:', err)

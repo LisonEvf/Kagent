@@ -1,7 +1,10 @@
-/** 桌面客户端的机器码会话。
+/** 桌面客户端的机器码会话（仅 cloud 版）。
  *
  * 桌面 exe 当前加载本地 agent：
  *   http://127.0.0.1:<port>/?kagent_machine=KAG-XXXX-XXXX-XXXX-XXXX
+ *
+ * local 无后端版没有 machine 参数；启动时 `syncAppMode()` 会清掉旧 profile 里
+ * 残留的 cloud 标记，`cloudBootstrap()` 保持无操作。
  *
  * 机器码直接当 Sub2API 的 API Key 用（Bearer），没有激活交换、也没有会话
  * cookie。页面只把机器码记进 sessionStorage 并将它从地址栏去掉；本机 Python
@@ -28,6 +31,12 @@ export interface CloudUsageItem {
   source: string
 }
 
+export interface AppMode {
+  edition: 'local' | 'cloud'
+  local_llm: boolean
+  cloud_account: boolean
+}
+
 const ACTIVE_KEY = 'kagent.cloud.active'
 const MACHINE_KEY = 'kagent.cloud.machine'
 
@@ -45,6 +54,22 @@ export function isCloudClient(): boolean {
 
 export function cloudMachineCode(): string {
   return storage()?.getItem(MACHINE_KEY) ?? ''
+}
+
+/** 后端是唯一事实源：local 版清掉旧 WebView profile 里可能残留的云端会话标记。 */
+export async function syncAppMode(): Promise<AppMode | null> {
+  try {
+    const res = await fetch('/api/v2/app/mode', { cache: 'no-store' })
+    if (!res.ok) return null
+    const mode = (await res.json()) as AppMode
+    if (!mode.cloud_account) {
+      storage()?.removeItem(ACTIVE_KEY)
+      storage()?.removeItem(MACHINE_KEY)
+    }
+    return mode
+  } catch {
+    return null
+  }
 }
 
 function errorDetail(body: unknown, fallback: string): string {

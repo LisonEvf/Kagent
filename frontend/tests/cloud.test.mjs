@@ -41,7 +41,7 @@ beforeEach(() => {
   setWindow('https://cloud.example/')
 })
 
-const { cloudBootstrap, isCloudClient, cloudMachineCode } = await import('../src/cloud.ts')
+const { cloudBootstrap, isCloudClient, cloudMachineCode, syncAppMode } = await import('../src/cloud.ts')
 
 test('普通浏览器：没有 kagent_machine 时不发请求，返回 false', async () => {
   assert.equal(await cloudBootstrap(), false)
@@ -88,4 +88,32 @@ test('已有会话但没有机器码参数：刷新不重复处理', async () =>
   assert.equal(await cloudBootstrap(), true)
   assert.equal(historyCalls.length, 1, '刷新不应再改 URL')
   assert.equal(fetchCalls.length, 0)
+})
+
+test('local 版启动：清掉旧 WebView profile 残留的云端会话标记', async () => {
+  window.sessionStorage.setItem('kagent.cloud.active', '1')
+  window.sessionStorage.setItem('kagent.cloud.machine', MC)
+  globalThis.fetch = async (url) => {
+    fetchCalls.push(url)
+    return { ok: true, json: async () => ({ edition: 'local', local_llm: true, cloud_account: false }) }
+  }
+  const mode = await syncAppMode()
+  assert.equal(mode.edition, 'local')
+  assert.equal(fetchCalls[0], '/api/v2/app/mode')
+  assert.equal(isCloudClient(), false)
+  assert.equal(cloudMachineCode(), '')
+  assert.equal(await cloudBootstrap(), false, 'local 版继续启动也不能恢复旧 cloud 标记')
+})
+
+test('cloud 版启动：保留机器码会话，不把它当作 local', async () => {
+  window.sessionStorage.setItem('kagent.cloud.active', '1')
+  window.sessionStorage.setItem('kagent.cloud.machine', MC)
+  globalThis.fetch = async (url) => {
+    fetchCalls.push(url)
+    return { ok: true, json: async () => ({ edition: 'cloud', local_llm: false, cloud_account: true }) }
+  }
+  const mode = await syncAppMode()
+  assert.equal(mode.local_llm, false)
+  assert.equal(isCloudClient(), true)
+  assert.equal(cloudMachineCode(), MC)
 })
