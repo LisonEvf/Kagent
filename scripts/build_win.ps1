@@ -6,7 +6,7 @@
 .DESCRIPTION
     一条命令走完：前端构建 → 图标生成 → PyInstaller 打包 → 冒烟检查。
 
-    产物：dist\Kagent-local\Kagent.exe 或 dist\Kagent-cloud\Kagent.exe
+    产物：dist\Kagent-local\Kagent-local.exe 或 dist\Kagent-cloud\Kagent-cloud.exe
     （双击即用，无需装 Python / Node）。local 无远端后端、可自行配置 LLM；
     cloud 沿用云端网关（LLM 由后端管控）。
     用户数据（缓存、记忆、LLM 配置）写到 %LOCALAPPDATA%\Kagent\data，
@@ -19,7 +19,7 @@
     不检查/安装打包依赖（PyInstaller / pywebview）
 
 .PARAMETER Clean
-    先清掉 build\Kagent-<edition> 与 dist\Kagent-<edition> 再打包
+    先清掉 PyInstaller 的 build\kagent 与 dist\Kagent-<edition> 再打包
 
 .PARAMETER Zip
     打包后额外压成 dist\Kagent-<edition>-win64.zip（方便发给别人）
@@ -50,7 +50,7 @@ $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
 $FrontendDir = Join-Path $Root 'frontend'
 $DistOut = Join-Path $Root "dist\Kagent-$Edition"
-$BuildOut = Join-Path $Root "build\Kagent-$Edition"
+$BuildOut = Join-Path $Root 'build\kagent'
 $WarehouseSrc = Join-Path $Root 'data\warehouse\2026_12_parquet'
 
 function Write-Step($msg) { Write-Host "`n==> $msg" -ForegroundColor Cyan }
@@ -143,10 +143,10 @@ Write-Step 'PyInstaller 打包（one-folder）'
 Push-Location $Root
 try {
     & python -m PyInstaller --noconfirm --clean kagent.spec
-    if ($LASTEXITCODE -ne 0) { throw "PyInstaller 打包失败（见上方输出或 $BuildOut\warn-Kagent-$Edition.txt）" }
+    if ($LASTEXITCODE -ne 0) { throw "PyInstaller 打包失败（见上方输出或 $BuildOut\warn-kagent.txt）" }
 } finally { Pop-Location }
 
-$exe = Join-Path $DistOut 'Kagent.exe'
+$exe = Join-Path $DistOut "Kagent-$Edition.exe"
 if (-not (Test-Path $exe)) { throw "打包产物缺失：$exe" }
 Set-Content -Path (Join-Path $DistOut 'edition.txt') -Value $Edition -Encoding ASCII -NoNewline
 

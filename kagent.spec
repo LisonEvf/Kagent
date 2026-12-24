@@ -4,8 +4,8 @@
 构建入口是 ``kagent.desktop:main``（不是 run_backend.py）——桌面版把后端跑在
 进程内线程里，外壳是 pywebview 的无边框 WebView2 窗口。产物：
 
-    dist/Kagent-local/Kagent.exe    ← 无后端桌面版（默认）
-    dist/Kagent-cloud/Kagent.exe    ← 云端网关版
+    dist/Kagent-local/Kagent-local.exe ← 无后端桌面版（默认）
+    dist/Kagent-cloud/Kagent-cloud.exe ← 云端网关版
     dist/Kagent-<edition>/_internal/ ← 依赖（Python、opentdx/duckdb、前端、tdxview 数据库…）
 
 为什么用 **one-folder 而不是 one-file**：

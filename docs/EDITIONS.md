@@ -7,7 +7,7 @@
 
 | | `local` 无后端桌面版 | `cloud` 云端网关版 |
 |---|---|---|
-| 用户怎么拿到 | `dist/Kagent-local/Kagent.exe` | `dist/Kagent-cloud/Kagent.exe` |
+| 用户怎么拿到 | `dist/Kagent-local/Kagent-local.exe` | `dist/Kagent-cloud/Kagent-cloud.exe` |
 | 启动要求 | 双击即用，不要求地址 | 首次 `--remote-url <网关>` / `KAGENT_REMOTE_URL` |
 | LLM 接口 | 用户在「更多 → 模型接入」自己配置 OpenAI 兼容接口 | 本地配置入口隐藏且 `/api/v2/llm/*` 不挂载；模型 / key 由后端管控 |
 | LLM 配置文件 | `data/settings/llm.json`（本地版独立） | `data/settings/llm.cloud.json`（启动时指向后端，不覆盖本地版） |
@@ -65,7 +65,7 @@ cloud_account` 告诉前端，前端据此显示「模型接入」或「账户�
 .\scripts\build_win.ps1 -Edition cloud -Clean -Zip
 ```
 
-产物分别是 `dist\Kagent-local\Kagent.exe` 与 `dist\Kagent-cloud\Kagent.exe`；`-Zip`
+产物分别是 `dist\Kagent-local\Kagent-local.exe` 与 `dist\Kagent-cloud\Kagent-cloud.exe`；`-Zip`
 各自生成 `dist\Kagent-<edition>-win64.zip`。默认把 `data\warehouse\2026_12_parquet`
 与 `schema\` 随包；临时排查可用 `-NoWarehouse`（此时历史分钟/数据库功能不可用，
 不应当作为发布包）。

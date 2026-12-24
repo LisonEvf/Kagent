@@ -55,11 +55,11 @@
 
 ```powershell
 # 第一次带地址启动（会记住，下次直接双击）
-& ".\dist\Kagent\Kagent.exe" --remote-url https://你的云端网关
+& ".\dist\Kagent-cloud\Kagent-cloud.exe" --remote-url https://你的云端网关
 
 # 环境变量（优先级：--remote-url > KAGENT_REMOTE_URL > remote_url.txt）
 $env:KAGENT_REMOTE_URL = "https://你的云端网关"
-& ".\dist\Kagent\Kagent.exe"
+& ".\dist\Kagent-cloud\Kagent-cloud.exe"
 ```
 
 地址存 `%LOCALAPPDATA%\Kagent\remote_url.txt`。没有地址时不会起本地 agent，只弹提示框，
@@ -118,7 +118,7 @@ npm run check:desktop
 产物 `dist\Kagent-<edition>\`（local / cloud）：
 
 ```
-Kagent.exe           本地 agent 入口（同进程起 uvicorn + WebView2）
+Kagent-<edition>.exe 本地 agent 入口（同进程起 uvicorn + WebView2）
 edition.txt          版本标记（local / cloud），重命名目录后仍能识别
 _internal\web\       本地前端 bundle（必须随包）
 _internal\opentdx\   行情库 + opentdx_protocol（必须随包）
@@ -136,18 +136,20 @@ _internal\...        Python 运行时、uvicorn、pywebview/WebView2、agent 依
 |---|---|
 | `--remote-url <url>` | 指定云网关地址并保存 |
 | `--debug` | 打开 WebView DevTools（调试用） |
+| `-Edition local|cloud` | 选择打包版本（main 默认 local，cloud 分支默认 cloud） |
 | `-SkipFrontend` | 跳过 `npm run build`（构建脚本参数） |
 | `-SkipInstall` | 不检查/安装 PyInstaller、pywebview |
-| `-Clean` | 先删 `build\` 与 `dist\Kagent` |
-| `-Zip` | 额外产出 `dist\Kagent-win64.zip` |
+| `-Clean` | 先删 `build\Kagent-<edition>` 与 `dist\Kagent-<edition>` |
+| `-Zip` | 额外产出 `dist\Kagent-<edition>-win64.zip` |
+| `-NoWarehouse` | 不随包 canonical 数据库（仅临时排查，不是发布包） |
 
 `build_win.ps1` 以 **UTF-8 with BOM** 保存（Windows PowerShell 5.1 需要）。
 
 ## 运行与日志
 
 ```powershell
-& ".\dist\Kagent\Kagent.exe" --remote-url https://your-cloud.example
-& ".\dist\Kagent\Kagent.exe" --debug          # DevTools
+& ".\dist\Kagent-cloud\Kagent-cloud.exe" --remote-url https://your-cloud.example
+& ".\dist\Kagent-cloud\Kagent-cloud.exe" --debug          # DevTools
 ```
 
 - 日志：`%LOCALAPPDATA%\Kagent\logs\desktop.log`。启动后会有

@@ -393,6 +393,8 @@ def test_packaging_ships_tdxview_database_and_two_edition_names():
     build = (paths.REPO_ROOT / "scripts" / "build_win.ps1").read_text(encoding="utf-8")
     assert "ValidateSet('local', 'cloud')" in build
     assert "KAGENT_BUILD_EDITION" in build
+    # PyInstaller 的 EXE 名跟 APP_NAME 一致；脚本不能再检查旧的 Kagent.exe。
+    assert 'Join-Path $DistOut "Kagent-$Edition.exe"' in build
 
 
 def test_windows_version_resource_matches_package_version():
