@@ -19,7 +19,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { clock, isStockCode, md, num, pct, pctRaw, sign, toneOf, yi } from '../src/format.ts'
+import { amountYi, clock, isStockCode, LIQ_LABEL, liquidityTone, md, num, pct, pctRaw, sign, toneOf, yi } from '../src/format.ts'
 
 // ---------------------------------------------------------------- pct
 
@@ -141,4 +141,30 @@ test('md：截出 MM-DD', () => {
 test('md：太短的值原样返回，不崩', () => {
   assert.equal(md('2026'), '2026')
   assert.equal(md(''), '—')
+})
+
+// ---------------------------------------------------------------- 两市成交（顶栏）
+
+test('amountYi：≥ 1 万亿用「x.xx 万亿」，否则沿用 yi', () => {
+  assert.equal(amountYi(13190.2), '1.32 万亿')
+  assert.equal(amountYi(10000), '1.00 万亿')
+  assert.equal(amountYi(8500), '8,500.00 亿')
+  assert.equal(amountYi(null), '—')
+  assert.equal(amountYi(undefined), '—')
+})
+
+test('liquidityTone：放量=up(红/强)、缩量=down(绿/弱)、平量=flat(灰)', () => {
+  assert.equal(liquidityTone('EXPANDING', 1.2), 'up')
+  assert.equal(liquidityTone('CONTRACTING', 0.7), 'down')
+  assert.equal(liquidityTone('NEUTRAL', 0.95), 'flat')
+  assert.equal(LIQ_LABEL.up, '放量')
+  assert.equal(LIQ_LABEL.down, '缩量')
+  assert.equal(LIQ_LABEL.flat, '平量')
+})
+
+test('liquidityTone：state 缺失时按同一阈值 1.15 / 0.85 推出', () => {
+  assert.equal(liquidityTone(undefined, 1.15), 'up')
+  assert.equal(liquidityTone(null, 0.85), 'down')
+  assert.equal(liquidityTone(undefined, 0.95), 'flat')
+  assert.equal(liquidityTone(undefined, null), 'flat')
 })

@@ -9,8 +9,10 @@ from kagent.live.service import next_trading_day
 
 def build_watchlist(snap: dict, cards: list[dict], holdings: list[dict] | None = None,
                     price_fn=None) -> dict:
-    b = snap["breadth"]
     idx = {x["code"]: x for x in snap["indexes"]}
+    # L1 只留三大指数。涨跌停家数 / 两市成交是「大盘读数」，只在顶栏显示一次；
+    # 观察池里再放一份会和 logo 右侧的提示重复（同一个数字两处、颜色口径还可能不一致）。
+    # 数据本身仍在 snapshot.breadth / snapshot.liquidity 里，不丢。
     l1 = [
         {"code": "000001", "name": "上证指数", "chg": idx.get("000001", {}).get("chg", 0),
          "value": f"{idx.get('000001', {}).get('close', 0):.2f}", "kind": "index"},
@@ -18,11 +20,6 @@ def build_watchlist(snap: dict, cards: list[dict], holdings: list[dict] | None =
          "value": f"{idx.get('399006', {}).get('close', 0):.2f}", "kind": "index"},
         {"code": "000688", "name": "科创50", "chg": idx.get("000688", {}).get("chg", 0),
          "value": f"{idx.get('000688', {}).get('close', 0):.2f}", "kind": "index"},
-        {"code": "breadth", "name": "涨停/跌停", "chg": 0,
-         "value": f"{b['limit_up']} / {b['limit_down']}", "kind": "metric"},
-        {"code": "amount", "name": "两市成交", "chg": 0,
-         "value": f"{snap['liquidity']['amount_yi']:,.0f} 亿 · {snap['liquidity']['ratio']:.2f}x",
-         "kind": "metric"},
     ]
     l2 = []
     # 角色按**规则**判定，不按列表下标。

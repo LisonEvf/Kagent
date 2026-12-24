@@ -36,7 +36,8 @@ function actionLabel(raw: unknown): string {
  * 注意：不依赖 judgeWords 的新导出，直接按传入的 judgement.status 映射。
  */
 const STATUS_META: Record<string, { label: string; icon: string; color: string; note: string }> = {
-  CONFIRMED: { label: '已采信', icon: '✓', color: 'var(--confirmed)', note: '今日验证点全中，非次日已验证' },
+  // 与主账本同一套状态语言：已采信 = 骨白 + ✓（不占色相）；待验证金、已修正粉、已证伪玫红。
+  CONFIRMED: { label: '已采信', icon: '✓', color: 'var(--text)', note: '今日验证点全中，非次日已验证' },
   SUSPENDED: { label: '待验证', icon: '○', color: 'var(--pending)', note: '确认点尚未全中，等下一验证' },
   PENDING: { label: '待验证', icon: '○', color: 'var(--pending)', note: '确认点尚未全中，等下一验证' },
   REVISED: { label: '已修正', icon: '↻', color: 'var(--revised)', note: '原判断已修正，仍待验证' },
@@ -319,7 +320,7 @@ export function AttentionModal({
               </>
             )}
             <button className={`sb-btn ${decision === 'accept' ? 'busy' : ''}`}
-              style={{ color: 'var(--confirmed)', borderColor: 'rgba(34,201,160,.35)' }}
+              style={{ color: 'var(--accent)', borderColor: 'rgba(122,185,255,.45)' }}
               onClick={() => onDecide(alert.id, 'accept', alert.code, reason)}>
               {decision === 'accept' ? '已采纳' : '采纳'}
             </button>

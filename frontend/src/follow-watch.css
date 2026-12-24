@@ -146,16 +146,16 @@
   transition: color var(--ease), border-color var(--ease);
 }
 .fw-tab:hover { color: var(--text); }
-.fw-tab.on { color: var(--text); border-bottom-color: var(--pending); }
+.fw-tab.on { color: var(--text); border-bottom-color: var(--accent); }
 .fw-tab-name { font-family: var(--font-display); font-size: 15px; font-weight: 600; letter-spacing: .015em; }
 .fw-tab-no {
   font-family: var(--font-num); font-size: 10.5px; letter-spacing: .04em;
   color: var(--faint); border: 1px solid var(--line); border-radius: 4px;
   padding: 0 4px; line-height: 16px;
 }
-.fw-tab.on .fw-tab-no { color: var(--pending); border-color: rgba(223, 174, 92, .42); }
+.fw-tab.on .fw-tab-no { color: var(--accent-soft); border-color: rgba(122, 185, 255, .42); }
 .fw-tab-n { font-family: var(--font-num); font-size: 12px; font-variant-numeric: tabular-nums; color: var(--faint); }
-.fw-tab.on .fw-tab-n { color: var(--pending); }
+.fw-tab.on .fw-tab-n { color: var(--accent-soft); }
 .fw-tab-meta { margin-left: auto; align-self: center; padding-left: 10px; font-size: 11.5px; color: var(--faint); }
 
 /* ── 当前名单（tabpanel） ── */

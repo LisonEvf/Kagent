@@ -38,6 +38,8 @@ export function WatchPool({
   onRemoveWatch?: (code: string) => void
 }) {
   const { watchlist, alerts } = data
+  // 与看板左栏一致：涨跌停 / 两市成交只由顶栏显示，观察池只保留指数。
+  const l1 = watchlist.L1.filter((it) => it.kind === 'index')
   const alertCodes = new Set(alerts.filter((a) => a.code).map((a) => a.code))
   // 题材线：优先用它渲染 L2（每条线各有龙头）；不可用时退回旧的单列 leaders
   const tl = data.market.theme_lines
@@ -63,7 +65,7 @@ export function WatchPool({
           <div className="wp-section-head">
             <b>L1 大盘情绪</b><span className="ln" />
           </div>
-          {watchlist.L1.map((it) => {
+          {l1.map((it) => {
             if (it.kind === 'index') {
               return (
                 <div key={it.code} className="wp-item" style={{ cursor: 'default' }}>

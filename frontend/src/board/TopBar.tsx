@@ -17,6 +17,7 @@
 
 import { useEffect, useState } from 'react'
 import type { Bootstrap } from '../types'
+import { amountYi, liquidityTone, LIQ_LABEL } from '../format'
 import { useStore } from '../store/useStore'
 import { BackfillChip } from './BackfillChip'
 import { StaleDataChip } from './StaleDataChip'
@@ -79,6 +80,9 @@ export function TopBar({
 
   const { market, meta, phase, risk } = data
   const b = market.breadth
+  const liq = market.liquidity
+  // 两市成交只在这一处出现（观察池不再重复）：放量=红(强)、缩量=绿(弱)、平量=灰。
+  const liqTone = liquidityTone(liq?.state, liq?.ratio)
   const weekend = [0, 6].includes(now.getDay())
   const phaseLabel = phase.note.includes('午间休市')
     ? '午间休市'
@@ -99,18 +103,24 @@ export function TopBar({
       </span>
 
       <span className="chip3" data-topchip="breadth" title={`结构参考（reference_only，动作看剧本）：${market.structure.type}（${market.structure.reasons.join(' / ')}）`}>
-        涨停 <b>{b.limit_up}</b>
+        涨停 <b className="dir-up">{b.limit_up}</b>
         <span className="sep">·</span>涨占 <b>{Math.round((b.up_ratio ?? 0) * 100)}%</b>
-        <span className="sep">·</span>跌停 <b>{b.limit_down}</b>
-      </span>
-
-      <span className="chip3 k" data-topchip="volume" title="两市成交 / 五日均 · 全市场中位涨幅">
-        量能 <b>{market.liquidity?.ratio?.toFixed(2) ?? '—'}x</b>
-        <span className="sep">·</span>中位 <b>{b.median >= 0 ? '+' : ''}{b.median?.toFixed(2)}%</b>
+        <span className="sep">·</span>跌停 <b className="dir-down">{b.limit_down}</b>
       </span>
 
       <span
-        className="chip3 hot"
+        className="chip3 k"
+        data-topchip="volume"
+        title={`两市成交 ${amountYi(liq?.amount_yi)} · 五日均值 ${liq?.ratio?.toFixed(2) ?? '—'}x · ${LIQ_LABEL[liqTone]} · 全市场中位 ${b.median >= 0 ? '+' : ''}${b.median?.toFixed(2)}%`}
+      >
+        两市成交 <b>{amountYi(liq?.amount_yi)}</b>
+        <span className="sep">·</span>
+        <span className={`liq ${liqTone}`}>{LIQ_LABEL[liqTone]} <b>{liq?.ratio?.toFixed(2) ?? '—'}x</b></span>
+        <span className="liq-median"><span className="sep">·</span>中位 <b>{b.median >= 0 ? '+' : ''}{b.median?.toFixed(2)}%</b></span>
+      </span>
+
+      <span
+        className="chip3"
         data-topchip="position"
         title={`结构基调 ${TONE_LABEL[market.tone] ?? market.tone} · 当前仓位 ${Math.round(risk.position_pct * 100)}% · 结构风控上限 ${Math.round(risk.position_cap * 100)}%（不是今日可用上限；今日上限见下方建议条）`}
       >

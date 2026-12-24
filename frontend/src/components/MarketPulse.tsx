@@ -3,7 +3,7 @@
 import type { Market, SentimentCycle } from '../types'
 import { Sparkline } from './Sparkline'
 import { palette } from '../theme'
-import { pct, toneOf, yi } from '../format'
+import { LIQ_LABEL, liquidityTone, pct, toneOf, yi } from '../format'
 import { getOversoldRebound, oversoldReboundLine, oversoldReboundTitle } from '../board/oversoldRebound'
 
 /** 情绪周期阶段的中文名与配色（阶段判定在后端，前端只负责如实显示）。 */
@@ -194,8 +194,8 @@ export function MarketPulse({
                 <span>
                   <b>{yi(liq.amount_yi)}</b>
                   <span className="faint"> · 五日均 {liq.ratio.toFixed(2)}x · </span>
-                  <b style={{ color: liq.state === 'EXPANDING' ? 'var(--up)' : liq.state === 'CONTRACTING' ? 'var(--down)' : 'var(--dim)' }}>
-                    {liq.state === 'EXPANDING' ? '扩张' : liq.state === 'CONTRACTING' ? '收缩' : '中性'}
+                  <b style={{ color: `var(--${liquidityTone(liq.state, liq.ratio) === 'flat' ? 'dim' : liquidityTone(liq.state, liq.ratio)})` }}>
+                    {LIQ_LABEL[liquidityTone(liq.state, liq.ratio)]}
                   </b>
                 </span>
               </div>

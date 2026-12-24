@@ -64,6 +64,34 @@ export const num = (v: number, digits = 2): string =>
 /** 涨跌色语义：> 0 红（up）、< 0 绿（down）、= 0 灰（flat）。 */
 export const toneOf = (v: number): 'up' | 'down' | 'flat' => (v > 0 ? 'up' : v < 0 ? 'down' : 'flat')
 
+/** 两市成交额（亿元）的紧凑写法：≥ 1 万亿用「x.xx 万亿」，否则沿用 yi。 */
+export const amountYi = (v: number | null | undefined): string => {
+  if (v === null || v === undefined || Number.isNaN(v)) return '—'
+  if (Math.abs(v) >= 10000) return `${(v / 10000).toFixed(2)} 万亿`
+  return yi(v)
+}
+
+/**
+ * 量能强弱色：与全站市场方向同一套语言 —— 放量/强 = 红（up），
+ * 缩量/弱 = 绿（down），平量 = 灰（flat）。
+ *
+ * 优先用后端给的 state（EXPANDING / CONTRACTING / NEUTRAL）；
+ * state 缺失时按同一阈值 1.15 / 0.85 从 ratio 推出；两者都没有才退回 flat。
+ */
+export type LiqTone = 'up' | 'down' | 'flat'
+export const LIQ_LABEL: Record<LiqTone, string> = { up: '放量', down: '缩量', flat: '平量' }
+
+export const liquidityTone = (state: string | null | undefined, ratio?: number | null): LiqTone => {
+  if (state === 'EXPANDING') return 'up'
+  if (state === 'CONTRACTING') return 'down'
+  if (state === 'NEUTRAL') return 'flat'
+  if (typeof ratio === 'number' && Number.isFinite(ratio)) {
+    if (ratio >= 1.15) return 'up'
+    if (ratio <= 0.85) return 'down'
+  }
+  return 'flat'
+}
+
 /** 显式正号（0 也带 `+`，与 pct 一致）。 */
 export const sign = (v: number): string => (v >= 0 ? '+' : '')
 

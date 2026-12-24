@@ -212,7 +212,6 @@ export function PhaseReport({ data, phase }: { data: Bootstrap; phase: PhaseKey 
     return () => { alive = false }
   }, [reviewKey, reviewDay, data.meta.trade_date])
   const b = data.market.breadth
-  const liq = data.market.liquidity
   const orbRef = getOversoldRebound(data.market.market_read)
   const win = (action?.windows ?? []).find((w) => w.id === PHASE_WIN[phase]) ?? action?.windows?.[0]
   const plans = action?.plans ?? []
@@ -280,13 +279,8 @@ export function PhaseReport({ data, phase }: { data: Bootstrap; phase: PhaseKey 
         <b className="phrep-goal">{goalText}</b>
         <span className="faint">{timeText}</span>
         <span className="grow" />
-        {!reviewKey && (
-          <>
-            <span className="phrep-kv">涨 <b className="up">{b.up}</b> / 跌 <b className="down">{b.down}</b></span>
-            <span className="phrep-kv">涨停 <b className="up">{b.limit_up}</b> · 跌停 <b className="down">{b.limit_down}</b></span>
-            <span className="phrep-kv">成交 <b>{yi(liq?.amount_yi)}</b> · {liq?.ratio?.toFixed(2)}x</span>
-          </>
-        )}
+        {/* 实时涨跌停 / 成交只在顶栏出现一次（2026-12-23）：这里不再重复一份。
+            回看时保留「当时」的存档读数——那不是顶栏的实时数，不能被顶栏替代。 */}
         {reviewKey && shownConcl?.numbers && (
           <>
             <span className="phrep-kv">当时 涨 <b className="up">{shownConcl.numbers.up ?? '—'}</b> / 跌 <b className="down">{shownConcl.numbers.down ?? '—'}</b></span>

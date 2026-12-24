@@ -101,6 +101,9 @@ export function WatchPoolRail({
   activeCode?: string
 }) {
   const { watchlist, alerts } = data
+  // L1 只画指数：涨跌停 / 两市成交是顶栏的读数，不在观察池里再念一遍
+  // （兼容旧快照：仍带 kind=metric 的 breadth / amount 条目在 UI 侧过滤掉）。
+  const l1 = watchlist.L1.filter((it) => it.kind === 'index')
   const alertCodes = new Set(alerts.filter((a) => a.code).map((a) => a.code))
   const tl = data.market.theme_lines
   const lines = (tl?.available ? tl.lines : []) || []
@@ -139,7 +142,7 @@ export function WatchPoolRail({
     <div className="grp watchpool-groups">
       <div className="grp watchpool-group">
         <GroupHead label="L1 大盘" />
-        {watchlist.L1.map((it) =>
+        {l1.map((it) =>
           it.kind === 'index' ? (
             <Row key={it.code} code={it.code} name={it.name} chg={it.chg} sub={<span>{it.value}</span>} />
           ) : (

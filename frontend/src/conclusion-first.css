@@ -19,7 +19,13 @@
   white-space: nowrap;
 }
 .cf-status i { font-style: normal; display: inline-flex; width: 12px; justify-content: center; font-size: 12px; line-height: 1; }
-.cf-status.confirmed { color: #57d2b8; background: rgba(57, 200, 167, .13); border-color: rgba(57, 200, 167, .38); }
+/* 统一色语言（DESIGN.md「Colour language」）：
+   - 已采信 / 已确认 = 骨白实心 pill + ✓，**不占色相**（青绿和跌绿几乎同色，会把
+     「方向向下」和「这条可信」混在一起）。
+   - 待验证 / 待修正 = 金 / 粉，虚线空心；
+   - 已证伪 = 玫红实心 ×。
+   颜色只标出「未定论 / 例外」，正常结论靠图标 + 文本 + 边框形态表达。 */
+.cf-status.confirmed { color: var(--text); background: rgba(237, 243, 239, .06); border-color: rgba(237, 243, 239, .26); }
 .cf-status.pending { color: var(--pending); background: transparent; border: 1px dashed rgba(223, 174, 92, .62); }
 .cf-status.falsified { color: #f6a0a0; background: rgba(244, 122, 122, .10); border-color: rgba(244, 122, 122, .36); }
 .cf-status.revised { color: var(--revised); background: transparent; border: 1px dashed rgba(212, 145, 182, .55); }
@@ -391,16 +397,18 @@
 .jr-index .jr-main:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .jr-index .jr-line1 { display: flex; align-items: flex-start; gap: 7px; }
 .jr-index .jr-mark { flex: 0 0 14px; width: 14px; margin-top: 1px; text-align: center; font-size: 13px; line-height: 1.45; }
-.jr-mark.confirmed { color: var(--confirmed); }
-.jr-mark.pending, .jr-mark.revised { color: var(--pending); }
+.jr-mark.confirmed { color: var(--text); }
+.jr-mark.pending { color: var(--pending); }
+.jr-mark.revised { color: var(--revised); }
 .jr-mark.falsified { color: var(--falsified); }
 .jr-index .jr-title { min-width: 0; font-size: 14.5px; font-weight: 600; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }
 .jr-item.pending .jr-title { color: var(--dim); font-weight: 500; }
 .jr-item.falsified .jr-title { color: var(--faint); font-weight: 500; }
 .jr-index .jr-meta { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; padding-left: 21px; font-size: 12px; color: var(--faint); line-height: 1.5; }
 .jr-status { font-size: 12px; font-weight: 600; white-space: nowrap; }
-.jr-status.confirmed { color: var(--confirmed); }
-.jr-status.pending, .jr-status.revised { color: var(--pending); }
+.jr-status.confirmed { color: var(--dim); }
+.jr-status.pending { color: var(--pending); }
+.jr-status.revised { color: var(--revised); }
 .jr-status.falsified { color: var(--falsified); }
 .jr-index .jr-act { font-size: 12px; font-weight: 600; }
 .jr-index .jr-score,
@@ -518,7 +526,13 @@
 }
 .decisionbar .stancebar .db-row { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 10px; min-width: 0; }
 .decisionbar .stancebar .db-row1 { row-gap: 2px; }
-.decisionbar .stancebar .db-scope { font-size: 12px; }
+.decisionbar .stancebar .db-scope {
+  /* 日期范围是中性元数据：不跟随主结论的色调，避免整页一片金/红。 */
+  font-size: 12px;
+  color: var(--dim);
+  border-color: var(--line);
+  background: transparent;
+}
 .db-why { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; font-size: 12px; color: var(--faint); }
 .db-why-item { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; }
 .db-why-item i { font-style: normal; color: var(--faint); }
@@ -536,12 +550,14 @@
   line-height: 1.55;
   white-space: nowrap;
 }
-.db-perm.amber { color: var(--pending); border-color: rgba(223, 174, 92, .4); background: rgba(223, 174, 92, .07); }
+/* 权限 / 模式是一个独立轴：不是「待验证」，不上金色。
+   金色只留给未定论（待验证 / 待确认 / 下一验证）。 */
+.db-perm.amber { color: var(--dim); border-color: var(--line); background: transparent; }
 .db-perm i { font-style: normal; font-size: 10px; line-height: 1; }
 .db-change { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 2px 7px; min-width: 0; font-size: 12px; line-height: 1.55; }
 .db-change-k { color: var(--dim); font-weight: 600; white-space: nowrap; }
 .db-change-v { color: var(--dim); overflow-wrap: anywhere; }
-.db-change-caveat { color: var(--pending); white-space: nowrap; }
+.db-change-caveat { color: var(--faint); white-space: nowrap; }
 .db-change-total { color: var(--faint); white-space: nowrap; }
 .stancebar.review-mode { justify-content: center; }
 .db-review-title { font-family: var(--font-display); font-size: 18px; font-weight: 600; color: var(--text); }

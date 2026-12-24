@@ -723,7 +723,9 @@ def test_watchlist_layers_and_roles():
     cards = build_judgements(snap)
     wl = build_watchlist(snap, cards)
     assert set(wl) == {"L1", "L2", "L3", "note"}
-    assert len(wl["L1"]) == 5
+    # L1 只留三大指数；涨跌停 / 两市成交由顶栏统一显示，不在观察池重复一份。
+    assert [x["code"] for x in wl["L1"]] == ["000001", "399006", "000688"]
+    assert all(x["kind"] == "index" for x in wl["L1"])
     # 角色按**规则**判定（连板最高=龙头），不再按下标：
     # 旧断言是 ["龙头","先锋"]，等于「第 1 名永远是龙头」。
     # 本 fixture 两只都是 20cm 涨停、无连板数据 → 按成交额取龙头，但角色必须是

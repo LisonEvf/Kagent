@@ -2433,7 +2433,7 @@ button.ref:hover { border-color: var(--line-strong); color: var(--dim); }
   font-size: 14px; color: var(--dim);
   background: var(--panel2); border: 1px solid var(--line);
 }
-.sa-watch-btn.on { color: var(--pending); border-color: var(--pending); }
+.sa-watch-btn.on { color: var(--accent-soft); border-color: rgba(122, 185, 255, .5); }
 .sa-watch-btn:disabled { opacity: .55; cursor: default; }
 
 .sa-card {
