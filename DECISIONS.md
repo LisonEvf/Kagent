@@ -2792,7 +2792,8 @@ canonical_ingest/gateway，不复制 live/backfill 的重复路径）。
 - **批处理隔离**：`canonical-ingest` / `iv-scan` / `iv-backfill` 三个命名池直连
   上游，不把海量一次性请求写进 opentdxd 的 DuckDB 状态库；其余走 daemon。
 - **C++ 本地补丁**：新增 `--no-http`；`mini_json.hpp` + `codecs_mac_series.cpp`
-  对 GBK 原始中文名做 UTF-8 安全序列化，保留 `*_hex` 供协议重编码。修复前
+  对 GBK 原始中文名做完整 UTF-8 安全序列化（含 overlong/代理区/NUL 控制字节），
+  保留 `*_hex` 供协议重编码。修复前
   0x122e/0x122d/0x1218 落库报 `Invalid unicode`；修复后 10 个高层实时方法中
   9 个数据方法的返回与直连逐项一致，`server_info` 正常返回；冷启动 kline
   131ms，命中 TTL 后 <1ms。

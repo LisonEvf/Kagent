@@ -13,10 +13,11 @@ commit `5812523`（2026-12-26 复制）。MIT License，见同目录 `LICENSE`�
 
 1. `--no-http`：只启动 TDX Socket 兼容口，不绑定 HTTP/SSE 端口，保留
    Kagent 本地桌面版的最小暴露面。`--no-socket` 与 `--no-http` 不能同时给。
-2. `mini_json.hpp::json_quote` 对非法 UTF-8 字节输出 `?`；MAC 行情的中文名
-   是 GBK 原始字节，原实现直接写 `serve.documents` 会让 DuckDB 以
-   `Invalid unicode` 拒绝整份文档（0x122e/0x122d 的 K 线、分时全部失败）。
-   原始字节仍在 `*_hex` 字段里，协议重建优先使用 `*_hex`，Socket 响应不变。
+2. `mini_json.hpp::json_quote` 做完整 UTF-8 校验：非法字节、overlong、代理区、
+   >U+10FFFF 和 NUL/控制字节统一降级为 `?`；MAC 行情的中文名是 GBK 原始字节，
+   原实现直接写 `serve.documents` 会让 DuckDB 以 `Invalid unicode` 拒绝整份
+   文档（0x122e/0x122d 的 K 线、分时及 0x1218 所属板块）。原始字节仍在
+   `*_hex` 字段里，协议重建优先使用 `*_hex`，Socket 响应不变。
 3. `codecs_mac_series.cpp::parse_market_tail` 的 `name` 展示字段做同样的
    UTF-8 安全处理（双保险；`name_hex` 保留）。
 4. `build.ps1` 默认输出到 `../bin`，与 Python 侧 `binary_path()` 对齐。

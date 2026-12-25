@@ -72,9 +72,9 @@ inline std::string json_quote(const std::string& s) {
                 case '\t': out += "\\t"; break;
                 default:
                     if (c < 0x20) {
-                        out += "\\u00";
-                        out += hex[(c >> 4) & 15];
-                        out += hex[c & 15];
+                        // NUL/其他控制字节同样可能来自固定宽度行情字段；DuckDB
+                        // 的 JSON/VARCHAR 不接受 \u0000，统一降级为 '?'。
+                        out.push_back('?');
                     } else {
                         out += static_cast<char>(c);
                     }
@@ -86,12 +86,21 @@ inline std::string json_quote(const std::string& s) {
         // 合法 UTF-8，否则 doc 落库直接失败。原始字节已经保存在 *_hex
         // 字段里供协议重建，这里是给文档展示层的 UTF-8 安全视图。
         std::size_t need = 0;
-        if ((c & 0xE0) == 0xC0) need = 1;
-        else if ((c & 0xF0) == 0xE0) need = 2;
-        else if ((c & 0xF8) == 0xF0) need = 3;
+        std::uint32_t cp = 0;
+        if (c >= 0xC2 && c <= 0xDF) { need = 1; cp = c & 0x1F; }
+        else if (c >= 0xE0 && c <= 0xEF) { need = 2; cp = c & 0x0F; }
+        else if (c >= 0xF0 && c <= 0xF4) { need = 3; cp = c & 0x07; }
         bool ok = need > 0 && i + need < s.size();
         for (std::size_t k = 1; ok && k <= need; ++k) {
-            if ((static_cast<unsigned char>(s[i + k]) & 0xC0) != 0x80) ok = false;
+            const unsigned char cc = static_cast<unsigned char>(s[i + k]);
+            if ((cc & 0xC0) != 0x80) ok = false;
+            else cp = (cp << 6) | (cc & 0x3F);
+        }
+        // 完整 UTF-8 合法性：拒绝 overlong、代理区、>U+10FFFF、NUL。
+        if (ok && ((need == 1 && cp < 0x80) || (need == 2 && cp < 0x800) ||
+                   (need == 3 && cp < 0x10000) ||
+                   (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF || cp == 0)) {
+            ok = false;
         }
         if (!ok) {
             out.push_back('?');
