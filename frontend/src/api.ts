@@ -1,6 +1,7 @@
 /** 后端 API 客户端（/api/v2，经 Vite proxy 到 FastAPI）。 */
 
-import type { ActionPayload, AnalysisState, AuctionPayload, Bootstrap, DecisionAction, FillsResponse, HistoryDayDetail, HistoryStats, HistoryTimeline, Judgement, MarketSlice, PaperAccount, AnalysisSummary, AnalysisTrace, StockAnalysis, StockAnalysisJob, StockAnalysisLatest, StockDetail, TickPayload, IndexTickResponse, TradeTypesPayload, WatchList, IvDayResponse, IvStockResponse, IvStatusResponse, IvScanMetaResponse, IvChartResponse, IvInferResponse, VolStructureResponse, WatchArchiveDay, WatchArchiveDates, SlotConclusionDay, FollowWatchDay } from './types'
+import { getTransport } from './transport'
+import type { ActionPayload, AnalysisState, AuctionPayload, Bootstrap, DecisionAction, DecisionChallenge, DecisionChallengeRun, DecisionChallengeState, FillsResponse, HistoryDayDetail, HistoryStats, HistoryTimeline, Judgement, MarketSlice, PaperAccount, AnalysisSummary, AnalysisTrace, StockAnalysis, StockAnalysisJob, StockAnalysisLatest, StockDetail, TickPayload, IndexTickResponse, TradeTypesPayload, WatchList, IvDayResponse, IvStockResponse, IvStatusResponse, IvScanMetaResponse, IvChartResponse, IvInferResponse, VolStructureResponse, WatchArchiveDay, WatchArchiveDates, SlotConclusionDay, FollowWatchDay } from './types'
 
 const TIMEOUT_MS = 20000
 // 个股分析相关请求走更长的超时：它们是**轮询**而不是长调用，
@@ -8,24 +9,11 @@ const TIMEOUT_MS = 20000
 const ANALYSIS_TIMEOUT_MS = 60000
 
 async function request<T>(path: string, init?: RequestInit, timeoutMs = TIMEOUT_MS): Promise<T> {
-  const ctrl = new AbortController()
-  const timer = window.setTimeout(() => ctrl.abort(), timeoutMs)
-  try {
-    const res = await fetch(path, { ...init, signal: ctrl.signal })
-    if (!res.ok) {
-      let detail = `${res.status} ${res.statusText}`
-      try {
-        const body = (await res.json()) as { detail?: string }
-        if (body?.detail) detail = body.detail
-      } catch {
-        /* 非 JSON 错误体 */
-      }
-      throw new Error(detail)
-    }
-    return (await res.json()) as T
-  } finally {
-    window.clearTimeout(timer)
-  }
+  return getTransport().request<T>(path, init, timeoutMs)
+}
+
+function invoke<T>(method: string, params?: unknown, timeoutMs?: number): Promise<T> {
+  return getTransport().invoke<T>(method, params, { timeoutMs })
 }
 
 export interface LlmModelInfo {
@@ -567,7 +555,49 @@ export interface SelfContextBrief {
   }
 }
 
+export interface IngestStatus {
+  enabled: boolean
+  running: boolean
+  started?: boolean
+  phase: string
+  message?: string | null
+  error?: string | null
+  targetDate?: string | null
+  backfillDays?: number
+  daysTotal?: number
+  daysDone?: number
+  currentDay?: string | null
+  progress?: { done: number; total: number }
+  lastRun?: { status?: string; message?: string; targetDate?: string | null } | null
+  lastAttemptAt?: string | null
+  nextRetryInSeconds?: number
+  warehouseRoot?: string | null
+  hasHistory: boolean
+  asOf?: string | null
+  dailyBars?: number | null
+  minuteRows?: number | null
+  tradingDays?: number | null
+  symbols?: number
+  opentdxd?: {
+    enabled: boolean
+    running: boolean
+    pid?: number | null
+    mode?: string
+    endpoint?: string | null
+    http?: string | null
+    stateDb?: string | null
+    log?: string | null
+  }
+}
+
 export const api = {
+  /** 运行时自动落库（空库首启 / 收盘后增量）状态与手动重试 */
+  ingestStatus(): Promise<IngestStatus> {
+    return request('/api/v2/ingest/status')
+  },
+  ingestRun(): Promise<IngestStatus> {
+    return request('/api/v2/ingest/run', { method: 'POST' })
+  },
   /** 全市场搜索（代码或名称，快照驱动，不额外取数） */
   searchSymbols(q: string, limit = 20): Promise<{
     q: string
@@ -581,7 +611,7 @@ export const api = {
     return request(`/api/v2/search?q=${encodeURIComponent(q)}&limit=${limit}`)
   },
   bootstrap(force = false): Promise<Bootstrap> {
-    return request<Bootstrap>(`/api/v2/bootstrap${force ? '?force=true' : ''}`)
+    return invoke<Bootstrap>('bootstrap.get', { force })
   },
   judgements(): Promise<{
     generated_at: string
@@ -589,12 +619,27 @@ export const api = {
     narrative?: Bootstrap['meta']['narrative']
     judgements: Judgement[]
   }> {
-    return request('/api/v2/judgements')
+    return invoke('judgements.list')
   },
   /** 个股详情。chipWindow = 筹码分布参与计算的日线根数（1/5/20/60/120） */
   stock(code: string, chipWindow?: number): Promise<StockDetail> {
-    const q = chipWindow ? `?chip_window=${chipWindow}` : ''
-    return request<StockDetail>(`/api/v2/stock/${encodeURIComponent(code)}${q}`)
+    return invoke<StockDetail>('stock.get', { code, chip_window: chipWindow })
+  },
+  /** 日K向前翻页：before=YYYY-MM-DD 返回更早（不含）的本地历史日线。 */
+  stockKlinePage(code: string, opts: { before?: string; limit?: number } = {}): Promise<{
+    code: string
+    bars: Array<{ d: string; o: number; h: number; l: number; c: number; v: number }>
+    n: number
+    has_more: boolean
+    next_before: string | null
+    earliest: string | null
+    stop_reason?: string | null
+  }> {
+    const q = new URLSearchParams()
+    if (opts.before) q.set('before', opts.before)
+    if (opts.limit) q.set('limit', String(opts.limit))
+    const suffix = q.toString() ? `?${q.toString()}` : ''
+    return request(`/api/v2/stock/${encodeURIComponent(code)}/kline${suffix}`)
   },
   decide(payload: {
     target: string
@@ -656,14 +701,13 @@ export const api = {
 
   // ── 纸面账户（自动执行 + 教训）──
   paper(): Promise<PaperAccount> {
-    return request('/api/v2/paper')
+    return invoke('paper.get')
   },
   paperRun(): Promise<{ ok: boolean; reason?: string; buys?: unknown[]; sells?: unknown[] }> {
-    return request('/api/v2/paper/run', { method: 'POST' })
+    return invoke('paper.run', undefined, ANALYSIS_TIMEOUT_MS)
   },
   paperReset(initialCash?: number): Promise<{ ok: boolean }> {
-    return request(`/api/v2/paper/reset${initialCash ? `?initial_cash=${initialCash}` : ''}`,
-      { method: 'POST' })
+    return invoke('paper.reset', { initial_cash: initialCash || null })
   },
 
   // ── 行动台 / 持仓 ──
@@ -671,16 +715,20 @@ export const api = {
     // 冷启动首次计算 action 实测 19.4–20.0s，默认 20s 超时会在最后一刻 abort，
     // 于是 StanceBar 永远拿不到数据、首屏显示“行动数据加载失败”。action 首算
     // 走与个股分析同级的 60s 预算；热态以后同一请求是毫秒级。
-    return request('/api/v2/action', undefined, ANALYSIS_TIMEOUT_MS)
+    return invoke('action.get', undefined, ANALYSIS_TIMEOUT_MS)
   },
   auction(): Promise<AuctionPayload> {
     return request('/api/v2/auction')
   },
   market(): Promise<MarketSlice> {
-    return request('/api/v2/market')
+    return invoke('market.get')
   },
   tick(): Promise<TickPayload> {
-    return request('/api/v2/tick')
+    return invoke('tick.get')
+  },
+  /** 统一事件流：HTTP 下是 EventSource；桌面 bridge 下是 JSON-RPC stream.poll。 */
+  stream(topics: string[], onEvent: (event: string, data: unknown) => void): () => void {
+    return getTransport().subscribe(topics, onEvent)
   },
   indexTick(refresh = false): Promise<IndexTickResponse> {
     return request(`/api/v2/index-tick${refresh ? '?refresh=true' : ''}`)
@@ -989,6 +1037,17 @@ export const api = {
   /** 系统自评：有效日终/校准/调权闸门（只读） */
   outcomeMetrics(): Promise<OutcomeMetrics> {
     return request('/api/v2/context/outcome', undefined, ANALYSIS_TIMEOUT_MS)
+  },
+  /** 手动生成一次 LLM 反例（advisory；不改 action/risk/仓位） */
+  decisionChallenge(): Promise<{
+    ok: boolean
+    run: DecisionChallengeRun & { challenges?: DecisionChallenge[] }
+    challenges: DecisionChallenge[]
+    latest: DecisionChallengeState
+    note: string
+  }> {
+    return request('/api/v2/decision-audit/challenge', { method: 'POST' },
+      ANALYSIS_TIMEOUT_MS)
   },
   /** 题材线资金流聚合（/api/v2/flow/themes）：资金流模式的数据源 */
   flowThemes(): Promise<{

@@ -11,15 +11,11 @@
 
 ## 归因口径（决定能不能调权）
 
-只有 ``wrong_judgement``（判断本身错）进权重调整的依据：
-
-| 归因 | 是否调整权重 | 理由 |
-|---|---|---|
-| wrong_judgement | ✅ | 因子给出的信号错了，这正是权重该负责的 |
-| deception | ❌ | 判据没错，是盘中走势骗人——改权重解决不了 |
-| execution | ❌ | 判断对但没照着做，是纪律问题 |
-| data_missing | ❌ | 数据缺失根本不算判断 |
-| pattern_inside | ❌ | 策略成本，改权重会破坏正期望 |
+默认只用**不可变 prediction ledger** 里冻结并到期的预测：
+``confirmed`` 与 ``falsified`` 对称进入对/错统计，不再用“cause 必须等于
+wrong_judgement”过滤掉自动证伪。后者是旧 ``verdict_log`` 的迁移口径：
+同 ID 反复重建 + 同日封盘，导致它不能证明“昨天的判断对不对”。需要复核
+旧账时显式设置 ``KAGENT_ALLOW_LEGACY_WEIGHTS=1``。
 
 ## 调整规则（每次都很克制）
 
@@ -30,6 +26,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from kagent.strategy import factor_weights as fw
@@ -65,20 +62,45 @@ def _failing_factor(rec: dict) -> list[tuple[str, float]]:
 
 
 def analyze(since: str = "") -> dict[str, Any]:
-    """从证伪档案归因，给出权重调整建议。
+    """从**不可变、已到期的预测**给出权重调整建议。
 
     返回结构：
-    - ``samples``：可靠样本数（只有 wrong_judgement 类才算）
+    - ``samples``：有效已决预测数（confirmed / falsified 对称计入）
     - ``per_factor``：每个因子的对/错计数与建议权重
     - ``suggested``：建议后的完整权重（已归一化、已夹边界）
     - ``can_apply``：样本量是否够
     - ``reason``：不能调整时的原因
+
+    兼容：若新预测账本还不存在（升级前/隔离测试），退回旧的 verdict_log，
+    但旧口径只作为迁移诊断，**一旦新账本出现就不再拿旧卡数据调权**。
     """
+    from kagent.live import prediction_ledger as pl
     from kagent.live import verdict_ledger as vl
 
-    # 只用**有效且唯一**的结案：invalid 由 unique_seals 排除；同卡重复 seal
-    # 只算一个实体，否则 8 条重复就能把样本从 13 推到 21、骗过 can_apply 闸门。
-    seals = vl.unique_seals(since=since)
+    # 默认只认不可变预测账本。账本尚无记录时，不退回可能被同 ID nowcast
+    # 污染的旧 verdict_log；迁移复核必须显式开 legacy 开关。
+    legacy_mode = os.environ.get("KAGENT_ALLOW_LEGACY_WEIGHTS") == "1"
+    prediction_mode = not legacy_mode
+    if prediction_mode:
+        seals = []
+        for r in pl.resolved():
+            if since and str(r.get("as_of") or "") < since:
+                continue
+            seals.append({
+                "outcome": r.get("outcome"),
+                "theme": int(r.get("seq") or 0),
+                "confidence": r.get("confidence"),
+                "cause": ("wrong_judgement" if r.get("outcome") == "falsified" else ""),
+                "prediction_id": r.get("prediction_id"),
+                "as_of": r.get("as_of"),
+            })
+        source = "immutable_predictions"
+        min_samples = pl.MIN_WEIGHT_SAMPLES
+    else:
+        # 只用于升级前/迁移诊断：valid 由 unique_seals 处理。
+        seals = vl.unique_seals(since=since)
+        source = "legacy_verdict_log"
+        min_samples = fw.MIN_SAMPLES
 
     # 每个因子的「净错误分」：wrong_judgement 记为 +1（该下调），
     # confirmed 记为 −1（该上调，因为因子给对了信号）
@@ -103,13 +125,14 @@ def analyze(since: str = "") -> dict[str, Any]:
         if outcome not in ("confirmed", "falsified"):
             continue
         is_wrong = outcome == "falsified"
-        # 错的时候要求归因是 wrong_judgement 才计入（其余不改权重）
-        if is_wrong and cause not in ADJUSTABLE_CAUSES:
+        # 旧账本保留历史归因筛选；新账本是对**冻结的到期预测**做的二元结果，
+        # confirmed 与 falsified 都必须对称进入统计，否则只会用胜利样本调权。
+        if (not prediction_mode) and is_wrong and cause not in ADJUSTABLE_CAUSES:
             continue
         used += 1
         sign = 1.0 if is_wrong else -1.0
         rec = r
-        if int(r.get("theme") or 0) == 0:
+        if (not prediction_mode) and int(r.get("theme") or 0) == 0:
             t = theme_by_card.get(str(r.get("card_id") or ""))
             if t:
                 rec = {**r, "theme": t}
@@ -123,7 +146,12 @@ def analyze(since: str = "") -> dict[str, Any]:
                 hits[factor] += 1
 
     cur = fw.current()
-    ok, why = fw.can_adjust(used)
+    if prediction_mode:
+        ok = used >= min_samples
+        why = ("" if ok else
+               f"有效预测不足（{used}/{min_samples}）；预测账本未到门槛时不做推断")
+    else:
+        ok, why = fw.can_adjust(used)
 
     total_abs = sum(abs(v) for v in score.values()) or 1.0
     proposed: dict[str, float] = {}
@@ -161,15 +189,16 @@ def analyze(since: str = "") -> dict[str, Any]:
 
     return {
         "samples": used,
-        "min_samples": fw.MIN_SAMPLES,
+        "min_samples": min_samples,
         "can_apply": ok,
         "reason": why or ("" if ok else "样本不足"),
+        "source": source,
         "per_factor": per_factor,
         "suggested": {k: round(v, 4) for k, v in suggested.items()},
         "current": {k: round(v, 4) for k, v in cur.items()},
         "explanation": explanation,
         "changed": any(abs(suggested[k] - cur[k]) > 1e-6 for k in cur),
-        "ignored_causes": sorted(
+        "ignored_causes": [] if prediction_mode else sorted(
             {str(r.get("cause")) for r in seals
              if str(r.get("outcome")) == "falsified"
              and str(r.get("cause") or "") not in ADJUSTABLE_CAUSES

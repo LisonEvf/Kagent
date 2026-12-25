@@ -49,6 +49,34 @@ def market_of(code: str) -> str:
     return ""
 
 
+def market_of_code(code: str) -> str:
+    """判定代码所属市场（``SH`` / ``SZ`` / ``BJ``），支持裸 6 位与常见前缀写法。
+
+    与 :func:`market_of` 的区别：后者只认显式前缀；本函数按证券代码规则补齐
+    裸代码。**ETF/LOF 必须覆盖**：沪市基金 5xxxxx、深市基金 1xxxxx 不是股票
+    的 6/0/3 开头规则。北交所 92xxxx 要先于沪市 9 开头判断。
+    """
+    raw = str(code or "").strip().upper()
+    if not raw:
+        return ""
+    parts = raw.split(".")
+    if len(parts) == 3 and parts[0] == "CN" and parts[1] in _PREFIXES and parts[2].isdigit():
+        return parts[1]
+    if len(parts) == 2 and parts[0].isdigit() and parts[1] in _PREFIXES:
+        return parts[1]
+    for p in _PREFIXES:
+        if raw.startswith(p):
+            raw = raw[len(p):].lstrip(".")
+            break
+    if len(raw) == 6 and raw.isdigit():
+        if raw.startswith(("4", "8", "92")):
+            return "BJ"
+        if raw.startswith(("6", "90", "5")):
+            return "SH"
+        return "SZ"
+    return ""
+
+
 def to_str(value) -> str:
     """把 ``datetime``/``time``/``str``/``date`` 归一化为 ``str``。
 

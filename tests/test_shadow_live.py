@@ -170,6 +170,7 @@ def test_bars_from_intraday_joins_date_and_time():
 
 # ───────────── 真实运行（5 日）───────────────
 
+@pytest.mark.slow
 def test_run_live_no_uncaught_exceptions():
     """5 个交易日真实驱动 orchestrator，无未捕获异常。"""
     days = run_live(TRADE_DATES)
@@ -177,6 +178,7 @@ def test_run_live_no_uncaught_exceptions():
     assert all(d.ok for d in days)
 
 
+@pytest.mark.slow
 def test_run_live_produces_structure_labels():
     """每个有收盘基准的交易日产生结构标签（非剧本）。"""
     days = run_live(TRADE_DATES)
@@ -184,6 +186,7 @@ def test_run_live_produces_structure_labels():
     assert len(labeled) >= 3  # 20/23/24 有收盘基准
 
 
+@pytest.mark.slow
 def test_run_live_report_metrics_nonempty():
     """LiveReport 四类命中率 + per-rule 统计非空。"""
     report = run_live_report(TRADE_DATES)
@@ -197,18 +200,21 @@ def test_run_live_report_metrics_nonempty():
     assert summary["per_rule_stats"]  # 至少一条
 
 
+@pytest.mark.slow
 def test_run_live_report_no_uncaught_exceptions():
     """LiveReport.no_uncaught_exceptions 为真。"""
     report = run_live_report(TRADE_DATES)
     assert report.no_uncaught_exceptions is True
 
 
+@pytest.mark.slow
 def test_run_live_report_structure_accuracy_range():
     """结构准确率 ∈ [0, 1]。"""
     report = run_live_report(TRADE_DATES)
     assert 0.0 <= report.structure_accuracy <= 1.0
 
 
+@pytest.mark.slow
 def test_run_live_report_confusion_consistent():
     """混淆矩阵行和 = 有标签日数。"""
     report = run_live_report(TRADE_DATES)
@@ -291,6 +297,7 @@ def test_live_day_with_simulated_trap_no_lookahead_error():
 
 # ───────────── ShadowReport 聚合属性（plan §1.3.3）───────────────
 
+@pytest.mark.slow
 def test_shadowreport_live_has_all_metrics():
     """ShadowReport(mode='live') 附带 plan §1.3.3 四类命中率 + per-rule。"""
     from shadow_run.runner import run_shadow
@@ -309,6 +316,7 @@ def test_shadowreport_live_has_all_metrics():
     assert summary["per_rule_stats"]  # 至少一条 per-rule
 
 
+@pytest.mark.slow
 def test_shadowreport_live_no_uncaught_exceptions():
     """ShadowReport(mode='live') 无未捕获异常。"""
     from shadow_run.runner import run_shadow
@@ -317,6 +325,7 @@ def test_shadowreport_live_no_uncaught_exceptions():
     assert report.no_uncaught_exceptions is True
 
 
+@pytest.mark.slow
 def test_shadowreport_metrics_consistent_with_report():
     """ShadowReport 指标与逐日结果口径一致。"""
     from shadow_run.runner import run_shadow

@@ -68,15 +68,12 @@ async def sse_stream(
     - ``heartbeat_timeout``：空闲超过该秒数发一次心跳（默认 15s，plan §5.2）。
     - ``last_event_id``：``Last-Event-ID`` 断线续传；None 则回放全部缓存。
     """
-    # 1) 回放缓存事件（新订阅者 / 断线重连）
-    for ev in event_bus.get_events():
-        eid = ev.get("event_id", "")
-        if last_event_id is None or eid > last_event_id:
-            yield format_sse_event(ev)
+    # 1) 同步拿快照并注册订阅，再逐个 yield：回放期间发布的事件也进队列。
+    snapshot, q = event_bus.snapshot_and_subscribe()
+    for ev in event_bus.events_after(snapshot, last_event_id):
+        yield format_sse_event(ev)
 
-    # 2) 订阅新事件 + 心跳
-    q: asyncio.Queue[dict] = asyncio.Queue()
-    await event_bus._subscribe_queue(q)
+    # 2) 回放/订阅之间可能已积累的新事件 + 心跳
     try:
         while True:
             try:

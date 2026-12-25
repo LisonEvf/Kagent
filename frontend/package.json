@@ -4,10 +4,19 @@
   "version": "0.1.0",
   "type": "module",
   "description": "交易复盘与盘中验证工作台 UI（plan §8 Phase 4/5）",
+  "author": "Kagent contributors",
+  "license": "MIT",
+  "main": "electron/main.cjs",
   "scripts": {
+    "postinstall": "node scripts/ensure-electron.cjs",
     "dev": "vite",
+    "dev:desktop": "concurrently -k -s first \"vite --host 127.0.0.1 --port 5173 --strictPort\" \"wait-on http://127.0.0.1:5173 && cross-env KAGENT_DEV_URL=http://127.0.0.1:5173 node scripts/launch-electron.cjs\"",
+    "backend": "python ../run_backend.py 8000",
     "build": "tsc -b && vite build",
+    "build:electron": "cross-env KAGENT_ELECTRON_BUILD=1 npm run build",
     "preview": "vite preview",
+    "start": "node scripts/launch-electron.cjs",
+    "dist:win": "electron-builder --win dir --config electron-builder.cjs",
     "typecheck": "tsc -b --noEmit",
     "test": "node --test tests/*.test.mjs",
     "smoke": "node smoke-test.mjs",
@@ -19,17 +28,22 @@
     "gen:types": "python ../scripts/gen_types.py"
   },
   "dependencies": {
-    "lightweight-charts": "^4.1.5",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
+    "lightweight-charts": "5.4.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "zustand": "^4.5.5"
   },
   "devDependencies": {
-    "@types/react": "^18.3.12",
-    "@types/react-dom": "^18.3.1",
-    "@vitejs/plugin-react": "^4.3.4",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "5.1.1",
+    "concurrently": "9.2.1",
+    "cross-env": "10.1.0",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
     "playwright": "^1.65.1",
-    "typescript": "^5.6.3",
-    "vite": "^5.4.11"
+    "typescript": "5.9.3",
+    "vite": "7.3.8",
+    "wait-on": "9.5.1"
   }
 }

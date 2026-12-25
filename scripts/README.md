@@ -23,6 +23,8 @@
 | `calibrate_regime.py` | 四因子 regime 阈值标定 |
 | `diagnose_regime_stability.py` | regime 标签稳定性诊断（对应 `@slow` 用例） |
 | `bench_graph_vs_live.py` | LangGraph 状态机 vs 在线链路性能对照 |
+| `audit_data_capabilities.py` | 只读数据源能力审计：warehouse 实表/质量/缺口，可加 `--live` 探针 |
+| `evaluate_forward_baselines.py` | 前向 1/3/5 日收益标签、四条基线、walk-forward + block bootstrap；产出 `var/forward_baseline_eval.json` |
 | `pilot_intraday_loop.py` | 盘中自循环节点试水（对应 `test_intraday_loop.py`） |
 | `backfill_dataset_names.py` | 补齐历史数据集中的股票名称 |
 | `a2_invalidate.py` / `g5_cache.py` / `h1_auc.py` / `i1_hist.py` | 早期诊断脚本（A2 失效验证 / 缓存 / AUC / 历史），保留作记录 |

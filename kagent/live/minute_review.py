@@ -155,10 +155,10 @@ def _state_from_same_day_snapshot(snap: dict) -> dict:
 
 def _last_price_from_intraday(day: str) -> dict[str, float]:
     """某日全市场最后一分钟价 → ``{6位代码: price}``。用于没有快照时推前收。"""
-    from kagent.data import intraday_store
+    from kagent.data import api as market_data
 
     try:
-        df = intraday_store.load_day_frame(day, columns=["symbol_key", "time", "price"])
+        df = market_data.load_day_frame(day, columns=["symbol_key", "time", "price"])
         if df is None or df.empty:
             return {}
         df = df.dropna(subset=["price"])
@@ -472,9 +472,9 @@ def _resolve_themes(date: str, snap: dict | None = None,
 def _load_intraday(date: str):
     import pandas as pd
 
-    from kagent.data import intraday_store
+    from kagent.data import api as market_data
 
-    df = intraday_store.load_day_frame(date, columns=["symbol_key", "time", "price", "vol"])
+    df = market_data.load_day_frame(date, columns=["symbol_key", "time", "price", "vol"])
     if df is None or df.empty:
         return None
     df = df.dropna(subset=["price"])

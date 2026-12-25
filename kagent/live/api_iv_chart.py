@@ -212,7 +212,7 @@ def _auction_ticks(code: str, day: str | None = None) -> tuple[list[dict], str]:
         try:
             t = pq.read_table(p, columns=["symbol_key", "time", "price", "matched", "unmatched"])
             df = t.to_pandas()
-            key = f"SZ.{code}" if code.startswith(("0", "3")) else f"SH.{code}"
+            key = _market_key(code)
             sub = df[df["symbol_key"].astype(str) == key]
             if sub.empty:
                 sub = df[df["symbol_key"].astype(str).str.endswith(code)]
@@ -270,9 +270,9 @@ def _load_history(code: str, day: str) -> tuple[list[dict], str, str]:
         return [], "missing", "local:invalid-code"
     # 历史分钟唯一源：tdxview canonical + DataService（旧 data/intraday 已退役）。
     try:
-        from kagent.data import tdxview_bridge as _tv
+        from kagent.data import api as market_data
 
-        rows = _tv.load_day_minutes(code, day)
+        rows = market_data.load_day_minutes(code, day)
     except Exception as exc:  # noqa: BLE001 - 迁入数据源失败绝不能影响本地历史读取
         log.info("[iv] tdxview 历史分钟不可用 %s %s：%s", code, day, exc)
         rows = None
@@ -289,10 +289,12 @@ def _fetch_live_intraday(code: str) -> list[dict]:
     表现为**盘中/盘后分时页永远是空的**，后端只在日志里留一行 warning。
     """
     from kagent.live.api import get_service
+    from kagent.live.service import market_of
 
     svc = get_service()
     raw = svc._retry(  # noqa: SLF001 - 复用服务层重试/校验，避免两套取数逻辑
-        lambda: svc.client().stock_tick_chart(_market_key(code), _bare(code)),
+        # stock_tick_chart 需要 MARKET 枚举；传字符串 market key 会静默返回 0 条
+        lambda: svc.client().stock_tick_chart(market_of(code), _bare(code)),
         tries=3,
         delay=0.5,
         validate=lambda r: bool(r),
@@ -302,9 +304,9 @@ def _fetch_live_intraday(code: str) -> list[dict]:
 
 def _previous_history_day(code: str, today: str) -> tuple[str, list[dict]]:
     """最近一个"有这只票分时"的历史交易日（不含今天）。"""
-    from kagent.data import intraday_store
+    from kagent.data import api as market_data
 
-    days = list(reversed(intraday_store.available_days(before=today)))
+    days = list(reversed(market_data.available_days(before=today)))
     for d in days[:8]:                      # 最多往回找 8 个交易日
         rows, _q, _src = _load_history(code, d)
         if rows:
@@ -612,9 +614,9 @@ def _strlist(v) -> list[str]:
 @router.get("/chart/{code}/days")
 def iv_chart_days(code: str, limit: int = Query(default=30, ge=1, le=250)) -> dict:
     """该标的**有本地分时**的最近 N 个交易日（前端日期选择器用）。"""
-    from kagent.data import intraday_store
+    from kagent.data import api as market_data
 
-    all_days = intraday_store.available_days()
+    all_days = market_data.available_days()
     if not all_days:
         return {"code": code, "days": [], "n": 0, "note": "本地无分时目录"}
     days = all_days[-limit:]
@@ -651,9 +653,9 @@ def iv_vol_structure(
 
     target = day
     if not target:
-        from kagent.data import intraday_store
+        from kagent.data import api as market_data
 
-        days = intraday_store.available_days()
+        days = market_data.available_days()
         if not days:
             return vs.build_volume_structure(
                 code, date.today().strftime("%Y-%m-%d"), [],
@@ -733,10 +735,16 @@ def iv_bars_page(
     if period not in PERIODS:
         raise HTTPException(status_code=400, detail=f"period 必须是 {PERIODS} 之一")
 
-    from kagent.data import intraday_store
+    from kagent.data import api as market_data
 
-    days = list(reversed(intraday_store.available_days()))
-    if not days:
+    days = list(reversed(market_data.available_days()))
+    today = date.today().strftime("%Y-%m-%d")
+    target = day or (days[0] if days else None)
+    # 当日实时数据尚未落盘时，available_days() 没有今天；显式请求今天时把
+    # 它补进候选，否则 idx 会退回 0 直接把「今天」忽略掉（ETF/盘中 5 分空白）。
+    if target == today and today not in days:
+        days = [today, *days]
+    if not days or not target:
         from kagent.live.freshness import now_iso, stamp
 
         return {"bars": [], "has_more": False, "next_before": None, "prev_day": None,
@@ -745,8 +753,6 @@ def iv_bars_page(
                               source="local", quality="missing",
                               units={"price": "CNY", "volume": "lot"})}
 
-    target = day or days[0]
-    today = date.today().strftime("%Y-%m-%d")
     from kagent.live.freshness import now_iso, stamp
 
     built_at = now_iso()

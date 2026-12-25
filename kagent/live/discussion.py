@@ -1,4 +1,9 @@
-"""讨论流生成：把真实数据与挂起判断组织成「专业团队在讨论」的消息流。
+"""LEGACY 情景模板（不再进入 bootstrap 主接口）：仅保留给迁移/旧测试。
+
+主右栏已改为 :mod:`kagent.live.decision_audit` 的真实事件审计流；本模块
+的消息是 ``simulated=True`` 的模板推演，不能作为 Agent 发言或学习依据。
+
+旧说明：讨论流生成：把真实数据与挂起判断组织成「专业团队在讨论」的消息流。
 
 每条消息带 event_id / agent / rule_version / refs（可点开的证据字段）/ @ 责任链，
 数值全部来自 snapshot，不硬编码。分歧线程（PlanAgent vs RiskAgent）按真实阈值触发，

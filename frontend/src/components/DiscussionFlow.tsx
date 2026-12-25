@@ -1,4 +1,8 @@
-/** 右栏讨论流：像看一个专业团队在自己面前讨论（分歧可见、证据可点、责任链可追）。 */
+/**
+ * LEGACY 情景模板组件（已不被 BoardApp 使用）。
+ *
+ * 主右栏请使用 DecisionAuditFlow：真实事件审计 + 独立 advisory 反例。
+ */
 
 import { useMemo, useState } from 'react'
 import type { AnalysisState, Bootstrap, DiscussionMessage, PhaseAnalysis } from '../types'
@@ -74,8 +78,8 @@ export function DiscussionFlow({
     <aside className="rightrail">
       {!hideHead && (
         <div className="feed-head">
-          <h3>团队讨论</h3>
-          <span className="live"><i />讨论中 · {discussion.length} 条</span>
+          <h3>规则情景推演</h3>
+          <span className="live"><i />模拟 · {discussion.length} 条</span>
         </div>
       )}
 

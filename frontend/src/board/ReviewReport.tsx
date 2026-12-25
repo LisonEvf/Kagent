@@ -1,7 +1,7 @@
 /**
  * 复盘报告（盘后）：结论优先，证据被动。
  *
- * 结构（docs/UI_DECISION_CLARITY_PLAN.md / UI_CONCLUSION_FIRST_PLAN.md）：
+ * 结构：
  *   日头（日期 + 结构 + 较上日 + 复盘审计）
  *   → 执行边界（slot_conclusion 的 do / avoid；不重复 verdict / headline）
  *   → 为什么这样判断（5 条判断按倾向分组；状态做行徽章；默认全部收起）

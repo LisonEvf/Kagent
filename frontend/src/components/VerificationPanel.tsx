@@ -6,8 +6,11 @@
 
 import { useEffect, useMemo, useRef } from 'react'
 import {
+  CandlestickSeries,
   ColorType,
+  HistogramSeries,
   LineStyle,
+  LineSeries,
   createChart,
   type Time,
   type UTCTimestamp,
@@ -331,30 +334,55 @@ function ChartBox({ tab, stock }: { tab: 'intraday' | 'daily'; stock: StockDetai
         priceFormatter: (p: number) => p.toFixed(2),
         ...(isIntraday ? { timeFormatter: realLabel } : {}),
       },
+      // 与 tdxview 显式对齐：滚轮缩放、按住拖动、触控/鼠标惯性滚动都开。
+      // 价量图需要各自声明同一组交互选项，不能只在 timeScale 里写（那不是
+      // ChartOptions 的合法位置，v5 下会被忽略）。
+      handleScroll: {
+        mouseWheel: true,
+        pressedMouseMove: true,
+        horzTouchDrag: true,
+        vertTouchDrag: false,
+      },
+      handleScale: {
+        axisPressedMouseMove: true,
+        mouseWheel: true,
+        pinch: true,
+      },
+      kineticScroll: { mouse: true, touch: true },
     }
 
     const price = createChart(priceEl, {
       ...baseOptions,
       width: priceEl.clientWidth,
       height: 288,
-      rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.08, bottom: 0.06 } },
+      rightPriceScale: {
+        borderVisible: false, minimumWidth: 66, entireTextOnly: true,
+        scaleMargins: { top: 0.08, bottom: 0.06 },
+      },
       timeScale: {
         borderVisible: false, visible: false, secondsVisible: false,
-        ...(isIntraday ? { tickMarkFormatter: realLabel, handleScale: false, handleScroll: false, rightOffset: 8 } : {}),
+        minBarSpacing: 0.35,
+        ...(isIntraday ? { tickMarkFormatter: realLabel, rightOffset: 3 } : { rightOffset: 7 }),
       },
     })
     const volChart = createChart(volEl, {
       ...baseOptions,
       width: volEl.clientWidth,
       height: 62,
-      rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.18, bottom: 0 } },
+      // 与主图保持同样的价格轴最小宽度，否则两张图的 plot 宽度不同、同一
+      // logical range 会映射到不同像素，价量同步时容易抖动。
+      rightPriceScale: {
+        borderVisible: false, minimumWidth: 66, entireTextOnly: true,
+        scaleMargins: { top: 0.18, bottom: 0 },
+      },
       timeScale: {
         borderVisible: false, timeVisible: isIntraday, secondsVisible: false,
-        ...(isIntraday ? { tickMarkFormatter: realLabel, handleScale: false, handleScroll: false, rightOffset: 8 } : {}),
+        minBarSpacing: 0.35,
+        ...(isIntraday ? { tickMarkFormatter: realLabel, rightOffset: 3 } : { rightOffset: 7 }),
       },
     })
 
-    const vol = volChart.addHistogramSeries({
+    const vol = volChart.addSeries(HistogramSeries, {
       priceFormat: {
         type: 'custom',
         minMove: 1,
@@ -365,7 +393,7 @@ function ChartBox({ tab, stock }: { tab: 'intraday' | 'daily'; stock: StockDetai
     })
 
     if (tab === 'daily') {
-      const s = price.addCandlestickSeries({
+      const s = price.addSeries(CandlestickSeries, {
         upColor: chartTheme.up,
         downColor: chartTheme.down,
         borderUpColor: chartTheme.up,
@@ -396,10 +424,10 @@ function ChartBox({ tab, stock }: { tab: 'intraday' | 'daily'; stock: StockDetai
     } else {
       const pts = stock.intraday
       const bars = pts.map((p, i) => ({ ...p, slot: slotOf(p.t), i }))
-      const s = price.addLineSeries({
+      const s = price.addSeries(LineSeries, {
         color: palette.up, lineWidth: 2, priceLineVisible: false, lastValueVisible: true,
       })
-      const avg = price.addLineSeries({
+      const avg = price.addSeries(LineSeries, {
         color: palette.pending, lineWidth: 1, priceLineVisible: false, lastValueVisible: false,
       })
       // 固定 4 小时横轴：用 whitespace 数据把时间轴补到 240 分钟，
@@ -425,48 +453,64 @@ function ChartBox({ tab, stock }: { tab: 'intraday' | 'daily'; stock: StockDetai
       })
     }
 
-    // 分时：whitespace 已把轴补到 240 分钟，fitContent 即可铺满固定 4 小时；
-    // 不做双图联动（联动回调会互相覆盖回自动范围），handleScale/handleScroll 也已关闭。
-    let fromPrice: ((r: { from: number; to: number } | null) => void) | null = null
-    let fromVol: ((r: { from: number; to: number } | null) => void) | null = null
+    // 初始视野：分时用 whitespace 填满 09:30–15:00；日 K 对齐 tdxview 的
+    // 初始窗口（约 42%）并在右侧留 3 根空位，用户才能向左拖看历史、向右拖。
     if (isIntraday) {
       price.timeScale().fitContent()
       volChart.timeScale().fitContent()
     } else {
-      price.timeScale().fitContent()
-      volChart.timeScale().fitContent()
-      // 主图与量图时间轴双向同步（避免拖动/缩放后错位）
-      let locked = false
-      fromPrice = (r) => {
-        if (!r || locked) return
-        locked = true
-        volChart.timeScale().setVisibleLogicalRange(r)
-        locked = false
+      const len = stock.kline.length
+      const visibleBars = Math.min(210, Math.max(80, Math.floor(len * 0.42)))
+      if (len > visibleBars) {
+        const range = { from: len - visibleBars, to: len + 3 }
+        price.timeScale().setVisibleLogicalRange(range)
+        volChart.timeScale().setVisibleLogicalRange(range)
+      } else {
+        price.timeScale().fitContent()
+        volChart.timeScale().fitContent()
       }
-      fromVol = (r) => {
-        if (!r || locked) return
-        locked = true
-        price.timeScale().setVisibleLogicalRange(r)
-        locked = false
-      }
-      price.timeScale().subscribeVisibleLogicalRangeChange(fromPrice)
-      volChart.timeScale().subscribeVisibleLogicalRangeChange(fromVol)
     }
+
+    // 主图与量图时间轴双向同步。v5 的 setVisibleLogicalRange 通过
+    // requestAnimationFrame 生效：回调里不能立刻把 locked 改回 false，否则
+    // 目标图的滞后回调可能把范围又推回旧值（表现为滚轮/拖动没反应）。
+    // 这里同时做 range 相等判断，避免两个图互相回灌。
+    const same = (a: { from: number; to: number } | null, b: { from: number; to: number }) =>
+      Boolean(a && Math.abs(a.from - b.from) < 1e-4 && Math.abs(a.to - b.to) < 1e-4)
+    let syncing = false
+    let releaseFrame = 0
+    const mirror = (
+      target: typeof price,
+      range: { from: number; to: number } | null,
+    ) => {
+      if (!range || syncing) return
+      if (same(target.timeScale().getVisibleLogicalRange(), range)) return
+      syncing = true
+      target.timeScale().setVisibleLogicalRange(range)
+      if (releaseFrame) cancelAnimationFrame(releaseFrame)
+      releaseFrame = requestAnimationFrame(() => {
+        releaseFrame = 0
+        syncing = false
+      })
+    }
+    const fromPrice = (range: { from: number; to: number } | null) =>
+      mirror(volChart, range)
+    const fromVol = (range: { from: number; to: number } | null) =>
+      mirror(price, range)
+    price.timeScale().subscribeVisibleLogicalRangeChange(fromPrice)
+    volChart.timeScale().subscribeVisibleLogicalRangeChange(fromVol)
 
     const ro = new ResizeObserver(() => {
       price.applyOptions({ width: priceEl.clientWidth })
       volChart.applyOptions({ width: volEl.clientWidth })
-      if (isIntraday) {
-        price.timeScale().fitContent()
-        volChart.timeScale().fitContent()
-      }
     })
     ro.observe(priceEl)
 
     return () => {
       ro.disconnect()
-      if (fromPrice) price.timeScale().unsubscribeVisibleLogicalRangeChange(fromPrice)
-      if (fromVol) volChart.timeScale().unsubscribeVisibleLogicalRangeChange(fromVol)
+      if (releaseFrame) cancelAnimationFrame(releaseFrame)
+      price.timeScale().unsubscribeVisibleLogicalRangeChange(fromPrice)
+      volChart.timeScale().unsubscribeVisibleLogicalRangeChange(fromVol)
       price.remove()
       volChart.remove()
     }

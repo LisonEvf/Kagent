@@ -7,7 +7,7 @@
  * 这里展示的是**结论**（后端 slot_conclusion.build 派生：verdict / headline /
  * 现在做 / 现在不做 / 依据），不是 `action.windows` 的通用规则清单。
  *
- * 信息层级（见 docs/UI_CONCLUSION_FIRST_PLAN.md）：
+ * 信息层级：
  *   - 结论与 now-do / now-not 留在卡面
  *   - 「依据 8 项」默认收起；hover / focus 或点击打开 evidence layer 的摘要卡
  *   - 不再把 8 项依据（含结构理由、门控、仓位、计划）平铺在正文里

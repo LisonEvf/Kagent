@@ -24,7 +24,7 @@ export const pctRaw = (v: number, digits = 2): string =>
   `${(v * 100).toFixed(digits)}%`
 
 /**
- * 是否是**可查询的 A 股代码**：6 位数字，允许 SH/SZ/BJ 前缀（可带点）。
+ * 是否是**可查询的证券代码**（A 股 / ETF / LOF 等）：6 位数字，允许 SH/SZ/BJ 前缀（可带点）。
  *
  * 为什么需要它：分时输入框是受控的 `code` state，每敲一个键都会触发 effect。
  * 敲到 "6" 就去请求历史 → 后端 `endswith("6")` 匹配了成千上万行 → 前端

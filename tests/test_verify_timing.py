@@ -141,6 +141,9 @@ def isolated_ledger(tmp_path, monkeypatch):
 
     monkeypatch.setattr(verdict_ledger, "DEFAULT_PATH", tmp_path / "verdict.jsonl")
     monkeypatch.setattr(memory_mirror, "HISTORY_PATH", tmp_path / "history.jsonl")
+    # 这些用例检验旧 verdict_log 的自动结案路径；确保新预测账本未启用，
+    # 不受 session 级 KAGENT_PREDICTIONS_PATH 被其他用例写入后的泄漏影响。
+    monkeypatch.setenv("KAGENT_PREDICTIONS_PATH", str(tmp_path / "predictions.jsonl"))
     memory_mirror.HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
     return verdict_ledger
 
@@ -169,4 +172,19 @@ def test_market_hours_force_run_is_still_not_eod(isolated_ledger):
     from kagent.live import memory_mirror
 
     memory_mirror.record(_cards(), "2026-12-14", at="2026-12-14T10:53:00", eod=False)
+    assert isolated_ledger.records(card_id="J-T-1") == []
+
+
+def test_legacy_verdict_ledger_stops_writing_once_predictions_exist(
+        isolated_ledger, tmp_path, monkeypatch):
+    """不可变预测账本启用后，旧 verdict_log 只读：不再追加当日 nowcast 结案。"""
+    from kagent.live import memory_mirror
+
+    pred_path = tmp_path / "predictions.jsonl"
+    pred_path.write_text(
+        '{"kind": "prediction", "prediction_id": "P-X", "as_of": "2026-12-14"}\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("KAGENT_PREDICTIONS_PATH", str(pred_path))
+    memory_mirror.record(_cards(), "2026-12-14")
     assert isolated_ledger.records(card_id="J-T-1") == []

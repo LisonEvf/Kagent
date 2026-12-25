@@ -14,6 +14,7 @@
 param()
 
 $ErrorActionPreference = 'Stop'
+$Root = Split-Path -Parent $PSScriptRoot
 $Ports = @(8000, 5173, 4173)
 
 function Write-Step($m) { Write-Host "  $m" -ForegroundColor DarkGray }
@@ -52,6 +53,47 @@ foreach ($port in $Ports) {
 }
 
 Start-Sleep -Seconds 2
+
+# Electron 桌面无监听端口：按「可执行文件位于本仓库下」判定归属，只停止
+# Electron 壳 / 打包的 Kagent-*.exe / Python sidecar，不碰其它程序。
+$rootPrefix = ([IO.Path]::GetFullPath($Root)).TrimEnd('\') + '\'
+$desktopProcs = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+    $_.ExecutablePath -and
+    $_.ExecutablePath.StartsWith($rootPrefix, [StringComparison]::OrdinalIgnoreCase) -and
+    $_.Name -match '^(electron|Kagent-local|Kagent-cloud|Kagent-backend)\.exe$'
+}
+foreach ($proc in $desktopProcs) {
+    Write-Step "停止桌面进程 (PID $($proc.ProcessId) $($proc.Name))…"
+    try {
+        Stop-Process -Id $proc.ProcessId -Force -ErrorAction Stop
+        $stopped++
+        Write-Ok "已停止 PID $($proc.ProcessId)"
+    } catch {
+        if ($_.Exception.Message -notmatch 'no process|找不到进程') {
+            Write-Warn "停止失败：$($_.Exception.Message)"
+        }
+    }
+}
+# 本机 opentdxd：正常退出由 Python sidecar 的 lifespan/atexit 回收；强制停止
+# 桌面进程后这里兜底，避免遗留 tdx_server.exe 继续占用 socket 和状态库。
+$daemonProcs = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+    $_.ExecutablePath -and
+    $_.ExecutablePath.StartsWith($rootPrefix, [StringComparison]::OrdinalIgnoreCase) -and
+    $_.Name -eq 'tdx_server.exe'
+}
+foreach ($proc in $daemonProcs) {
+    Write-Step "停止 opentdxd (PID $($proc.ProcessId))…"
+    try {
+        Stop-Process -Id $proc.ProcessId -Force -ErrorAction Stop
+        $stopped++
+        Write-Ok "已停止 PID $($proc.ProcessId)"
+    } catch {
+        if ($_.Exception.Message -notmatch 'no process|找不到进程') {
+            Write-Warn "停止失败：$($_.Exception.Message)"
+        }
+    }
+}
+Start-Sleep -Seconds 1
 
 Write-Host ''
 if ($stopped -gt 0) {

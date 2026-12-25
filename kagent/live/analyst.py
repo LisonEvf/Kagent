@@ -35,6 +35,8 @@ from kagent.llm.providers import ProviderError, build_provider
 from kagent.llm.validation import check_forbidden_words
 
 PROFILES: dict[str, dict] = {
+    "PREMARKET": {"agent": "PreMarketAgent", "role": "盘前", "role_key": "premarket",
+        "min_interval": 600, "focus": "盘前：昨日结论/公告/政策是否改变今日剧本"},
     "AUCTION": {"agent": "AuctionAgent", "role": "竞价", "role_key": "auction",
         "min_interval": 45, "focus": "竞价三看：板块高开家数、情绪龙头竞价溢价、竞价量比"},
     "OPEN_VERIFY": {"agent": "Open30Agent", "role": "开盘", "role_key": "open30",
@@ -257,7 +259,13 @@ class PhaseAnalyst:
         if tick and tick_chg is not None and tick.get("t"):
             common.insert(0, f"逐笔：创业板 {tick_chg:+.2f}%（{tick.get('t')}）")
 
-        if phase == "AUCTION":
+        if phase == "PREMARKET":
+            headline = f"盘前：{structure}，等 09:15 竞价验证"
+            view = (
+                "盘前只核昨日结论、公告/政策、持仓与数据完整性；"
+                "没有竞价数据，不给今日方向结论，不开新仓")
+            evidence = common
+        elif phase == "AUCTION":
             ratio = extra.get("board_ratio")
             open_pct = extra.get("leader_open")
             evidence = []

@@ -841,3 +841,44 @@ def test_eight_section_fields_present():
                   "sentiment", "money", "pattern", "judgement"):
         assert getattr(r, field), f"{field} 缺失"
     assert r.plan and r.dont_do and r.falsify
+
+
+def test_llm_buy_cannot_escape_rule_boundary():
+    """LLM 只能给研究观点：buy 一律降为 watch，仓位数字清空。"""
+    p = payload(action="buy", p_bull=0.7)
+    r = make_analyst(p).analyze("300308")
+    assert r.source == "llm"
+    assert r.action == "watch"
+    assert r.plan.kelly_pct == 0.0
+    assert any("硬降级" in x for x in r.plan_notes)
+
+
+def test_llm_kelly_is_cleared_even_for_watch():
+    r = make_analyst(payload()).analyze("300308")
+    assert r.source == "llm"
+    assert r.plan.kelly_pct == 0.0
+    assert any("自报仓位" in x for x in r.plan_notes)
+
+
+def test_intraday_volume_is_not_compared_to_full_day_average():
+    """10:19 的半日累计量 ÷ 前5日全天均量 = 0.40x，是口径错误，不是缩量。"""
+    from kagent.live.stock_facts import FactSheet, _add_kline
+
+    bars = [
+        {"d": f"2026-12-{i + 16:02d}", "o": 10, "h": 11, "l": 9, "c": 10,
+         "v": 1_000_000.0}
+        for i in range(5)
+    ]
+    bars.append({"d": "2026-12-25", "o": 10, "h": 11, "l": 9, "c": 10,
+                 "v": 400_000.0})
+    sheet = FactSheet(as_of="2026-12-25",
+                      collected_at="2026-12-25T10:19:00")
+    _add_kline(sheet, {"kline": bars, "quote": {"vol_ratio": 1.96}}, "ok")
+    assert "盘中量比（同时间口径）1.96" in sheet.text
+    assert "不能直接除以前 5 日全天均量" in sheet.text
+    assert "vol_vs_ma5" not in {r.field for r in sheet.refs}
+
+    final = FactSheet(as_of="2026-12-25",
+                      collected_at="2026-12-25T15:10:00")
+    _add_kline(final, {"kline": bars, "quote": {"vol_ratio": 1.96}}, "ok")
+    assert "vol_vs_ma5" in {r.field for r in final.refs}

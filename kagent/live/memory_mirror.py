@@ -174,7 +174,11 @@ def record(cards: list[dict], as_of: str, at: str | None = None,
             #
             # ⚠️ 盘中（force=True）**不结案**：徽章在盘中被脉冲反复改写（实测
             # 一张卡一天翻 52 次），拿它当「今天的答案」既不可信也无意义。
-            if eod and str(c.get("status") or "") in ("CONFIRMED", "FALSIFIED"):
+            # 不可变预测账本一旦启用，旧 verdict_log（同一卡 ID 的盘中 nowcast、
+            # 当天自行结案）就只留作迁移审计，不再追加新的 seal。否则系统会同时
+            # 有两本“准确率”：一本是次日冻结验证，一本是当天盘中自评。
+            if (eod and str(c.get("status") or "") in ("CONFIRMED", "FALSIFIED")
+                    and _legacy_verdict_ledger_enabled()):
                 try:
 
                     # 「是否翻转过」必须用**写这一行之前**的历史判断：
@@ -227,17 +231,10 @@ def _seal_if_new_locked(card: dict, as_of: str, status: str,
                 "verification": card.get("verification") or {}},
         by="auto",
     )
-    # D12-14：**置信度校准样本的写侧**（Area 3 闭环）。
-    #
-    # 此前 ``CalibrationStore.record()`` 在生产侧零调用，只有 ``shadow_run`` 在写，
-    # 于是 ``data/calibration.json`` 永远不增长、``status()`` 恒为「校准不足」——
-    # 读侧 ``review.py`` / ``sentinel.py`` 每天照常 ``calibrate()``，
-    # 但校准器永远没有样本，置信度也就永远是未校准的公式分。
-    #
-    # 现在在**自动结案**处补上写侧：卡一旦有 CONFIRMED/FALSIFIED 结论，
-    # 就用它的 (置信度, 是否正确) 记一个样本。``_seal_if_new`` 本身按 card_id
-    # 幂等，所以同一张卡不会被重复采样。
-    _record_calibration_sample(card, confirmed=(status == "CONFIRMED"))
+    # 不再把同 ID nowcast 的同日结案写进 CalibrationStore：那是“拿今天的
+    # 走势校准今天的置信度”，会制造乐观的 100% 样本。新的校准样本只能来自
+    # prediction_ledger 的冻结预测到期结果；旧 _record_calibration_sample
+    # 保留给显式迁移/测试，不再自动接在生产结案路径上。
 
 
 def _flipped_today(card_id, as_of: str) -> bool:
@@ -397,6 +394,16 @@ def _after_close() -> bool:
     return now.hour * 60 + now.minute >= 15 * 60 + 5
 
 
+def _legacy_verdict_ledger_enabled() -> bool:
+    """新预测账本可用时，旧 ``verdict_log`` 只读审计、不再写新 seal。"""
+    try:
+        from kagent.live import prediction_ledger as pl
+
+        return not pl.available()
+    except Exception:  # noqa: BLE001 - 读不到新账本时保持旧行为，不丢轨迹
+        return True
+
+
 def _row_is_final(row: dict) -> bool:
     """该 eod 行是否写在 15:05 之后（旧记录/缺 at 的 eod 视为最终，避免重复）。"""
     at = str(row.get("at") or "")
@@ -490,6 +497,20 @@ def build_mirror(seq: int | None = None) -> dict:
 
 def mirror_prompt_text(seq: int | None = None) -> str:
     """把历史镜压成一段文本，供 LLM prompt 引用（事实表中标明不可改写）。"""
+    # 新口径优先：只展示**冻结预测、到期验证过**的历史，避免把同日 nowcast
+    # 的“全对”当成经验回灌给模型。旧可变形 eod 只在迁移期作诊断。
+    try:
+        from kagent.live import prediction_ledger as pl
+
+        if pl.available():
+            return pl.recent_prompt_text(limit=3)
+        # 新账本还没有任何记录时，宁可不引用历史，也不把旧同 ID nowcast 的
+        # “成绩”回灌给模型。
+        return "（尚无到期验证样本，不引用旧盘中成绩）"
+    except Exception as exc:  # noqa: BLE001
+        from kagent.runtime import faults as _faults
+        _faults.record("live.memory_mirror.recent_prompt", exc, kind="degraded")
+        pass
     m = build_mirror(seq)
     if not m["notes"]:
         return "（暂无历史记录，本次为首次判断）"

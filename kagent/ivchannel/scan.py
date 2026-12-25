@@ -304,12 +304,12 @@ class IvScanner:
         except Exception as exc:  # noqa: BLE001
             log.info("[iv] 快照取标的清单失败，退回本地文件：%s", exc)
         try:
-            from kagent.data import intraday_store
+            from kagent.data import api as market_data
 
-            days = intraday_store.available_days()
+            days = market_data.available_days()
             if not days:
                 return []
-            rows = intraday_store.load_day_rows(days[-1], columns=["symbol_key"]) or []
+            rows = market_data.load_day_rows(days[-1], columns=["symbol_key"]) or []
             return sorted({str(r.get("symbol_key")) for r in rows if r.get("symbol_key")})
         except Exception as exc:  # noqa: BLE001
             log.warning("[iv] 标的清单回退失败：%s", exc)

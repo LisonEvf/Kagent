@@ -104,3 +104,27 @@ def test_self_context_review_only_injects_usable_days(monkeypatch):
     raw = out["review_raw_audit"]
     assert raw["days"] == 2 and raw["hit"] == 1 and raw["miss"] == 1
     assert "仅审计" in raw["note"]
+
+
+def test_build_uses_immutable_predictions_when_available(tmp_path, monkeypatch):
+    """有冻结预测账本后，自评成绩必须改用到期验证，而不是旧可变形 eod。"""
+    p = tmp_path / "predictions.jsonl"
+    rows = [
+        {"kind": "prediction", "prediction_id": "P1", "as_of": "2026-12-25",
+         "seq": 1, "confidence": 0.6, "title": "t"},
+        {"kind": "outcome", "prediction_id": "P1", "outcome": "confirmed"},
+        {"kind": "prediction", "prediction_id": "P2", "as_of": "2026-12-25",
+         "seq": 2, "confidence": 0.4, "title": "t2"},
+        {"kind": "outcome", "prediction_id": "P2", "outcome": "falsified"},
+    ]
+    p.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n",
+                 encoding="utf-8")
+    monkeypatch.setenv("KAGENT_PREDICTIONS_PATH", str(p))
+    from kagent.live import memory_mirror
+
+    monkeypatch.setattr(memory_mirror, "_read_all", lambda **kw: [])
+    out = om.build()
+    assert out["canonical"]["basis"] == "immutable_eod_prediction"
+    assert out["canonical"]["n_decided"] == 2
+    assert out["canonical"]["hit_rate"] == 0.5
+    assert "immutable_predictions" in out["diagnostics"]

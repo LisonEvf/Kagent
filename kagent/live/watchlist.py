@@ -418,7 +418,11 @@ def build_change_alert(hit: ObserveHit, analysis: Any) -> dict | None:
 
     from kagent.contracts.stock_analysis import ACTION_LABEL, ACTION_URGENCY
 
-    level = ACTION_URGENCY.get(action, "info")
+    advisory_only = data.get("source") == "llm"
+    # LLM 单票分析是研究观点，不是可执行的交易建议：不能把它的
+    # buy/sell 变成“待确认成交”。真正可执行的意图必须由规则 playbook +
+    # RiskAgent 生成。这里只提示看图/忽略。
+    level = "info" if advisory_only else ACTION_URGENCY.get(action, "info")
     falsify = "；".join(str(x) for x in (data.get("falsify") or [])[:2])
     return {
         "id": f"LA-STOCK_ANALYSIS-{data.get('code')}-{int(time.time())}",
@@ -426,7 +430,10 @@ def build_change_alert(hit: ObserveHit, analysis: Any) -> dict | None:
         "kind": "STOCK_ANALYSIS",
         "code": str(data.get("code") or ""),
         "name": str(data.get("name") or ""),
-        "title": f"{data.get('name') or data.get('code')} 分析：{ACTION_LABEL.get(action, action)}",
+        "title": (f"{data.get('name') or data.get('code')} AI 研判（非规则）："
+                  f"{ACTION_LABEL.get(action, action)}")
+        if advisory_only else
+        f"{data.get('name') or data.get('code')} 分析：{ACTION_LABEL.get(action, action)}",
         "subtitle": f"{headline} · {hit.reason}",
         "why": [
             headline,
@@ -436,10 +443,11 @@ def build_change_alert(hit: ObserveHit, analysis: Any) -> dict | None:
         ],
         "judgement_id": None,
         "confidence": round(confidence, 2),
-        "need_confirm": action in ("buy", "sell"),
+        "need_confirm": (not advisory_only) and action in ("buy", "sell"),
         "created_at": time.strftime("%Y-%m-%d %H:%M"),
-        "actions": ["open_chart", "accept", "ignore"],
+        "actions": ["open_chart", "ignore"] if advisory_only else ["open_chart", "accept", "ignore"],
         "source": "llm" if data.get("source") == "llm" else "rules",
+        "advisory_only": bool(advisory_only),
     }
 
 

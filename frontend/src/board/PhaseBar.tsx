@@ -12,7 +12,11 @@ import { usePhaseRecipe, RECIPES } from './usePhaseRecipe'
 /** 时间轴节点 id 与时段引擎键不完全同名：三处别名要显示成人话。 */
 const REVIEW_KEY_LABEL: Record<string, string> = {
   premarket: '盘前归因',
+  preopen: '等开盘',
   t_window: '尾盘',
+  lunch: '午间休市',
+  afternoon: '午后重开',
+  close_auction: '收盘竞价',
   plan: '三档预案',
 }
 

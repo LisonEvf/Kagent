@@ -23,22 +23,19 @@ import { create } from 'zustand'
 
 export type BoardComparison = 'sector' | 'index' | 'flow' | 'deck'
 export type CompareRange = 'day' | 'week' | 'month'
-export type StockTab = 'intraday' | 'm5' | 'volume' | 'm15' | 'm30' | 'm60' | 'daily' | 'analysis'
+export type StockTab = 'intraday' | 'm5' | 'daily' | 'analysis'
 
 /**
  * 个股页的"周期切换"（仿 Binance 交易页）。
  *
  * 不再是「分时 / 日K / 筹码 / 竞价」四个概念不同的页签：
  * 筹码与竞价改成右侧**常驻**面板（它们本来就该和主图同时可见），
- * 剩下的一条是纯粹的**周期**刻度：分时（1分钟+均价）→ 5/15/30/60 分钟 → 日K。
+ * 剩下的一条是纯粹的**周期**刻度：分时（1分钟+均价）→ 5分 → 日K；
+ * 量能结构已并入「分析」模块，不再单独占一个页签。
  */
 export const STOCK_TABS: Array<{ id: StockTab; label: string }> = [
   { id: 'intraday', label: '分时' },
   { id: 'm5', label: '5分' },
-  { id: 'volume', label: '量能结构' },
-  { id: 'm15', label: '15分' },
-  { id: 'm30', label: '30分' },
-  { id: 'm60', label: '60分' },
   { id: 'daily', label: '日K' },
   { id: 'analysis', label: '分析' },
 ]

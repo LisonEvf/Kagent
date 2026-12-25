@@ -4,7 +4,7 @@
  * 用法：node frontend/scripts/ui-hierarchy.mjs [url]
  * 默认 url = http://localhost:5173/ （需真实后端 8000 + 盘后复盘视图）
  *
- * D16-03 验收点（docs/UI_DECISION_CLARITY_PLAN.md）：
+ * D16-03 验收点：
  *   - 1366×768：顶栏决策条可见（下一交易日 / 空仓等待，不买 / why / 权限 / 什么会改变）
  *   - 主区顺序：执行边界 → 为什么这样判断 → 验证与观察 → 证据与过程
  *   - 5 条判断按倾向分组（偏空 → 偏多 → 背景），状态做行徽章，每行有「所以」

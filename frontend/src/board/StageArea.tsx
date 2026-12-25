@@ -46,9 +46,13 @@ export function StageArea({ data, onDecide, onEvidence, decisions }: {
   const NODE_PHASE: Record<string, PhaseKey> = {
     premarket: 'offhours',
     auction: 'auction',
+    preopen: 'open30',
     open30: 'open30',
     intraday: 'intraday',
+    lunch: 'intraday',
+    afternoon: 'intraday',
     t_window: 'tail',
+    close_auction: 'tail',
     close: 'close',
     plan: 'offhours',
   }

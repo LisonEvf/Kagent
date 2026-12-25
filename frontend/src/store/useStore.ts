@@ -4,6 +4,7 @@
  */
 import { create } from 'zustand'
 import { api } from '../api'
+import { reconcileJudgements } from './judgements'
 import type { LlmConfig, LlmConfigPayload, LlmPreset, LlmTestResponse } from '../api'
 import type { ActionPayload, AnalysisState, AuctionPayload, FillsAnalysis, FillsResponse, MarketSlice, PhaseAnalysis, PulseState, TickPayload } from '../types'
 import type { LlmModelInfo } from '../api'
@@ -20,6 +21,9 @@ import type {
   StockDetail,
   WatchItem,
 } from '../types'
+
+/** 防止慢请求叠加：轮询每次都打同一批行情/叙述接口，前一轮未完不再发。 */
+let judgementRefreshRunning = false
 
 export interface EvidenceTarget {
   judgement: Judgement
@@ -142,7 +146,7 @@ interface UiState {
   toast: string | null
   toastTimer: number | null
 
-  loadBootstrap: () => Promise<void>
+  loadBootstrap: (silent?: boolean) => Promise<void>
   refresh: () => Promise<void>
   refreshJudgements: () => Promise<void>
 
@@ -223,16 +227,18 @@ export const useStore = create<UiState>((set, get) => ({
   toast: null,
   toastTimer: null,
 
-  async loadBootstrap() {
-    set({ loading: true, error: null })
+  async loadBootstrap(silent = false) {
+    if (!silent) set({ loading: true, error: null })
     try {
       const data = await api.bootstrap()
-      set({ data, loading: false, lastSync: Date.now() })
+      set({ data, loading: false, lastSync: Date.now(), ...(silent ? {} : { error: null }) })
     } catch (err) {
-      set({
-        loading: false,
-        error: err instanceof Error ? err.message : String(err),
-      })
+      if (!silent) {
+        set({
+          loading: false,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      }
     }
   },
 
@@ -349,25 +355,30 @@ export const useStore = create<UiState>((set, get) => ({
 
   async refreshJudgements() {
     if (!get().data) return
+    if (judgementRefreshRunning) return
+    judgementRefreshRunning = true
     try {
       const r = await api.judgements()
-      const byId = new Map(r.judgements.map((j) => [j.id, j]))
       const data = get().data
       if (!data) return
+      const { judgements, membershipChanged } = reconcileJudgements(data.judgements, r.judgements)
+      if (membershipChanged) {
+        // 轻量接口缺 evidence/rules 等字段：成员变化时静默重取完整 bootstrap。
+        await get().loadBootstrap(true)
+        return
+      }
       set({
         data: {
           ...data,
           meta: { ...data.meta, narrative: r.narrative ?? data.meta.narrative },
-          judgements: data.judgements.map((j) => {
-            const next = byId.get(j.id)
-            // 轮询会带回 LLM 叙述（title/claim/when/why/how）与证据分变化，整卡合并
-            return next ? { ...j, ...next } : j
-          }),
+          judgements,
         },
         lastSync: Date.now(),
       })
     } catch {
       /* 轮询失败静默：不打断阅读 */
+    } finally {
+      judgementRefreshRunning = false
     }
   },
 

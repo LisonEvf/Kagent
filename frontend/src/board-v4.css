@@ -1065,6 +1065,22 @@
 }
 .cov-btn:hover { background: rgba(217,164,65,.2); }
 
+/* 历史分时回看：一键清除 reviewDay，回到当日分时（不留在历史日期上）。 */
+.review-today-btn {
+  flex: 0 0 auto;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid rgba(217,164,65,.55);
+  border-radius: 4px;
+  background: rgba(217,164,65,.12);
+  color: var(--pending);
+  font-size: 12.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.review-today-btn:hover { background: rgba(217,164,65,.22); color: var(--text); }
+.review-today-btn:focus-visible { outline: 2px solid var(--pending); outline-offset: 1px; }
+
 
 /* ══════════════════════════════════════════════════════════════════════
    D15-26 · 时段报告 / 复盘报告 / 当前时段判断 / 整体判断悬浮卡

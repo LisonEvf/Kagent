@@ -1,4 +1,10 @@
-"""证伪档案 API：查询 / 补录 / 统计。"""
+"""旧版证伪档案 API（只读迁移档案）。
+
+2026-12-25 起，唯一进入学习的预测口径是 ``prediction_ledger``（冻结的日终
+预测、到期按原始 checks 验证）；本模块背后的 ``verdict_log`` 是同一 card_id
+盘中重建、当天自行结案的旧 nowcast 账，只保留查询用于迁移审计。
+写接口统一 410，避免再产生第二套“准确率”。
+"""
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
@@ -72,40 +78,26 @@ def ledger_pending() -> dict:
 
 @router.post("/ledger/seal")
 def seal_record(body: SealBody) -> dict:
-    """人工结案一条判断（自动验证拿不到的部分由人补）。"""
-    if body.outcome not in ("confirmed", "falsified", "expired"):
-        raise HTTPException(status_code=400,
-                            detail="outcome 必须是 confirmed / falsified / expired")
-    card = {"id": body.card_id, "as_of": body.as_of}
-    from kagent.live.api import bootstrap
-
-    try:
-        data = bootstrap()
-        card = next((c for c in (data.get("judgements") or [])
-                     if str(c.get("id")) == body.card_id), card)
-    except Exception as exc:  # noqa: BLE001 - 找不到卡也要能补录
-        from kagent.runtime import faults as _faults
-        _faults.record('silent.live.api_verdicts:86', exc, kind="degraded")
-    row = verdict_ledger.seal(
-        card, as_of=body.as_of or str(card.get("as_of") or ""),
-        outcome=body.outcome, cause=body.cause, note=body.note,
-        actual=body.actual, by="human",
+    """已只读：旧证伪档案不再接受手工结案。"""
+    raise HTTPException(
+        status_code=410,
+        detail="旧证伪档案已停止写入；请以不可变预测账本（prediction_ledger）为准",
     )
-    return {"ok": True, "record": row}
 
 
 @router.post("/ledger/amend")
 def amend_record(body: AmendBody) -> dict:
-    """事后修正（不改原记录，追加一条）。用于"当时判错了，但原因要重写"。"""
-    row = verdict_ledger.amend(
-        body.card_id, outcome=body.outcome, cause=body.cause,
-        note=body.note, as_of=body.as_of,
+    """已只读。"""
+    raise HTTPException(
+        status_code=410,
+        detail="旧证伪档案已停止写入；请以不可变预测账本（prediction_ledger）为准",
     )
-    return {"ok": True, "record": row}
 
 
 @router.post("/ledger/note")
 def add_note(body: NoteBody) -> dict:
-    """纯备注（不改结案结果）。"""
-    row = verdict_ledger.note(body.card_id, body.text, as_of=body.as_of)
-    return {"ok": True, "record": row}
+    """已只读。"""
+    raise HTTPException(
+        status_code=410,
+        detail="旧证伪档案已停止写入；请以不可变预测账本（prediction_ledger）为准",
+    )

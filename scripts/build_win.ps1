@@ -1,31 +1,33 @@
-﻿#Requires -Version 5.1
+#Requires -Version 5.1
 <#
 .SYNOPSIS
-    构建 Kagent Windows 桌面应用（无边框窗口，one-folder）的 local 或 cloud 版。
+    构建 Kagent Electron 桌面应用（无边框窗口，one-folder）的 local 或 cloud 版。
 
 .DESCRIPTION
-    一条命令走完：前端构建 → 图标生成 → PyInstaller 打包 → 冒烟检查。
+    一条命令走完：
+      Vite 7 + React 19 构建 → 图标生成
+      → PyInstaller 打 Python 后端子进程（Kagent-backend.exe）
+      → electron-builder 组装 Electron 壳 + renderer + resources/backend
+      → 移动到 dist\Kagent-<edition>\ 并做结构冒烟。
 
     产物：dist\Kagent-local\Kagent-local.exe 或 dist\Kagent-cloud\Kagent-cloud.exe
-    （双击即用，无需装 Python / Node）。local 无远端后端、可自行配置 LLM；
-    cloud 沿用云端网关（LLM 由后端管控）。
-    用户数据（缓存、记忆、LLM 配置）写到 %LOCALAPPDATA%\Kagent\data，
-    删除安装目录不会丢历史。
+    （双击即用，无需装 Python / Node）。local 使用本机配置的 LLM；cloud 连接
+    Sub2API 的模型/账户（agent 与个人 workspace 仍在本机）。
 
 .PARAMETER SkipFrontend
-    跳过 npm 构建（前端产物已是最新时用，省几秒）
+    跳过 npm 构建（前端产物已是最新时用）
 
 .PARAMETER SkipInstall
-    不检查/安装打包依赖（PyInstaller / pywebview）
+    不检查/安装打包依赖（PyInstaller / npm 依赖）
 
 .PARAMETER Clean
-    先清掉 PyInstaller 的 build\kagent 与 dist\Kagent-<edition> 再打包
+    先清 build 与 dist 下的相关产物再打包
 
 .PARAMETER Zip
-    打包后额外压成 dist\Kagent-<edition>-win64.zip（方便发给别人）
+    打包后额外压成 dist\Kagent-<edition>-win64.zip
 
 .PARAMETER Edition
-    分支默认：main = local（无后端桌面版）；cloud = cloud（云端网关版）
+    local（默认）或 cloud
 
 .PARAMETER NoWarehouse
     不把 data\warehouse\2026_12_parquet（约 4.5GB）打进包；只建议临时排查时用
@@ -49,68 +51,101 @@ param(
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
 $FrontendDir = Join-Path $Root 'frontend'
-$DistOut = Join-Path $Root "dist\Kagent-$Edition"
-$BuildOut = Join-Path $Root 'build\kagent'
+$DistRoot = Join-Path $Root 'dist'
+$DistOut = Join-Path $DistRoot "Kagent-$Edition"
+$BackendOut = Join-Path $DistRoot 'backend'
+$BackendDir = Join-Path $BackendOut 'Kagent-backend'
+$ElectronBuildOut = Join-Path $DistRoot 'electron'
+$WorkBackend = Join-Path $Root 'build\backend'
 $WarehouseSrc = Join-Path $Root 'data\warehouse\2026_12_parquet'
 
 function Write-Step($msg) { Write-Host "`n==> $msg" -ForegroundColor Cyan }
 function Write-Ok($msg)   { Write-Host "    [OK] $msg" -ForegroundColor Green }
 function Write-Warn($msg) { Write-Host "    [!]  $msg" -ForegroundColor Yellow }
 
+function Remove-Tree([string]$Path) {
+    if (-not (Test-Path $Path)) { return }
+    $full = [IO.Path]::GetFullPath($Path)
+    $rootFull = [IO.Path]::GetFullPath($Root)
+    if (-not $full.StartsWith($rootFull, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "拒绝删除仓库外路径：$full"
+    }
+    Remove-Item -Recurse -Force $full
+}
+
 # ---------------------------------------------------------------- 前置检查
 
 Write-Step '检查环境'
-$env:KAGENT_BUILD_EDITION = $Edition
 if ($NoWarehouse) { $env:KAGENT_BUNDLE_WAREHOUSE = '0' } else { $env:KAGENT_BUNDLE_WAREHOUSE = '1' }
 Write-Ok "发行版：$Edition"
 try { $pyVersion = (& python --version 2>&1) -join ' ' } catch { throw '找不到 python，请先安装 Python 3.11+ 并加入 PATH' }
 Write-Ok "Python: $pyVersion"
 
-if (-not $SkipFrontend) {
-    try { $nodeVersion = (& node --version 2>&1) -join ' ' } catch { throw '找不到 node，请先安装 Node 18+（构建前端需要）' }
-    Write-Ok "Node: $nodeVersion"
+try { $nodeText = (& node --version 2>&1) -join ' ' } catch { throw '找不到 node，请先安装 Node.js 22.12+（Vite 7 / Electron 45 需要）' }
+$nodeVersion = $nodeText.Trim().TrimStart('v')
+$nodeParts = $nodeVersion.Split('.')
+$nodeMajor = [int]$nodeParts[0]
+$nodeMinor = if ($nodeParts.Length -gt 1) { [int]$nodeParts[1] } else { 0 }
+if ($nodeMajor -lt 22 -or ($nodeMajor -eq 22 -and $nodeMinor -lt 12)) {
+    throw "Node.js 版本过低：$nodeText；需要 Node >= 22.12（Vite 7 / Electron 45）"
 }
+Write-Ok "Node: $nodeText"
 
 if (-not $SkipInstall) {
-    # $ErrorActionPreference='Stop' 下，原生程序往 stderr 写内容会被当成终止性错误
-    # 抛出来——而"探测某个包没装"本来就是预期内的失败。探测阶段临时放宽。
-    $probe = {
-        param($module)
-        $prev = $ErrorActionPreference
-        $ErrorActionPreference = 'Continue'
+    # PyInstaller 仍是后端打包工具；pywebview 已移除，不再安装。
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $null = & python -c "import PyInstaller" 2>&1
+        $hasPyInstaller = ($LASTEXITCODE -eq 0)
+    } finally { $ErrorActionPreference = $prev }
+    if (-not $hasPyInstaller) {
+        Write-Warn '安装打包依赖：pyinstaller'
+        & python -m pip install --disable-pip-version-check --no-input pyinstaller
+        if ($LASTEXITCODE -ne 0) { throw 'pip 安装 pyinstaller 失败' }
+    }
+
+    # 依赖清单有更新（package-lock 比 node_modules/.package-lock.json 新）就
+    # 重新 npm ci；Electron 运行时由 postinstall/ensure-electron 兜底下载。
+    $lock = Join-Path $FrontendDir 'package-lock.json'
+    $installedLock = Join-Path $FrontendDir 'node_modules\.package-lock.json'
+    $needNpm = -not (Test-Path $installedLock)
+    if (-not $needNpm) {
+        $needNpm = (Get-Item $lock).LastWriteTimeUtc -gt (Get-Item $installedLock).LastWriteTimeUtc
+    }
+    if ($needNpm) {
+        Write-Warn '前端依赖缺失或已更新，执行 npm ci …'
+        Push-Location $FrontendDir
         try {
-            $null = & python -c "import $module" 2>&1
-            return ($LASTEXITCODE -eq 0)
-        } finally { $ErrorActionPreference = $prev }
+            & npm ci --no-fund --no-audit
+            if ($LASTEXITCODE -ne 0) { throw 'npm ci 失败' }
+        } finally { Pop-Location }
     }
-    $need = @()
-    if (-not (& $probe 'PyInstaller')) { $need += 'pyinstaller' }
-    if (-not (& $probe 'webview')) { $need += 'pywebview' }
-    if ($need.Count -gt 0) {
-        Write-Warn "安装打包依赖：$($need -join ', ')"
-        & python -m pip install --disable-pip-version-check --no-input @need
-        if ($LASTEXITCODE -ne 0) { throw 'pip 安装打包依赖失败' }
-    }
-    Write-Ok '打包依赖就绪（PyInstaller / pywebview）'
+    Push-Location $FrontendDir
+    try {
+        & node scripts/ensure-electron.cjs
+        if ($LASTEXITCODE -ne 0) { throw 'Electron 运行时准备失败' }
+    } finally { Pop-Location }
+    Write-Ok '打包依赖就绪（PyInstaller / Electron / electron-builder）'
 }
 
 # ---------------------------------------------------------------- 清理
 
 if ($Clean) {
     Write-Step '清理旧产物'
-    foreach ($p in @($BuildOut, $DistOut)) {
-        if (Test-Path $p) { Remove-Item -Recurse -Force $p; Write-Ok "删除 $p" }
+    foreach ($p in @($WorkBackend, $BackendOut, $ElectronBuildOut, $DistOut)) {
+        if (Test-Path $p) { Remove-Tree $p; Write-Ok "删除 $p" }
     }
 }
 
 if (-not $NoWarehouse -and -not (Test-Path $WarehouseSrc)) {
-    throw "缺少 tdxview canonical 数据库：$WarehouseSrc。两个版本统一使用它；可从 tdxview 迁入或加 -NoWarehouse 临时跳过。"
+    throw "缺少 tdxview canonical 数据库：$WarehouseSrc。可从 tdxview 迁入，或加 -NoWarehouse 临时跳过。"
 }
 
 # ---------------------------------------------------------------- 前端
 
 if (-not $SkipFrontend) {
-    Write-Step '构建前端（vite build）'
+    Write-Step '构建前端（React 19 / Vite 7 / Lightweight Charts 5.4）'
     if (-not (Test-Path (Join-Path $FrontendDir 'node_modules'))) {
         Write-Warn 'node_modules 不存在，先 npm ci …'
         Push-Location $FrontendDir
@@ -121,10 +156,12 @@ if (-not $SkipFrontend) {
     }
     Push-Location $FrontendDir
     try {
-        & npm run build
+        # build:electron 会设置 KAGENT_ELECTRON_BUILD=1，让 Vite 注入
+        # connect-src 'none' 的生产 CSP；普通 npm run build 不注入。
+        & npm run build:electron
         if ($LASTEXITCODE -ne 0) { throw '前端构建失败（见上方 tsc / vite 输出）' }
     } finally { Pop-Location }
-    Write-Ok '前端产物：frontend\dist'
+    Write-Ok '前端产物：frontend\dist（Electron CSP 已注入）'
 }
 
 if (-not (Test-Path (Join-Path $FrontendDir 'dist\index.html'))) {
@@ -137,65 +174,88 @@ Write-Step '生成应用图标'
 & python (Join-Path $Root 'scripts\make_icon.py')
 if ($LASTEXITCODE -ne 0) { throw '图标生成失败（需要 Pillow：pip install pillow）' }
 
-# ---------------------------------------------------------------- 打包
+# ---------------------------------------------------------------- Python 后端
 
-Write-Step 'PyInstaller 打包（one-folder）'
+Write-Step 'PyInstaller 打包 Python 后端（one-folder，无监听端口）'
 Push-Location $Root
 try {
-    & python -m PyInstaller --noconfirm --clean kagent.spec
-    if ($LASTEXITCODE -ne 0) { throw "PyInstaller 打包失败（见上方输出或 $BuildOut\warn-kagent.txt）" }
+    & python -m PyInstaller --noconfirm --clean --distpath $BackendOut --workpath $WorkBackend kagent.spec
+    if ($LASTEXITCODE -ne 0) { throw "PyInstaller 打包失败（见上方输出或 $WorkBackend\warn-kagent.txt）" }
 } finally { Pop-Location }
 
-$exe = Join-Path $DistOut "Kagent-$Edition.exe"
-if (-not (Test-Path $exe)) { throw "打包产物缺失：$exe" }
+$backendExe = Join-Path $BackendDir 'Kagent-backend.exe'
+if (-not (Test-Path $backendExe)) { throw "后端产物缺失：$backendExe" }
+Write-Ok "后端产物：$backendExe"
+
+# ---------------------------------------------------------------- Electron
+
+Write-Step 'electron-builder 组装 Electron 应用（win dir）'
+$env:KAGENT_EDITION = $Edition
+$env:CSC_IDENTITY_AUTO_DISCOVERY = 'false'
+Push-Location $FrontendDir
+try {
+    & npm run dist:win
+    if ($LASTEXITCODE -ne 0) { throw 'electron-builder 打包失败（见上方输出）' }
+} finally { Pop-Location }
+
+$builtExe = Get-ChildItem -Path $ElectronBuildOut -Recurse -Filter "Kagent-$Edition.exe" -File -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+if (-not $builtExe) { throw "electron-builder 产物缺失：$ElectronBuildOut 下找不到 Kagent-$Edition.exe" }
+$unpacked = $builtExe.Directory.FullName
+Write-Ok "Electron 产物：$($builtExe.FullName)"
+
+if (Test-Path $DistOut) { Remove-Tree $DistOut }
+Move-Item -Path $unpacked -Destination $DistOut
 Set-Content -Path (Join-Path $DistOut 'edition.txt') -Value $Edition -Encoding ASCII -NoNewline
+
+$exe = Join-Path $DistOut "Kagent-$Edition.exe"
+if (-not (Test-Path $exe)) { throw "最终产物缺失：$exe" }
 
 # ---------------------------------------------------------------- 冒烟检查
 
-Write-Step '冒烟检查'
-# ① 前端产物确实进了包
-$webIndex = Join-Path $DistOut '_internal\web\index.html'
-if (Test-Path $webIndex) { Write-Ok '前端产物已随包（_internal\web）' }
-else { throw '前端产物未进包，桌面窗口会白屏' }
+Write-Step '冒烟检查（Electron + Python 后端 + 数据随包）'
+$resources = Join-Path $DistOut 'resources'
+$appAsar = Join-Path $resources 'app.asar'
+if (Test-Path $appAsar) { Write-Ok 'renderer 已随包（resources\app.asar）' }
+else { throw 'app.asar 未进包，Electron 会白屏' }
 
-# ② opentdx 被收全（行情是核心依赖）
-$opentdxDir = Join-Path $DistOut '_internal\opentdx'
+$packagedBackend = Join-Path $resources 'backend'
+$packagedBackendExe = Join-Path $packagedBackend 'Kagent-backend.exe'
+if (Test-Path $packagedBackendExe) { Write-Ok 'Python 后端已随包（resources\backend）' }
+else { throw 'Python 后端未进包，Electron 启动会弹错误' }
+
+$internal = Join-Path $packagedBackend '_internal'
+$opentdxDir = Join-Path $internal 'opentdx'
 if (Test-Path $opentdxDir) {
     $n = (Get-ChildItem $opentdxDir -Recurse -File).Count
     Write-Ok "opentdx 已随包（$n 个文件）"
 } else { throw 'opentdx 未进包，取数会全部失败' }
 
-# ③ webview 的原生 DLL
-$dll = Get-ChildItem $DistOut -Recurse -Filter 'Microsoft.Web.WebView2.Core.dll' -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($dll) { Write-Ok "WebView2 绑定已随包（$($dll.Name)）" }
-else { Write-Warn '未找到 WebView2 绑定 DLL，窗口可能起不来（检查 pywebview 是否装对）' }
+$opentdxProtocolDir = Join-Path $internal 'opentdx_protocol'
+if (Test-Path $opentdxProtocolDir) {
+    $n = (Get-ChildItem $opentdxProtocolDir -Recurse -File).Count
+    Write-Ok "opentdx_protocol 已随包（$n 个文件）"
+} else { throw 'opentdx_protocol 未进包，实时行情解析会失败（检查 kagent.spec 的 collect_all）' }
 
-# ④ 分时/区间通道/量能结构/多日推演的运行期依赖必须真的在包里。
-#    2026-12-19 遍历：kagent.spec 曾把 numpy/pandas/pyarrow 当“可选库”排除，
-#    源码测试全绿，但真 exe 的区间扫描/分钟复盘/量能结构全部 ModuleNotFoundError。
-#    只查目录存在也比等发布后用户点开才发现好。
 foreach ($dep in @('numpy', 'pandas', 'pyarrow')) {
-    $depPath = Join-Path $DistOut "_internal\$dep"
-    if (-not (Test-Path $depPath)) {
-        throw "运行期依赖未进包：_internal\$dep（检查 kagent.spec 的 excludes 与 hiddenimports）"
-    }
-    Write-Ok "$dep 已随包（_internal\$dep）"
+    $depPath = Join-Path $internal $dep
+    if (-not (Test-Path $depPath)) { throw "运行期依赖未进包：resources\backend\_internal\$dep" }
+    Write-Ok "$dep 已随包"
 }
 
-# ⑤ tdxview：DuckDB 嵌入依赖 + canonical 数据库 + schema（两个版本共用同一数据层）
-$duck = Get-ChildItem $DistOut -Recurse -File -ErrorAction SilentlyContinue |
+$duck = Get-ChildItem $internal -Recurse -File -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -like '*duckdb*.pyd' } | Select-Object -First 1
 if (-not $duck) { throw 'DuckDB 原生扩展未进包（检查 kagent.spec 的 collect_all("duckdb")）' }
 Write-Ok "DuckDB 已随包（$($duck.Name)）"
 
-$schemaOut = Join-Path $DistOut '_internal\schema'
-if (-not (Test-Path $schemaOut)) { throw 'tdxview schema 未随包（_internal\schema）' }
+$schemaOut = Join-Path $internal 'schema'
+if (-not (Test-Path $schemaOut)) { throw 'tdxview schema 未随包（resources\backend\_internal\schema）' }
 Write-Ok 'tdxview schema 已随包'
 
 if (-not $NoWarehouse) {
-    $warehouseOut = Join-Path $DistOut '_internal\data\warehouse\2026_12_parquet'
+    $warehouseOut = Join-Path $internal 'data\warehouse\2026_12_parquet'
     if (-not (Test-Path (Join-Path $warehouseOut 'md'))) {
-        throw 'tdxview canonical 数据库未随包（_internal\data\warehouse\2026_12_parquet\md）'
+        throw 'tdxview canonical 数据库未随包（resources\backend\_internal\data\warehouse\2026_12_parquet\md）'
     }
     Write-Ok 'tdxview canonical 数据库已随包'
 }
@@ -205,11 +265,11 @@ Write-Ok "产物大小：$sizeMb MB"
 
 if ($Zip) {
     Write-Step '压缩分发包'
-    $zipPath = Join-Path $Root "dist\Kagent-$Edition-win64.zip"
+    $zipPath = Join-Path $DistRoot "Kagent-$Edition-win64.zip"
     if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
-    # canonical Parquet 本身已压缩；Compress-Archive 在 Windows PowerShell 5.1 对
-    # 4.5GB+ 大包不可靠，用系统自带 bsdtar 以 store 方式写 Zip64（几秒完成、可校验）。
-    & tar.exe -a -c --options zip:compression=store -f $zipPath -C (Join-Path $Root 'dist') "Kagent-$Edition"
+    # 4.5GB+ 的分发包不能用 Windows PowerShell 5.1 的 Compress-Archive；
+    # 用系统自带 bsdtar 以 store 方式写 Zip64（几秒完成、可校验）。
+    & tar.exe -a -c --options zip:compression=store -f $zipPath -C $DistRoot "Kagent-$Edition"
     if ($LASTEXITCODE -ne 0) { throw "压缩分发包失败（tar.exe exit $LASTEXITCODE）" }
     Write-Ok "已生成 $zipPath"
 }
@@ -218,6 +278,6 @@ Write-Host ''
 Write-Host "构建完成（$Edition）" -ForegroundColor Green
 Write-Host "  可执行文件：$exe" -ForegroundColor DarkGray
 Write-Host "  用户数据：  %LOCALAPPDATA%\Kagent\data" -ForegroundColor DarkGray
-Write-Host '' -ForegroundColor DarkGray
+Write-Host ''
 Write-Host '直接运行看看：' -ForegroundColor DarkGray
 Write-Host "  & `"$exe`"" -ForegroundColor DarkGray

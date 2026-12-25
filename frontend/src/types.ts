@@ -32,6 +32,9 @@ export interface Meta {
 export interface PhaseBlock {
   name: string
   note: string
+  /** 精确市场机制时段（与后端 market_segment 同源，可选兼容旧后端） */
+  segment?: string
+  segment_note?: string
   next_check: string
 }
 
@@ -632,6 +635,7 @@ export type AgentRoleKey =
   | 'review' | 'plan' | 'flow' | 'risk' | 'auction'
   | 'open30' | 'sentinel' | 'journal' | 'ttrade' | 'human'
 
+/** LEGACY 旧模板讨论消息；主展示已改为 DecisionAuditFlow。 */
 export interface DiscussionMessage {
   id: string
   event_id: string
@@ -649,6 +653,70 @@ export interface DiscussionMessage {
   tag: string
   /** true = 当前快照模板生成的情景推演，不是历史落库发言/实时 LLM 讨论 */
   simulated?: boolean
+}
+
+/** 决策审计事件：真实规则/验证/结果/人工留痕；不是 Agent 发言。 */
+export interface DecisionAuditEvent {
+  event_id: string
+  trade_date: string
+  /** 真实事件时间；没有真实时间时为空串，前端不补造。 */
+  at: string
+  actor: string
+  actor_kind: 'rule' | 'llm' | 'human'
+  authority: 'decision' | 'audit' | 'human' | 'advisory'
+  event_type: 'data' | 'judgement' | 'verification' | 'forecast_freeze'
+    | 'forecast_result' | 'flip' | 'human' | 'review' | string
+  title: string
+  text: string
+  target_ref: string
+  card_id: string | null
+  snapshot_id: string
+  trigger_ref: string
+  evidence_refs: Array<{ label: string; value: string; field: string }>
+  tone: 'normal' | 'ok' | 'warn' | 'block'
+  simulated: false
+}
+
+export interface DecisionChallenge {
+  id: string
+  target_ref: string
+  challenge_type: 'counterexample' | 'missing_evidence' | 'internal_conflict'
+  claim: string
+  evidence_refs: string[]
+  test_condition: string
+  severity: 'low' | 'medium' | 'high'
+  /** LLM 反例：恒定 advisory，无投票权、不改 action/risk/仓位。 */
+  authority: 'advisory'
+  simulated: false
+}
+
+export interface DecisionChallengeRun {
+  run_id?: string
+  trade_date?: string
+  at?: string
+  provider?: string
+  model?: string
+  prompt_id?: string
+  prompt_version?: string
+  ok?: boolean
+  reason?: string
+}
+
+export interface DecisionChallengeState {
+  available: boolean
+  items: DecisionChallenge[]
+  run: DecisionChallengeRun | null
+  note?: string
+}
+
+export interface DecisionAuditState {
+  as_of: string
+  generated_at: string
+  mode: 'decision_audit'
+  events: DecisionAuditEvent[]
+  counts: Record<string, number>
+  challenges: DecisionChallengeState
+  note: string
 }
 
 export interface VerificationPoint {
@@ -701,7 +769,9 @@ export interface Bootstrap {
   observations?: ObservationsBlock
   watchlist: Watchlist
   alerts: Alert[]
+  /** 兼容字段：bootstrap 现在返回空数组；真实审计用 decision_audit */
   discussion: DiscussionMessage[]
+  decision_audit: DecisionAuditState
   verification: VerificationPlan
   timeline: TimelineNode[]
   risk: RiskBlock
@@ -1260,6 +1330,8 @@ export interface PaperAccount {
   why_idle: { code: string; blocked: boolean; text: string; tag?: string }
   log: Array<{ as_of: string; action: string; buys: number; sells: number; equity: number; at: string }>
   review: PaperReview
+  /** 纸面状态文件不可读/保存失败时的可见告警（不能静默把账户归零） */
+  state_warning?: string | null
 }
 
 /** 入场模板候选雷达（L1，只读观察；不是买入建议） */
@@ -1357,6 +1429,8 @@ export interface ActionPayload {
   candidate_radar?: CandidateRadar
   /** 当前时段的结论（只读派生；回看时改读存档的冻结结论） */
   slot_conclusion?: SlotConclusion | null
+  /** /action 真实构建后追加的规则审计事件（Playbook / 风控闸） */
+  decision_audit_events?: DecisionAuditEvent[]
 }
 
 

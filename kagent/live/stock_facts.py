@@ -26,6 +26,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from kagent.contracts.stock_analysis import FactRef
@@ -198,9 +199,34 @@ def _add_kline(sheet: FactSheet, stock: dict[str, Any], quality: str) -> None:
     vols = [_f(b.get("v")) for b in bars]
     if len(vols) >= 6 and vols[-6] > 0:
         avg5 = sum(vols[-6:-1]) / 5
-        ratio = vols[-1] / avg5 if avg5 else 0.0
-        sheet.add(f"最新一根量能是前五日均量的 {ratio:.2f} 倍",
-                  "vol_vs_ma5", f"{ratio:.2f}", SOURCE_DERIVED, derived=True, quality=quality)
+        # 10:19 的“今日成交量”只是半日累计，直接除以前 5 日的**全天**均量
+        # 会把 1.96x 的同期量比说成 0.40x“缩量”。盘中单根 K 未收盘时
+        # 禁止拿它比全天均量，只保留同时间口径的官方量比。
+        partial = False
+        if str(last.get("d")) == str(sheet.as_of):
+            try:
+                ts = datetime.fromisoformat(str(sheet.collected_at))
+                partial = ts.hour * 60 + ts.minute < 15 * 60
+            except (TypeError, ValueError):
+                partial = True
+        if partial:
+            q = stock.get("quote") or {}
+            vr = _f(q.get("vol_ratio"))
+            if vr > 0:
+                sheet.add(
+                    f"盘中量比（同时间口径）{vr:.2f}；当日累计量是半日/盘中量，"
+                    "不能直接除以前 5 日全天均量，不作缩量/放量结论",
+                    "vol_ratio", f"{vr:.2f}", SOURCE_STOCK,
+                    derived=False, quality=quality)
+            else:
+                sheet.add(
+                    "盘中量能未做同时点归一：当日累计量不能直接除以前 5 日全天均量，"
+                    "不作缩量/放量结论",
+                    "vol_ratio", "未取得", SOURCE_STOCK, quality="degraded")
+        else:
+            ratio = vols[-1] / avg5 if avg5 else 0.0
+            sheet.add(f"最新一根量能是前五日均量的 {ratio:.2f} 倍",
+                      "vol_vs_ma5", f"{ratio:.2f}", SOURCE_DERIVED, derived=True, quality=quality)
 
 
 def _add_chip(sheet: FactSheet, stock: dict[str, Any], quality: str) -> None:

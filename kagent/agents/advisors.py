@@ -103,7 +103,7 @@ ADVISORS: dict[str, Advisor] = {
     "rebound": Advisor(
         id="rebound",
         name="超跌反弹型",
-        summary="恐慌出清后做技术性反抽；防御市里唯一允许小仓试错的模式",
+        summary="恐慌出清后的技术性反抽观察；只有规则解除 regime 禁令后才可小仓试错",
         regime_fit=("DEFENSE",),
         weight_bias={
             "concentration": 0.8,
@@ -114,7 +114,8 @@ ADVISORS: dict[str, Advisor] = {
         position_factor=0.5,          # 小仓
         entry_tightness=1.3,          # 严：必须等止跌信号
         notes=("只做跌到位且有承接的，不接飞刀",
-               "止损必须明确，反抽不过前高就走"),
+               "止损必须明确，反抽不过前高就走",
+               "DEFENSE 下 can_open_new=false：本顾问只提供观察参数，不解除开仓禁令"),
     ),
     "neutral": Advisor(
         id="neutral",

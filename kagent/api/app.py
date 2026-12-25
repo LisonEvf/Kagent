@@ -28,7 +28,8 @@ from kagent.api.event_bus import EventBus
 from kagent.api.sse import enable_sse_disconnect_listener, sse_stream
 from kagent.contracts.human_decision import HumanDecision
 from kagent.live.api import router as live_router
-from kagent.live.api import start_monitor, warm as warm_live
+from kagent.live.api import start_monitor, stop_monitor
+from kagent.live.api import warm as warm_live
 from kagent.memory.store import MemoryStore
 from kagent.paths import bundle_dir
 
@@ -51,6 +52,10 @@ class Annotation(BaseModel):
 
 
 _scheduler_instance = None
+#: 最近一次 ``create_app()`` 装配的实例；供 ``/api/v2/pulse`` 的调度自检读取
+#: ``app.state.trade_scheduler``。此前自检写 ``from kagent.api.app import app``，
+#: 但本模块是工厂没有全局 app → 线上 selfcheck 恒为 "ImportError"。
+_app_instance = None
 
 
 def frontend_dist() -> Path | None:
@@ -122,6 +127,31 @@ async def lifespan(app: FastAPI):
     L3: check_yesterday_completion（昨日未闭环则补跑）
     """
     global _scheduler_instance
+    # 默认单测只验证路由/状态，不启动行情预热、监控线程与调度器：
+    # 否则每个 ``with TestClient(app)`` 都会触网并留下后台线程，结果既慢又
+    # 依赖外部行情状态。需要完整生命周期的测试应显式使用非测试模式或直接
+    # 测试对应组件。
+    if os.getenv("KAGENT_API_TEST_MODE") == "1":
+        yield
+        return
+    # 本机行情守护进程先于预热/入库启动；用 Socket 兼容口，不开放 HTTP。
+    try:
+        from kagent.data import api as market_data
+
+        market_data.start_opentdxd()
+    except Exception as exc:  # noqa: BLE001 - 守护进程失败自动退回 Python 直连
+        import logging
+
+        logging.getLogger("kagent.ingest").warning("[opentdxd] 启动失败，回退直连：%s", exc)
+    # 空库/收盘后自动落库：与行情预热并行，绝不阻塞首屏；状态在 /api/v2/ingest/*。
+    try:
+        from kagent.data import api as market_data
+
+        market_data.start_auto_ingest()
+    except Exception as exc:  # noqa: BLE001 - 自动落库失败不阻塞主服务启动
+        import logging
+
+        logging.getLogger("kagent.ingest").warning("[auto-ingest] 启动失败：%s", exc)
     threading.Thread(target=warm_live, name="live-warm", daemon=True).start()
     start_monitor()
     # 区间通道：覆盖自检 + 静默回补（融合方案 B3 / G1）。
@@ -226,12 +256,38 @@ async def lifespan(app: FastAPI):
 
     # 关闭
     try:
-        from kagent.data import tdxview_bridge
+        from kagent.data import api as market_data
 
-        tdxview_bridge.close_data_service()
+        market_data.stop_auto_ingest()
+    except Exception as exc:  # noqa: BLE001
+        from kagent.runtime import faults as _faults
+        _faults.record("silent.api.app.ingest_close", exc, kind="degraded")
+    try:
+        stop_monitor()
+    except Exception as exc:  # noqa: BLE001
+        from kagent.runtime import faults as _faults
+        _faults.record("silent.api.app.monitor_close", exc, kind="degraded")
+    try:
+        from kagent.data import api as market_data
+
+        market_data.close_data_service()
     except Exception as exc:  # noqa: BLE001 - 收尾失败不影响主进程退出
         from kagent.runtime import faults as _faults
         _faults.record("silent.api.app.tdxview_close", exc, kind="degraded")
+    try:
+        from kagent.data import api as market_data
+
+        market_data.close_pools()
+    except Exception as exc:  # noqa: BLE001
+        from kagent.runtime import faults as _faults
+        _faults.record("silent.api.app.pool_close", exc, kind="degraded")
+    try:
+        from kagent.data import api as market_data
+
+        market_data.stop_opentdxd()
+    except Exception as exc:  # noqa: BLE001
+        from kagent.runtime import faults as _faults
+        _faults.record("silent.api.app.opentdxd_close", exc, kind="degraded")
     _iv_shutdown()
     await scheduler.stop()
     _scheduler_instance = None
@@ -297,18 +353,28 @@ def create_app(store: MemoryStore, event_bus: EventBus,
 
     app = FastAPI(title="kagent runtime", description="复盘与盘中验证 Agent",
                   lifespan=lifespan)
+    global _app_instance
+    _app_instance = app
+    # 路由与 lifespan 共用同一份依赖；后者从 app.state 读取，避免调度器/
+    # 闭环任务拿到 None 后落到临时 InMemoryMemoryStore 导致幂等与结果落库失效。
+    app.state.store = store
+    app.state.event_bus = event_bus
 
     # UI v2：真实行情 + 挂起判断 + 讨论流（只读 + 人工复核留痕）
     app.include_router(live_router)
+    # 空库首启 / 收盘后自动落库状态（只读状态 + 手动重试）
+    from kagent.live.api_ingest import router as ingest_router
+
+    app.include_router(ingest_router)
     # D11-08：从 live/api.py 拆出的两组路由（薄壳仍在 live_api 里，保持对外符号不变）
+    from kagent.live.api_advisors import router as advisors_router
     from kagent.live.api_llm import router_llm
     from kagent.live.api_portfolio_input import router_input
+    from kagent.live.api_review import router as review_router
     from kagent.live.api_stock_analysis import router as stock_analysis_router
     from kagent.live.api_verdicts import router as verdicts_router
     from kagent.live.api_watch import router as watch_router
     from kagent.live.api_weights import router as weights_router
-    from kagent.live.api_advisors import router as advisors_router
-    from kagent.live.api_review import router as review_router
 
     if local_llm:
         app.include_router(router_llm)

@@ -74,9 +74,9 @@ def _day_symbol_count(hday: str, base: Path) -> int:
     """
     if base is None:
         # 2026-12-24：生产默认走迁入的 tdxview canonical（DataService）。
-        from kagent.data import intraday_store
+        from kagent.data import api as market_data
 
-        return intraday_store.day_symbol_count(hday)
+        return market_data.day_symbol_count(hday)
     p = base / f"{hday}.parquet"
     if not p.exists():
         return -1
@@ -141,9 +141,9 @@ def check_coverage(
 def missing_symbols(hday: str, symbols: Iterable[str], base: Path | None = None) -> list[str]:
     """某交易日缺哪些标的的分时（用于断点续补与日志，不参与覆盖判定）。"""
     if base is None:
-        from kagent.data import intraday_store
+        from kagent.data import api as market_data
 
-        return intraday_store.missing_symbols(hday, symbols)
+        return market_data.missing_symbols(hday, symbols)
     p = base / f"{hday}.parquet"
     if not p.exists():
         return list(symbols)

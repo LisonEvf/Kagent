@@ -3,18 +3,12 @@
  *
  * 逻辑都挂在这个常驻组件上（`active=false` 时只渲染 null，不占视觉空间），
  * 因为它存在期间状态条是稳定的，拖动逻辑可以放心地常驻监听：
- *  - **拖动**：在状态条空白处按下并移动 → 窗口跟随指针（见 useWindowDrag）；
- *  - **双击**：状态条空白处双击 = 最大化/还原（Windows 通用习惯）；
+ *  - **拖动 / 双击**：由 Electron 的 `-webkit-app-region: drag` 原生处理；
  *  - 按钮区域标记 `win-ctl`，拖动逻辑会跳过，保证按钮可点。
- *
- * 之所以不用 CSS `-webkit-app-region: drag`：那个属性只在 Chromium 自己的
- * 应用窗口（Electron 等）里生效，WinForms + WebView2 会直接忽略——
- * 这也是最初"能看见标题栏但拖不动"的原因。
  */
 
-import { useEffect, useState, type RefObject } from 'react'
-import { useWindowDrag } from '../useWindowDrag'
-import { whenDesktopReady, windowCmd } from '../desktop'
+import { useEffect, useState } from 'react'
+import { onMaximizeChange, whenDesktopReady, windowCmd } from '../desktop'
 
 function IconMinimize() {
   return (
@@ -50,40 +44,27 @@ function IconRestore() {
   )
 }
 
-export function WindowControls({ barRef }: { barRef: RefObject<HTMLElement> }) {
+export function WindowControls() {
   const [active, setActive] = useState(false)
   const [maximized, setMaximized] = useState(false)
 
   useEffect(() => {
     let alive = true
+    let off: (() => void) | undefined
     void whenDesktopReady().then(async (ready) => {
       if (!alive || !ready) return
       setActive(true)
+      off = onMaximizeChange((value) => {
+        if (alive) setMaximized(value)
+      })
       const st = await windowCmd('state')
       if (alive && st?.ok) setMaximized(Boolean(st.maximized))
     })
     return () => {
       alive = false
+      off?.()
     }
   }, [])
-
-  // 拖动：挂到状态条（= 标题栏）上
-  useWindowDrag(active, barRef, setMaximized)
-
-  // 双击标题栏空白处 = 最大化 / 还原
-  useEffect(() => {
-    const el = barRef.current
-    if (!active || !el) return
-    const onDblClick = (e: MouseEvent) => {
-      const target = e.target as Element | null
-      if (target?.closest?.('button, a, input, textarea, select, [data-no-drag], .win-ctl')) return
-      void windowCmd('toggle_maximize')?.then((r) => {
-        if (r?.ok) setMaximized(Boolean(r.maximized))
-      })
-    }
-    el.addEventListener('dblclick', onDblClick)
-    return () => el.removeEventListener('dblclick', onDblClick)
-  }, [active, barRef])
 
   if (!active) return null
 

@@ -12,8 +12,10 @@ import './follow-watch.css'
 import './desktop.css'
 import './cloud.css'
 import './conclusion-first.css'
+import './ingest-banner.css'
 import App from './board/BoardApp.tsx'
 import { cloudBootstrap, syncAppMode } from './cloud'
+import { initTransport } from './transport'
 
 function showCloudBootError(message: string): void {
   const root = document.getElementById('root')
@@ -39,6 +41,8 @@ function showCloudBootError(message: string): void {
 
 async function boot(): Promise<void> {
   try {
+    // Electron preload bridge（桌面）优先；浏览器/开发态回退 HTTP。必须在第一次 api 调用前确定。
+    await initTransport()
     // 先确认后端 edition：local 清掉旧云端标记，cloud 再记住机器码。
     await syncAppMode()
     await cloudBootstrap()

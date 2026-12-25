@@ -1,12 +1,14 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller 打包配置：Kagent 桌面版（Windows，one-folder）。
+"""PyInstaller 打包配置：Kagent Electron 桌面的 Python 后端（Windows，one-folder）。
 
-构建入口是 ``kagent.desktop:main``（不是 run_backend.py）——桌面版把后端跑在
-进程内线程里，外壳是 pywebview 的无边框 WebView2 窗口。产物：
+Electron 外壳（frontend/electron/main.cjs）通过 stdin/stdout JSON Lines 拉起本
+后端；构建入口是 ``kagent.desktop:main``。产物：
 
-    dist/Kagent-local/Kagent-local.exe ← 无后端桌面版（默认）
-    dist/Kagent-cloud/Kagent-cloud.exe ← 云端网关版
-    dist/Kagent-<edition>/_internal/ ← 依赖（Python、opentdx/duckdb、前端、tdxview 数据库…）
+    dist/backend/Kagent-backend/Kagent-backend.exe
+    dist/backend/Kagent-backend/_internal/ ← Python、opentdx/duckdb、tdxview 数据库…
+
+之后 electron-builder 会把这个目录作为 ``resources/backend`` 随 Electron app
+一起分发；最终 exe 名是 ``Kagent-local.exe`` / ``Kagent-cloud.exe``。
 
 为什么用 **one-folder 而不是 one-file**：
 
@@ -18,8 +20,8 @@
 数据目录不与 exe 混放：可写状态在 ``%LOCALAPPDATA%/Kagent/data``（见 kagent/paths.py），
 安装目录只读也不影响使用。
 
-构建：``scripts/build_win.ps1 -Edition local|cloud``（会先构建前端、跑图标脚本，
-再执行本 spec；两个版本共用同一份 tdxview canonical Parquet 数据库）。
+构建：``scripts/build_win.ps1 -Edition local|cloud``（会先构建前端、跑图标脚本、
+打包本后端，再用 electron-builder 组装 app；两个版本共用同一份 canonical Parquet）。
 """
 
 import os
@@ -28,10 +30,7 @@ from pathlib import Path
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 ROOT = Path(SPECPATH).resolve()
-EDITION = (os.environ.get("KAGENT_BUILD_EDITION") or "local").strip().lower()
-if EDITION not in ("local", "cloud"):
-    raise SystemExit(f"[spec] KAGENT_BUILD_EDITION 只能是 local / cloud：{EDITION!r}")
-APP_NAME = f"Kagent-{EDITION}"
+APP_NAME = "Kagent-backend"
 
 # ─────────────────────────────────────────── 需要 PyInstaller「看见」的模块
 # ① 注册表里按字符串 import 的 agent / 工具模块（静态分析看不到字符串参数）。
@@ -54,45 +53,26 @@ hiddenimports = [
     "kagent.edition",
     "kagent.data.tdxview_bridge",
     "kagent.data.tdxview.data_service",
+    "kagent.data.tdxview.warehouse_schema",
+    "kagent.data.runtime_ingest",
+    "kagent.data.canonical_ingest",
+    "kagent.live.api_ingest",
     "kagent.live.openkph_source",
     "kagent.strategy.history_dataset",
     "kagent.live.session_archive",
     "kagent.runtime.scheduler",
     "kagent.runtime.driver",
-    "uvicorn.logging",
-    "uvicorn.loops",
-    "uvicorn.loops.auto",
-    "uvicorn.protocols",
-    "uvicorn.protocols.http",
-    "uvicorn.protocols.http.auto",
-    "uvicorn.protocols.websockets",
-    "uvicorn.protocols.websockets.auto",
-    "uvicorn.lifespan",
-    "uvicorn.lifespan.on",
-    # ③ webview 的 winforms 后端：pywebview 6 走动态加载，显式列出更稳
-    "webview",
-    "webview.platforms.winforms",
-    "webview.util",
-    # ④ pydantic-settings 的 dotenv 源（间接 import）
+    # ③ pydantic-settings 的 dotenv 源（间接 import）
     "pydantic_settings.sources.providers.dotenv",
     "dotenv",
 ]
 
-# opentdx 是 editable 安装（源码在仓库外），PyInstaller 只能靠模块扫描收全，
-# 这里显式收集子模块，防止某些 parser 在运行时才被点开。
+# opentdx 已 vendor 到仓库根目录（不再使用外部 editable 安装），PyInstaller
+# 仍靠模块扫描收全；这里显式收集子模块，防止某些 parser 在运行时才被点开。
 hiddenimports += collect_submodules("opentdx")
 
 # ─────────────────────────────────────────── 随包分发的数据
 datas = []
-
-# 前端构建产物：挂到 <bundle>/web（kagent/api/app.py:frontend_dist 第一个候选）
-dist_dir = ROOT / "frontend" / "dist"
-if not (dist_dir / "index.html").is_file():
-    raise SystemExit(
-        f"[spec] 缺少前端产物：{dist_dir}/index.html\n"
-        "       先执行  cd frontend && npm ci && npm run build，或用 scripts/build_win.ps1"
-    )
-datas.append((str(dist_dir), "web"))
 
 # 区间扫描规则表：PyInstaller 不会自动读 pyproject 的 package-data。
 # 缺了它 kagent.ivchannel.clock import 时找不到 scanner.yaml → 区间扫描 job 注册失败。
@@ -112,6 +92,12 @@ stock_names = ROOT / "data" / "history" / "names.json"
 if stock_names.is_file():
     datas.append((str(stock_names), "data/history"))
 
+# 日K向前翻页：本地历史日线（5584 只 × 约 729 日，~406MB）。冻结态 data_root
+# 是 %LOCALAPPDATA%/Kagent/data，只读历史需随包放进 bundle，接口里再做回退。
+history_kline = ROOT / "data" / "history" / "kline"
+if history_kline.is_dir():
+    datas.append((str(history_kline), "data/history/kline"))
+
 # tdxview DataService.health() 会从仓库根的 schema/ 读表目录；冻结后相对
 # canonical 仓库上溯三级正好是 _internal，所以 schema 也要挂在 bundle 根。
 schema_dir = ROOT / "schema"
@@ -126,16 +112,10 @@ if os.environ.get("KAGENT_BUNDLE_WAREHOUSE", "1") != "0" and warehouse_dir.is_di
     datas.append((str(warehouse_dir), "data/warehouse/2026_12_parquet"))
 
 # ─────────────────────────────────────────── 一次性收集（含子模块 + 数据 + 二进制）
-# pywebview：自带 Microsoft.Web.WebView2.Core.dll / WebView2Loader.dll，必须整包收
-pywebview_datas, pywebview_bins, pywebview_hidden = collect_all("webview")
-datas += pywebview_datas
-binaries = pywebview_bins
-hiddenimports += pywebview_hidden
-
 # opentdx 若附带数据文件（协议表/常量）一并带上
 opentdx_datas, opentdx_bins, opentdx_hidden = collect_all("opentdx")
 datas += opentdx_datas
-binaries += opentdx_bins
+binaries = list(opentdx_bins)
 hiddenimports += opentdx_hidden
 
 # tdxview DataService 的默认后端：进程内 DuckDB 直接读 canonical Parquet。
@@ -144,20 +124,22 @@ datas += duckdb_datas
 binaries += duckdb_bins
 hiddenimports += duckdb_hidden
 
-# opentdx 的协议实现已拆到独立的 ``opentdx_protocol`` 包（本地 opentdx 侧枝
-# 2026-12-15 的拆分）。``opentdx.*`` 的兼容层是 ``from opentdx_protocol... import *``，
+# opentdx 的协议实现已拆到随仓库一并 vendor 的 ``opentdx_protocol`` 包。
+# ``opentdx.*`` 的兼容层是 ``from opentdx_protocol... import *``，
 # PyInstaller 不跟 `import *` —— 不显式整包收，冻结后的 exe 一起动就报
 # ``ModuleNotFoundError: No module named 'opentdx_protocol'``。
-try:
-    opentdx_protocol_datas, opentdx_protocol_bins, opentdx_protocol_hidden = collect_all(
-        "opentdx_protocol"
-    )
-except Exception as exc:  # 旧版 opentdx 没拆出这个包，缺它也能打包
-    print(f"[spec] 未找到 opentdx_protocol（旧 opentdx 可忽略）：{exc}")
-else:
-    datas += opentdx_protocol_datas
-    binaries += opentdx_protocol_bins
-    hiddenimports += opentdx_protocol_hidden
+opentdx_protocol_datas, opentdx_protocol_bins, opentdx_protocol_hidden = collect_all(
+    "opentdx_protocol"
+)
+datas += opentdx_protocol_datas
+binaries += opentdx_protocol_bins
+hiddenimports += opentdx_protocol_hidden
+
+# 本机行情守护进程：C++17 tdx_server.exe + DuckDB DLL。由 Python sidecar
+# 作为子进程启动，不是 Python 扩展，所以放到 datas 原样随包解压到 _internal。
+opentdxd_dir = ROOT / "vendor" / "opentdx" / "bin"
+if opentdxd_dir.is_dir():
+    datas.append((str(opentdxd_dir), "vendor/opentdx/bin"))
 
 # ─────────────────────────────────────────── 明确排除
 # 这些是 pyproject 里声明但默认路径上**从不导入**的重依赖，以及测试/开发工具：

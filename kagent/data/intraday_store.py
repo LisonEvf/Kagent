@@ -1,11 +1,11 @@
-"""分钟日数据统一读入口（2026-12-24，切到 tdxview DataService）。
+"""分钟日数据统一读入口（canonical catalog 优先）。
 
 此前 Kagent 有多个模块直接 glob/read ``data/intraday/*.parquet``（api_iv_chart、
 ivchannel snapshot/coverage、scanner_core.iv_backend、same_time、volume_structure、
 minute_review、follow_watch）。这些读法统一收口到本模块：
 
-- **生产默认（无 ``IV_INTRADAY_DIR`` 环境变量）**：读 tdxview canonical
-  ``md.intraday_minute``（DataService / DuckDB 内存视图）；canonical 尚未覆盖的
+- **生产默认（无 ``IV_INTRADAY_DIR`` 环境变量）**：读 canonical
+  ``md.intraday_minute``（catalog.DataService / DuckDB 内存视图）；canonical 尚未覆盖的
   日期（例如 ingestion 前的 12-21..12-23）继续从旧 ``data/intraday`` 回退。
 - **显式 legacy 模式**（``IV_INTRADAY_DIR`` 被设置，或调用方传 ``base``）：
   只读该目录的 parquet——测试/回退路径，保持旧行为不变。
@@ -40,9 +40,9 @@ def reset_cache() -> None:
 def _legacy_dir(base: Path | str | None = None) -> Path:
     if base is not None:
         return Path(base)
-    from kagent import paths
+    from kagent.data import _paths
 
-    return paths.intraday_dir()
+    return _paths.intraday_dir()
 
 
 def legacy_mode(base: Path | str | None = None) -> bool:
@@ -56,7 +56,7 @@ def _canonical_enabled(base: Path | str | None = None) -> bool:
     if legacy_mode(base):
         return False
     try:
-        from kagent.data import tdxview_bridge as tv
+        from kagent.data import catalog as tv
 
         return bool(tv.available())
     except Exception:  # noqa: BLE001 - 无仓库/无 duckdb 时退回 legacy
@@ -84,7 +84,7 @@ def canonical_days() -> list[str] | None:
         if _days_cache is not None and now - _days_cache[0] < _DAYS_TTL_S:
             return list(_days_cache[1])
     try:
-        from kagent.data import tdxview_bridge as tv
+        from kagent.data import catalog as tv
 
         if not tv.available():
             return None
@@ -141,11 +141,10 @@ def _old_symbol_to_instrument(symbol_key: str) -> str:
     if len(parts) == 3 and parts[0] == "CN":
         return s
     if len(s) == 6 and s.isdigit():
-        if s.startswith(("4", "8", "92")):
-            return f"CN.BJ.{s}"
-        if s.startswith(("6", "90")):
-            return f"CN.SH.{s}"
-        return f"CN.SZ.{s}"
+        from kagent.data.normalize import market_of_code
+
+        market = market_of_code(s)
+        return f"CN.{market}.{s}" if market else s
     return s
 
 
@@ -201,7 +200,7 @@ def load_day_rows(
     day = str(day)[:10]
     if not legacy_mode(base) and _canonical_enabled(base) and _canonical_has_day(day):
         try:
-            from kagent.data import tdxview_bridge as tv
+            from kagent.data import catalog as tv
 
             svc = tv.get_data_service()
             rows = svc._query(
@@ -252,7 +251,7 @@ def load_symbol_day_frame(code: str, day: str, *, base: Path | str | None = None
     cols = columns or ["symbol_key", "time", "price", "vol", "avg"]
     if not legacy_mode(base) and _canonical_enabled(base) and _canonical_has_day(day):
         try:
-            from kagent.data import tdxview_bridge as tv
+            from kagent.data import catalog as tv
 
             svc = tv.get_data_service()
             symbol = _old_symbol_to_instrument(code)
@@ -304,7 +303,7 @@ def day_symbol_count(day: str, *, base: Path | str | None = None) -> int:
             return -1
     if _canonical_enabled(base) and _canonical_has_day(day):
         try:
-            from kagent.data import tdxview_bridge as tv
+            from kagent.data import catalog as tv
 
             svc = tv.get_data_service()
             meta = tv.warehouse_root() / "md" / "intraday_minute_meta" / f"trade_date={day}" / "data_0.parquet"
@@ -331,7 +330,7 @@ def missing_symbols(day: str, symbols: Iterable[str], *, base: Path | str | None
     have: set[str] = set()
     if not legacy_mode(base) and _canonical_enabled(base) and _canonical_has_day(day):
         try:
-            from kagent.data import tdxview_bridge as tv
+            from kagent.data import catalog as tv
 
             svc = tv.get_data_service()
             meta = tv.warehouse_root() / "md" / "intraday_minute_meta" / f"trade_date={day}" / "data_0.parquet"
@@ -373,7 +372,7 @@ def day_amount_curve(day: str, *, base: Path | str | None = None) -> tuple[tuple
     day = str(day)[:10]
     if not legacy_mode(base) and _canonical_enabled(base) and _canonical_has_day(day):
         try:
-            from kagent.data import tdxview_bridge as tv
+            from kagent.data import catalog as tv
 
             svc = tv.get_data_service()
             rows = svc._query(

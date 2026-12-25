@@ -1,3 +1,6 @@
+# 决策记录
+
+> 2026-12-25 清理说明：原先的过程性计划、审计与验收文档（如 `UI_*_PLAN.md`、`STRENGTH_*`、`MINUTE_REVIEW.md`、`STREAMTDX_REVIEW.md` 等）已移出工作树。下方正文中的这些文件名仅作历史索引，不代表当前仍可打开；当前文档入口见 [`docs/INDEX.md`](docs/INDEX.md)。
 
 ---
 
@@ -352,8 +355,8 @@ J1 增加「上涨占比 <35%」、J2 增加「跌停 ≥40 家」。
 
 # Phase 15：复盘之后的第一次改造 —— 回测走真实决策链
 
-> 上游：[`docs/RETROSPECTIVE.md`](docs/RETROSPECTIVE.md)（复盘）
-> 与 [`docs/REMEDIATION_PLAN.md`](docs/REMEDIATION_PLAN.md)（P0-1）。
+> 上游：`docs/RETROSPECTIVE.md`（复盘，已归档）
+> 与 `docs/REMEDIATION_PLAN.md`（P0-1，已归档）。
 > 起点提交：`cd3a1d7`，全量 `2045 passed, 2 deselected, 83.90s`。
 >
 > ⚠️ 自 Phase 15 起，`docs/plan.md` 已被删除（`f3fcd0f`），但代码里仍有约 350 处
@@ -2309,7 +2312,7 @@ CV-01 10 个、TL-01 11 个，原因是 W3 的「最高实际连板，全部并�
 ## D16-06 数据源与接口设计第一批（对照 streamTDX 考察，2026-12-24 凌晨）
 
 用户「考察 streamTDX 的数据源项目和对数据库的优化，对本项目数据源和接口设计是否有优化」
-→ 只读考察报告 [docs/STREAMTDX_REVIEW.md](docs/STREAMTDX_REVIEW.md) → 用户「开始做吧」。
+→ 只读考察报告 `docs/STREAMTDX_REVIEW.md`（已归档） → 用户「开始做吧」。
 
 - **历史日 K 数据质量**：`history_dataset.load` 剔除 `v<=0`/`amount<=0` 的空 bar
   （只剔显式零值，极简夹具无字段仍保留），`Dataset.data_quality` 记录
@@ -2593,3 +2596,231 @@ CV-01 10 个、TL-01 11 个，原因是 W3 的「最高实际连板，全部并�
   `npm run typecheck` 与 `npm run build` 通过；`ruff check kagent/edition.py
   tests/test_editions.py` 通过；PowerShell 构建脚本语法解析通过。未实际执行 4.5GB
   PyInstaller 打包（产物路径与 spec 内容由测试约束），未跑完整 2,561 项全量回归，未 commit/push。
+
+## D16-15 补齐数据源迁移：TDX 客户端 vendor 进仓库（2026-12-25）
+
+用户纠正：「应当是将 tdxview 里面的数据源方案迁移进来，而不是依赖」。
+
+- 复查结论：D16-09 只迁了 `DataService` / `qlib_alpha158` / canonical 仓库 / schema；
+  **实时 TDX 客户端仍在仓库外**——Kagent 全程从 site-packages 导入 `opentdx`
+  （本机 editable 指向 `TRADE/opentdx`），PyInstaller 打包也依赖那次安装。Kagent 没有
+  tdxview 路径依赖，但不能算把方案完整迁入。tdxview 的方案是「vendor TDX 客户端
+  + canonical Parquet/DuckDB + DataService」，缺口是客户端源码。
+- **迁入**：把当前使用的 `opentdx` 0.2.4 工作树（基线 commit `45d9e9f`，含
+  `share_connection` / `query_date` 等修正）里的 `opentdx/` 与它拆出的
+  `opentdx_protocol/` 复制到仓库根；带 `opentdx/LICENSE` 与 `opentdx/VENDORED.md`
+  （来源、许可、升级步骤）。**不使用 tdxview 自带的那份旧快照**（缺 `share_connection`、
+  `query_date`，会破坏 gateway 会话池与实时层）。
+- **依赖**：`pyproject.toml` 移除 `opentdx==0.2.4`，只保留其 CLI 用的 `click`；
+  packages.find 加 `opentdx*` / `opentdx_protocol*`，package-data 带 `VENDORED.md`、
+  `LICENSE`、protocol compliance JSON；`kagent.spec` 仍 `collect_all` 两个包，注释从
+  “editable 在仓库外”改为“仓库内 vendor”，protocol 收集不再 try/except 容忍缺失。
+- **边界**：不照搬 tdxview 的 `live_service.py` / `ingest_service.py` /
+  `backfill_service.py`——Kagent 已有 `gateway.py` + `LiveMarketService` +
+  `canonical_ingest.py` / `ivchannel/backfill.py` 对应实现；它们现在全部使用仓库内
+  客户端。tdxview 仍是只读来源，运行时不读其目录。
+- **清理修正**：2026-12-25 早先清理把 `data/history` 全删后，`/api/v2/search` 的全称
+  搜索（依赖 `names.json`）回归失败；已从 `dist/Kagent-local` 的随包资源恢复
+  `data/history/names.json`（1.2MB）与 `data/history/kline/`（5,584 文件 / 405.6MB）。
+  两者是行情页、量能结构兜底、名称搜索的运行必需数据，不再是可清理缓存。
+- **验证**：新增 `tests/test_vendored_opentdx.py`（4）；定向
+  `test_vendored_opentdx + test_tdx_pool + test_gateway_registry +
+  test_data_layer_isolation + test_app_wiring + test_live_v2 + test_canonical_ingest +
+  test_tdxview_bridge + test_desktop_packaging + test_editions + test_cloud_split`
+  → **123 passed**；另跑前端 typecheck / `npm test`。未重建 4.5GB PyInstaller 包，
+  未跑完整 2,561 项回归，未 commit/push。
+
+## D16-16 空库首启 + 运行时自动落库（2026-12-25）
+
+用户：「在本地没有 parquet 的情况下，可以运行时自动开始落库吗？」→「开始补」。
+补齐 tdxview 的 `warehouse_schema` + `IngestService` 对应能力（移植到 Kagent 现有
+canonical_ingest/gateway，不复制 live/backfill 的重复路径）。
+
+- **空库可启动**：迁入 `kagent/data/tdxview/warehouse_schema.py`；DataService 恢复
+  tdxview 的 empty-view 语义（六张视图为零行带类型关系），`hasHistory`、`refresh()`
+  恢复；`tdxview_bridge.warehouse_root()` 对显式环境变量不再回退仓库已有库，
+  `ensure_warehouse_root()` 在 `<data_root>/warehouse/2026_12_parquet` 建空目录骨架
+  （含零行 `ref/trading_day/data_0.parquet`）。缺 parquet 时 DataService 不再抛
+  FileNotFoundError。
+- **canonical_ingest 空库可写**：`_schema()` 在无样本文件时从 warehouse_schema 生成
+  Arrow schema（另补 `md.intraday_minute_meta` / `ops.ingest_run` 的辅助列定义）；
+  `_update_trading_day` 与 `_append_ingest_run` 在缺文件时自动建零行表。分钟列顺序
+  按实际 parquet（`trade_date` 在最后）对齐，避免 `from_arrays` 位置错位。
+- **运行时服务**：新增 `kagent/data/runtime_ingest.py`。启动时建空库/空视图后起后台线程；
+  30s 轮询，目标=最近已收盘交易日（本地 15:30 后取当天，否则上一交易日）；空库启动
+  / 15:30 后 / 启动 catch-up 自动跑；失败退避 10 分钟；`KAGENT_AUTO_INGEST=0` 可关；
+  `KAGENT_AUTO_INGEST_POLL` / `KAGENT_INGEST_WORKERS` 可调。流程：股票池（本地
+  `list_universe_codes`，空则上游 `stock_board_members(CATEGORY.A)`）→ 全市场分钟
+  `fetch_minutes_day` → `ingest_daily`（workers 与 gateway 会话池沿用配置）→
+  `DataService.refresh()` → 校验 `hasHistory`/`asOf`。幂等跳过 asOf 已追平的日期。
+  只做逐日累积，**不自动重建过去 729 天**；`quote_snapshot`/`quote_metric` 仍不写。
+- **入口**：`/api/v2/ingest/status`（阶段/进度/错误/asOf）、`POST /api/v2/ingest/run`
+  （后台触发）；`api/app.py` lifespan 启动 `data.api.start_auto_ingest()`、关闭
+  `stop_auto_ingest()`；`application` 边界仍只经 `kagent.data.api`（隔离测试通过）。
+  `kagent.spec` 隐式导入补齐 `runtime_ingest` / `canonical_ingest` / `warehouse_schema` /
+  `api_ingest`。
+- **空态 UI**：新增 `frontend/src/components/IngestBanner.tsx` + `ingest-banner.css`，
+  `BoardApp` 挂载；轮询状态，显示「本地暂无历史行情数据 / 正在拉取分钟/日线」、错误与
+  「重试/开始落库」按钮，落库完成自动刷新页面。
+- **验证**：新增 `tests/test_runtime_ingest.py`（6：空库零行视图、ensure+首日落库、
+  幂等跳过、后台线程自动触发、API 路由、create_app 挂载）；定向
+  `test_runtime_ingest + test_data_layer_isolation + test_canonical_ingest +
+  test_tdxview_bridge + test_intraday_store + test_editions + test_desktop_packaging +
+  test_app_wiring + test_live_v2` → **105 passed**；前端 `npm run typecheck`、`npm run build`
+  与 `npm test`（56 passed）通过。
+  真实 canonical 保持 `asOf=2026-12-24 / 729 天`（测试用 env 指向 tmp 仓库，不再污染
+  生产库）。未重建 PyInstaller 包、未跑完整回归，未 commit/push。
+
+## D16-17 首启 60 日回补 + 连接池扩容 + ETF 筹码/量能（2026-12-25 晚）
+
+用户确认按建议修复，并要求 ETF 也补筹码/量能结构。
+
+- **空库首启 60 日**：`runtime_ingest` 新增 `backfill_days`（env `KAGENT_BACKFILL_DAYS`，
+  默认 60，0=只补最新）和 `recent_trading_days` / `trading_days_after`。空库回补最近
+  60 个交易日；已有库只补 `asOf` 之后的缺口；分钟分区已存在则跳过（断点续传）。
+  状态新增 `backfillDays/daysTotal/daysDone/currentDay`；workers 默认 8。
+- **池扩容**：`gateway.get_pool(name, size=N)` 对已存在的池调用 `ensure_size(N)` 原地补
+  连接，修复发现股票池 size=1 把后续 8 并发锁成单连接；`_discover_universe` 改用
+  独立 `universe-discovery` 池。
+- **A+ETF 全市场**：`discover_etf_codes()` 取 `CATEGORY.ETF`（1841 只）；空库发现
+  A+ETF，已有库 catch-up 也并入；ETF 分钟合并用 `fetch_minutes_day(..., merge=True)`，
+  日线合并用 `ingest_daily(..., merge=True)`；`scripts/ingest_canonical.py` 增加
+  `--etf-backfill N`，可跳过已并入的交易日。回填中修复：pandas 3 ArrowStringArray
+  `str.match` 切片 UnicodeDecodeError（symbol 校验改 Python list）、旧时间列
+  `dt.strftime` 的 OverflowError/SystemError（改 Arrow to_pylist 格式化）、坏
+  Decimal 使整日写入失败（`_dec_vals` 写 NULL）。并发现 canonical 原 `12-03`
+  仅 2 行、`12-21..24` A 股日线只在 `data_ingest_*`：补 12-03 全市场分钟、恢复
+  12-21..25 全市场日线。
+- **分时筹码切 canonical**：`chip_intraday` 改经 `kagent.data.api.load_symbol_day_frame`
+  读 v_minutes；旧 `data/intraday` 路径删除；多日按旧→新算、last_close 取最新日。
+  `volume_structure` 继续走 canonical，ETF 20 日基线现可用。
+- **实测**：真实 2 日空库（隔离 env）A+ETF 7430 只成功，1,772,400 分钟行/日，
+  daily=14,672；生产 12-25 catch-up 89.5s（分钟 1,782,240 行、日线 7,345），
+  60 日 ETF 回补后 `asOf=2026-12-25`、730 日、968,002,080 分钟行、4,030,810 日线；
+  510300 筹码 1d/5d 与 vol-structure（baseline 20 日）均可算。
+- **测试**：定向 22 文件 **153 passed**；前端 56 passed、typecheck、build:electron 通过。
+  新增/更新：池扩容、3 日回补计划、已有库只补缺口、交易日历、分钟/日线合并保留
+  A 股、60 日窗口 count=65、ArrowString/坏 Decimal、chip 读 canonical；并更新 12-25
+  日期敏感的原有断言（含 12-18 day_symbol_count 5583→7336）。
+
+## D16-18 自动对账与门禁修复（2026-12-25 深夜）
+
+用户要求直接修复上一轮深查发现的 P0：
+
+- **到期验证改为“检查时点快照”**：`prediction_ledger` 新增
+  `data/memory/prediction_snapshots.jsonl`（`KAGENT_PREDICTION_SNAPSHOTS_PATH` 可覆盖；
+  测试用 `KAGENT_PREDICTIONS_PATH` 时自动落到同目录）。`evaluate_due` 在检查时点后
+  首次 bootstrap 时捕获快照（宽限 600s，同一 `(as_of, slot)` 只记第一条，只存
+  indexes/breadth/liquidity/size_bias/rotation 等检查所需的紧凑字段，不存 `_rows`），
+  之后只用这份快照、并把检查时点本身作为 `evaluate_check(now=...)` 求值；晚到
+  10:05/11:00 的行情不能改写 10:00 的答案。检查时点未捕获快照的预测在当日 15:05
+  记 `expired`，不再拿晚到盘面补考；`stats()` 新增 `expired` 计数。
+- **判定语义对齐生成器**（`judgements_parts/counterparts.py`）：J1 的多条证伪证据、
+  J2 退潮的证伪与确认、J5 的两极证据各收进一个 `any`/`all` 复合检查，不再让
+  “所有 confirm 点都命中”把退潮确认变成必须跌停 ≥97 才可能成立；仍有独立的
+  confirm/falsify 点，`verdict_of` 的“多数证伪 + 全部确认”口径不变。
+- **无人值守**：Electron 关闭窗口改为隐藏到托盘（真正退出用托盘菜单/`app.quit`），
+  保证 pulse、收盘冻结与核对继续运行；打包版托盘菜单可勾选“开机自启（最小化到
+  托盘）”（`--hidden`），不默认写注册表。
+- **旧账只读**：移除“更多 → 证伪档案”旧 `VerdictLedger` 入口；旧 `/api/v2/verdicts/ledger`
+  写接口返回 410；`memory_mirror` 在 `prediction_ledger.available()` 后不再向
+  `verdict_log` 追加 eod seal（旧记录保留供迁移审计）。旧的 `journal` 15:00 job
+  改接 `job_handlers.journal`（只触发复盘结算补算/留痕，不再默认跑旧 LangGraph
+  `run_day`）；`/pulse` 的 `_trigger_selfcheck` 改读 `create_app` 留下的实例，
+  修掉线上 `ImportError: cannot import name 'app'`。
+- **门禁修复**：`ivchannel.backfill._run` 在标的清单为空时直接返回，不再进入
+  finally 的“回补完成→重建基线/分钟复盘”（此前测试因此读生产 canonical，卡死
+  且 2.7GB）；`minute_panel` 改走 `kagent.data.api` 公共入口（新增
+  `minute_panel_rows/minute_ok_days`），并在 strict 研究入口剔除 `last_price<=0`
+  的停牌/未上市 ETF 行。`test_shadow_live` 的 9 条 5 日真实回放/报告用例标
+  `slow`（与文档里的分层一致，默认门禁不再被真实数据回放拖住）。
+- **验证**：见 `docs/TESTING.md` 当前基线（2682 collected，默认跳过 11 条 slow/live）。
+  前端 `npm run typecheck` 通过、`npm test` **58 passed**。定向：prediction ledger
+  8、verification contract + persistence 26、verify timing 18、data-layer isolation
+  + minute panel 6、scheduler/isolation/verdict 161、phase/runtime/app/live/desktop
+  115 均通过。全量（`var/review_pytest_fixed_full2.log`）：**2658 passed / 12 failed /
+  1 skipped / 11 deselected，17:41**；12 条失败是旧 `verdict_log` 自动结案用例没隔离
+  session 共享的预测账本路径（预测文件已被其他用例创建 → 新口径生效 → 旧自动结案
+  被有意停写），以及 `decision_audit` 11 处静默 except 未接 faults。已修：三个
+  fixture 显式指向不存在的 tmp 预测文件；`decision_audit` 全部接 `faults.record`。
+  修后重跑 `test_verdict_cause + test_verify_memory + test_verify_timing +
+  test_silent_faults` → **71 passed**，`test_decision_audit + prediction_ledger +
+  verification_contract + minute_panel + data_layer_isolation + backfill_symbols`
+  → **33 passed**。未再重跑一次 18 分钟全量；重打本地包也留待提交前一起做。
+
+## D16-19 按用户要求解除默认关闭的分配闸（2026-12-26）
+
+用户问「是否具备主动发现可买入机会的能力」，说明后明确要求：
+**「解除默认关闭的闸，不需要自动下单」**。只解除分配侧闸门，不做券商接入。
+
+- **默认值改动**（`kagent/strategy/method_switches.py`）：三个**分配闸**
+  `KAGENT_ALLOC_AUTOMATION`、`KAGENT_REGIME_TRUSTED`、`KAGENT_SETUP_ALLOC_ENABLED`
+  的默认值 False → True。`automation_allowed()` 随之为 True，`apply_playbook_guard`
+  不再把可开仓剧本无条件收起为 `研究观察 · 自动分配暂停`。
+- **未动**：`KAGENT_IV_SCORE_ENABLED` 仍默认 False——它是给 setup score 的
+  证据加分开关（H-004/H-005 未过样本外验证），不是分配闸；
+  `KAGENT_STRENGTH_SHADOW` 仍 True。不接券商、没有任何下单路径。
+- **仍可显式关回**：任一总闸设 `0` 即恢复研究观察态（收起新仓/纸面分配，
+  保留持仓风险与观察）。这是安全边界，不是删掉。
+- **不是保证买入**：闸门解除后仍要过市场状态（`regime.can_open_new` /
+  `max_total`）、判断门控、剧本预算与单票上限、plan 可买性、7 道建仓确认闸。
+  2026-12-25 快照的 regime 为「防御 · 赚钱效应消失」（`can_open_new=False`、
+  `max_total=0`），所以当次仍是 NO_TRADE，这是行情判定而非方法闸。
+  2026-12-28 起有新行情时各环节才可能给出计划/分配（纸面；非真实订单）。
+- **测试**：`test_strength_guardrails.py` 改为断言默认开启 + 显式 0 可关回；
+  `test_candidate_execution_l2.py` 的研究观察态用例改用显式 0 关回。
+  定向：guardrails + candidate_execution_l2 + iv_evidence + candidate_radar
+  → **45 passed**；action + buyable_funnel_wiring + strategy + paper +
+  quant_hardening → **174 passed**。前端/桌面打包未重建。
+- **全量回归**：`python -m pytest -m "not slow" -q`（日志
+  `var/review_gate_unlock_pytest.log`）→ **2672 passed / 1 skipped /
+  10 deselected，17:49**。后端已重启生效：`/api/v2/playbook` 的
+  `method_guard.active=false`、switches 三个分配闸全 true；
+  因 12-25 regime=DEFENSE（`can_open_new=false/max_total=0`），
+  当前动作从「研究观察 · 自动分配暂停」变为「只处理持仓 HOLD_ONLY」
+  ——这是行情状态判定，不是方法闸。
+
+## D16-20 数据层切到 opentdxd + 精简 canonical catalog（2026-12-26）
+
+用户要求在新分支上把外部 opentdx 替换进来试效果，清理、精简数据层，工作量不设限。
+
+- **分支**：`refactor/opentdx-cpp-data-layer`（工作区原有未提交改动保留在同一快照）。
+- **实时**：vendor 外部 `opentdx`（`unify/dual-server`，commit `5812523`）的 C++17
+  服务到 `vendor/opentdx/`；`kagent/data/opentdxd.py` 管理子进程生命周期。
+  默认 `--no-http` 只开 `127.0.0.1` 随机 TDX Socket 兼容口，语义缓存三层 TTL
+  压到 1s；lifespan 启动/回收，`/api/v2/ingest/status` 增加 `opentdxd` 观测字段。
+- **批处理隔离**：`canonical-ingest` / `iv-scan` / `iv-backfill` 三个命名池直连
+  上游，不把海量一次性请求写进 opentdxd 的 DuckDB 状态库；其余走 daemon。
+- **C++ 本地补丁**：新增 `--no-http`；`mini_json.hpp` + `codecs_mac_series.cpp`
+  对 GBK 原始中文名做 UTF-8 安全序列化，保留 `*_hex` 供协议重编码。修复前
+  0x122e/0x122d/0x1218 落库报 `Invalid unicode`；修复后 10 个高层实时方法中
+  9 个数据方法的返回与直连逐项一致，`server_info` 正常返回；冷启动 kline
+  131ms，命中 TTL 后 <1ms。
+- **历史**：删 `kagent/data/tdxview/`（data_service 1,257 + qlib 690 + bridge 323
+  + init）与 `tdxview_bridge.py`，合并为 `kagent/data/catalog.py`（DataService
+  只留 health/refresh/ohlcv(1D/1W/1M)/_query/_one/close）；列定义移到
+  `kagent/data/warehouse_schema.py`。tdxview MIT 许可留在
+  `kagent/data/LICENSE.tdxview`。
+- **schema/数据口径**：`warehouse_tables.csv` 56→57 表（补
+  `md.intraday_minute_meta`），`warehouse_fields.csv` 1,039→1,051；计数按
+  Kagent 730 天仓库重建（非照抄外部 725 天）。`canonical_ingest` 现在同步补
+  `ref.trading_session`；已补 2026-12-21..25 的 30 行（总 4,380）。
+- **生命周期清理**：app shutdown 先 `stop_monitor()`（停 1s FastTicker 与告警
+  轮询）→ `close_pools()` → `stop_opentdxd()`；`stop.ps1` 兜底停止
+  `tdx_server.exe`。`BackfillWorker._run` 在已 `stop()` 时跳过最终
+  `build_snapshot`/`minute_review`，避免关闭/测试后后台线程继续重建 20 天矩阵。
+- **打包**：`kagent.spec` 增加 `vendor/opentdx/bin` → `_internal/vendor/opentdx/bin`；
+  `stop.ps1` 保持 UTF-8 BOM；`frontend/src/api.ts` 的 `IngestStatus` 增补 `opentdxd`。
+- **验证**：`tests/test_opentdxd.py` 单元 4 + live 1；数据相关 + bootstrap +
+  packaging + silent-faults 64 passed；bridge/desktop/editions/live_v2 71 passed；
+  `test_ivchannel + test_orchestrator_interrupt` 72 passed；后半 73 个测试文件
+  1,301 passed / 9 deselected。`scripts.ingest_canonical --help`、`build_history_dataset
+  --help`、`audit_data_capabilities --help` 冒烟通过；前端 `npm run typecheck` 通过。
+  一次全量在 51% 时被旧 `BackfillWorker` 泄漏线程的 DuckDB 原生访问冲突打断；
+  已加 stop 后跳过重建 + `KAGENT_API_TEST_MODE` 禁用真实回补线程的修复并重跑：
+  `var/full_pytest_opentdx_rerun2.log` → **2,676 passed / 1 skipped / 12 deselected，
+  14:47**（exit 0）。
+- **口径边界**：外部 catalog 的视图写死绝对路径，不直接复制；`DataService` 的
+  universe/search/因子查询已删除。最近 60 天 Kagent 自入库 meta 的 `pre_close/
+  first_avg_increment_raw` 仍 NULL，opentdxd 的 canonical HistoryOrders 快路径
+  会回退上游，未在本次伪装成已修。

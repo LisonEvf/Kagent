@@ -486,6 +486,11 @@ def test_card_confirmation_anchors_on_conclusion_not_delta():
     snap = make_snapshot()
     snap["breadth"] = {**snap["breadth"], "up_ratio": 0.30, "limit_down": 65,
                        "limit_up": 57, "median": -1.54}
+    # 让科技指数也落到防守端：否则科技强度仍会把 J1 判成“抱团”，
+    # 这张卡的检查就该走同向的 bull 分支（由 test_verification_contract 覆盖）。
+    for ix in snap["indexes"]:
+        if ix.get("code") in ("000688", "399006"):
+            ix["chg"] = -8.0
     cards = build_judgements(snap)
     j1 = next(c for c in cards if c.get("seq") == 1)
     j2 = next(c for c in cards if c.get("seq") == 2)

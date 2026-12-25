@@ -22,7 +22,7 @@ async function copyText(text: string): Promise<boolean> {
     await navigator.clipboard.writeText(text)
     return true
   } catch {
-    /* WebView2 在 http 下可能没有 clipboard API —— 回退 textarea */
+  /* 旧 WebView/某些 http 环境没有 clipboard API —— 回退 textarea */
   }
   try {
     const ta = document.createElement('textarea')

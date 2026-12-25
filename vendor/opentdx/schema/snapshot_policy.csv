@@ -1,0 +1,81 @@
+msg_id,family,legacy_class,service_path,snapshot_policy,ttl_tier,ttl_seconds,why
+0x0002,quotation,ExchangeAnnouncement,control_or_stream_passthrough,passthrough_no_snapshot,passthrough,,登录/心跳/公告/文件列表与下载/服务器信息等控制或文件流；每次新鲜透传，不写快照。
+0x0004,quotation,HeartBeat,control_or_stream_passthrough,passthrough_no_snapshot,passthrough,,登录/心跳/公告/文件列表与下载/服务器信息等控制或文件流；每次新鲜透传，不写快照。
+0x000a,quotation,Announcement,control_or_stream_passthrough,passthrough_no_snapshot,passthrough,,登录/心跳/公告/文件列表与下载/服务器信息等控制或文件流；每次新鲜透传，不写快照。
+0x000b,quotation,TodoB,control_or_stream_passthrough,passthrough_no_snapshot,passthrough,,登录/心跳/公告/文件列表与下载/服务器信息等控制或文件流；每次新鲜透传，不写快照。
+0x000d,quotation,Login,control_or_stream_passthrough,passthrough_no_snapshot,passthrough,,登录/心跳/公告/文件列表与下载/服务器信息等控制或文件流；每次新鲜透传，不写快照。
+0x000f,quotation,XDXR,semantic_document,reference_long_ttl_3600s,reference_long,3600,公司资料/F10 等准静态文档：改为 1 小时。
+0x0010,quotation,Finance,semantic_document,reference_long_ttl_3600s,reference_long,3600,公司资料/F10 等准静态文档：改为 1 小时。
+0x0015,quotation,Info,control_or_stream_passthrough,passthrough_no_snapshot,passthrough,,登录/心跳/公告/文件列表与下载/服务器信息等控制或文件流；每次新鲜透传，不写快照。
+0x02c5,quotation,Meta,control_or_stream_passthrough,passthrough_no_snapshot,passthrough,,登录/心跳/公告/文件列表与下载/服务器信息等控制或文件流；每次新鲜透传，不写快照。
+0x02cf,quotation,Category,semantic_document,reference_long_ttl_3600s,reference_long,3600,公司资料/F10 等准静态文档：改为 1 小时。
+0x02d0,quotation,Content,semantic_document,reference_long_ttl_3600s,reference_long,3600,公司资料/F10 等准静态文档：改为 1 小时。
+0x044d,quotation,List,semantic_document,reference_ttl_300s,reference,300,准静态市场结构/列表/商品表：秒级重复少，3 秒 TTL 无收益；改为 5 分钟。
+0x044e,quotation,Count,semantic_document,reference_ttl_300s,reference,300,准静态市场结构/列表/商品表：秒级重复少，3 秒 TTL 无收益；改为 5 分钟。
+0x0450,quotation,List2,semantic_document,reference_ttl_300s,reference,300,准静态市场结构/列表/商品表：秒级重复少，3 秒 TTL 无收益；改为 5 分钟。
+0x0452,quotation,f452,semantic_document,live_ttl_3s,live,3,实时行情/实时序列/报价：同请求反复轮询，3 秒 TTL 高命中；过期重抓。
+0x051a,quotation,VolumeProfile,semantic_document,live_ttl_3s,live,3,实时行情/实时序列/报价：同请求反复轮询，3 秒 TTL 高命中；过期重抓。
+0x051c,quotation,IndexMomentum,semantic_document,live_ttl_3s,live,3,实时行情/实时序列/报价：同请求反复轮询，3 秒 TTL 高命中；过期重抓。
+0x051d,quotation,IndexInfo,semantic_document,live_ttl_3s,live,3,实时行情/实时序列/报价：同请求反复轮询，3 秒 TTL 高命中；过期重抓。
+0x0523,quotation,K_Line,semantic_series,live_ttl_3s,live,3,实时行情/实时序列/报价：同请求反复轮询，3 秒 TTL 高命中；过期重抓。
+0x052d,quotation,K_Line_Offset,semantic_document,live_ttl_3s,live,3,实时行情/实时序列/报价：同请求反复轮询，3 秒 TTL 高命中；过期重抓。
+0x0537,quotation,TickChart,semantic_series,live_ttl_3s,live,3,实时行情/实时序列/报价：同请求反复轮询，3 秒 TTL 高命中；过期重抓。
+0x053e,quotation,QuotesDetail,semantic_document,live_ttl_3s,live,3,实时行情/实时序列/报价：同请求反复轮询，3 秒 TTL 高命中；过期重抓。
+0x053f,quotation,TopBoard,semantic_document,live_ttl_3s,live,3,实时行情/实时序列/报价：同请求反复轮询，3 秒 TTL 高命中；过期重抓。
+0x0547,quotation,QuotesEncrypt,semantic_document,live_ttl_3s,live,3,实时行情/实时序列/报价：同请求反复轮询，3 秒 TTL 高命中；过期重抓。
+0x054b,quotation,QuotesList,semantic_document,live_ttl_3s,live,3,实时行情/实时序列/报价：同请求反复轮询，3 秒 TTL 高命中；过期重抓。
+0x054c,quotation,Quotes,semantic_document,live_ttl_3s,live,3,实时行情/实时序列/报价：同请求反复轮询，3 秒 TTL 高命中；过期重抓。
+0x0563,quotation,Unusual,semantic_document,live_ttl_3s,live,3,实时行情/实时序列/报价：同请求反复轮询，3 秒 TTL 高命中；过期重抓。
+0x056a,quotation,Auction,semantic_document,live_ttl_3s,live,3,实时行情/实时序列/报价：同请求反复轮询，3 秒 TTL 高命中；过期重抓。
+0x06b9,quotation,Download,control_or_stream_passthrough,passthrough_no_snapshot,passthrough,,登录/心跳/公告/文件列表与下载/服务器信息等控制或文件流；每次新鲜透传，不写快照。
+0x0fb4,quotation,HistoryOrders,semantic_series,live_ttl_or_history_final,live_or_history_final,3 live; 0 finalized,显式过去日期首次成功 finalize（无 TTL）；今天/未来走 live 3 秒 TTL。
+0x0fb5,quotation,HistoryTransaction,semantic_document,history_final_forever,history_final,none (finalized),显式历史日期，首次成功回源后 finalized=true，无 TTL。
+0x0fc5,quotation,Transaction,semantic_document,live_ttl_3s,live,3,实时行情/实时序列/报价：同请求反复轮询，3 秒 TTL 高命中；过期重抓。
+0x0fc6,quotation,HistoryTransactionWithTrans,semantic_document,history_final_forever,history_final,none (finalized),显式历史日期，首次成功回源后 finalized=true，无 TTL。
+0x0fd1,quotation,ChartSampling,semantic_document,live_ttl_3s,live,3,实时行情/实时序列/报价：同请求反复轮询，3 秒 TTL 高命中；过期重抓。
+0x0fdb,quotation,UpgradeTip,control_or_stream_passthrough,passthrough_no_snapshot,passthrough,,登录/心跳/公告/文件列表与下载/服务器信息等控制或文件流；每次新鲜透传，不写快照。
+0x0fde,quotation,TodoFDE,control_or_stream_passthrough,passthrough_no_snapshot,passthrough,,登录/心跳/公告/文件列表与下载/服务器信息等控制或文件流；每次新鲜透传，不写快照。
+0x0feb,quotation,HistoryTickChart,semantic_series,live_ttl_or_history_final,live_or_history_final,3 live; 0 finalized,显式过去日期首次成功 finalize（无 TTL）；今天/未来走 live 3 秒 TTL。
+0x120f,mac_quotation,ServerInfo,control_or_stream_passthrough,passthrough_no_snapshot,passthrough,,登录/心跳/公告/文件列表与下载/服务器信息等控制或文件流；每次新鲜透传，不写快照。
+0x1215,mac_quotation,FileList,control_or_stream_passthrough,passthrough_no_snapshot,passthrough,,登录/心跳/公告/文件列表与下载/服务器信息等控制或文件流；每次新鲜透传，不写快照。
+0x1217,mac_quotation,FileDownload,control_or_stream_passthrough,passthrough_no_snapshot,passthrough,,登录/心跳/公告/文件列表与下载/服务器信息等控制或文件流；每次新鲜透传，不写快照。
+0x1218,mac_quotation,SymbolBelongBoard/SymbolCapitalFlow,semantic_document,mixed_1218,mixed,300 belong_board; 3 capital_flow,0x1218 同号两变体：SymbolBelongBoard=reference 300s；SymbolCapitalFlow=live 3s（按请求 tag 分流）。
+0x122a,mac_quotation,SymbolInfo,semantic_document,live_ttl_3s,live,3,实时行情/实时序列/报价：同请求反复轮询，3 秒 TTL 高命中；过期重抓。
+0x122b,mac_quotation,SymbolQuotes,semantic_document,live_ttl_3s,live,3,实时行情/实时序列/报价：同请求反复轮询，3 秒 TTL 高命中；过期重抓。
+0x122c,mac_quotation,BoardMembersQuotes,semantic_document,live_ttl_3s,live,3,实时行情/实时序列/报价：同请求反复轮询，3 秒 TTL 高命中；过期重抓。
+0x122d,mac_quotation,SymbolTickChart,semantic_document,live_ttl_or_history_final,live_or_history_final,3 live; 0 finalized,显式过去日期首次成功 finalize（无 TTL）；今天/未来走 live 3 秒 TTL。
+0x122e,mac_quotation,SymbolBar,semantic_document,live_ttl_3s,live,3,实时行情/实时序列/报价：同请求反复轮询，3 秒 TTL 高命中；过期重抓。
+0x122f,mac_quotation,SymbolTransaction,semantic_document,live_ttl_or_history_final,live_or_history_final,3 live; 0 finalized,显式过去日期首次成功 finalize（无 TTL）；今天/未来走 live 3 秒 TTL。
+0x1231,mac_quotation,BoardList,semantic_document,reference_ttl_300s,reference,300,准静态市场结构/列表/商品表：秒级重复少，3 秒 TTL 无收益；改为 5 分钟。
+0x1237,mac_quotation,Unusual,semantic_document,live_ttl_3s,live,3,实时行情/实时序列/报价：同请求反复轮询，3 秒 TTL 高命中；过期重抓。
+0x123d,mac_quotation,Auction,semantic_document,live_ttl_3s,live,3,实时行情/实时序列/报价：同请求反复轮询，3 秒 TTL 高命中；过期重抓。
+0x123e,mac_quotation,TickCharts,semantic_document,live_ttl_or_history_final,live_or_history_final,3 live; 0 finalized,显式过去日期首次成功 finalize（无 TTL）；今天/未来走 live 3 秒 TTL。
+0x124a,mac_quotation,KlineOffset,semantic_document,no_cache_fresh,no_cache,0 (fresh every call),0x124a 响应仅 8 字节 request-count 回显、returned=0；无快照价值；每次新鲜解析+重组，不写 serve.documents。
+0x23f0,ex_quotation,Count,semantic_document,reference_ttl_300s,reference,300,准静态市场结构/列表/商品表：秒级重复少，3 秒 TTL 无收益；改为 5 分钟。
+0x23f4,ex_quotation,CategoryList,semantic_document,reference_ttl_300s,reference,300,准静态市场结构/列表/商品表：秒级重复少，3 秒 TTL 无收益；改为 5 分钟。
+0x23f5,ex_quotation,List,semantic_document,reference_ttl_300s,reference,300,准静态市场结构/列表/商品表：秒级重复少，3 秒 TTL 无收益；改为 5 分钟。
+0x23f6,ex_quotation,F23F6,semantic_document,reference_ttl_300s,reference,300,准静态市场结构/列表/商品表：秒级重复少，3 秒 TTL 无收益；改为 5 分钟。
+0x23fa,ex_quotation,QuotesSingle,semantic_document,live_ttl_3s,live,3,实时行情/实时序列/报价：同请求反复轮询，3 秒 TTL 高命中；过期重抓。
+0x23fb,ex_quotation,Quotes2,semantic_document,live_ttl_3s,live,3,实时行情/实时序列/报价：同请求反复轮询，3 秒 TTL 高命中；过期重抓。
+0x23ff,ex_quotation,K_Line,semantic_document,live_ttl_3s,live,3,实时行情/实时序列/报价：同请求反复轮询，3 秒 TTL 高命中；过期重抓。
+0x2412,ex_quotation,HistoryTransaction,semantic_document,history_final_forever,history_final,none (finalized),显式历史日期，首次成功回源后 finalized=true，无 TTL。
+0x2422,ex_quotation,Table,semantic_document,reference_ttl_300s,reference,300,准静态市场结构/列表/商品表：秒级重复少，3 秒 TTL 无收益；改为 5 分钟。
+0x2423,ex_quotation,TableDetail,semantic_document,reference_ttl_300s,reference,300,准静态市场结构/列表/商品表：秒级重复少，3 秒 TTL 无收益；改为 5 分钟。
+0x2454,ex_quotation,Login,control_or_stream_passthrough,passthrough_no_snapshot,passthrough,,登录/心跳/公告/文件列表与下载/服务器信息等控制或文件流；每次新鲜透传，不写快照。
+0x2455,ex_quotation,Info,control_or_stream_passthrough,passthrough_no_snapshot,passthrough,,登录/心跳/公告/文件列表与下载/服务器信息等控制或文件流；每次新鲜透传，不写快照。
+0x2458,ex_quotation,Meta,control_or_stream_passthrough,passthrough_no_snapshot,passthrough,,登录/心跳/公告/文件列表与下载/服务器信息等控制或文件流；每次新鲜透传，不写快照。
+0x2459,ex_quotation,Download,control_or_stream_passthrough,passthrough_no_snapshot,passthrough,,登录/心跳/公告/文件列表与下载/服务器信息等控制或文件流；每次新鲜透传，不写快照。
+0x2484,ex_quotation,QuotesList,semantic_document,live_ttl_3s,live,3,实时行情/实时序列/报价：同请求反复轮询，3 秒 TTL 高命中；过期重抓。
+0x2487,ex_quotation,F2487,semantic_document,live_ttl_3s,live,3,实时行情/实时序列/报价：同请求反复轮询，3 秒 TTL 高命中；过期重抓。
+0x2488,ex_quotation,f2488,semantic_document,live_ttl_3s,live,3,实时行情/实时序列/报价：同请求反复轮询，3 秒 TTL 高命中；过期重抓。
+0x2489,ex_quotation,K_Line2,semantic_document,live_ttl_3s,live,3,实时行情/实时序列/报价：同请求反复轮询，3 秒 TTL 高命中；过期重抓。
+0x248a,ex_quotation,Quotes,semantic_document,live_ttl_3s,live,3,实时行情/实时序列/报价：同请求反复轮询，3 秒 TTL 高命中；过期重抓。
+0x248b,ex_quotation,TickChart,semantic_document,live_ttl_3s,live,3,实时行情/实时序列/报价：同请求反复轮询，3 秒 TTL 高命中；过期重抓。
+0x248c,ex_quotation,HistoryTickChart,semantic_document,live_ttl_or_history_final,live_or_history_final,3 live; 0 finalized,显式过去日期首次成功 finalize（无 TTL）；今天/未来走 live 3 秒 TTL。
+0x254d,ex_quotation,ChartSampling,semantic_document,live_ttl_3s,live,3,实时行情/实时序列/报价：同请求反复轮询，3 秒 TTL 高命中；过期重抓。
+0x2562,ex_quotation/mac_quotation,F2562/GoodsList,semantic_document,reference_ttl_300s,reference,300,准静态市场结构/列表/商品表：秒级重复少，3 秒 TTL 无收益；改为 5 分钟。
+0x264b,quotation,f264b,control_or_stream_passthrough,passthrough_no_snapshot,passthrough,,登录/心跳/公告/文件列表与下载/服务器信息等控制或文件流；每次新鲜透传，不写快照。
+0x26ac,quotation,f26ac,control_or_stream_passthrough,passthrough_no_snapshot,passthrough,,登录/心跳/公告/文件列表与下载/服务器信息等控制或文件流；每次新鲜透传，不写快照。
+0x26ad,quotation,f26ad,control_or_stream_passthrough,passthrough_no_snapshot,passthrough,,登录/心跳/公告/文件列表与下载/服务器信息等控制或文件流；每次新鲜透传，不写快照。
+0x26ae,quotation,f26ae,control_or_stream_passthrough,passthrough_no_snapshot,passthrough,,登录/心跳/公告/文件列表与下载/服务器信息等控制或文件流；每次新鲜透传，不写快照。
+0x26b1,quotation,f26b1,control_or_stream_passthrough,passthrough_no_snapshot,passthrough,,登录/心跳/公告/文件列表与下载/服务器信息等控制或文件流；每次新鲜透传，不写快照。

@@ -23,7 +23,6 @@ export interface MoreActions {
   review: () => void
   ivScan: () => void
   ivChart: () => void
-  ledger: () => void
   weights: () => void
   advisors: () => void
   holdings: () => void
@@ -151,7 +150,6 @@ export function MoreMenu({ actions }: { actions: MoreActions }) {
           <div className="mm-group" role="group" aria-label="验证">验证</div>
           {item('区间扫描', '区间量价判断：全市场命中、按规则/标的可查', actions.ivScan)}
           {item('分时分析', '周期 1/5/15/30/60 分钟、历史交易日、筹码竞价（Ctrl+K）', actions.ivChart, 'Ctrl+K')}
-          {item('证伪档案', '每条判断怎么结案：采信 / 证伪 / 归因', actions.ledger)}
           <div className="mm-group" role="group" aria-label="调参">调参</div>
           {item('复盘调权', '复盘归因 → 因子权重建议（需人工确认）', actions.weights)}
           {item('顾问', '按市场风格挂载预置顾问（留痕可回滚）', actions.advisors)}

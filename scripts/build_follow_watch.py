@@ -25,7 +25,7 @@
     python -X utf8 -m scripts.build_follow_watch --start 2026-09-14
 
 只读行情、只写 ``data/cache/follow_watch/days/``；不产生买卖建议。
-研究口径与基准数字见 ``docs/FOLLOW_WATCH.md`` 与 ``var/research/final_report.md``。
+研究口径与基准数字见 ``kagent/live/follow_watch.py`` 的 ``CALIBRATION`` 与 ``DECISIONS.md``。
 """
 
 from __future__ import annotations

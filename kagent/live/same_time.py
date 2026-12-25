@@ -103,17 +103,17 @@ def compute(as_of: str, current_amount_yi: float | None,
         out["minute"] = minute
     vals: list[float] = []
     days: list[str] = []
-    from kagent.data import intraday_store
+    from kagent.data import api as market_data
 
-    if intraday_dir is None and not intraday_store.legacy_mode():
+    if intraday_dir is None and not market_data.legacy_mode():
         # 2026-12-24：生产默认从 canonical md.intraday_minute 聚合每日分钟成交额。
-        prior = intraday_store.available_days(before=str(as_of)[:10])[-max(1, int(prior_days)):]
+        prior = market_data.available_days(before=str(as_of)[:10])[-max(1, int(prior_days)):]
         if len(prior) < MIN_PRIOR_DAYS:
             out["reason"] = f"历史分钟文件不足（需≥{MIN_PRIOR_DAYS}，实际 {len(prior)}）"
             return out
         for stem in prior:
             try:
-                v = _cum_at(intraday_store.day_amount_curve(stem), minute)
+                v = _cum_at(market_data.day_amount_curve(stem), minute)
             except Exception as exc:  # noqa: BLE001 - 单日损坏不拖垮其余
                 from kagent.runtime import faults as _faults
                 _faults.record('silent.live.same_time.canonical', exc, kind="degraded")

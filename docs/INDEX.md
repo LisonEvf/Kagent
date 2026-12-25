@@ -1,37 +1,39 @@
 # 文档地图（先看这里）
 
-默认只读这些，够了解当前产品：
+2026-12-25 精简后只保留运行、构建、验证和数据口径所需的核心文档；过程性计划、审计、验收记录与研究稿已移出工作树（需要时用 `git log --all -- <path>` 查历史）。
 
-- 产品：[`README.md`](../README.md) · [`PRODUCT.md`](../PRODUCT.md) · [`DESIGN.md`](../DESIGN.md)
-- 分钟复盘：`MINUTE_REVIEW.md`
-- 数据源与接口设计考察（对照 streamTDX）：`STREAMTDX_REVIEW.md`
-- 行情数据完整路径（**唯一口径**；实时/历史/数据库/未收口项）：`MARKET_DATA_PATH.md`
-- 行情数据完整流程图（**Mermaid**：总览 / ingestion / 历史查询）：`DATA_FLOW.md`
-- 5 分钟量能结构（v1 pilot，盘后参考假设；入口：个股页「量能结构」页签）：`VOLUME_STRUCTURE.md`
-- 入场模板候选雷达（L1，只读观察；独立于观察池/自选，不是买入建议）：`CANDIDATE_RADAR.md`
-- 超跌反弹参考标准（reference_only，只读；不是选股模板或交易信号）：`OVERSOLD_REBOUND_REFERENCE.md`
-- 阶段关注档案（每个时间段的关注标的冻结 + 进出场原因留痕；回看入口「更多 → 关注档案」）：`WATCH_ARCHIVE.md`
-- 自我提升与结果口径（优化路线 + 预注册实验）：`OPTIMIZATION_PLAN.md` · `EXPERIMENT_PLAN.md`
-- 聚焦观察（剔除封死涨停，只看「加速上涨 / 题材线引领」的观察名单标的）：`FOCUS_WATCH.md`
-- 跟风观察（C-0001 落成的只读观察板：强封板→次日跟风基准 / 出货不顺利→诱多证伪 / 昨日验证；入口：顶栏「跟风观察」或「更多 → 观察」）：`FOLLOW_WATCH.md`
-- 时段结论（各时段「现在做什么 / 不做什么」的结论 + 冻结存档，回看点时间轴即读当时那份）：`SLOT_CONCLUSION.md`
-- 测试：`TESTING.md`
-- 两个发行版（无后端 local / 云端网关 cloud）：`EDITIONS.md`
-- 桌面打包：`DESKTOP.md`
-- 云端网关（机器码 / 充值 / LLM Token 计费）：`CLOUD.md`
-- 前端：`../frontend/README.md`
+## 入门与产品
 
-按需查（**不要默认通读**，都是长账本或历史归档）：
+- [`README.md`](../README.md) — 项目定位、启动方式、能力与边界
+- [`PRODUCT.md`](../PRODUCT.md) — 产品定义与原则
+- [`DESIGN.md`](../DESIGN.md) — Night Ledger 视觉与交互规范
+- [`frontend/README.md`](../frontend/README.md) — 前端命令与组件地图
+- [`docs/ARCHITECTURE_MAP.md`](ARCHITECTURE_MAP.md) — 当前目录 ↔ 模块 ↔ 运行链总图
 
-- `DECISIONS.md` —— 编号决策记录，查某条「为什么」时按编号搜
-- `CAUSAL_LINKS.md` · `STRATEGY_LIBRARY.md` · `HOLDOUT.md` —— 生成型账本
-- `docs/spec/` —— 历史计划存档（不是当前规范）
-- `contracts/` —— 自动生成的接口契约
+## 运行、构建与架构
 
-2026-12-16 已清理一次过程文档：能力评估、复盘、整改计划、试验审计、
-教学评析、前端验收截图档案等不再放工作树。需要旧内容时用
-`git log --all -- <path>` / `git show <old-commit>:<path>` 找回，不要拉回
-默认上下文。
+- [`docs/DESKTOP.md`](DESKTOP.md) — Electron 桌面壳 + Python sidecar
+- [`docs/EDITIONS.md`](EDITIONS.md) — local / cloud 两个发行版
+- [`docs/TRANSPORT_BRIDGE.md`](TRANSPORT_BRIDGE.md) — Electron IPC + JSON-RPC over stdio
+- [`docs/CLOUD.md`](CLOUD.md) — 云网关、机器码与计费
+- [`docs/DATA_LAYER.md`](DATA_LAYER.md) — **当前数据层唯一口径**：opentdxd + catalog + 边界
+- [`docs/MARKET_DATA_PATH.md`](MARKET_DATA_PATH.md) — 2026-12-24 数据路径详录（部分被 DATA_LAYER 取代）
+- [`docs/DATA_SOURCE_CAPABILITIES.md`](DATA_SOURCE_CAPABILITIES.md) — 数据源能力调查：实测可用表、覆盖、质量、缺口（2026-12-25）
+- [`docs/FORWARD_EVALUATION.md`](FORWARD_EVALUATION.md) — 前向收益标签、基线对照、block bootstrap、状态/收益分离（2026-12-25）
+- [`docs/DATA_FLOW.md`](DATA_FLOW.md) — Mermaid 数据流程图
+- [`docs/STRENGTH_ROLE_ONTOLOGY.md`](STRENGTH_ROLE_ONTOLOGY.md) — 强势角色字段合同
+- [`vendor/opentdx/README.md`](../vendor/opentdx/README.md) — vendored C++ 行情服务、补丁与重建
+- [`opentdx/VENDORED.md`](../opentdx/VENDORED.md) — 随仓库 vendor 的 Python TDX 协议客户端来源与升级
+- [`schema/`](../schema) — tdxview 数仓表 / 字段 / 视图
 
-2026-12-17 又清理了 `var/` 下的过程报告（可买漏斗评估、量能结构计划 / pilot / holdout、
-前端验收表格等）。结论与关键数字已收进 `DECISIONS.md` 与功能文档；过程文件不入库、不留工作树。
+## 工程约束与记录
+
+- [`docs/TESTING.md`](TESTING.md) — 测试分层、隔离纪律与命令
+- [`docs/contracts/index.md`](contracts/index.md) — 自动生成的 API 契约（`python docs/generate_contract_schemas.py`）
+- [`DECISIONS.md`](../DECISIONS.md) — 编号决策记录；查「为什么」时按编号搜
+- [`docs/CAUSAL_LINKS.md`](CAUSAL_LINKS.md) · [`docs/STRATEGY_LIBRARY.md`](STRATEGY_LIBRARY.md) — 自动生成的教训断言与策略假设账本
+- [`docs/HOLDOUT.md`](HOLDOUT.md) — 样本外数据使用记录与锁
+- [`docs/spec/`](spec/) — 历史计划存档，**不是当前规范**
+- [`scripts/README.md`](../scripts/README.md) · [`data/warehouse/README.md`](../data/warehouse/README.md) — 脚本与数仓指针
+
+> 运行数据（`data/memory/`、`data/settings/`、`data/warehouse/`）与本地工具状态不入库，也不属于文档。

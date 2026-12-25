@@ -59,12 +59,17 @@ def _counterpart_title(seq: int, title: str, concepts: list[str]) -> tuple[str, 
 # ----------------------------------------------------------------- 盘中可验证表达式
 
 def _build_checks(card: dict, snap: dict) -> list[dict]:
-    """把一张卡的证伪/确认点转成**盘中可计算**的表达式（问题 1，D7-27）。
+    """把一张卡的证伪/确认点转成**到期可计算**的表达式。
 
     设计原则：
     - 只选**当前快照里真实存在字段**的条件，能算的才算；
     - 算不了的（如「竞价高开家数」需要竞价明细）**不生成**，不假装能验证；
     - 每条 check 都带人类可读的 ``text``，与原来的 falsify/confirm 文案对应。
+    - **方向必须跟 card.stance 同向**。旧实现对 J1/J2 无条件生成“转弱/退潮”
+      检查：一张“主线抱团”的 ATTACK 卡会被「科创50 跌幅≥1%」确认，这是
+      把结论当输入的方向型 bug。
+    - 每条文案带 ``next_check`` 的日期时间，``verify.is_due`` 由此阻止
+      “今天就说次日预测已确认”。日终预测账本会冻结这份表达式并等到期再验。
 
     返回 ``[{key, kind, text, expr}]``，``kind`` ∈ {falsify, confirm}。
     """
@@ -75,81 +80,169 @@ def _build_checks(card: dict, snap: dict) -> list[dict]:
     lu = int(b.get("limit_up") or 0)
     ld = int(b.get("limit_down") or 0)
     ratio = float(liq.get("ratio") or 1.0)
+    same_ratio_raw = liq.get("ratio_same_time", liq.get("same_time_ratio"))
+    try:
+        same_ratio = float(same_ratio_raw) if same_ratio_raw is not None else None
+    except (TypeError, ValueError):
+        same_ratio = None
     checks: list[dict] = []
+    title = str(card.get("title") or "")
+    stance = str(card.get("stance") or "")
+    due = str(card.get("next_check") or "").strip()
 
     def add(kind: str, key: str, text: str, expr: dict) -> None:
+        # 到期日写进人类可读合同；is_due 必须只按这句话判定，不能按运行时的
+        # “现在是晚上 11 点”把“次日”误当成今天。
+        if due and due not in text:
+            text = f"{due} {text}"
         checks.append({"kind": kind, "key": key, "text": text, "expr": expr})
 
     if seq == 1:
-        # J1 主线方向：盘中看科技强度与涨停家数。
-        # 阈值必须"显著"才作数：+0.5% 的微涨不能推翻「转弱」，否则每小时都会被
-        # 噪声证伪一次（实测出现过 +0.51% 就判证伪）。
-        add("falsify", "j1_tech_recover",
-            "科创50 涨幅回到 1.5% 以上，主线转弱判断被证伪",
-            {"op": "gte", "path": "indexes[000688].chg", "value": 1.5})
-        add("falsify", "j1_breadth_recover",
-            "涨停家数回升到今日开盘水平以上，转弱证伪",
-            {"op": "gte", "path": "breadth.limit_up", "value": max(60, lu)})
-        add("confirm", "j1_kc_weak",
-            "科创50 跌幅 ≥1%，主线转弱得到盘中确认",
-            {"op": "lte", "path": "indexes[000688].chg", "value": -1.0})
-        # D12-02（2026-12-07 实测）：旧确认点是「涨停家数比当前再收缩 30%」，
-        # 等于要求盘面**比现在已经崩了的还要更崩**才算确认——盘中永远不会亮。
-        # 改成锚定结论本身：多数个股在跌（上涨占比 <35%）。
-        add("confirm", "j1_breadth_weak",
-            "上涨占比 <35%（多数个股在跌），主线转弱的宽度证据",
-            {"op": "lt", "path": "breadth.up_ratio", "value": 0.35})
+        # J1 主线方向：先判定卡片站的是哪一端，再生成同向的验证表达式。
+        # 阈值必须“显著”才作数；否则 +0.5% 的微涨也会被当成证伪。
+        bull = ("抱团" in title) or (stance == "ATTACK" and "方向不明" not in title)
+        bear = ("转弱" in title) or (stance == "DEFEND" and "方向不明" not in title)
+        if bull:
+            add("confirm", "j1_tech_hold",
+                "科创50 涨幅 ≥1.0%，主线强度仍在",
+                {"op": "gte", "path": "indexes[000688].chg", "value": 1.0})
+            add("confirm", "j1_breadth_hold",
+                f"涨停家数维持 ≥{max(60, int(lu * 0.8))} 家、上涨占比 ≥55%",
+                {"op": "all", "subs": [
+                    {"op": "gte", "path": "breadth.limit_up",
+                     "value": max(60, int(lu * 0.8))},
+                    {"op": "gte", "path": "breadth.up_ratio", "value": 0.55},
+                ]})
+            add("falsify", "j1_tech_break",
+                "科创50 跌幅 ≥1%，或上涨占比 <35%，或涨停家数腰斩，抱团判断证伪",
+                {"op": "any", "subs": [
+                    {"op": "lte", "path": "indexes[000688].chg", "value": -1.0},
+                    {"op": "lt", "path": "breadth.up_ratio", "value": 0.35},
+                    {"op": "lt", "path": "breadth.limit_up",
+                     "value": max(40, int(lu * 0.5))},
+                ]})
+        elif bear:
+            add("falsify", "j1_tech_recover",
+                "科创50 涨幅回到 1.5% 以上，或涨停家数回升到今日水平以上、"
+                "上涨占比回到 50% 以上，转弱判断被证伪",
+                {"op": "any", "subs": [
+                    {"op": "gte", "path": "indexes[000688].chg", "value": 1.5},
+                    {"op": "gte", "path": "breadth.limit_up", "value": max(60, lu)},
+                    {"op": "gte", "path": "breadth.up_ratio", "value": 0.50},
+                ]})
+            add("confirm", "j1_kc_weak",
+                "科创50 跌幅 ≥1%，主线转弱得到确认",
+                {"op": "lte", "path": "indexes[000688].chg", "value": -1.0})
+            add("confirm", "j1_breadth_weak",
+                "上涨占比 <35%（多数个股在跌），主线转弱的宽度证据",
+                {"op": "lt", "path": "breadth.up_ratio", "value": 0.35})
+        else:
+            # 方向不明：验证“仍在区间内”，一旦走向任一极端就说明不是“不明”。
+            add("confirm", "j1_tech_range",
+                "科创50 涨跌幅维持在 -1.0%~+1.0%，方向仍不明",
+                {"op": "range", "path": "indexes[000688].chg", "min": -1.0, "max": 1.0})
+            add("confirm", "j1_breadth_range",
+                "上涨占比维持在 35%~65%，宽度没有方向",
+                {"op": "range", "path": "breadth.up_ratio", "min": 0.35, "max": 0.65})
+            add("falsify", "j1_range_break",
+                "科创50 涨幅/跌幅到达 1.5%，或上涨占比跌出 25%~70%，方向不明被证伪",
+                {"op": "any", "subs": [
+                    {"op": "gte", "path": "indexes[000688].chg", "value": 1.5},
+                    {"op": "lte", "path": "indexes[000688].chg", "value": -1.5},
+                    {"op": "gte", "path": "breadth.up_ratio", "value": 0.70},
+                    {"op": "lte", "path": "breadth.up_ratio", "value": 0.25},
+                ]})
 
     elif seq == 2:
-        # J2 情绪位置：退潮看跌停抬头 + 量能萎缩
-        # D12-02（2026-12-07 实测）：旧确认点只认「跌停家数 ≥ 当前+3」，
-        # 跌停 50 家的时候要求涨到 67 家才算确认——门槛挂得太高，盘面已经崩了
-        # 卡还挂着。确认点必须锚定**结论本身**（跌停显著 + 中位数为负），
-        # 而不是「比刚才更糟」。
-        add("falsify", "j2_limit_down_calm",
-            f"跌停家数回落到 {max(1, ld // 2)} 家以下，退潮判断证伪",
-            {"op": "lte", "path": "breadth.limit_down", "value": max(1, ld // 2)})
-        add("falsify", "j2_volume_back",
-            "量能回到 1.0x 五日均值以上",
-            {"op": "gte", "path": "liquidity.ratio", "value": 1.0})
-        add("confirm", "j2_limit_down_heavy",
-            f"跌停家数 ≥{max(20, min(40, ld))} 家（惨烈程度已够）",
-            {"op": "gte", "path": "breadth.limit_down", "value": max(20, min(40, ld))})
-        add("confirm", "j2_limit_down_up",
-            f"跌停家数扩大到 {ld + 3} 家以上，退潮延续",
-            {"op": "gte", "path": "breadth.limit_down", "value": ld + 3})
-        add("confirm", "j2_mid_negative",
-            "个股涨跌幅中位数为负",
-            {"op": "lt", "path": "breadth.median", "value": 0.0})
+        # J2 情绪位置：过热 / 退潮 / 中性三支必须用各自的验证语义。
+        if ("高潮" in title) or ("过热" in title):
+            floor = max(3, int(lu * 0.6))
+            add("confirm", "j2_overheat_confirm",
+                f"炸板率 ≥25% 或涨停家数跌破 {floor} 家，过热判断确认",
+                {"op": "any", "subs": [
+                    {"op": "gte", "path": "breadth.fail_rate", "value": 0.25},
+                    {"op": "lt", "path": "breadth.limit_up", "value": floor},
+                ]})
+            add("falsify", "j2_overheat_falsify",
+                f"炸板率 <25% 且涨停家数维持 ≥{floor} 家，过热判断证伪",
+                {"op": "all", "subs": [
+                    {"op": "lt", "path": "breadth.fail_rate", "value": 0.25},
+                    {"op": "gte", "path": "breadth.limit_up", "value": floor},
+                ]})
+        elif "退潮" in title:
+            # 证伪 / 确认各只留**一个**复合检查：verdict_of 的口径是
+            # “证伪点要过半、确认点要全部命中”。若把多条独立证据都铺成
+            # confirm 点，等于要求跌停同时 ≥40 与 ≥97、且中位数为负，只有
+            # 极端行情才能算“确认”，其余全部过期——这是 P-20261225-02 的实测。
+            # 这里把同一方向的证据收进一个 any/all 表达式，保持
+            # “任一缓解事实→证伪；跌停仍重且中位数仍负→确认”的可判读语义。
+            add("falsify", "j2_limit_down_calm",
+                f"跌停家数回落到 {max(1, ld // 2)} 家以下，或量能回到 1.0x 五日均值以上",
+                {"op": "any", "subs": [
+                    {"op": "lte", "path": "breadth.limit_down", "value": max(1, ld // 2)},
+                    {"op": "gte", "path": "liquidity.ratio", "value": 1.0},
+                ]})
+            floor = max(20, min(40, ld))
+            add("confirm", "j2_limit_down_heavy",
+                f"跌停家数仍 ≥{floor} 家且个股涨跌幅中位数为负",
+                {"op": "all", "subs": [
+                    {"op": "gte", "path": "breadth.limit_down", "value": floor},
+                    {"op": "lt", "path": "breadth.median", "value": 0.0},
+                ]})
+        else:
+            add("confirm", "j2_neutral_stay",
+                "上涨占比 35%~65% 且炸板率 <25%，情绪仍在中性区间",
+                {"op": "all", "subs": [
+                    {"op": "range", "path": "breadth.up_ratio", "min": 0.35, "max": 0.65},
+                    {"op": "lt", "path": "breadth.fail_rate", "value": 0.25},
+                ]})
+            add("falsify", "j2_neutral_break",
+                "上涨占比跌出 25%~70% 或炸板率 ≥25%，中性判断证伪",
+                {"op": "any", "subs": [
+                    {"op": "lte", "path": "breadth.up_ratio", "value": 0.25},
+                    {"op": "gte", "path": "breadth.up_ratio", "value": 0.70},
+                    {"op": "gte", "path": "breadth.fail_rate", "value": 0.25},
+                ]})
 
     elif seq == 3:
         # J3 流动性：量能倍数是唯一方向信号。
         # ⚠ 验证点必须与卡片标题同向：标题按 收缩/持平/扩张 分支生成，
         #   这里也要按同一分支生成，否则「持平」的卡配上「收缩才确认」→ 结论必然错。
-        if ratio <= 0.85:                                   # 收缩
+        # 盘中“累计/全天均”没有可比性时，卡片明确说“暂不作方向”——
+        # 此时不生成方向检查，绝不能用不可比 ratio 偷偷生成“收缩确认”。
+        if "待归一" in title or "暂不作方向" in title:
+            ratio_path = None
+        elif same_ratio is not None:
+            ratio = same_ratio
+            ratio_path = "liquidity.ratio_same_time"
+        else:
+            ratio_path = "liquidity.ratio"
+        if ratio_path is None:
+            pass
+        elif ratio <= 0.85:                                   # 收缩
             add("falsify", "j3_expand",
                 "量能放大到 1.15x 以上，收缩判断证伪",
-                {"op": "gte", "path": "liquidity.ratio", "value": 1.15})
+                {"op": "gte", "path": ratio_path, "value": 1.15})
             add("confirm", "j3_contract",
                 "量能维持 0.85x 以下，收缩得到确认",
-                {"op": "lte", "path": "liquidity.ratio", "value": 0.85})
+                {"op": "lte", "path": ratio_path, "value": 0.85})
         elif ratio >= 1.15:                                 # 扩张
             add("falsify", "j3_contract",
                 "量能回落到 0.85x 以下，扩张判断证伪",
-                {"op": "lte", "path": "liquidity.ratio", "value": 0.85})
+                {"op": "lte", "path": ratio_path, "value": 0.85})
             add("confirm", "j3_expand",
                 "量能维持 1.15x 以上，扩张得到确认",
-                {"op": "gte", "path": "liquidity.ratio", "value": 1.15})
+                {"op": "gte", "path": ratio_path, "value": 1.15})
         else:                                               # 持平
             add("falsify", "j3_breakout",
                 "量能跳出 0.85–1.15x 区间，持平判断证伪",
                 {"op": "any", "subs": [
-                    {"op": "lte", "path": "liquidity.ratio", "value": 0.85},
-                    {"op": "gte", "path": "liquidity.ratio", "value": 1.15},
+                    {"op": "lte", "path": ratio_path, "value": 0.85},
+                    {"op": "gte", "path": ratio_path, "value": 1.15},
                 ]})
             add("confirm", "j3_stay",
                 "量能维持在 0.85–1.15x 区间内，持平得到确认",
-                {"op": "range", "path": "liquidity.ratio", "min": 0.85, "max": 1.15})
+                {"op": "range", "path": ratio_path, "min": 0.85, "max": 1.15})
 
     elif seq == 4:
         # J4 大小盘风格：价差。
@@ -181,17 +274,19 @@ def _build_checks(card: dict, snap: dict) -> list[dict]:
         strong0 = (rot.get("strong") or [{}])[0]
         weak0 = (rot.get("weak") or [{}])[0]
         add("falsify", "j5_strong_flow_flip",
-            f"{strong0.get('name', '强势板块')} 板块主力转为净流出",
-            {"op": "lt", "path": "rotation.strong[0].main_net_yi", "value": 0.0})
-        add("falsify", "j5_weak_revive",
-            f"{weak0.get('name', '弱势板块')} 跌停家数回落至 0",
-            {"op": "lte", "path": "rotation.weak[0].limit_down", "value": 0})
+            f"{strong0.get('name', '强势板块')} 板块主力转为净流出，"
+            f"或 {weak0.get('name', '弱势板块')} 跌停家数回落至 0",
+            {"op": "any", "subs": [
+                {"op": "lt", "path": "rotation.strong[0].main_net_yi", "value": 0.0},
+                {"op": "lte", "path": "rotation.weak[0].limit_down", "value": 0},
+            ]})
         add("confirm", "j5_strong_still",
-            f"{strong0.get('name', '强势板块')} 涨停数仍占优",
-            {"op": "gt", "path": "rotation.strong[0].net_limit", "value": 0})
-        add("confirm", "j5_weak_still",
-            f"{weak0.get('name', '弱势板块')} 仍无涨停且跌停 ≥1",
-            {"op": "gte", "path": "rotation.weak[0].limit_down", "value": 1})
+            f"{strong0.get('name', '强势板块')} 涨停数仍占优，"
+            f"且 {weak0.get('name', '弱势板块')} 跌停 ≥1",
+            {"op": "all", "subs": [
+                {"op": "gt", "path": "rotation.strong[0].net_limit", "value": 0},
+                {"op": "gte", "path": "rotation.weak[0].limit_down", "value": 1},
+            ]})
 
     return checks
 

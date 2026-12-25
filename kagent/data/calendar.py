@@ -36,7 +36,7 @@ import os
 from datetime import date, datetime, timedelta
 from functools import lru_cache
 
-from kagent.paths import data_root
+from kagent.data._paths import data_root
 
 # ---------------------------------------------------------------- 法定休市日
 # 按国务院办公厅节假日安排整理（A 股：周末一律休市，另加下列工作日休市）。

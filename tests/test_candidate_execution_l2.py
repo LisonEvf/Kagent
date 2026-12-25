@@ -74,10 +74,12 @@ def _patch_attach(monkeypatch, alternatives: dict):
                         lambda **kw: {"kelly_inputs": {"chosen": "prior", "from_ledger": {}}})
 
 
-def _clear_guard_env(monkeypatch):
+def _relock_guard_env(monkeypatch):
+    """2026-12-26 起三个分配闸默认开启；测试研究观察态时显式设 0 关回。"""
     for name in ("KAGENT_ALLOC_AUTOMATION", "KAGENT_REGIME_TRUSTED",
-                 "KAGENT_SETUP_ALLOC_ENABLED", "KAGENT_IV_SCORE_ENABLED"):
-        monkeypatch.delenv(name, raising=False)
+                 "KAGENT_SETUP_ALLOC_ENABLED"):
+        monkeypatch.setenv(name, "0")
+    monkeypatch.delenv("KAGENT_IV_SCORE_ENABLED", raising=False)
 
 
 def _payload(as_of: str = "2099-01-02") -> dict:
@@ -129,9 +131,9 @@ def test_attach_strategy_does_not_add_setups_when_playbook_blocked(monkeypatch):
     assert pb["action"] in ("HOLD_ONLY", "NO_TRADE")
 
 
-def test_attach_strategy_default_guard_blocks_everything_without_explicit_switches(monkeypatch):
-    """W1：默认不读环境变量时，即使有可买 setup，也不生成计划/分配。"""
-    _clear_guard_env(monkeypatch)
+def test_attach_strategy_relocked_guard_blocks_everything(monkeypatch):
+    """显式关回 0（研究观察态）时，即使有可买 setup，也不生成计划/分配。"""
+    _relock_guard_env(monkeypatch)
     items = [_setup("300001", "甲", score=99)]
     _patch_attach(monkeypatch, _alternatives(items))
     out = live_api.attach_strategy(
@@ -153,7 +155,7 @@ def test_attach_strategy_skips_setup_kline_scan_when_not_allowed(monkeypatch):
     from kagent.memory import history as memory_history
     from kagent.strategy import ledger as signal_ledger
 
-    _clear_guard_env(monkeypatch)
+    _relock_guard_env(monkeypatch)
     seen: list[bool] = []
 
     def fake_alternatives(snap, svc, **kw):
@@ -182,7 +184,7 @@ def test_attach_strategy_skips_setup_kline_scan_when_not_allowed(monkeypatch):
 
 
 def test_attach_strategy_master_switches_on_but_setup_switch_off_keeps_setups_out(monkeypatch):
-    _clear_guard_env(monkeypatch)
+    _relock_guard_env(monkeypatch)
     monkeypatch.setenv("KAGENT_ALLOC_AUTOMATION", "1")
     monkeypatch.setenv("KAGENT_REGIME_TRUSTED", "1")
     items = [_setup("300001", "甲", score=99)]

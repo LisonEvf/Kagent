@@ -175,7 +175,9 @@ def valid_payload(cards, overrides: dict | None = None) -> str:
     for c in cards:
         items.append({
             "id": c["id"],
-            "title": f"主线抱团：芯片、数据中心",
+            # 叙述器只能改措辞/语气，不能把模板的方向改反。用同一份模板
+            # 方向词做标题，避免测试自己构造“所有卡都是抱团”的旧幻觉输入。
+            "title": c["title"][:40],
             "claim": "涨停 534 家、成交 20,173 亿元，科创50 +15.07%，判断挂起待验证。",
             "when_trigger": "09:45 科创50 放量 +15.07%，量能 1.36 倍。",
             "why": "① 涨停 534 家；② 成交 20,173 亿元；③ 科创50 +15.07%。",
@@ -272,8 +274,9 @@ def test_build_judgements_keeps_verdict_fields_when_llm_applied():
     assert cards[0]["rules"] == template[0]["rules"]
     assert cards[0]["falsify"] == template[0]["falsify"]
     assert cards[0]["metrics"] == template[0]["metrics"]
-    # 文本被替换
-    assert cards[0]["title"] == "主线抱团：芯片、数据中心"
+    # 文本被替换（但方向仍与模板一致，见 valid_payload）
+    assert cards[0]["title"] == template[0]["title"]
+    assert cards[0]["claim"].startswith("涨停 534 家")
 
 
 def test_build_judgements_falls_back_when_narrator_fails():

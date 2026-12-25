@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import sys
-import threading
 from types import SimpleNamespace
 
 import pytest
@@ -87,9 +86,7 @@ def test_cloud_app_hides_local_llm_override_routes():
     ("edition", "cloud", "local_llm"),
     [("local", False, True), ("cloud", True, False)],
 )
-def test_desktop_start_backend_passes_edition_boundary(
-    tmp_path, monkeypatch, edition, cloud, local_llm
-):
+def test_desktop_create_app_passes_edition_boundary(monkeypatch, tmp_path, edition, cloud, local_llm):
     from kagent import desktop
     from kagent.api import app as app_module
 
@@ -99,30 +96,43 @@ def test_desktop_start_backend_passes_edition_boundary(
         seen.update(kwargs)
         return object()
 
-    class FakeServer:
-        def __init__(self, config):
-            self.config = config
-
-        def run(self):
-            ready.set()
-
     monkeypatch.setattr(app_module, "create_app", fake_create_app)
-    monkeypatch.setitem(
-        sys.modules,
-        "uvicorn",
-        SimpleNamespace(Config=lambda app, **kw: SimpleNamespace(app=app, **kw), Server=FakeServer),
-    )
-    ready = threading.Event()
-    desktop.start_backend(0, ready, tmp_path / "desktop.log", edition=edition).join(5)
-    assert ready.is_set()
-    assert seen["serve_frontend"] is True
+    machine = "KAG-AAAA-BBBB-CCCC-DDDD"
+    applied = []
+    if cloud:
+        monkeypatch.setenv("KAGENT_LLM_SETTINGS", str(tmp_path / "llm.cloud.json"))
+        monkeypatch.setattr("kagent.machine_code.ensure_machine_code", lambda: machine)
+        monkeypatch.setattr(
+            "kagent.client_cloud.begin_session",
+            lambda remote, code: SimpleNamespace(gateway_url=remote, machine_code=code),
+        )
+        monkeypatch.setattr(
+            "kagent.client_cloud.apply_session_llm_settings",
+            lambda session: applied.append(session),
+        )
+
+    app, code = desktop.create_desktop_app(edition, "https://cloud.example" if cloud else None)
+    assert app is not None
+    assert seen["serve_frontend"] is False
     assert seen["client_cloud"] is cloud
     assert seen["local_llm"] is local_llm
+    assert code == (machine if cloud else None)
+    assert bool(applied) is cloud
+
+
+def test_desktop_cloud_requires_remote_url():
+    """cloud 版没给地址时要在起窗口前给出明确错误：exitCode=3（对齐旧桌面）。"""
+    from kagent import desktop
+
+    with pytest.raises(desktop.DesktopStartError) as exc:
+        desktop.create_desktop_app("cloud", None)
+    assert exc.value.exit_code == 3
+    assert "--remote-url" in str(exc.value)
 
 
 def test_frozen_desktop_finds_bundled_tdxview_warehouse(tmp_path, monkeypatch):
     """local 版不连后端：必须能在 _internal（PyInstaller bundle）下找到 canonical 仓库。"""
-    from kagent.data import tdxview_bridge
+    from kagent.data import catalog as catalog
 
     bundle = tmp_path / "bundle"
     expected = bundle / "data" / "warehouse" / "2026_12_parquet"
@@ -130,7 +140,7 @@ def test_frozen_desktop_finds_bundled_tdxview_warehouse(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "_MEIPASS", str(bundle), raising=False)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
-    monkeypatch.setattr(tdxview_bridge, "repo_root", lambda: tmp_path / "source")
+    monkeypatch.setattr(catalog, "repo_root", lambda: tmp_path / "source")
     for name in ("KAGENT_TDXVIEW_WAREHOUSE", "TDXVIEW_WAREHOUSE_ROOT"):
         monkeypatch.delenv(name, raising=False)
-    assert tdxview_bridge.warehouse_root() == expected
+    assert catalog.warehouse_root() == expected

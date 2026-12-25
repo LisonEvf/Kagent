@@ -192,6 +192,30 @@ async def test_sse_event_format() -> None:
     assert payload["text"] == "hi"
 
 
+async def test_sse_replay_then_publish_does_not_drop_event() -> None:
+    """先回放旧事件、再在消费旧事件期间发布的新事件不能丢（订阅先于回放）。"""
+    bus = EventBus()
+    await bus.publish({"agent_id": "T", "event_id": "old", "text": "old"})
+    gen = sse_stream(bus, heartbeat_timeout=2)
+    first = await asyncio.wait_for(gen.__anext__(), timeout=1)
+    assert "old" in first
+    await bus.publish({"agent_id": "T", "event_id": "new", "text": "new"})
+    nxt = await asyncio.wait_for(gen.__anext__(), timeout=1)
+    assert json.loads(nxt.split("data: ", 1)[1])["event_id"] == "new"
+    await gen.aclose()
+
+
+def test_event_bus_resume_uses_id_lookup_not_lexicographic_order() -> None:
+    snapshot = [
+        {"event_id": "z-event"},
+        {"event_id": "a-event"},
+        {"event_id": "m-event"},
+    ]
+    assert EventBus.events_after(snapshot, "a-event") == [{"event_id": "m-event"}]
+    # 未知 id（历史被截断）重放全部，不靠字符串大小猜位置。
+    assert EventBus.events_after(snapshot, "not-found") == snapshot
+
+
 def test_sse_endpoint_returns_streaming(deps) -> None:
     """/sse 端点返回 StreamingResponse（media_type=text/event-stream）。
 

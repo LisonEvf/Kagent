@@ -64,7 +64,8 @@ def test_limit_up_small_deviation_is_miss():
 def test_limit_up_big_jump_is_market_changed():
     r = rs.judge_limit_up(100, 180)          # +80% ≥ 60%
     assert r.verdict == "changed"
-    assert "市场变了" in r.note
+    assert "大幅偏离" in r.note
+    assert "外部驱动未核验" in r.note
 
 
 def test_limit_up_collapse_is_changed():
@@ -107,13 +108,14 @@ def test_all_extend_is_hit():
     assert "复盘成立" in s.summary
 
 
-def test_market_changed_is_not_counted_as_wrong():
-    """市场换挡（宽度剧变）≠ 复盘错。"""
+def test_market_changed_is_not_excused_by_magnitude_alone():
+    """仅凭幅度大不能免责：changed 保留为待核因，而非“复盘没错”。"""
     s = rs.settle_day("2026-12-07", expected(limit_up=45, up_ratio=0.38),
                       actual(limit_up=91, up_ratio=0.92))
     assert s.verdict == "changed"
     assert s.verdict != "miss"
-    assert "复盘本身没错" in s.summary
+    assert "外部驱动未核验" in s.summary
+    assert "复盘没错" in s.summary      # 明确写“不能据此说复盘没错”
 
 
 def test_judgement_error_is_miss():
@@ -147,8 +149,8 @@ def test_resettle_keeps_latest():
 # ---------------------------------------------------------------- 统计
 
 
-def test_accuracy_excludes_market_changes():
-    """严格命中率 = hit/(hit+partly+miss)；换挡单列，不计入分母。"""
+def test_accuracy_counts_changed_in_denominator():
+    """严格命中率包含 changed：未核外因的大幅偏离不能从分母消失。"""
     rs.settle_day("2026-12-01", expected(), actual())
     rs.settle_day("2026-12-02", expected(structure="混沌"), actual())
     rs.settle_day("2026-12-03", expected(limit_up=10, up_ratio=0.2),
@@ -157,7 +159,8 @@ def test_accuracy_excludes_market_changes():
     assert st["hit"] == 1
     assert st["miss"] == 1
     assert st["changed"] == 1
-    assert st["accuracy"] == pytest.approx(0.5)
+    assert st["resolved"] == 3
+    assert st["accuracy"] == pytest.approx(1 / 3, abs=1e-4)
 
 
 def test_accuracy_counts_partly_in_denominator():
@@ -171,8 +174,8 @@ def test_accuracy_counts_partly_in_denominator():
     st = rs.stats()
     assert st["hit"] == 1 and st["partly"] == 1 and st["miss"] == 1
     assert st["changed"] == 1
-    assert st["resolved"] == 3
-    assert st["accuracy"] == pytest.approx(1 / 3, abs=1e-4)
+    assert st["resolved"] == 4
+    assert st["accuracy"] == pytest.approx(1 / 4, abs=1e-4)
     assert "changed" in st["accuracy_basis"]
 
 

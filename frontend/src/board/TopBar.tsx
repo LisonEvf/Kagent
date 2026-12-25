@@ -38,6 +38,23 @@ const PHASE_LABEL: Record<string, string> = {
   CLOSE_JOURNAL: '收盘日志',
 }
 
+/** 精确时段标签；工作台 phase 仍用于决定渲染哪个页面组件。 */
+const SEGMENT_LABEL: Record<string, string> = {
+  PREMARKET: '盘前',
+  CALL_AUCTION: '集合竞价',
+  PREOPEN_WAIT: '等开盘',
+  OPENING: '开盘验证',
+  MORNING: '上午盘中',
+  LUNCH: '午间休市',
+  PM_REOPEN: '午后重开',
+  AFTERNOON: '下午盘中',
+  TAIL: '尾盘',
+  CLOSE_AUCTION: '收盘竞价',
+  POST_CLOSE: '收盘确认',
+  REVIEW_PLAN: '复盘与预案',
+  CLOSED: '盘后',
+}
+
 const TONE_LABEL: Record<string, string> = { ATTACK: '攻', DEFEND: '守', OBSERVE: '观' }
 
 export function TopBar({
@@ -50,7 +67,6 @@ export function TopBar({
   onOpenFollowWatch,
   more,
   desktop = false,
-  barRef,
 }: {
   data: Bootstrap
   onRefresh: () => void
@@ -67,8 +83,6 @@ export function TopBar({
    * 浏览器里恒为 false → 一个按钮都不渲染，开发体验不变。
    */
   desktop?: boolean
-  /** 顶栏 DOM 节点：拖动 / 双击最大化逻辑挂在它上面（见 useWindowDrag） */
-  barRef?: React.RefObject<HTMLElement>
 }) {
   const pulse = useStore((s) => s.pulse)
   const tick = useStore((s) => s.tick)
@@ -84,18 +98,15 @@ export function TopBar({
   // 两市成交只在这一处出现（观察池不再重复）：放量=红(强)、缩量=绿(弱)、平量=灰。
   const liqTone = liquidityTone(liq?.state, liq?.ratio)
   const weekend = [0, 6].includes(now.getDay())
-  const phaseLabel = phase.note.includes('午间休市')
+  const phaseLabel = phase.segment && SEGMENT_LABEL[phase.segment]
+    ? SEGMENT_LABEL[phase.segment]
+    : phase.note.includes('午间休市')
     ? '午间休市'
     : phase.name === 'IDLE'
       ? (weekend ? '周末' : '盘后')
       : PHASE_LABEL[phase.name] ?? phase.name
-  const sourceLabel = meta.quality === 'degraded' ? '降级缓存' : meta.source
-  // 宽屏显示完整来源；中等宽度只显示产品名 + 版本，完整来源留在 title 里。
-  const sourceShort = meta.quality === 'degraded' ? '降级缓存' : meta.source.split(/[（(]/)[0].trim()
-  
-
   return (
-    <header className="topline" ref={barRef}>
+    <header className="topline">
       <h1 className="brand" aria-label="Kagent 复盘与验证工作台">KAGENT</h1>
 
       <span className="chip3" data-topchip="phase" title={`${phase.note} · 下一节点 ${phase.next_check}`}>
@@ -135,14 +146,16 @@ export function TopBar({
         ● 风控 <b>{risk.tone}</b>
       </span>
 
-      <span
-        className={`chip3 srcchip ${meta.quality === 'degraded' ? 'warn' : ''}`}
-        data-topchip="source"
-        title={`来源 ${meta.source} · 采集 ${meta.collected_at} · 每 ${meta.ttl_s}s 刷新`}
-      >
-        ● <span className="src-full">{sourceLabel}</span><span className="src-short">{sourceShort}</span>
-        {pulse?.lunch_break ? '（午休）' : ''}
-      </span>
+      {/* 正常数据源不在顶栏常驻（原来是「opentdx 0.2.4」）；只保留降级告警。 */}
+      {meta.quality === 'degraded' && (
+        <span
+          className="chip3 srcchip warn"
+          data-topchip="source"
+          title={`降级缓存 · 来源 ${meta.source} · 采集 ${meta.collected_at} · 每 ${meta.ttl_s}s 刷新`}
+        >
+          ● 降级缓存
+        </span>
+      )}
 
       {pulse?.faults && pulse.faults.status === 'amber' && (
         <span className="chip3 warn" data-topchip="faults" title={pulse.faults.loud.map((f) => `${f.scope} × ${f.count}`).join('\n')}>
@@ -202,7 +215,7 @@ export function TopBar({
       </button>
 
       {/* 无边框窗口：最小化 / 最大化 / 关闭。浏览器里 desktop=false，不渲染。 */}
-      {desktop && <WindowControls barRef={barRef ?? { current: null }} />}
+      {desktop && <WindowControls />}
     </header>
   )
 }

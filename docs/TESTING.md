@@ -122,17 +122,20 @@ python scripts/verify_e2e.py
 Windows 上不加会**间歇性** `0xC0000005` 进程崩溃（Pytest faulthandler 交互），
 与测试断言无关。这是环境问题，但会让「全绿」结论失真，所以**固定加上**。
 
-## 五、当前基线（2026-12-14）
+## 五、当前基线（2026-12-25）
 
 ```
-1921 passed, 2 deselected（1 live + 1 slow）    ~53s
+2682 collected / 11 deselected（9 slow 真实回放 + 1 live + 1 slow）→ 2671 selected
 ```
 
-收集总数 1923。`--co` 可自查：
+2026-12-25 深夜全量：2658 passed / 12 failed / 1 skipped（17:41）；12 条失败已在
+`DECISIONS.md` D16-18 修复并定向重跑 71 passed，尚未再跑一次全量。
+
+`--co` 可自查：
 
 ```powershell
-python -m pytest --co -q -p no:faulthandler                    # 1921/1923
-python -m pytest -m "live or slow or integration" --co -q      # 2/1923
+python -m pytest --co -q -p no:faulthandler                    # 2671 selected / 2682 collected
+python -m pytest -m "live or slow or integration" --co -q      # 11 deselected
 ```
 
 改动后请对照这个数字。**总数下降**要说明原因（删了什么、为什么），

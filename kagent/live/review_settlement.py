@@ -14,19 +14,18 @@
 
 1. 取前一日复盘给出的**可检验命题**（结构判定、涨停家数、上涨占比、成交额、主线）；
 2. 取**次日实际**（同为收盘口径，日 K / 当日快照）；
-3. 逐条比对，判定 ``hit``（复盘对）/ ``miss``（复盘错）/ ``changed``（市场变了）。
+3. 逐条比对，判定 ``hit``（延续）/ ``miss``（未延续）/ ``changed``（幅度达换挡级）。
 
-## 三种结案，含义完全不同
+## 三种结案，但 ``changed`` 不是免责
 
 | 结论 | 含义 | 该怎么处理 |
 |---|---|---|
 | ``hit`` | 复盘说 X，市场走成 X | 复盘有效，下次继续用这套推理 |
 | ``miss`` | 复盘说 X，市场没走成 X **且没有可解释的外部变化** | **复盘错了**，要归因改进 |
-| ``changed`` | 复盘说 X，市场走成 Y，**且 Y 有明确驱动**（结构换挡/量能剧变/主线换人） | **市场变了**，不是复盘错——复盘在当时的证据下是对的 |
+| ``changed`` | 复盘说 X，市场走成 Y，且幅度达到换挡级别（**外部驱动未核验**） | 不计命中，不因幅度免责；留待核因 |
 
-这三者的区分是这个模块存在的全部理由：把 ``miss`` 当 ``changed`` 会让系统
-永远不改进（每次错都归咎于市场），把 ``changed`` 当 ``miss`` 会让系统
-在正常变化时过度修正权重。
+``changed`` 仍单列，方便看“是不是市场换挡”；但准确率分母包含它，
+且必须存在外部驱动证据才有可能改判为免责。仅凭幅度大只能叫“大幅偏离”。
 
 ## 收盘后必须跑，过期必须补
 
@@ -65,7 +64,7 @@ TOL_AMOUNT = 0.30          # 成交额相对变化 ≤30% 视为延续
 # 用 ``<=`` 会让边界值被判成"延续"——而边界本来就是最可疑的一档，
 # 该往严格一侧靠（宁可判偏差，也不要放过一个擦边的判断）。
 
-# "市场变了"的认定：次日出现这些量级的跳变，说明驱动变了而不是复盘错
+# 换挡级偏离：仅代表幅度大，**不等于**已验证市场变了或复盘没错
 BIG_LIMIT_UP = 0.60        # 涨停家数变化 ≥60%
 BIG_UP_RATIO = 25.0        # 上涨占比 ±25pct
 BIG_AMOUNT = 0.60          # 成交额变化 ≥60%
@@ -186,8 +185,8 @@ def judge_limit_up(expected: float | None, actual: float | None) -> DimResult:
         d.note = f"延续（{rel:+.0%}）"
     elif abs(rel) >= BIG_LIMIT_UP:
         d.verdict = "changed"
-        d.note = (f"市场变了：涨停家数{'激增' if rel > 0 else '骤减'} {abs(rel):.0%}，"
-                  "这是情绪换挡，不是复盘判错")
+        d.note = (f"大幅偏离：涨停家数{'激增' if rel > 0 else '骤减'} {abs(rel):.0%}，"
+                  "属换挡级波动；外部驱动未核验，不能据此判为“复盘没错”")
     else:
         d.verdict = "miss"
         # 复盘若预期"延续"而实际偏了，但没到换挡量级 → 复盘的判断偏了
@@ -208,8 +207,8 @@ def judge_up_ratio(expected: float | None, actual: float | None) -> DimResult:
         d.note = f"延续（{delta:+.1f}pct）"
     elif abs(delta) >= BIG_UP_RATIO:
         d.verdict = "changed"
-        d.note = (f"市场变了：上涨占比{'扩张' if delta > 0 else '萎缩'} "
-                  f"{abs(delta):.0f}pct，宽度换挡")
+        d.note = (f"大幅偏离：上涨占比{'扩张' if delta > 0 else '萎缩'} "
+                  f"{abs(delta):.0f}pct，属换挡级波动；外部驱动未核验")
     else:
         d.verdict = "miss"
         d.note = f"复盘偏差 {delta:+.1f}pct（属复盘判断偏了）"
@@ -228,8 +227,8 @@ def judge_amount(expected: float | None, actual: float | None) -> DimResult:
         d.note = f"延续（{rel:+.0%}）"
     elif abs(rel) >= BIG_AMOUNT:
         d.verdict = "changed"
-        d.note = (f"市场变了：{'放量' if rel > 0 else '缩量'} {abs(rel):.0%}，"
-                  "资金面换挡")
+        d.note = (f"大幅偏离：{'放量' if rel > 0 else '缩量'} {abs(rel):.0%}，"
+                  "属换挡级波动；外部驱动未核验")
     else:
         d.verdict = "miss"
         d.note = f"复盘偏差 {rel:+.0%}（属复盘判断偏了）"
@@ -285,14 +284,15 @@ def settle_day(
         s.summary = f"复盘成立：{hits} 个维度次日得到延续"
     elif misses == 0 and changes > 0:
         s.verdict = "changed"
-        s.summary = (f"市场变了（{changes} 个维度换挡），"
-                     f"其余 {hits} 个延续——复盘本身没错，是环境换了")
+        s.summary = (f"大幅偏离（{changes} 个维度换挡、{hits} 个延续）；"
+                     "外部驱动未核验——不能据此说“复盘没错”，但也不直接判成判断错")
     elif misses > 0 and changes == 0:
         s.verdict = "miss"
         s.summary = f"复盘错了：{misses} 个维度次日未延续，且无换挡级变化"
     else:
         s.verdict = "partly"
-        s.summary = (f"部分偏差：{misses} 个维度判断偏了，{changes} 个维度属市场换挡")
+        s.summary = (f"部分偏差：{misses} 个维度判断偏了，{changes} 个维度大幅偏离"
+                     "（外部驱动未核验）")
 
     _append(s.to_dict())
     return s
@@ -388,14 +388,14 @@ def stats(*, only_days: set[str] | None = None) -> dict[str, Any]:
             slot = by_dim.setdefault(dim, {})
             slot[vd] = slot.get(vd, 0) + 1
 
-    settled = sum(by_verdict.get(k, 0) for k in ("hit", "miss", "partly"))
-    # "严格命中" = hit / (hit + partly + miss)。partly 是"对了一部分"的
-    # 已判定结果，不能从分母里踢掉——那会把 2/10 做成 2/7=28.6%；
-    # changed 单列，不当作判断错（但也不能悄悄从总天数里消失）。
+    settled = sum(by_verdict.get(k, 0) for k in ("hit", "miss", "partly", "changed"))
+    # 严格命中把所有已结算日都放进分母。changed 是由“幅度够大”机械判定的，
+    # 没有核验外部驱动，不能把它当免责项从准确率里删掉。它仍单列，方便审计。
     hits = by_verdict.get("hit", 0)
     misses = by_verdict.get("miss", 0)
     partly = by_verdict.get("partly", 0)
-    resolved = hits + partly + misses
+    changed = by_verdict.get("changed", 0)
+    resolved = hits + partly + misses + changed
     acc = (hits / resolved) if resolved else None
     return {
         "total": len(rows),
@@ -405,9 +405,9 @@ def stats(*, only_days: set[str] | None = None) -> dict[str, Any]:
         "hit": hits,
         "miss": misses,
         "partly": partly,
-        "changed": by_verdict.get("changed", 0),
+        "changed": changed,
         "resolved": resolved,
-        "accuracy_basis": "hit / (hit + partly + miss)，changed 不计入；严格命中",
+        "accuracy_basis": "hit / (hit + partly + miss + changed)；changed 未核外因，不算命中",
         "sample_basis": ("only_usable_days" if only_days is not None else "all_latest_settlements"),
         "accuracy": round(acc, 4) if acc is not None else None,
     }

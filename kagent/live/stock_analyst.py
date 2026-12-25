@@ -516,6 +516,39 @@ def validate_payload(payload: dict[str, Any], allowed: set[str],
     return clean, errs
 
 
+def enforce_advisory_boundary(clean: dict[str, Any]) -> dict[str, Any]:
+    """把 LLM 结论收成**只可读的研究意见**，不授予开仓/加仓或定仓位的权力。
+
+    - ``buy``（未持仓开仓、持仓加仓）一律降为 ``watch``；真正的开仓/加仓
+      只能由规则 playbook + RiskAgent R1–R10 生成。
+    - ``plan.kelly_pct`` 清空。模型给的 p_bull 未校准，不能用来算半凯利；
+      旧记录里遗留的仓位数字继续保留在原始 JSONL，但新分析不再产生。
+    - 规则化的目标/止损价位仍可保留，方便人工研究；它们不是成交指令。
+    """
+    out = dict(clean)
+    action = str(out.get("action") or "watch")
+    notes = list(out.get("plan_notes") or [])
+    if action == "buy":
+        out["action"] = "watch"
+        notes.append(
+            "LLM 的 buy/加仓建议已硬降级为 watch：开仓/加仓只能由规则 playbook "
+            "与 RiskAgent R1–R10 决定")
+    plan = dict(out.get("plan") or {})
+    try:
+        k = float(plan.get("kelly_pct") or 0.0)
+    except (TypeError, ValueError):
+        k = 0.0
+    if k > 0:
+        notes.append(
+            f"LLM 自报仓位 {k:.1f}% 已清空：p_bull 未校准，不能当凯利概率；"
+            "仓位只由规则上限决定")
+    plan["kelly_pct"] = 0.0
+    out["plan"] = plan
+    if notes:
+        out["plan_notes"] = notes
+    return out
+
+
 # ---------------------------------------------------------------- 分析器
 
 
@@ -826,6 +859,8 @@ class StockAnalyst:
                                                    facts_lines=facts.lines,
                                                    ctx=facts.holding_ctx)
                     if not errs:
+                        # 校验通过后立刻执行权责边界：LLM 不能开仓/加仓、不能定仓位。
+                        clean = enforce_advisory_boundary(clean)
                         last_errs = []              # 清掉上一轮的残留，避免外层误判为"失败"
                         break                       # 通过
                     last_errs = errs

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from typing import Any, AsyncIterator
 from uuid import uuid4
 
@@ -20,10 +21,13 @@ class EventBus:
     - ``get_events()``：历史事件（供测试/回放）。
     """
 
+    MAX_HISTORY = 2000
+
     def __init__(self) -> None:
         self._subscribers: list[asyncio.Queue[Any]] = []
-        self._events: list[dict] = []
+        self._events: deque[dict] = deque(maxlen=self.MAX_HISTORY)
         self._seen: set[str] = set()  # event_id 去重
+        self._seen_order: deque[str] = deque()
 
     async def publish(self, event: dict) -> str:
         """广播事件；同一 ``event_id`` 只推一次（plan §5.5 stream id 去重）。"""
@@ -31,6 +35,9 @@ class EventBus:
         if eid in self._seen:
             return eid
         self._seen.add(eid)
+        self._seen_order.append(eid)
+        while len(self._seen_order) > self.MAX_HISTORY:
+            self._seen.discard(self._seen_order.popleft())
         event = {**event, "event_id": eid}
         self._events.append(event)
         for q in list(self._subscribers):
@@ -58,6 +65,22 @@ class EventBus:
     def get_events(self) -> list[dict]:
         """历史事件快照（顺序即发布顺序）。"""
         return list(self._events)
+
+    def snapshot_and_subscribe(self) -> tuple[list[dict], asyncio.Queue[dict]]:
+        """同步完成「取历史快照 + 注册队列」；中间不 await，不会漏事件。"""
+        q: asyncio.Queue[dict] = asyncio.Queue()
+        self._subscribers.append(q)
+        return list(self._events), q
+
+    @staticmethod
+    def events_after(snapshot: list[dict], last_event_id: str | None) -> list[dict]:
+        """按 id 定位续传位置；未知 id 重放全部（至少一次），不做字典序猜测。"""
+        if not last_event_id:
+            return list(snapshot)
+        for i in range(len(snapshot) - 1, -1, -1):
+            if snapshot[i].get("event_id") == last_event_id:
+                return snapshot[i + 1:]
+        return list(snapshot)
 
     def dedup_count(self) -> int:
         """去重计数（同一 event_id 多次 publish 仍计 1）。"""

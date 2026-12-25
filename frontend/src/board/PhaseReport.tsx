@@ -25,6 +25,7 @@ import { SetupCandidates } from './SetupCandidates'
 import { RECIPES, type PhaseKey } from './usePhaseRecipe'
 import { useFocus } from './useFocus'
 import { WatchCard, kindsLabel, isPullbackWaiting } from '../components/WatchCard'
+import { FocusChartDeck } from './FocusChartDeck'
 import { SlotConclusionCard } from './SlotConclusion'
 import {
   getOversoldRebound,
@@ -34,18 +35,25 @@ import {
 
 /** 回看节点 id → 时段标签（与 watch_archive 的时段一致） */
 const REVIEW_LABEL: Record<string, string> = {
-  premarket: '盘前归因', auction: '竞价验证', open30: '开盘 30 分钟',
-  intraday: '盘中监控', t_window: '尾盘', close: '收盘复盘',
+  premarket: '盘前归因', auction: '竞价验证', preopen: '等开盘',
+  open30: '开盘 30 分钟', intraday: '盘中监控', lunch: '午间休市',
+  afternoon: '午后重开', t_window: '尾盘', close_auction: '收盘竞价',
+  close: '收盘复盘', plan: '三档预案',
 }
 
 /** 回看时各时段的一句话目的（不拿 close 的 goal 去套盘前） */
 const REVIEW_GOAL: Record<string, string> = {
   premarket: '盘前定调：看隔夜消息与竞价前的预案',
   auction: '竞价验证：决定今天开不开仓、开多大',
+  preopen: '开盘价已形成：检查停复牌与计划，等待 09:30 连续竞价',
   open30: '开盘 30 分钟：验证抱团是否延续，决定加仓还是撤退',
   intraday: '盘中监控：盯风格切换与持仓止损',
+  lunch: '午间休市：冻结上午结果，不调 LLM、不开新方向',
+  afternoon: '午后重开：先等 2–3 个稳定快照，再恢复判断',
   t_window: '尾盘收尾：决定留不留过夜',
+  close_auction: '收盘集合竞价：14:57–15:00，不是连续竞价',
   close: '收盘复盘：复盘今天，改进明天',
+  plan: '三档预案：超预期 / 符合预期 / 低于预期，各带证伪条件',
 }
 
 /** phase → action.windows 的 id（offhours 归到 close） */
@@ -386,8 +394,8 @@ export function PhaseReport({ data, phase }: { data: Bootstrap; phase: PhaseKey 
       {!reviewKey && data.focus && (
         <div className="phrep-targets wa-focus" aria-label="聚焦关注">
           <h5>
-            聚焦关注
-            <span className="faint">封死涨停不进聚焦 · 只看加速上涨 / 题材线引领</span>
+            聚焦关注 · 盘中实时分时
+            <span className="faint">封死涨停不进聚焦 · 只看加速上涨 / 题材线引领 · 20s 自动刷新</span>
           </h5>
           <div className="wa-focus-note faint">
             观察名单 {data.focus.summary?.n_scanned ?? 0} 只 · 封死涨停剔除{' '}
@@ -397,21 +405,7 @@ export function PhaseReport({ data, phase }: { data: Bootstrap; phase: PhaseKey 
           {(data.focus.items?.length ?? 0) === 0 ? (
             <div className="cmp-empty">此刻没有满足「加速上涨 / 题材线引领」的观察标的。</div>
           ) : (
-            <div className="wcards">
-              {data.focus.items.map((f) => (
-                <WatchCard
-                  key={f.code}
-                  code={f.code}
-                  name={f.name}
-                  chg={f.chg}
-                  why={f.why}
-                  focus
-                  focusSignals={f.signals}
-                  score={f.score}
-                  onClick={() => useFocus.getState().openStock(f.code, f.name)}
-                />
-              ))}
-            </div>
+            <FocusChartDeck items={data.focus.items} />
           )}
           <div className="faint wa-focus-note">{data.focus.note}</div>
         </div>

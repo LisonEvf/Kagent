@@ -8,8 +8,16 @@
 - ``KAGENT_IV_SCORE_ENABLED``：是否允许未验证的区间证据给 setup score 加分；
 - ``KAGENT_STRENGTH_SHADOW``：是否记录新算法的影子结果。
 
-默认一律是**保守值**：未验证来源默认不自动分配。需要恢复时由人显式打开，
-而不是靠某次代码合并把默认值悄悄翻回去。每次读取环境变量，便于热更新与测试隔离。
+默认值（2026-12-26 用户明确要求解除默认关闭的闸）：
+
+- 三个**分配闸**（``ALLOC_AUTOMATION`` / ``REGIME_TRUSTED`` / ``SETUP_ALLOC``）
+  默认 **True**——否则「主动发现可买入机会」会被总闸收起为「研究观察」；
+- ``KAGENT_IV_SCORE_ENABLED`` 仍是 **False**：它给 setup score 加分，属于证据
+  口径开关，不是分配闸，未过样本外验证前不打开；
+- ``KAGENT_STRENGTH_SHADOW`` 默认 True：只记录、不改动作。
+
+回到「研究观察」态只需把任一总闸显式设 0（如 ``KAGENT_ALLOC_AUTOMATION=0``）。
+每次读取环境变量，便于热更新与测试隔离。仍然不接券商、不产生真实订单。
 """
 
 from __future__ import annotations
@@ -26,18 +34,27 @@ def _flag(name: str, default: bool) -> bool:
 
 
 def allocation_automation_enabled() -> bool:
-    """默认 False：不自动生成新仓/纸面买入，仍允许读研究计划与持仓风险。"""
-    return _flag("KAGENT_ALLOC_AUTOMATION", False)
+    """默认 True（2026-12-26 解除闸门）：允许自动生成新仓/纸面分配。
+
+    设 ``KAGENT_ALLOC_AUTOMATION=0`` 可回到研究观察态（只读计划与持仓风险）。
+    """
+    return _flag("KAGENT_ALLOC_AUTOMATION", True)
 
 
 def regime_trusted() -> bool:
-    """默认 False：W2 口径验证完成前，live regime 不作为自动分配依据。"""
-    return _flag("KAGENT_REGIME_TRUSTED", False)
+    """默认 True（2026-12-26 解除闸门）：live regime 参与自动分配判定。
+
+    设 ``KAGENT_REGIME_TRUSTED=0`` 可让 regime 不再作为分配依据。
+    """
+    return _flag("KAGENT_REGIME_TRUSTED", True)
 
 
 def setup_alloc_enabled() -> bool:
-    """默认 False：入场模板（Setup.score 已被 H-007 拒绝）不进 auto 分配。"""
-    return _flag("KAGENT_SETUP_ALLOC_ENABLED", False)
+    """默认 True（2026-12-26 解除闸门）：入场模板候选可进 plans/allocations。
+
+    设 ``KAGENT_SETUP_ALLOC_ENABLED=0`` 可只保留观察、不让模板进分配。
+    """
+    return _flag("KAGENT_SETUP_ALLOC_ENABLED", True)
 
 
 def iv_score_enabled() -> bool:

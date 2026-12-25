@@ -302,14 +302,14 @@ class ScannerBackend:
 
     def _load_history(self, hday: str, *, exclude_today: bool = True) -> dict:
         """读近 N 个交易日分时（2026-12-24 起走 intraday_store → tdxview DataService）。"""
-        from kagent.data import intraday_store
+        from kagent.data import api as market_data
 
         # 铁律 B2：只用 hday 之前的数据（available_days(before=...) 严格小于）。
-        days = intraday_store.available_days(before=hday)[-self.history_days:]
+        days = market_data.available_days(before=hday)[-self.history_days:]
         out = {}
         for d in days:
             try:
-                rows = intraday_store.load_day_rows(d) or []
+                rows = market_data.load_day_rows(d) or []
             except Exception as exc:  # noqa: BLE001
                 from kagent.runtime import faults as _faults
                 _faults.record('silent.scanner_core.iv_backend:323', exc, kind="degraded")

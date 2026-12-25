@@ -136,9 +136,9 @@ def main() -> None:
     source = args.source
     if source == "auto":
         try:
-            from kagent.data import tdxview_bridge
+            from kagent.data import catalog as catalog
 
-            source = "tdxview" if tdxview_bridge.available() else "opentdx"
+            source = "tdxview" if catalog.available() else "opentdx"
         except Exception:  # noqa: BLE001 - 仓库缺失时照旧走 opentdx
             source = "opentdx"
     if source == "tdxview":

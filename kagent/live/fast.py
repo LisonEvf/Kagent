@@ -124,9 +124,10 @@ class FastTicker:
     def _build(self) -> dict:
         if self._client is None:
             # 2026-12-24：快层也走会话池；不再独占/争抢慢层同一条 socket。
-            from kagent.data.gateway import make_session_pool
+            from kagent.config import settings
+            from kagent.data import api as market_data
 
-            self._client = make_session_pool()
+            self._client = market_data.make_session_pool(size=settings.opentdx_pool_size)
             try:  # 首连握手：第一次请求可能被丢
                 self._client.stock_symbol_info(MARKET.SH, "000001")
             except Exception as exc:  # noqa: BLE001

@@ -1,4 +1,9 @@
-"""W1：未经验证的方法不得自动进入新仓/模拟买入。"""
+"""W1 方法闸门：2026-12-26 用户要求解除默认关闭的分配闸后，仍验证闸门本身可关。
+
+- 三个分配闸默认开启（不再默认 NO_TRADE）；
+- 显式设 0 仍可回到研究观察态，原「收起新仓/纸面买入」逻辑保留；
+- 证据加分开关 ``KAGENT_IV_SCORE_ENABLED`` 仍默认关闭。
+"""
 
 from __future__ import annotations
 
@@ -31,21 +36,33 @@ def _pb() -> dict:
     }
 
 
-def test_default_switches_are_safe(monkeypatch):
+def test_default_switches_are_open_after_owner_release(monkeypatch):
+    """2026-12-26 用户明确解除默认关闭的分配闸；证据加分开关仍保持关闭。"""
     _clear(monkeypatch)
     s = ms.snapshot()
     assert s == {
-        "allocation_automation": False,
-        "regime_trusted": False,
-        "setup_alloc": False,
+        "allocation_automation": True,
+        "regime_trusted": True,
+        "setup_alloc": True,
         "iv_score": False,
         "shadow": True,
     }
+    assert ms.automation_allowed() is True
+
+
+def test_explicit_zero_relocks(monkeypatch):
+    """显式设 0 仍可回到研究观察态（安全边界没有被删掉）。"""
+    _clear(monkeypatch)
+    monkeypatch.setenv("KAGENT_ALLOC_AUTOMATION", "0")
     assert ms.automation_allowed() is False
+    assert ms.apply_playbook_guard(_pb())["method_guard"]["active"] is True
 
 
 def test_guard_collapses_automatic_allocation_but_keeps_research_fields(monkeypatch):
     _clear(monkeypatch)
+    monkeypatch.setenv("KAGENT_ALLOC_AUTOMATION", "0")
+    monkeypatch.setenv("KAGENT_REGIME_TRUSTED", "0")
+    monkeypatch.setenv("KAGENT_SETUP_ALLOC_ENABLED", "0")
     pb = _pb()
     out = ms.apply_playbook_guard(pb)
     assert out["action"] == "NO_TRADE"
@@ -65,11 +82,12 @@ def test_guard_collapses_automatic_allocation_but_keeps_research_fields(monkeypa
 
 def test_guard_is_active_if_either_master_switch_is_off(monkeypatch):
     _clear(monkeypatch)
-    monkeypatch.setenv("KAGENT_ALLOC_AUTOMATION", "1")
+    # 默认已开启：显式关掉其中一个总闸仍必须让闸门生效。
+    monkeypatch.setenv("KAGENT_ALLOC_AUTOMATION", "0")
     assert ms.apply_playbook_guard(_pb())["method_guard"]["active"] is True
 
     _clear(monkeypatch)
-    monkeypatch.setenv("KAGENT_REGIME_TRUSTED", "1")
+    monkeypatch.setenv("KAGENT_REGIME_TRUSTED", "0")
     assert ms.apply_playbook_guard(_pb())["method_guard"]["active"] is True
 
 

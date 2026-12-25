@@ -1,7 +1,7 @@
 /**
  * 整体判断（右栏 · 整天层面）——主区“为什么这样判断”的轻量索引。
  *
- * D16-03（docs/UI_DECISION_CLARITY_PLAN.md）：
+ * 信息层级（D16-03）：
  *   - 与主区同序：偏空 → 偏多 → 背景；已证伪最后；组内共享 useJudgeSort
  *   - 行 = 状态图标 + 标题 + 状态词 + 证据分 + 下一验证；不再有独立一套动作词
  *   - hover / :focus-visible → 证据摘要；点击 / Enter → EvidenceDrawer

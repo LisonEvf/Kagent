@@ -22,7 +22,9 @@ from datetime import datetime
 
 import pytest
 
-from kagent.live.service import next_phase_check, next_trading_day, session_phase
+from kagent.live.service import (
+    market_segment, next_phase_check, next_trading_day, session_phase,
+)
 
 # 2026-12-09 是周三（交易日）
 D = datetime(2026, 12, 9)
@@ -74,16 +76,16 @@ def test_next_trading_day_never_returns_today_after_close():
 @pytest.mark.parametrize("hh,mm,expect", [
     (5, 53, "2026-12-09 08:30"),
     (8, 30, "2026-12-09 09:15"),
-    (9, 15, "2026-12-09 09:30"),
-    (9, 20, "2026-12-09 09:30"),
-    (9, 30, "2026-12-09 10:00"),
-    (9, 44, "2026-12-09 10:00"),
-    (10, 0, "2026-12-09 14:00"),
-    (11, 30, "2026-12-09 14:00"),
-    (14, 0, "2026-12-09 15:00"),
-    (15, 0, "2026-12-09 16:30"),
-    (16, 30, "2026-12-10 09:15"),
-    (20, 0, "2026-12-10 09:15"),
+        (9, 15, "2026-12-09 09:25"),
+        (9, 20, "2026-12-09 09:25"),
+        (9, 30, "2026-12-09 10:00"),
+        (9, 44, "2026-12-09 10:00"),
+        (10, 0, "2026-12-09 11:30"),
+        (11, 30, "2026-12-09 13:00"),
+        (14, 0, "2026-12-09 14:57"),
+        (15, 0, "2026-12-09 15:30"),
+        (16, 30, "2026-12-10 08:30"),
+        (20, 0, "2026-12-10 08:30"),
 ])
 def test_next_phase_check_is_always_in_the_future(hh, mm, expect):
     """下一验证必须是尚未到点的节点；09:44 不能再显示 09:15「已到点」。"""
@@ -145,3 +147,41 @@ def test_session_phase_weekend_is_idle():
     phase, note = session_phase(sat)
     assert phase == "IDLE"
     assert "周末" in note
+
+
+@pytest.mark.parametrize("hh,mm,seg", [
+    (9, 20, "CALL_AUCTION"),
+    (9, 26, "PREOPEN_WAIT"),     # 开盘价已形成，不是“竞价撮合中”
+    (9, 31, "OPENING"),
+    (10, 0, "MORNING"),
+    (11, 30, "LUNCH"),           # 旧 session_phase 在午休仍返回 INTRADAY
+    (12, 59, "LUNCH"),
+    (13, 2, "PM_REOPEN"),
+    (13, 6, "AFTERNOON"),
+    (14, 58, "CLOSE_AUCTION"),
+    (15, 10, "POST_CLOSE"),
+    (15, 40, "REVIEW_PLAN"),
+    (16, 40, "CLOSED"),
+])
+def test_market_segment_has_lunch_and_auction_boundaries(hh, mm, seg):
+    assert market_segment(at(hh, mm))[0] == seg
+
+
+def test_pulse_uses_segment_specific_polling_when_no_phase_given():
+    from kagent.live.pulse import poll_interval
+
+    assert poll_interval(now=at(9, 20)) == 20
+    assert poll_interval(now=at(11, 30)) == 300
+    assert poll_interval(now=at(13, 2)) == 20
+    assert poll_interval(now=at(14, 58)) == 20
+    assert poll_interval(now=at(15, 10)) == 120
+
+
+def test_lunch_and_reopen_and_close_auction_do_not_call_llm():
+    from kagent.live.pulse import llm_allowed
+
+    assert llm_allowed(at(11, 30)) is False
+    assert llm_allowed(at(13, 2)) is False
+    assert llm_allowed(at(14, 58)) is False
+    assert llm_allowed(at(13, 5)) is True
+    assert llm_allowed(at(15, 1)) is True

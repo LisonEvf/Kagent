@@ -1,7 +1,7 @@
 /**
  * 被动证据层（候选证据 / 摘要 popover 的唯一宿主机）。
  *
- * 规则（见 docs/UI_CONCLUSION_FIRST_PLAN.md §4）：
+ * 规则：
  *   - hover / :focus-visible → 只读摘要卡（role=tooltip，pointer-events:none）
  *   - 点「摘要」→ pin（role=region，可选中文字；卡内不放交互控件）
  *   - 点击判断行 / Enter → 打开完整 EvidenceDrawer（不归本层管）

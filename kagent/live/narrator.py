@@ -77,7 +77,10 @@ FIELD_LIMITS = {"title": 40, "claim": 220, "when_trigger": 110, "why": 220, "how
 ALLOWED_IDS = re.compile(r"^J-\d{8}-\d{2}$")
 
 # 结构性的小整数（序号/条数/阈值段落）允许出现；金额、家数、百分比必须来自事实表
-SMALL_INTS = {str(i) for i in range(0, 11)} | {"20", "25", "30", "40", "50", "60", "70", "80", "90", "100"}
+# 旧集合把 0–100 的一大批整数都当“通用词”放行，实测涨停 29 家、成交 71 亿
+# 这类未出现在事实表的断言可直接穿过。只保留真正的结构性小数字（0–5、
+# 10 档），“20 家/60 家/85%”必须来自事实表或能被严格推导。
+SMALL_INTS = {str(i) for i in range(0, 6)} | {"10"}
 
 _NUM = re.compile(r"\d+(?:\.\d+)?")
 # 语境上限：某些关键词后面的数字天然有量级上限，
@@ -201,6 +204,49 @@ def build_allowed_numbers(facts: list[str]) -> set[str]:
         for tok in _tokens(f):
             allowed |= _variants(tok)
     return allowed
+
+
+_DIRECTION_WORDS: dict[tuple[int, str], tuple[str, ...]] = {
+    (1, "bull"): ("抱团", "强", "主升", "进攻", "延续"),
+    (1, "bear"): ("转弱", "走弱", "弱", "防守", "退潮"),
+    (1, "neutral"): ("不明", "中性", "震荡", "分歧", "均衡", "待确认", "无方向"),
+    (2, "overheat"): ("过热", "高潮", "拥挤", "亢奋", "沸"),
+    (2, "ebb"): ("退潮", "退", "弱", "冰", "风险"),
+    (2, "neutral"): ("中性", "平衡", "震荡", "正常", "不极端", "平稳"),
+    (3, "expand"): ("放量", "扩张", "增量", "量能升"),
+    (3, "contract"): ("缩量", "收缩", "减量", "量能降"),
+    (3, "flat"): ("持平", "平稳", "平量", "稳定"),
+    (4, "small"): ("小盘", "科技", "弹性", "成长"),
+    (4, "large"): ("权重", "大盘", "抗跌", "价值"),
+    (4, "balance"): ("均衡", "平衡", "风格", "中性", "无明显", "未定", "未偏向", "震荡"),
+    (5, "rotation"): ("轮动", "切换"),
+    (5, "differentiation"): ("分化", "结构"),
+}
+
+
+def _direction_conflict(card: dict, fields: dict[str, str]) -> str:
+    """LLM 只能改写语气/证据，不能把模板的结论方向改反。
+
+    数字校验只保证“数字是真的”，不保证“结论是真的”：把“主线转弱”
+    改写成“主线抱团”同样能通过 schema、字数、禁词、数字白名单。这里按
+    card 的确定性分支检查标题是否仍含同方向词；不是语义 NLI，但能拦住
+    “方向相反却被采信”的典型改写。
+    """
+    from kagent.live.verify import _hypothesis_key
+
+    key = _hypothesis_key(card)
+    try:
+        seq_s, branch = key.split(":", 1)
+        words = _DIRECTION_WORDS.get((int(seq_s), branch))
+    except (TypeError, ValueError):
+        words = None
+    if not words:
+        return ""
+    title = str(fields.get("title") or "")
+    if not any(w in title for w in words):
+        return (f"标题「{title}」未保留模板方向「{card.get('title')}」"
+                f"（应为 {branch}）")
+    return ""
 
 
 def _salvage_json(raw: str) -> str | None:
@@ -707,6 +753,9 @@ class JudgementNarrator:
                     return False, {}, f"length: {jid}.{f} {len(v)} > {limit}"
                 fields[f] = v
             out[jid] = fields
+            conflict = _direction_conflict(by_id[jid], fields)
+            if conflict:
+                return False, {}, f"direction: {jid} {conflict}"
 
         missing = set(by_id) - set(out)
         if missing:

@@ -1,18 +1,17 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-    Kagent 一键启动：后端 (FastAPI/8000) + 前端 (Vite/5173)
+    Kagent 一键启动：默认 Electron 桌面开发（Vite + Electron + Python sidecar）
 
 .DESCRIPTION
-    同时拉起前后端，并做前置检查：
-      - 端口占用检测（8000 / 5173），已在跑时不会重复启动
-      - Python / Node 依赖检查
-      - 分离窗口启动，任一进程崩溃不影响另一个，日志落到 logs/
-
-    前端必须由 Vite 提供（后端不托管静态文件），所以两个进程都要起。
+    desktop（默认）：`npm run dev:desktop` 同时拉起 Vite 与 Electron；
+      Electron 自己 spawn Python 后端子进程（stdio JSON-RPC），不需要 8000 端口。
+    dev / prod：保留的浏览器调试路径，仍起 FastAPI(8000) + Vite(5173)。
+    启动前会检查 Python / Node 依赖；desktop 与 browser 共用同一套后端。
 
 .PARAMETER Mode
-    dev  = Vite 开发服务器（热更新，改代码即时生效）—— 默认
+    desktop = Electron 桌面开发（Vite 热更新 + Electron 壳）—— 默认
+    dev  = 浏览器开发服务器（Vite 热更新，仍需后端 8000）
     prod = 构建后由 vite preview 提供静态产物（更接近真实部署，但无热更新）
 
 .PARAMETER NoBrowser
@@ -22,14 +21,15 @@
     prod 模式下强制重新构建前端
 
 .EXAMPLE
-    .\start.ps1                 # 开发模式，自动开浏览器
+    .\start.ps1                 # Electron 桌面开发
+    .\start.ps1 -Mode dev       # 浏览器调试（需要本地 FastAPI 8000）
     .\start.ps1 -Mode prod      # 构建 + 预览
     .\start.ps1 -NoBrowser      # 只启动，不开浏览器
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('dev', 'prod')]
-    [string]$Mode = 'dev',
+    [ValidateSet('desktop', 'dev', 'prod')]
+    [string]$Mode = 'desktop',
     [switch]$NoBrowser,
     [switch]$Rebuild
 )
@@ -93,7 +93,7 @@ if ($pyMajorMinor[0] -lt 3 -or ($pyMajorMinor[0] -eq 3 -and $pyMajorMinor[1] -lt
     exit 1
 }
 
-if ($Mode -eq 'dev' -or $Mode -eq 'prod') {
+if ($Mode -eq 'desktop' -or $Mode -eq 'dev' -or $Mode -eq 'prod') {
     if (-not (Test-Path (Join-Path $FrontendDir 'node_modules'))) {
         Write-Warn 'frontend/node_modules 不存在，正在安装依赖（首次较慢）…'
         Push-Location $FrontendDir
@@ -146,6 +146,19 @@ if (-not (Test-BackendDeps)) {
     }
 }
 Write-Ok '后端依赖已就绪'
+
+# ---------------------------------------------------------------- Electron 桌面
+
+if ($Mode -eq 'desktop') {
+    Write-Step '启动 Electron 桌面开发（Vite + Electron + Python sidecar）…'
+    Push-Location $FrontendDir
+    try {
+        & npm run dev:desktop
+        exit $LASTEXITCODE
+    } finally {
+        Pop-Location
+    }
+}
 
 # ---------------------------------------------------------------- 端口检查
 
@@ -264,7 +277,7 @@ if (-not $frontendRunning) {
 
 # ---------------------------------------------------------------- 汇总
 
-$url = "http://localhost:$FrontendPort"
+$url = "http://127.0.0.1:$FrontendPort"
 Write-Host "`n=== 启动完成 ===" -ForegroundColor Cyan
 Write-Host "  看板    : $url" -ForegroundColor White
 Write-Host "  后端 API: http://localhost:$BackendPort/api/v2/pulse" -ForegroundColor DarkGray

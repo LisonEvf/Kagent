@@ -906,27 +906,46 @@ def test_api_bootstrap_shape(client: TestClient):
     assert r.status_code == 200
     body = r.json()
     for key in ("meta", "phase", "market", "judgements", "watchlist",
-                "alerts", "discussion", "verification", "timeline", "risk"):
+                "alerts", "discussion", "decision_audit", "verification",
+                "timeline", "risk"):
         assert key in body
+    # 旧模板讨论退出主接口；新右栏走真实事件审计。
+    assert body["discussion"] == []
+    assert body["decision_audit"]["events"]
+    assert all(e["simulated"] is False for e in body["decision_audit"]["events"])
     assert body["meta"]["trade_date"] == "2026-11-27"
     assert body["market"]["structure"]["type"] == "情绪高潮"
     assert body["meta"]["next_trading_day"] == next_trading_day()
     # 下一验证应是尚未到点的时间轴节点，不是 next_trading_day()+09:15
     assert body["phase"]["next_check"] == next_phase_check()
     assert body["risk"]["position_cap"] == 0.6
-    # 时间轴节点数：08:30 盘前 / 09:15 竞价 / 09:30 开盘30 / 10:00 盘中 /
-    # 14:00 做T / 15:00 收盘 / 16:30 三档预案 = 7 个。
-    #
-    # 旧断言写的是 8，但 `_timeline()` 从 94bd7b8（引入该断言的那次提交）起
-    # 就只有 7 个节点——**断言落地当天就不成立**，属于笔误而非功能缺失。
-    # README 的时间轴同样是 7 段（盘前归因→竞价验证→开盘30→盘中→做T→收盘复盘→三档预案）。
-    # 这里改成「按 id 精确比对」而不是只改数字：节点删减/重排能立刻被发现，
-    # 而不是等到某天有人又数错一次。
+    # 精确时段轴：补上 09:25 等开盘、11:30 午休、13:00 午后重开、
+    # 14:57 收盘集合竞价，避免午休/收盘竞价被错误地当作盘中。
     tl = body["timeline"]
     assert [n["id"] for n in tl] == [
-        "premarket", "auction", "open30", "intraday", "t_window", "close", "plan",
+        "premarket", "auction", "preopen", "open30", "intraday", "lunch",
+        "afternoon", "t_window", "close_auction", "close", "plan",
     ]
     assert sum(1 for n in tl if n.get("state") == "now") <= 1   # 至多一个「此刻」
+
+
+def test_decision_audit_challenge_endpoint_calls_generator(client: TestClient, monkeypatch):
+    from kagent.live import decision_challenge as dc
+
+    called = {}
+
+    def fake_generate(snap, cards, *, provider=None):
+        called["as_of"] = snap.get("as_of")
+        called["n"] = len(cards or [])
+        return {"ok": True, "reason": "", "challenges": [],
+                "run_id": "CHR-TEST", "provider": "fake", "model": "m"}
+
+    monkeypatch.setattr(dc, "generate_and_save", fake_generate)
+    r = client.post("/api/v2/decision-audit/challenge")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is True and called["n"] >= 4
+    assert "advisory" in body["note"]
 
 
 def test_api_market_and_bootstrap_have_unified_freshness_meta(client: TestClient):

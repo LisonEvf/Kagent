@@ -24,6 +24,10 @@ from kagent.live import verdict_ledger as vl
 @pytest.fixture(autouse=True)
 def _isolate(tmp_path, monkeypatch):
     monkeypatch.setenv("KAGENT_VERDICT_LEDGER_PATH", str(tmp_path / "verdict.jsonl"))
+    # 本文件验的是 legacy verdict_log 的迁移口径；预测账本一旦存在（同
+    # session 其他用例会写），review_weights 会按设计切到新账本。
+    monkeypatch.setenv("KAGENT_PREDICTIONS_PATH", str(tmp_path / "predictions-none.jsonl"))
+    monkeypatch.setenv("KAGENT_ALLOW_LEGACY_WEIGHTS", "1")
     yield
 
 

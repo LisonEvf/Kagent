@@ -32,9 +32,9 @@ def _market_of(sym: str) -> str:
     优先用 Kagent 既有的 :func:`market_of`（有前缀时直返回）；
     裸代码（如 ``000001``）它返回 ``''``，这里按首位数字兜底补判。
     """
-    from kagent.data.normalize import market_of
+    from kagent.data import api as market_data
 
-    m = market_of(str(sym))
+    m = market_data.market_of(str(sym))
     if m:
         return m
     digits = "".join(ch for ch in str(sym) if ch.isdigit())
@@ -68,9 +68,9 @@ def _ensure_client():
     with _lock:
         if _client is not None:
             return _client
-        from kagent.data.gateway import get_pool
+        from kagent.data import api as market_data
 
-        _client = get_pool("iv-backfill", size=1)
+        _client = market_data.get_pool("iv-backfill", size=1)
         return _client
 
 
@@ -138,9 +138,9 @@ def close() -> None:
     with _lock:
         _client = None
     try:
-        from kagent.data.gateway import release_pool
+        from kagent.data import api as market_data
 
-        release_pool("iv-backfill")
+        market_data.release_pool("iv-backfill")
     except Exception as exc:  # noqa: BLE001
         from kagent.runtime import faults as _faults
         _faults.record('silent.ivchannel.datasource:156', exc, kind="degraded")

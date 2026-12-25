@@ -261,11 +261,11 @@ def _load_same_time_baseline_cached(code: str, day: str, window: int,
     dates: list[str] = []
     if root_key == "tdxview":
         # 2026-12-24：生产默认逐只从 canonical md.intraday_minute 取（按日、按票）。
-        from kagent.data import intraday_store
+        from kagent.data import api as market_data
 
-        for stem in intraday_store.available_days(before=day)[-lookback:]:
+        for stem in market_data.available_days(before=day)[-lookback:]:
             try:
-                df = intraday_store.load_symbol_day_frame(
+                df = market_data.load_symbol_day_frame(
                     code, stem, columns=["symbol_key", "time", "vol"])
             except Exception as exc:  # noqa: BLE001
                 from kagent.runtime import faults as _faults

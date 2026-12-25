@@ -126,10 +126,13 @@ export function StockAnalysisCard({
           <span className="sa-lead-hint" style={{ color: meta.color }}>{meta.hint}</span>
           <span className="sa-conf num">证据分 {analysis.confidence.toFixed(2)}</span>
           {analysis.p_bull > 0 && (
-            <span className="sa-conf num">多头 {analysis.p_bull.toFixed(2)}</span>
+            <span className="sa-conf num" title="模型主观估计，未校准；不是胜率">
+              模型多头 {analysis.p_bull.toFixed(2)}（未校准）
+            </span>
           )}
-          <span className={`sa-src ${degraded ? 'bad' : 'ok'}`}>
-            {degraded ? '规则兜底' : 'LLM'}
+          <span className={`sa-src ${degraded ? 'bad' : 'ok'}`}
+                title={degraded ? '规则模板降级' : 'LLM 研究观点，不是规则结论，不进入纸面账户'}>
+            {degraded ? '规则兜底' : 'AI 研判 · 非规则'}
           </span>
         </div>
         <div className="sa-verdict">{analysis.verdict || analysis.reason}</div>
@@ -217,7 +220,9 @@ export function StockAnalysisCard({
             <div className="sa-kpi"><i>盈亏比</i><b className="num">{plan.rrr.toFixed(2)}</b></div>
           )}
           {plan.kelly_pct > 0 && (
-            <div className="sa-kpi"><i>半凯利仓位</i><b className="num">{plan.kelly_pct.toFixed(0)}%</b></div>
+            <div className="sa-kpi" title="旧记录遗留的模型自报值：未校准、未生效">
+              <i>模型自报仓位（未生效）</i><b className="num">{plan.kelly_pct.toFixed(0)}%</b>
+            </div>
           )}
         </div>
       )}

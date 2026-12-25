@@ -1,4 +1,15 @@
-"""Agent 依赖注册表（D11-06）：把「节点函数内部临时 import」收口到一处装配。
+"""LEGACY 旧 LangGraph 依赖注册表（D11-06）；不属于 live 主链。
+
+## 状态
+
+本注册表服务于 ``kagent.agents.orchestrator`` 的旧节点图。当前 live API
+（bootstrap/action/pulse/decision_audit/prediction_ledger）**不调用这里的
+Agent 类**；这里的名字是旧运行路径的依赖标签，不是实时多 Agent 团队。
+保留是为了不破坏旧编排与迁移测试，不应再向 UI 暴露为“当前 Agent”。
+
+## 原说明
+
+Agent 依赖注册表（D11-06）：把「节点函数内部临时 import」收口到一处装配。
 
 ## 问题
 

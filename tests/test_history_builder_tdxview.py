@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from kagent.data import tdxview_bridge as tv
+from kagent.data import catalog as tv
 
 
 @pytest.mark.skipif(not tv.available(), reason="tdxview canonical 仓库未迁入")
@@ -20,8 +20,8 @@ def test_build_from_tdxview_smoke(tmp_path):
     assert meta["source"].startswith("tdxview canonical md.bar")
     assert meta["canonical_days"] == 3 and meta["trading_days"] == 3
     assert meta["stocks_saved"] == 2
-    # canonical 已补到 2026-12-24：最近 3 个交易日 = 12-22..12-24
-    assert meta["first"] == "2026-12-22" and meta["last"] == "2026-12-24"
+    # canonical 已补到 2026-12-25：最近 3 个交易日 = 12-23..12-25
+    assert meta["first"] == "2026-12-23" and meta["last"] == "2026-12-25"
     files = sorted((tmp_path / "kline").glob("*.jsonl"))
     assert len(files) == 2
     row = json.loads(files[0].read_text(encoding="utf-8").splitlines()[0])

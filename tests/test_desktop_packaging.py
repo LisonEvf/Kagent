@@ -1,14 +1,17 @@
-"""桌面打包相关的基础设施测试：数据根目录、静态托管、注册表模块清单。
+"""桌面打包相关的基础设施测试：数据根目录、静态托管、Electron 壳与后端布局。
 
 这些用例保护的是「打包后才会炸、源码态看不出来」的那几处假设：
 
 - 冻结后 ``__file__``/相对路径不再指向仓库 → 只能走 ``kagent.paths``；
-- 前端产物必须由后端自己发出去（桌面版只有一个端口）；
+- Electron 生产包用 sandbox/contextIsolation/CSP 隔离 renderer，并通过 stdio
+  拉起独立 Python 后端（不监听端口）；
+- 前端产物由 Electron 的 app.asar 携带，Python 后端位于 resources/backend；
 - 注册表里按字符串加载的模块必须能被打包工具看见。
 """
 
 from __future__ import annotations
 
+import json
 import sys
 
 import pytest
@@ -194,105 +197,6 @@ def test_registry_selfcheck_clean():
     assert registry.AgentRegistry().selfcheck() == []
 
 
-def test_desktop_window_api_contract():
-    """WindowApi 是前后端约定的边界：命令名与返回结构不能悄悄改。"""
-    from kagent.desktop import WindowApi
-
-    api = WindowApi()
-    # 窗口还没建：所有命令都必须"失败但返回结构化结果"，不能抛
-    r = api.kagent_window("minimize")
-    assert r == {"ok": False, "error": "window not ready"}
-    info = api.kagent_info()
-    assert info["desktop"] is True
-    assert "version" in info
-
-
-def test_desktop_window_api_rejects_unknown_cmd():
-    from kagent import desktop
-
-    api = desktop.WindowApi()
-    desktop._WINDOW[0] = object()  # 非 None 即可进入分发
-    try:
-        r = api.kagent_window("explode")
-    finally:
-        desktop._WINDOW[0] = None
-    assert r["ok"] is False and "unknown cmd" in r["error"]
-
-
-def test_js_api_object_holds_no_object_refs():
-    """pywebview 会递归遍历 js_api 的属性来生成 JS 桥接。
-
-    如果实例上挂了 Window / Event 之类的对象引用，就会**无限递归**（实测：
-    窗口能开、但桥接注入不完，窗口不响应也关不掉）。这里把这条约束钉死。
-    """
-    from kagent.desktop import WindowApi
-
-    assert vars(WindowApi()) == {}, "WindowApi 必须是空壳：状态一律放模块级"
-
-
-def test_drag_api_reports_not_ready_without_window():
-    from kagent import desktop
-
-    api = desktop.WindowApi()
-    desktop._WINDOW[0] = None
-    desktop._HWND[0] = None
-    assert api.kagent_drag(10, 10) == {"ok": False, "error": "window not ready"}
-    assert api.kagent_drag_start() == {"ok": False, "error": "window not ready"}
-    assert api.kagent_selftest_drag() == {"ok": False, "error": "window not ready"}
-
-
-def test_move_window_accumulates_physical_offset(monkeypatch):
-    """拖动必须按**增量**平移，而不是"把窗口放到指针处"。
-
-    这是修掉"拖一半卡住"的关键：pywebview 的两种内置拖动都按绝对坐标/减掉
-    元素内偏移来算，只有增量能让窗口跟手。这里用假的 GetWindowRect/SetWindowPos
-    验证「每次调用都在当前位置上加 dx/dy，且不动 z 序/大小/焦点」。
-    """
-    import ctypes
-
-    from kagent import desktop
-
-    pos = {"left": 100, "top": 200}
-    calls: list[tuple] = []
-
-    def fake_rect(hwnd):
-        return pos["left"], pos["top"], pos["left"] + 800, pos["top"] + 600
-
-    def fake_set_window_pos(hwnd, after, x, y, w, h, flags):
-        pos["left"] = x
-        pos["top"] = y
-        calls.append((x, y, w, h, flags))
-
-    monkeypatch.setattr(desktop, "_window_rect", fake_rect)
-    monkeypatch.setattr(ctypes.windll.user32, "SetWindowPos", fake_set_window_pos)
-    desktop._HWND[0] = 12345
-    try:
-        desktop._move_window(30, -15)
-        desktop._move_window(5, 5)
-    finally:
-        desktop._HWND[0] = None
-
-    assert (pos["left"], pos["top"]) == (135, 190)
-    for _x, _y, w, h, flags in calls:
-        assert (w, h) == (0, 0), "不能改窗口大小"
-        assert flags & desktop.SWP_NOZORDER, "不能动 z 序（传 NULL 会把窗口打到最底层）"
-        assert flags & desktop.SWP_NOACTIVATE, "拖动不该抢焦点"
-
-
-def test_drag_start_reports_scale(monkeypatch):
-    """拖动坐标换算依赖窗口真实 DPI：125% 缩放时返回 1.25。"""
-    import ctypes
-
-    from kagent import desktop
-
-    monkeypatch.setattr(ctypes.windll.user32, "GetDpiForWindow", lambda hwnd: 120)
-    desktop._HWND[0] = 1
-    try:
-        assert desktop._device_scale() == 1.25
-    finally:
-        desktop._HWND[0] = None
-
-
 def test_frozen_default_paths_are_not_cwd_relative(tmp_path, monkeypatch):
     """冻结态的默认落盘路径必须跟着 data_root() 走，不能相对 CWD。
 
@@ -383,20 +287,82 @@ def test_packaged_runtime_deps_are_not_excluded():
         assert any(d.startswith(lib) for d in deps), f"pyproject 未声明运行期依赖 {lib}"
 
 
-def test_packaging_ships_tdxview_database_and_two_edition_names():
-    """两个版本共用 tdxview：DuckDB、schema、canonical Parquet 与版本名都要进 spec。"""
+def test_packaging_ships_backend_and_electron_layout():
+    """两个版本共用 tdxview：DuckDB、schema、canonical Parquet；Electron 负责 exe。"""
     text = (paths.REPO_ROOT / "kagent.spec").read_text(encoding="utf-8")
     assert 'collect_all("duckdb")' in text
     assert '"schema"' in text
     assert '"data/warehouse/2026_12_parquet"' in text
-    assert 'APP_NAME = f"Kagent-{EDITION}"' in text
+    assert '"vendor/opentdx/bin"' in text
+    assert 'APP_NAME = "Kagent-backend"' in text
+    assert 'collect_all("webview")' not in text
     build = (paths.REPO_ROOT / "scripts" / "build_win.ps1").read_text(encoding="utf-8")
     assert "ValidateSet('local', 'cloud')" in build
-    assert "KAGENT_BUILD_EDITION" in build
-    # PyInstaller 的 EXE 名跟 APP_NAME 一致；脚本不能再检查旧的 Kagent.exe。
+    assert "npm run build:electron" in build
+    assert "npm run dist:win" in build
     assert 'Join-Path $DistOut "Kagent-$Edition.exe"' in build
+    assert "resources\\backend" in build
+    assert "Kagent-backend.exe" in build
     # 4.5GB+ 的分发包不能用 Windows PowerShell 5.1 的 Compress-Archive；用 bsdtar。
     assert "tar.exe -a -c --options zip:compression=store" in build
+
+
+def test_electron_stack_versions_and_scripts():
+    """用户要求的栈必须锁在 package/lock 里，不能只写在文档。"""
+    pkg = json.loads((paths.REPO_ROOT / "frontend" / "package.json").read_text(encoding="utf-8"))
+    assert pkg["main"] == "electron/main.cjs"
+    assert pkg["dependencies"]["react"] == "19.3.1"
+    assert pkg["dependencies"]["react-dom"] == "19.3.1"
+    assert pkg["dependencies"]["lightweight-charts"] == "5.4.0"
+    assert pkg["devDependencies"]["vite"] == "7.3.8"
+    assert pkg["devDependencies"]["@vitejs/plugin-react"] == "5.1.1"
+    assert pkg["devDependencies"]["electron"] == "45.8.2"
+    assert pkg["devDependencies"]["electron-builder"] == "26.18.0"
+    assert pkg["scripts"]["build:electron"] == "cross-env KAGENT_ELECTRON_BUILD=1 npm run build"
+    assert pkg["scripts"]["dev:desktop"].startswith("concurrently ")
+    assert pkg["scripts"]["dist:win"].startswith("electron-builder ")
+
+    lock = json.loads((paths.REPO_ROOT / "frontend" / "package-lock.json").read_text(encoding="utf-8"))
+    locked = lock["packages"]
+    assert locked["node_modules/react"]["version"] == "19.3.1"
+    assert locked["node_modules/react-dom"]["version"] == "19.3.1"
+    assert locked["node_modules/lightweight-charts"]["version"] == "5.4.0"
+    assert locked["node_modules/vite"]["version"] == "7.3.8"
+    assert locked["node_modules/electron"]["version"] == "45.8.2"
+
+
+def test_electron_shell_security_contract():
+    """Electron renderer 必须是沙箱 + 隔离；preload 只暴露白名单桥。"""
+    frontend = paths.REPO_ROOT / "frontend"
+    main = (frontend / "electron" / "main.cjs").read_text(encoding="utf-8")
+    preload = (frontend / "electron" / "preload.cjs").read_text(encoding="utf-8")
+    for token in (
+        "contextIsolation: true",
+        "nodeIntegration: false",
+        "sandbox: true",
+        "setWindowOpenHandler",
+        "will-attach-webview",
+        "kagent:rpc",
+        "spawn(",
+    ):
+        assert token in main, f"Electron main 缺少安全/桥接约束：{token}"
+    for token in ("contextBridge.exposeInMainWorld", "kagentDesktop", "ipcRenderer.invoke", "onMaximizeChange"):
+        assert token in preload
+    assert "nodeIntegration: true" not in main
+    assert "sandbox: false" not in main
+    assert "contextIsolation: false" not in main
+
+
+def test_electron_build_uses_csp_and_extra_resources():
+    frontend = paths.REPO_ROOT / "frontend"
+    vite = (frontend / "vite.config.ts").read_text(encoding="utf-8")
+    builder = (frontend / "electron-builder.cjs").read_text(encoding="utf-8")
+    assert "KAGENT_ELECTRON_BUILD" in vite
+    assert "connect-src 'none'" in vite
+    assert "base: './'" in vite
+    assert "extraResources" in builder
+    assert "'backend'" in builder
+    assert "asar: true" in builder
 
 
 def test_windows_version_resource_matches_package_version():
@@ -408,64 +374,3 @@ def test_windows_version_resource_matches_package_version():
     assert f"StringStruct('ProductVersion', '{version}')" in text
     parts = tuple(int(x) for x in version.split(".")) + (0, 0)
     assert f"filevers=({parts[0]}, {parts[1]}, {parts[2]}, {parts[3]})" in text
-
-
-def test_webview_storage_path_is_persistent_under_app_root(tmp_path, monkeypatch):
-    """WebView profile 必须固定落盘；旧实现用 private tmp profile + os._exit 泄漏。"""
-    import sys
-
-    from kagent import desktop
-
-    with monkeypatch.context() as m:
-        m.setenv("LOCALAPPDATA", str(tmp_path))
-        m.setattr(sys, "frozen", True, raising=False)
-        p = desktop._webview_storage_path()
-    assert p == tmp_path / "Kagent" / "webview"
-    assert p.is_dir()
-
-
-def test_backend_port_is_reused_for_stable_origin(tmp_path, monkeypatch):
-    """localStorage 以 origin（含端口）隔离：首启端口要落盘，下次复用。"""
-    import sys
-
-    from kagent import desktop
-
-    with monkeypatch.context() as m:
-        m.setenv("LOCALAPPDATA", str(tmp_path))
-        m.delenv("KAGENT_DESKTOP_PORT", raising=False)
-        m.setattr(sys, "frozen", True, raising=False)
-        root = tmp_path / "Kagent"
-        root.mkdir()
-        (root / desktop.BACKEND_PORT_FILE).write_text("54321", encoding="utf-8")
-        m.setattr(desktop, "_port_is_free", lambda p: p == 54321)
-        assert desktop._choose_backend_port() == 54321
-        assert (root / desktop.BACKEND_PORT_FILE).read_text(encoding="utf-8") == "54321"
-        # 被占用时顺延，并更新端口文件，下次继续复用新端口。
-        m.setattr(desktop, "_port_is_free", lambda p: p == 54322)
-        assert desktop._choose_backend_port() == 54322
-        assert (root / desktop.BACKEND_PORT_FILE).read_text(encoding="utf-8") == "54322"
-
-
-def test_single_instance_mutex_rejects_second_instance():
-    """同一命名互斥体第二次 GetLastError=ERROR_ALREADY_EXISTS → 拒绝第二实例。"""
-    import ctypes
-    import os
-    import time
-
-    import pytest
-
-    if os.name != "nt":
-        pytest.skip("Windows only")
-    from kagent import desktop
-
-    name = f"Local\\Kagent.Test.{os.getpid()}.{time.time_ns()}"
-    handle = 0
-    try:
-        assert desktop._acquire_single_instance(name) is True
-        handle = desktop._INSTANCE_MUTEX[0]
-        assert handle
-        assert desktop._acquire_single_instance(name) is False
-    finally:
-        if handle:
-            ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(handle))
-        desktop._INSTANCE_MUTEX[0] = 0

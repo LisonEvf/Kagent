@@ -12,9 +12,10 @@
  * 两者字段名不同（p/avg/v 与 c/avg/v），所以这里用归一后的 `Point` 数组输入。
  */
 
-import { useMemo, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { useSize } from './useSize'
 import { palette } from '../theme'
+import type { FocusKeySegment } from './focusChartModel'
 
 export interface IntradayP {
   t: string
@@ -77,6 +78,7 @@ export function IntradayChart({
   auction,
   ivMarks,
   onPickMark,
+  highlight,
 }: {
   points: IntradayP[]
   preClose?: number
@@ -91,8 +93,11 @@ export function IntradayChart({
    */
   ivMarks?: IvMark[]
   onPickMark?: (m: IvMark | null) => void
+  /** 关键线段：用半透明底带 + 加粗价格线标出关注理由对应的时间窗。 */
+  highlight?: Pick<FocusKeySegment, 'start' | 'end' | 'label'> | null
 }) {
   const { ref, w } = useSize<HTMLDivElement>()
+  const gradId = `id-area-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
   const [hover, setHover] = useState<number | null>(null)
   /** 竞价区的悬停索引（与分时的 hover 分开）*/
   const [aHover, setAHover] = useState<number | null>(null)
@@ -163,6 +168,15 @@ export function IntradayChart({
   const areaPts = `${xOf(0).toFixed(1)},${(PAD.t + priceH).toFixed(1)} ${pricePts} ${xOf(data.length - 1).toFixed(1)},${(PAD.t + priceH).toFixed(1)}`
   const pctOf = (p: number) => ((p - base) / base) * 100
   const hoverP = hover !== null ? data[hover] : null
+  const focusBand = (() => {
+    if (!highlight) return null
+    const a = data.findIndex((d) => d.t === highlight.start)
+    const b = data.findIndex((d) => d.t === highlight.end)
+    if (a < 0 || b < 0 || a === b) return null
+    const loI = Math.min(a, b)
+    const hiI = Math.max(a, b)
+    return { loI, hiI }
+  })()
 
   return (
     <div
@@ -194,7 +208,7 @@ export function IntradayChart({
     >
       <svg width={w} height={height} style={{ display: 'block' }}>
         <defs>
-          <linearGradient id="id-area" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor={lineColor} stopOpacity="0.2" />
             <stop offset="100%" stopColor={lineColor} stopOpacity="0" />
           </linearGradient>
@@ -273,6 +287,21 @@ export function IntradayChart({
           </g>
         )}
 
+        {/* 关键线段底带：来自关注信号的辅助证据，不参与后端关注评分。 */}
+        {focusBand && highlight && (
+          <g>
+            <rect
+              x={xOf(focusBand.loI)}
+              y={PAD.t}
+              width={Math.max(2, xOf(focusBand.hiI) - xOf(focusBand.loI))}
+              height={priceH + volH}
+              fill="rgba(56,189,248,.075)"
+              stroke="rgba(56,189,248,.32)"
+              strokeDasharray="3 3"
+            />
+          </g>
+        )}
+
         {/* 规则色带：scanner 在每个区间边界对这只票给出的规则命中。
             画成半透明底 + 顶部标签，不遮挡价格线；点一下切换选中。 */}
         {bands.map((b) => {
@@ -301,9 +330,23 @@ export function IntradayChart({
         })}
 
         {/* 分时 + 均价 */}
-        <polygon points={areaPts} fill="url(#id-area)" />
+        <polygon points={areaPts} fill={`url(#${gradId})`} />
         <polyline points={pricePts} fill="none" stroke={lineColor} strokeWidth={1.4}
           strokeLinejoin="round" strokeLinecap="round" />
+        {focusBand && (
+          <>
+            <polyline
+              points={data.slice(focusBand.loI, focusBand.hiI + 1)
+                .map((d, j) => `${xOf(focusBand.loI + j).toFixed(1)},${yOf(d.p).toFixed(1)}`)
+                .join(' ')}
+              fill="none" stroke="#38bdf8" strokeWidth={2.4}
+              strokeLinejoin="round" strokeLinecap="round" opacity={0.95}
+            />
+            {[focusBand.loI, focusBand.hiI].map((i) => (
+              <circle key={i} cx={xOf(i)} cy={yOf(data[i].p)} r={2.8} fill="#38bdf8" stroke="#0b121b" strokeWidth={1} />
+            ))}
+          </>
+        )}
         <polyline points={avgPts} fill="none" stroke={palette.pending} strokeWidth={1}
           strokeLinejoin="round" opacity={0.85} />
 

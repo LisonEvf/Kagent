@@ -8,24 +8,40 @@
 
 ## 快速开始
 
+> 桌面栈（2026-12-25）：**Electron 45 + React 19 + Vite 7 + Lightweight Charts 5.4**。
+> Electron 通过 preload IPC/JSON-RPC 拉起独立 Python 后端（stdio，无端口）。
+
+```powershell
+# Electron 桌面开发：Vite 热更新 + Electron 壳 + Python sidecar
+cd frontend
+npm install
+npm run dev:desktop
+```
+
+浏览器调试仍保留：
+
 ```bash
-# 1) 后端（真实行情，opentdx 0.2.4）
+# 1) 后端（真实行情，仓库内 vendor 的 opentdx 0.2.4）
 python run_backend.py 8000
 
 # 2) 前端
 cd frontend
 npm install
-npm run dev        # http://localhost:5173（/api 已代理到 127.0.0.1:8000）
+npm run dev        # http://localhost:5173（/api 代理到 127.0.0.1:8000，仅浏览器）
 ```
 
 无后端时页面会显示明确错误与「重试」，**不再注入演示数据**（v1 的 `demoSse` 已删除）。
 
 | 命令 | 说明 |
 |---|---|
-| `npm run dev` | Vite 开发服务器 |
-| `npm run build` | `tsc -b && vite build` |
+| `npm run dev:desktop` | Electron 桌面开发（Vite 5173 + Electron + Python sidecar） |
+| `npm run dev` | 浏览器 Vite 开发服务器（/api 代理到 127.0.0.1:8000） |
+| `npm run build:electron` | 带 Electron CSP 的生产构建（桌面打包前必须用它） |
+| `npm run build` | 普通浏览器构建（`tsc -b && vite build`，不带 CSP） |
+| `npm start` | 用已构建的 dist 启动 Electron（系统 Python 拉 sidecar） |
+| `npm run dist:win` | electron-builder `--win dir`（需先有 `dist/backend`） |
 | `npm run typecheck` | 类型检查 |
-| `npm test` | Node test runner 前端单测（`tests/*.test.mjs`，26 条） |
+| `npm test` | Node test runner 前端单测（`tests/*.test.mjs`，58 条） |
 | `npm run smoke` | Playwright 冒烟（需先 `build` + `preview`） |
 | `npm run perf` | 首屏 / 图表打开耗时 |
 | `node scripts/frontend-smoke-all.mjs` | 70 条功能冒烟（需隔离后端 / 预览服务） |
@@ -72,12 +88,14 @@ npm run dev        # http://localhost:5173（/api 已代理到 127.0.0.1:8000）
 | `AuctionPanel.tsx` | 竞价面板：结论、三看打勾、板块高开、龙头竞价序列、做 T 偏离 |
 | LLM 配置边界 | `local` 无后端桌面版：「更多 → 模型接入」自行配置 OpenAI 兼容接口；`cloud` 云端网关版：不渲染/不挂载本地 LLM 配置，模型由后端分配 |
 | `store/useStore.ts` | 数据加载、25s 判断轮询、浮层状态、标的行情缓存、人工留痕 |
-| `api.ts` | `/api/v2` 客户端（bootstrap / judgements / stock / decision / action / holdings / llm-*） |
+| `api.ts` | `/api/v2` 客户端（通过 ApiTransport：Electron IPC bridge 或 HTTP） |
+| `electron/main.cjs` / `preload.cjs` | Electron 壳：沙箱窗口、白名单桥、Python sidecar 生命周期 |
+| `transport/` | `ApiTransport` 的 HTTP / Electron bridge 实现与启动期选择 |
 
 ## 数据流
 
 ```
-opentdx 0.2.4 ──► kagent/live/service.py（全 A + 指数 + 板块 + 个股 + 筹码，45s TTL / 磁盘降级）
+opentdx 0.2.4（仓库根 vendor）──► kagent/live/service.py（全 A + 指数 + 板块 + 个股 + 筹码，45s TTL / 磁盘降级）
                      │
                      ├─ judgements.py（挂起判断 + 置信度演化 + WHEN/WHY/HOW）
                      ├─ discussion.py（讨论流）
@@ -98,7 +116,8 @@ opentdx 0.2.4 ──► kagent/live/service.py（全 A + 指数 + 板块 + 个�
 - 部分止盈后清仓的 ClosedTrade 聚合整轮持仓（股数 / 成本 / 盈亏 / 加权卖价），不再只算最后一段。
 - 清仓后再建仓的归因取最近一笔 BUY 的剧本 / 凯利上下文；一手仓 T1 直接写「清仓」。
 - 页面有当前持仓表（成本 / 现价 / 市值 / 浮动盈亏）；1600 下纸面视图占满历史层剩余高度，390 下成交表横向滚动。
-- 引擎状态仍是进程内单例：重启后端会清空纸面持仓 / 成交。
+- 引擎状态持久化到 `data/memory/paper_account.json`：重启后恢复持仓 / 成交 / 日运行状态；
+  文件损坏会被改名为 `.corrupt-*` 隔离，并在纸面账户里显示告警。
 - 回归：`python -m pytest tests/test_paper.py -q` → 48 passed。
 
 ## 设计令牌
@@ -116,8 +135,8 @@ opentdx 0.2.4 ──► kagent/live/service.py（全 A + 指数 + 板块 + 个�
 | 项 | 结果 |
 |---|---|
 | 类型检查 / 构建 | ✅ `tsc -b && vite build` |
-| 前端单测 | ✅ `npm test` 26 / 26 |
-| 冒烟 | ✅ 70 条功能冒烟（2026-12-16，`trade_date=2026-12-15` 盘后基线）；详见[测试档案](../docs/frontend-test-20261216/README.md) |
+| 前端单测 | ✅ `npm test` 58 / 58 |
+| 冒烟 | ✅ 70 条功能冒烟（2026-12-16，`trade_date=2026-12-15` 盘后基线） |
 | 纸面回归 | ✅ `tests/test_paper.py` 48 passed（同一档案第 4 节） |
 | 首屏 | 见 `perf-firstscreen.mjs`（FCP 口径） |
 | 图表 | 700ms 内打开面板（含首次 `/stock` 取数；缓存命中后 <500ms） |

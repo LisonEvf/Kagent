@@ -1,5 +1,5 @@
 // UI 冒烟测试：构建产物 + 真实后端。
-// D16-03（docs/UI_DECISION_CLARITY_PLAN.md）后：
+// D16-03 后：
 //   - 顶栏决策条：下一交易日 / 空仓等待，不买 / why / 权限 / 什么会改变
 //   - 主区：执行边界 → 为什么（偏空 / 偏多 / 背景）→ 验证与观察（两张名单）→ 证据
 //   - 证据：hover / focus 摘要 .ev-pop；点击行/Enter 开 EvidenceDrawer；点「摘要」pin

@@ -122,6 +122,26 @@ def test_pulse_state_exposes_triggers():
     assert "triggers" in st
     assert "scheduler" in st["triggers"]["owners"]
 
+
+def test_pulse_trigger_selfcheck_reads_app_factory_instance():
+    """api.app 是工厂没有全局 app；自检必须读 create_app 留下的实例。"""
+    from types import SimpleNamespace
+
+    from kagent.api import app as app_module
+    from kagent.live import api as live_api
+
+    old = getattr(app_module, "_app_instance", None)
+    app_module._app_instance = SimpleNamespace(
+        state=SimpleNamespace(trade_scheduler=None))
+    try:
+        result = live_api._trigger_selfcheck()
+        assert result["checked"] is False
+        assert "ImportError" not in str(result.get("note") or "")
+        assert "调度器未启动" in str(result.get("note") or "")
+    finally:
+        app_module._app_instance = old
+
+
 # ------------------------------------------------ D12-14 空转 job 必须被如实登记
 #
 # 背景：``register_defaults()`` 给 5 个 job 派了 ``_noop``，``OWNERS`` 却把它们

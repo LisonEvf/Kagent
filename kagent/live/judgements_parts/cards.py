@@ -196,14 +196,14 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
             "trigger": (
             f"科创50 半小时内拉升 "
             f"{_pct(kc['chg'] * 0.35) if kc.get('chg') is not None else '待开盘'}，"
-            f"突破 11-24 高点，量能同步放大"
+            f"进一步走强且量能同步放大"
                 if j1_dir >= 0.15 else
                 f"科创50 半小时内跌破昨日收盘并放量，涨停 {b['limit_up']} 家继续收缩"
                 if j1_dir <= -0.15 else
                 "科创50 与量能在 09:45 前给出方向"
             ),
             "detail": (
-                f"全A 涨停家数从开盘 300+ 扩到 {b['limit_up']} 家，集中度向 {hot_names} 收敛"
+                f"全A 涨停 {b['limit_up']} 家，集中度向 {hot_names} 收敛"
                 if j1_dir >= 0.15 else
                 f"今日涨停 {b['limit_up']} 家、跌停 {b['limit_down']} 家，量能 {ratio:.2f}x，观察是否延续收缩"
             ),
@@ -243,7 +243,9 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
             {"field": "breadth.limit_up", "label": "涨停家数", "value": f"{b['limit_up']} 家",
              "when": f"{date} 15:00:00", "source": "opentdx:stock_board_members(A)",
              "quality": "ok", "derived": False,
-             "why": f"占全A {b['limit_up_ratio']:.1%}，触发「情绪高潮」阈值（≥80 家）"},
+             "why": (f"占全A {b['limit_up_ratio']:.1%}，达到「情绪高潮」阈值（≥80 家）"
+                     if b["limit_up"] >= 80 else
+                     f"占全A {b['limit_up_ratio']:.1%}，未达到「情绪高潮」阈值（80 家）")},
             {"field": "hot_concepts", "label": "抱团概念", "value": concept_text,
              "when": f"{date} 15:00:02", "source": "opentdx:stock_belong_board",
              "quality": "ok", "derived": False,
@@ -264,9 +266,10 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
         ],
         "rules": [
             {"id": "R_STRUCT_02", "ok": j1_dir >= 0.15,
-             "detail": f"抱团：涨停集中 1–2 个板块且单板块 ≥8 家 → "
-                       f"{'命中' if j1_dir >= 0.15 else '未命中（方向分 %+.2f）'}"
-                       f"（{hot[0]['name'] if hot else '—'}）"},
+             "detail": f"R_STRUCT_02（抱团方向分）：科创50/创业板/量能加权方向分 "
+                       f"{j1_dir:+.2f}，阈值 ≥0.15 → "
+                       f"{'命中' if j1_dir >= 0.15 else '未命中'}"
+                       f"（焦点 {hot[0]['name'] if hot else '—'}）"},
             {"id": "R_STRUCT_05", "ok": b["limit_up"] >= 80 and b["up_ratio"] >= 0.7,
              "detail": f"情绪高潮：涨停 ≥80 且上涨占比 ≥70% → "
                        f"{'命中' if (b['limit_up'] >= 80 and b['up_ratio'] >= 0.7) else '未命中'}"
@@ -847,6 +850,14 @@ def build_judgements(snap: dict, narrator=None) -> list[dict]:
     # 旧实现全部是「2026-12-03 看什么」的静态文本，只能用次日开盘验证；
     # 现在每张卡都挂 checks，盘中按脉冲求值（kagent.live.verify）。
     for c in cards:
+        # 证据时间/质量不再写死“15:00:00 + ok”：用这份快照真实抓取时刻与
+        # 质量；旧值在 10:19 也会写成 15:00，让模板自带幻觉。
+        _when = str(snap.get("collected_at") or snap.get("generated_at") or date or "")
+        _quality = "ok" if snap.get("quality") == "ok" else "degraded"
+        for ev in (c.get("evidence") or []):
+            if isinstance(ev, dict):
+                ev["when"] = _when
+                ev["quality"] = _quality
         c["checks"] = _build_checks(c, snap)
 
     for c in cards:

@@ -26,6 +26,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -73,6 +74,34 @@ _AUCTION_HINTS = ("竞价", "开盘 30 分钟", "开盘30分钟")
 # 「全天」「收盘」优先于正文里的时刻：「全天成交跌破」说的是收盘后的总额，
 # 正文里若还写着「10:30 同比」，那是另一条的写法，不能让它把到期时点提前。
 _EOD_HINTS = ("全天", "收盘")
+
+
+def _hypothesis_key(card: dict) -> str:
+    """同一 card_id 下真正稳定的“判断分支”，用于隔离 and 继承验证状态。
+
+    旧实现只按 card_id 存状态：09:25 的“主线转弱”被确认后，15:06 同一 ID
+    变成“主线方向不明”仍带着 CONFIRMED。这里只允许同一分支、同一方向
+    继承状态；概念名/阈值/行情数字变化不会把一张卡变成另一张卡。
+    """
+    seq = int(card.get("seq") or 0)
+    title = str(card.get("title") or "")
+    stance = str(card.get("stance") or "")
+    if seq == 1:
+        branch = "bull" if "抱团" in title else "bear" if "转弱" in title else "neutral"
+    elif seq == 2:
+        branch = ("overheat" if ("高潮" in title or "过热" in title)
+                  else "ebb" if "退潮" in title else "neutral")
+    elif seq == 3:
+        branch = ("expand" if ("放量" in title or "扩张" in title)
+                  else "contract" if ("收缩" in title or "缩量" in title) else "flat")
+    elif seq == 4:
+        branch = ("small" if "小盘/科技弹性" in title
+                  else "large" if "权重抗跌" in title else "balance")
+    elif seq == 5:
+        branch = "rotation" if "轮动" in title else "differentiation"
+    else:
+        branch = stance or "unknown"
+    return f"{seq}:{branch}"
 
 
 def due_slot(text: str) -> str:
@@ -209,19 +238,33 @@ def evaluate_check(expr: dict, snap: dict, *, now=None, text: str = "") -> dict:
     op = str(expr.get("op") or "")
 
     if op in ("all", "any"):
-        items = expr.get("items") or []
+        # 历史生成器用 ``subs``，新表达式/测试用 ``items``；两种键都要认。
+        # 之前只读 items，导致 J3 的 any/持平、J4 的价差等组合条件静默变成
+        # 空集合（any→miss，all→hit），这是“规则看起来有、实际没执行”的典型。
+        items = expr.get("items") or expr.get("subs") or []
         # 子条件的到期判断只由顶层文案负责：到期时点写在外层文本里，
         # 把 text 继续往下传会让每条子条件都按同一句话再判一次。
         subs = [evaluate_check(e, snap) for e in items]
-        if any(s["result"] == "unknown" for s in subs) and op == "all":
-            # all 里有一个取不到 → 无法判定整体（但不误判为 miss）
+        if op == "all":
+            # 已知 false 足以判 false；否则只要有一个 unknown 就 unknown。
             if any(s["result"] == "miss" for s in subs):
-                pass
-            return {"result": "unknown", "actual": None,
-                    "detail": "部分条件数据缺失：" + "；".join(
-                        s["detail"] for s in subs if s["result"] == "unknown")}
-        hit = (all(s["result"] == "hit" for s in subs) if op == "all"
-               else any(s["result"] == "hit" for s in subs))
+                return {"result": "miss", "actual": None,
+                        "detail": "；".join(s["detail"] for s in subs)}
+            if any(s["result"] == "unknown" for s in subs):
+                return {"result": "unknown", "actual": None,
+                        "detail": "部分条件数据缺失：" + "；".join(
+                            s["detail"] for s in subs if s["result"] == "unknown")}
+            hit = all(s["result"] == "hit" for s in subs)
+        else:
+            # 已知 true 足以判 true；否则只要有一个 unknown 就 unknown。
+            if any(s["result"] == "hit" for s in subs):
+                hit = True
+            elif any(s["result"] == "unknown" for s in subs):
+                return {"result": "unknown", "actual": None,
+                        "detail": "部分条件数据缺失：" + "；".join(
+                            s["detail"] for s in subs if s["result"] == "unknown")}
+            else:
+                hit = False
         return {"result": "hit" if hit else "miss", "actual": None,
                 "detail": "；".join(s["detail"] for s in subs)}
 
@@ -473,8 +516,16 @@ class VerificationEngine:
             if not cid or not checks:
                 continue
 
+            prev = self._state.get(cid)
+            key = _hypothesis_key(card)
+            same_hypothesis = bool(prev and prev.get("hypothesis_key") == key)
+            # 同一分支沿用**当时冻结的表达式**：阈值不能随后续行情重写。
+            eval_checks = (prev.get("checks") if same_hypothesis and prev.get("checks")
+                           else checks)
+            if not isinstance(eval_checks, list):
+                eval_checks = checks
             points: list[dict] = []
-            for chk in checks:
+            for chk in eval_checks:
                 res = evaluate_check(chk.get("expr") or {}, snap,
                                      now=when, text=str(chk.get("text") or ""))
                 points.append({
@@ -487,9 +538,10 @@ class VerificationEngine:
                     "at": now,
                 })
 
-            prev = self._state.get(cid)
-            if prev is None:
-                # 首次求值：只记录基线，判定保持挂起（见上面的基线规则）
+            if not same_hypothesis:
+                # 第一次求值，或同一 card_id 的分支/方向变了：重新建基线。
+                # 之前的状态绝不能借给新结论——这是“同 ID 复用”最危险的污染。
+                old = prev or {}
                 self._state[cid] = {
                     "status": SUSPENDED,
                     "since": now,
@@ -497,8 +549,17 @@ class VerificationEngine:
                     "timeline": [{"at": now, "status": SUSPENDED,
                                   "sig": repr([(p["key"], p["result"]) for p in points]),
                                   "hits": [p for p in points if p["result"] == "hit"],
-                                  "note": "基线（首次求值，不判定）"}],
+                                  "note": ("分支/方向变化，重建基线（不判定）"
+                                           if prev is not None else
+                                           "基线（首次求值，不判定）")}],
                     "baseline_at": now,
+                    "hypothesis_key": key,
+                    "checks": copy.deepcopy(eval_checks),
+                    "basis_title": str(card.get("title") or ""),
+                    "basis_claim": str(card.get("claim") or ""),
+                    "basis_stance": str(card.get("stance") or ""),
+                    "basis_confidence": float(card.get("confidence") or 0.0),
+                    "revision": int(old.get("revision") or 0) + 1,
                 }
                 continue
 
@@ -521,6 +582,14 @@ class VerificationEngine:
                 "points": points,
                 "timeline": timeline,
                 "baseline_at": prev.get("baseline_at"),
+                "hypothesis_key": key,
+                "checks": copy.deepcopy(eval_checks),
+                "basis_title": prev.get("basis_title") or str(card.get("title") or ""),
+                "basis_claim": prev.get("basis_claim") or str(card.get("claim") or ""),
+                "basis_stance": prev.get("basis_stance") or str(card.get("stance") or ""),
+                "basis_confidence": float(prev.get("basis_confidence") or
+                                          card.get("confidence") or 0.0),
+                "revision": int(prev.get("revision") or 1),
             }
 
             if new_status != prev_status:
@@ -572,6 +641,14 @@ class VerificationEngine:
             card["status_since"] = st["since"]
             card["verify_points"] = st["points"]
             card["verify_timeline"] = st["timeline"]
+            # 让 UI 明确“这次验证针对的是哪一句原始判断”，而不是当前文案。
+            card["verification_basis"] = {
+                "hypothesis_key": st.get("hypothesis_key", ""),
+                "title": st.get("basis_title", ""),
+                "claim": st.get("basis_claim", ""),
+                "stance": st.get("basis_stance", ""),
+                "confidence": st.get("basis_confidence"),
+            }
             if st["status"] in (FALSIFIED, CONFIRMED):
                 card["status_label"] = ("❌ 已证伪" if st["status"] == FALSIFIED
                                         else "✅ 已采信")

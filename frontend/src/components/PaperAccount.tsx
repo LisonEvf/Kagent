@@ -96,6 +96,9 @@ export function PaperAccount({ onClose }: { onClose: () => void }) {
       </div>
 
       {err && <div className="hist-err" role="alert">{err}</div>}
+      {acct?.state_warning && (
+        <div className="hist-err" role="status">{acct.state_warning}</div>
+      )}
 
       {/* 一句话解释：为什么（没）买——不让用户自己从规则里反推 */}
       {acct?.why_idle?.text && (

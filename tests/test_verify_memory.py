@@ -215,6 +215,8 @@ def test_build_correction_without_revised():
 def temp_history(tmp_path, monkeypatch):
     path = tmp_path / "judgement_history.jsonl"
     monkeypatch.setattr(memory_mirror, "HISTORY_PATH", path)
+    # 旧 verdict_log 自动结案用例：隔离 session 共享的预测账本路径。
+    monkeypatch.setenv("KAGENT_PREDICTIONS_PATH", str(tmp_path / "predictions.jsonl"))
     memory_mirror.HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
     return path
 

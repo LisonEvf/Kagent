@@ -228,7 +228,11 @@ def test_alert_on_action_change():
         ObserveHit("300308", "中际旭创", "limit_up", "封板"), _analysis())
     assert alert is not None
     assert alert["kind"] == "STOCK_ANALYSIS"
-    assert alert["level"] == "warn"          # buy → warn
+    # LLM 单票观点是研究信息，不是可执行 buy/sell 告警：强制降为 info，
+    # 也不允许把 need_confirm 设为 True（规则 playbook 才能产生可执行意图）。
+    assert alert["level"] == "info"
+    assert alert["need_confirm"] is False
+    assert alert["advisory_only"] is True
     assert "变为" in alert["why"][0]
 
 
@@ -256,8 +260,9 @@ def test_no_alert_below_min_confidence(monkeypatch):
     assert alert is None
 
 
-def test_sell_maps_to_danger():
+def test_llm_sell_stays_advisory_not_danger():
     alert = watchlist.build_change_alert(
         ObserveHit("300308", "X", "limit_down", "跌停"), _analysis(action="sell"))
-    assert alert["level"] == "danger"
-    assert alert["need_confirm"] is True
+    assert alert["level"] == "info"
+    assert alert["need_confirm"] is False
+    assert alert["actions"] == ["open_chart", "ignore"]

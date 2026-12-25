@@ -36,12 +36,13 @@
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime
 
 from kagent.strategy import attribution as attr
 from kagent.strategy import lessons as lesson_mod
 from kagent.strategy import paper as paper_mod
+from kagent.strategy import paper_store
 
 _LOCK = threading.RLock()
 
@@ -328,25 +329,159 @@ class Engine:
 
 # ---------------------------------------------------------------- 进程级单例
 _engine: Engine | None = None
+_load_warning = ""
+_save_warning = ""
+
+
+def _dc_from(cls, raw):
+    """只取 dataclass 字段，忽略展示视图带来的派生字段。"""
+    if not isinstance(raw, dict):
+        raise paper_store.PaperStateError(f"{cls.__name__} 不是对象")
+    allowed = {f.name for f in fields(cls)}
+    try:
+        return cls(**{k: raw[k] for k in allowed if k in raw})
+    except (TypeError, ValueError) as exc:
+        raise paper_store.PaperStateError(f"{cls.__name__} 状态非法：{exc}") from exc
+
+
+def engine_to_state(eng: Engine) -> dict:
+    """完整快照（不能用 PaperAccount.to_dict：那是截断后的展示视图）。"""
+    acct = eng.account
+    return {
+        "schema": paper_store.SCHEMA,
+        "saved_at": datetime.now().isoformat(timespec="seconds"),
+        "account": {
+            "name": acct.name,
+            "created_at": acct.created_at,
+            "initial_cash": acct.initial_cash,
+            "cash": acct.cash,
+            "realized_pnl": acct.realized_pnl,
+            "seq": acct._seq,
+            "last_marks": dict(acct.last_marks),
+            "equity_curve": list(acct.equity_curve),
+            "positions": {code: asdict(pos) for code, pos in acct.positions.items()},
+            "fills": [asdict(f) for f in acct.fills],
+            "closed": [asdict(t) for t in acct.closed],
+        },
+        "engine": {
+            "last_run": eng.last_run,
+            "last_action": eng.last_action,
+            "last_why": dict(eng.last_why),
+            "runs": eng.runs,
+            "log": list(eng.log),
+            "memory": dict(eng.memory),
+            "day": dict(eng._day),
+        },
+    }
+
+
+def engine_from_state(doc: dict) -> Engine:
+    """从完整快照恢复；结构不完整就抛 PaperStateError，绝不静默归零。"""
+    raw = doc.get("account") if isinstance(doc, dict) else None
+    if not isinstance(raw, dict):
+        raise paper_store.PaperStateError("状态文件缺少 account")
+    if "cash" not in raw or "initial_cash" not in raw:
+        raise paper_store.PaperStateError("账户缺少 cash / initial_cash")
+    try:
+        acct = paper_mod.PaperAccount(
+            float(raw["initial_cash"]), name=str(raw.get("name") or "paper")
+        )
+        acct.cash = float(raw["cash"])
+        acct.created_at = str(raw.get("created_at") or acct.created_at)
+        acct.realized_pnl = float(raw.get("realized_pnl") or 0.0)
+        acct._seq = int(raw.get("seq") or 0)
+        acct.equity_curve = list(raw.get("equity_curve") or [])
+        acct.last_marks = {str(k): float(v) for k, v in (raw.get("last_marks") or {}).items()}
+        acct.positions = {
+            str(code): _dc_from(paper_mod.Position, pos)
+            for code, pos in (raw.get("positions") or {}).items()
+        }
+        acct.fills = [_dc_from(paper_mod.Fill, f) for f in (raw.get("fills") or [])]
+        acct.closed = [_dc_from(paper_mod.ClosedTrade, t) for t in (raw.get("closed") or [])]
+    except paper_store.PaperStateError:
+        raise
+    except (TypeError, ValueError, KeyError) as exc:
+        raise paper_store.PaperStateError(f"账户状态非法：{exc}") from exc
+    meta = doc.get("engine") if isinstance(doc.get("engine"), dict) else {}
+    return Engine(
+        account=acct,
+        last_run=str(meta.get("last_run") or ""),
+        last_action=str(meta.get("last_action") or ""),
+        last_why=dict(meta.get("last_why") or {}),
+        runs=int(meta.get("runs") or 0),
+        log=list(meta.get("log") or []),
+        memory=dict(meta.get("memory") or {}),
+        _day=dict(meta.get("day") or {}),
+    )
+
+
+def persist_engine(eng: Engine | None = None) -> bool:
+    """原子保存单例（或指定 Engine）；失败不抛，留 warning 给 /paper 展示。"""
+    global _save_warning
+    target = eng if eng is not None else _engine
+    if target is None:
+        return False
+    try:
+        with _LOCK:
+            paper_store.save_state(engine_to_state(target))
+        _save_warning = ""
+        return True
+    except Exception as exc:  # noqa: BLE001 - 纸面执行不应因落盘失败而中断
+        _save_warning = f"纸面账户保存失败：{type(exc).__name__}: {exc}"
+        return False
+
+
+def state_warning() -> str | None:
+    return _load_warning or _save_warning or None
+
+
+def _load_engine() -> Engine:
+    global _load_warning
+    try:
+        doc = paper_store.load_state()
+        if doc is None:
+            return Engine()
+        return engine_from_state(doc)
+    except Exception as exc:  # noqa: BLE001 - 损坏隔离后继续可用，但必须可见
+        _load_warning = f"纸面账户状态不可读：{exc}"
+        try:
+            q = paper_store.quarantine()
+            if q:
+                _load_warning += f"（已隔离为 {q}）"
+        except OSError as q_exc:
+            _load_warning += f"（隔离失败：{q_exc}）"
+        return Engine()
 
 
 def get_engine() -> Engine:
     global _engine
     with _LOCK:
         if _engine is None:
-            _engine = Engine()
+            _engine = _load_engine()
         return _engine
 
 
 def reset_engine(initial_cash: float = paper_mod.INITIAL_CASH) -> Engine:
     """重置纸面账户（保留当前资金规模）。"""
-    global _engine
+    global _engine, _load_warning
     with _LOCK:
         _engine = Engine(account=paper_mod.PaperAccount(initial_cash))
-        return _engine
+        _load_warning = ""
+        saved = _engine
+    persist_engine(saved)
+    return saved
 
 
 def _reset_for_tests() -> None:
-    global _engine
+    global _engine, _load_warning, _save_warning
     with _LOCK:
         _engine = None
+        _load_warning = ""
+        _save_warning = ""
+        paper_store.remove()
+
+
+__all__ = [
+    "Engine", "engine_to_state", "engine_from_state", "persist_engine",
+    "state_warning", "get_engine", "reset_engine",
+]

@@ -266,9 +266,9 @@ def _intraday_quality(date: str, lu_rows: list[dict]) -> dict[str, dict]:
     炸板召回 79.6%）。所以有则展示、无则留空，不编造。
     """
     try:
-        from kagent.data import intraday_store
+        from kagent.data import api as market_data
 
-        raw = intraday_store.load_day_frame(
+        raw = market_data.load_day_frame(
             date, columns=["time", "price", "symbol_key"])
         if raw is None or raw.empty:
             return {}

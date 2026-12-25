@@ -54,9 +54,9 @@ def _clients_pool():
         if _pool is not None:
             return _pool
         try:
-            from kagent.data.gateway import get_pool
+            from kagent.data import api as market_data
 
-            _pool = get_pool("iv-scan", size=max(1, DEFAULT_WORKERS))
+            _pool = market_data.get_pool("iv-scan", size=max(1, DEFAULT_WORKERS))
         except Exception as exc:  # noqa: BLE001
             log.warning("[iv] 分时连接创建失败：%s", exc)
             return None
@@ -179,9 +179,9 @@ def close() -> None:
     with _lock:
         _pool = None
     try:
-        from kagent.data.gateway import release_pool
+        from kagent.data import api as market_data
 
-        release_pool("iv-scan")
+        market_data.release_pool("iv-scan")
     except Exception as exc:  # noqa: BLE001
         from kagent.runtime import faults as _faults
         _faults.record('silent.ivchannel.intraday:196', exc, kind="degraded")

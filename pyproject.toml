@@ -6,8 +6,10 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 dependencies = [
-    # 数据层：plan §2 技术选型，锁定锁版本仅学习用途
-    "opentdx==0.2.4",
+    # 数据层：TDX 客户端已按 tdxview 的方式 vendor 进仓库根目录
+    # （opentdx/ + opentdx_protocol/），不再依赖 site-packages 或仓库外源码。
+    # 只保留其 CLI 使用的 click；实时行情运行路径本身只依赖标准库。
+    "click>=8.0",
     # Agent 层：LangGraph 状态图 + Checkpoint
     "langgraph>=0.2",
     "langgraph-checkpoint-postgres",
@@ -60,7 +62,7 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["kagent*"]
+include = ["kagent*", "opentdx*", "opentdx_protocol*"]
 
 # 区间表与阈值表是 ``kagent/scanner_core/config/`` 里的**包内数据**：
 # 少了它们，``kagent.ivchannel.clock`` 在 import 阶段就会炸（找不到 scanner.yaml）。
@@ -68,6 +70,8 @@ include = ["kagent*"]
 [tool.setuptools.package-data]
 "kagent.scanner_core" = ["config/*.yaml"]
 "kagent.cloud" = ["static/*"]
+"opentdx" = ["VENDORED.md", "LICENSE"]
+"opentdx_protocol" = ["compliance/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

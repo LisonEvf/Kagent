@@ -36,7 +36,7 @@ def _market_of(code: str):
     from opentdx import MARKET
 
     c = code.strip().upper()
-    if c.startswith(("SH", "6")):
+    if c.startswith(("SH", "6", "5")):
         return MARKET.SH
     if c.startswith(("BJ", "4", "8", "92")):
         return MARKET.BJ

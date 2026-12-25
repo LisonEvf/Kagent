@@ -74,13 +74,12 @@ def _rounded(size: int) -> Image.Image:
 
 
 def build_ico(path: Path) -> None:
-    frames = [_rounded(s) for s in SIZES]
-    # ICO 用最小 PNG 帧写入（Vista 起支持 PNG 压缩帧）
+    # Pillow 的 ICO writer 会从**源图**生成 sizes 列表中的全部帧；给 256px
+    # 母图才会得到真正的 16~256 多尺寸图标（给 16px 母图只会写出一帧 16px，
+    # electron-builder 会直接报 "Icon must be at least 256x256 pixels"）。
+    base = _rounded(max(SIZES))
     path.parent.mkdir(parents=True, exist_ok=True)
-    frames[0].save(
-        path, format="ICO", sizes=[(s, s) for s in SIZES],
-        append_images=frames[1:],
-    )
+    base.save(path, format="ICO", sizes=[(s, s) for s in SIZES])
     print(f"wrote {path} ({path.stat().st_size} bytes, {len(SIZES)} sizes)")
 
 

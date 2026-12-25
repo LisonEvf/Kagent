@@ -12,6 +12,7 @@ DataAdapter 是 opentdx 原始响应与 :class:`MarketSnapshot` 契约之间的�
 from __future__ import annotations
 
 import json
+import logging
 import os
 from dataclasses import dataclass
 from datetime import datetime
@@ -43,7 +44,7 @@ from kagent.data.enums import (
 )
 from kagent.data.normalize import (
     bare,
-    market_of,
+    market_of_code,
     norm_auction,
     norm_belong_board,
     norm_capital_flow,
@@ -53,6 +54,8 @@ from kagent.data.normalize import (
 )
 from kagent.data.health import DataSourceHealth, health_check
 from kagent.data.limit_rules import is_limit_down, is_limit_up, is_st
+
+log = logging.getLogger("kagent.data.adapter")
 
 # 板块代码 -> GBK 名称映射（opentdx board_name 为 GBK）
 SECTOR_NAMES = {"881319": "半导体", "880912": "机器人"}
@@ -89,7 +92,7 @@ class DataAdapter:
 
         比 ``code.startswith("SH")`` 更完整：覆盖 BJ 板块（北交所）。
         """
-        return {"SH": MARKET.SH, "SZ": MARKET.SZ, "BJ": MARKET.BJ}.get(market_of(code), MARKET.SZ)
+        return {"SH": MARKET.SH, "SZ": MARKET.SZ, "BJ": MARKET.BJ}.get(market_of_code(code), MARKET.SZ)
 
     def _ensure_client(self):
         if self._client is None:
@@ -104,9 +107,7 @@ class DataAdapter:
             try:
                 client.close()
             except Exception as exc:  # noqa: BLE001 - 关闭失败不影响退出
-                from kagent.runtime import faults as _faults
-
-                _faults.record("silent.data.adapter.close", exc, kind="degraded")
+                log.warning("关闭数据适配器失败：%s: %s", type(exc).__name__, exc)
 
     def __enter__(self) -> "DataAdapter":
         self.health = health_check(self.fixture_dir)

@@ -1,77 +1,64 @@
 /**
- * 桌面客户端桥接（只有在无边框窗口里才存在）。
+ * Electron 桌面桥接（只有 preload 注入的窗口里才存在）。
  *
- * 打包成 Windows 应用后，外壳是 pywebview 的**无边框** WebView2 窗口：
- * 没有系统标题栏、没有最小化/最大化/关闭按钮。这些交互由 Python 侧
- * `kagent/desktop.py` 的 `WindowApi` 提供，前端通过 `window.pywebview.api`
- * 调用（pywebview 注入，返回 Promise）。
+ * 生产打包的 renderer 跑在 sandbox + contextIsolation 的 BrowserWindow 里：
+ * 没有 Node，也不能直接连网络。窗口控制、JSON-RPC 都经 preload 暴露的
+ * `window.kagentDesktop` 走 IPC，业务请求由 Electron main 转给独立的 Python
+ * 后端子进程（stdin/stdout JSON Lines）。
  *
- * 浏览器里 `window.pywebview` 不存在 → `isDesktop()` 为 false → UI 不渲染
- * 自绘控制按钮，开发体验与之前完全一致。
+ * 普通浏览器里 `window.kagentDesktop` 不存在 → 所有桥接函数安静退化，
+ * UI 不渲染窗口按钮，传输层走 HTTP。这样浏览器调试和 Electron 桌面可以并行。
  */
 
-type WindowCmd = 'minimize' | 'maximize' | 'restore' | 'toggle_maximize' | 'close' | 'state'
+export type WindowCmd = 'minimize' | 'maximize' | 'restore' | 'toggle_maximize' | 'close' | 'state'
 
-interface DragStartResult {
+export interface DesktopWindowResult {
   ok: boolean
-  was_maximized?: boolean
   maximized?: boolean
-  rect?: [number, number, number, number]
-  scale?: number
   error?: string
 }
 
-interface DesktopApi {
-  kagent_window: (cmd: WindowCmd) => Promise<{ ok: boolean; maximized?: boolean; error?: string }>
-  kagent_info: () => Promise<{ desktop: boolean; title: string; version: string; hwnd: number | null }>
-  /** 拖动：按物理像素增量平移窗口 */
-  kagent_drag: (dx: number, dy: number) => Promise<{ ok: boolean; error?: string }>
-  /** 拖动起点：若正最大化会先还原，并回报窗口矩形与 DPI 缩放 */
-  kagent_drag_start: () => Promise<DragStartResult>
+export interface DesktopInfo {
+  desktop: boolean
+  title: string
+  version: string
+  bridge: boolean
+  electron?: string
+  chrome?: string
+  node?: string
+}
+
+interface KagentDesktopApi {
+  /** JSON-RPC 2.0：main 转发到 Python 后端，返回 JSON-RPC 响应信封。 */
+  rpc?: (payload: unknown) => Promise<unknown>
+  windowCmd?: (cmd: WindowCmd) => Promise<DesktopWindowResult>
+  info?: () => Promise<DesktopInfo>
+  onMaximizeChange?: (callback: (maximized: boolean) => void) => () => void
 }
 
 declare global {
   interface Window {
-    pywebview?: {
-      api?: Partial<DesktopApi>
-      /** pywebview 注入的桥接状态（事件名固定） */
-    }
+    kagentDesktop?: Partial<KagentDesktopApi>
   }
 }
 
-/** pywebview 的 API 是异步注入的：页面可能先于桥接就绪。 */
-export function whenDesktopReady(timeoutMs = 1500): Promise<boolean> {
-  if (window.pywebview?.api?.kagent_window) return Promise.resolve(true)
-  return new Promise((resolve) => {
-    let settled = false
-    const done = (v: boolean) => {
-      if (settled) return
-      settled = true
-      window.removeEventListener('pywebviewready', onReady)
-      resolve(v)
-    }
-    const onReady = () => done(Boolean(window.pywebview?.api?.kagent_window))
-    window.addEventListener('pywebviewready', onReady)
-    window.setTimeout(() => done(Boolean(window.pywebview?.api?.kagent_window)), timeoutMs)
-  })
+/** Electron preload 在页面脚本前执行，正常无需等待；保留 Promise 便于调用方一致。 */
+export function whenDesktopReady(): Promise<boolean> {
+  return Promise.resolve(Boolean(window.kagentDesktop?.windowCmd))
 }
 
-export function windowCmd(cmd: WindowCmd) {
-  return window.pywebview?.api?.kagent_window?.(cmd)
+export function windowCmd(cmd: WindowCmd): Promise<DesktopWindowResult> | undefined {
+  return window.kagentDesktop?.windowCmd?.(cmd)
 }
 
-export async function desktopInfo() {
+export async function desktopInfo(): Promise<DesktopInfo | null> {
   try {
-    return (await window.pywebview?.api?.kagent_info?.()) ?? null
+    return (await window.kagentDesktop?.info?.()) ?? null
   } catch {
     return null
   }
 }
 
-export function dragWindow(dx: number, dy: number) {
-  return window.pywebview?.api?.kagent_drag?.(dx, dy)
-}
-
-export function dragStart() {
-  return window.pywebview?.api?.kagent_drag_start?.()
+export function onMaximizeChange(callback: (maximized: boolean) => void): () => void {
+  return window.kagentDesktop?.onMaximizeChange?.(callback) ?? (() => {})
 }

@@ -174,6 +174,11 @@ class BackfillWorker:
         """
         if self.running:
             return False
+        if os.environ.get("KAGENT_API_TEST_MODE") == "1":
+            # 与 app lifespan 同一隔离纪律：测试模式不启动会读生产 canonical
+            # 的静默回补线程，否则 pytest 退出前会留下巨大的后台快照重建。
+            log.info("[iv] 测试模式：不启动真实回补线程")
+            return False
         rep = rep or check_coverage()
         if rep.sufficient and not force:
             return False
@@ -204,15 +209,28 @@ class BackfillWorker:
         base.mkdir(parents=True, exist_ok=True)
         try:
             symbols = self._symbols()
+        except Exception as exc:  # noqa: BLE001 - 标的发现失败也必须收口状态
+            log.warning("[iv] 回补异常退出：%s", exc)
             with self._lock:
-                self._status.total_symbols = len(symbols)
-            if not symbols:
-                # 没有标的清单 → 一天也补不了。**不能**让 ``_backfill_one`` 的
-                # ``missing == []`` 把 20 天全部标成 done（2026-12-15 假完成）。
-                with self._lock:
-                    self._status.last_error = "标的清单为空：无法回补（未抓取任何分时）"
-                log.warning("[iv] 回补跳过：标的清单为空（不写 done_hdays）")
-                return
+                self._status.last_error = str(exc)
+                self._status.finished_at = datetime.now().isoformat(timespec="seconds")
+                self._status.current = None
+            return
+        with self._lock:
+            self._status.total_symbols = len(symbols)
+        if not symbols:
+            # 没有标的清单 → 一天也补不了。**不能**让 ``_backfill_one`` 的
+            # ``missing == []`` 把 20 天全部标成 done（2026-12-15 假完成）。
+            # 直接在 try/finally 之前返回：不能因为“空清单”走进 finally 的
+            # “回补完成 → 重建基线/分钟复盘”，那会在测试里读生产库，
+            # 也会在生产里白跑一次全量重建（实测 2.7GB、3 分钟不返回）。
+            with self._lock:
+                self._status.last_error = "标的清单为空：无法回补（未抓取任何分时）"
+                self._status.finished_at = datetime.now().isoformat(timespec="seconds")
+                self._status.current = None
+            log.warning("[iv] 回补跳过：标的清单为空（不写 done_hdays）")
+            return
+        try:
             # 单日失败（如 Windows 杀软/索引器短暂锁住 parquet，导致 tmp.replace
             # 报 WinError 5）不应中断全部回补：记下失败日，全部跑完后再试一轮。
             pending = list(hdays)
@@ -245,6 +263,10 @@ class BackfillWorker:
             log.info("[iv] 分时覆盖 %d/%d 日%s",
                      rep.hdays_available, rep.hdays_required,
                      "，回补完成" if rep.sufficient else "，回补结束仍有缺口")
+            if rep.sufficient and self._stop.is_set():
+                # stop() 后旧实现仍会继续跑 20 天全市场矩阵重建；停止即退出。
+                log.info("[iv] 回补已停止，跳过基线快照/分钟复盘重建")
+                return
             # 回补完成 → 立刻建基线快照：下次启动读快照只要 0.03s，
             # 而不是花 200s 重建 20 天矩阵（实测 247MB → 2.66MB）。
             if rep.sufficient:

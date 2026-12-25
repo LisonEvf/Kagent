@@ -1,5 +1,11 @@
-# Kagent 行情数据完整流程（Mermaid）
+# Kagent 行情数据完整流程（2026-12-24 详录；已由 DATA_LAYER 取代）
 
+> **当前实现以 [`DATA_LAYER.md`](DATA_LAYER.md) 为准。** 现行实时链路增加本机
+> `opentdxd` Socket 守护进程，历史层改名为 `kagent/data/catalog.py`；下文旧的
+> `tdxview_bridge` / `DataService` 文件名与 Mermaid 节点仅作历史参考。
+
+> 2026-12-25 清理与补齐：`data/history` 仅保留运行所需的 `names.json` + `kline/`（其余回测缓存与 `var/` 已移除）；canonical 仓库 `data/warehouse/` 保留。TDX 客户端源码已迁入仓库根 `opentdx/` + `opentdx_protocol/`，不再依赖外部 `opentdx` 安装或 tdxview 目录；下文相关数字为生成时记录。
+>
 > 更新：2026-12-24 晚。文字口径/细节见 [`MARKET_DATA_PATH.md`](MARKET_DATA_PATH.md)。
 > 核心：**一种协议（通达信二进制 TCP）→ 一个客户端入口（gateway / opentdx）→
 > 两个面（实时内存缓存；历史 canonical Parquet + DuckDB）**。
@@ -15,7 +21,7 @@ flowchart TB
   subgraph GW["kagent/data/gateway.py（唯一创建 TdxClient 的入口）"]
     POOL["TdxSessionPool<br/>按调用租借独立会话"]
   end
-  TDX -->|"opentdx 0.2.4"| POOL
+  TDX -->|"仓库内 vendor opentdx 0.2.4"| POOL
 
   subgraph LIVE["实时层（只在内存/磁盘缓存，不是历史库）"]
     SVC["LiveMarketService<br/>全 A 快照 / 个股 / 竞价"]
@@ -45,9 +51,11 @@ flowchart TB
     READERS --> API
   end
 
-  subgraph INGEST["每日 ingestion（收盘后；手动/可挂计划任务）"]
+  subgraph INGEST["每日 ingestion（自动：runtime_ingest；手动：CLI）"]
+AUTO["kagent/data/runtime_ingest.py<br/>空库首启 60 日（A+ETF）· 15:30 后/启动 catch-up"]
     CLI["scripts/ingest_canonical.py --auto"]
     ING["kagent/data/canonical_ingest.py<br/>幂等 / 原子写"]
+    AUTO --> ING
     CLI --> ING
     ING -->|"分钟：旧文件回填 或 gateway stock_tick_chart"| POOL
     ING -->|"日线：gateway stock_kline NONE+QFQ<br/>反推 pre_close"| POOL
@@ -65,7 +73,7 @@ flowchart TB
   subgraph RETIRED["已退役 / 不启用（不在主流程）"]
     ST["streamTDX 服务、C++ 源码与仓库<br/>已删除"]
     OLD["旧 data/intraday<br/>已删除"]
-    TL["tdxview live_service / 自带旧 opentdx<br/>未迁，不启用"]
+    TL["tdxview live_service / 自带旧 opentdx 快照<br/>未迁，不启用"]
     TQ["tdxview quote_snapshot / quotes()<br/>历史静态快照，不是实时"]
   end
 ```
@@ -74,7 +82,7 @@ flowchart TB
 
 ```mermaid
 sequenceDiagram
-  participant Cron as 收盘后任务（≥15:05）
+  participant Cron as runtime_ingest（≥15:30）/ 手动 CLI
   participant CLI as scripts/ingest_canonical.py
   participant ING as canonical_ingest
   participant GW as gateway（opentdx 会话池）
@@ -143,8 +151,8 @@ sequenceDiagram
 
 ## 5. 唯一事实 / 已清理
 
-- 协议：只有 **opentdx → 通达信 TCP** 一种；`streamTDX` C++ 服务与 `tdxview` 自带旧
-  `opentdx` 都不运行、不参与。
+- 协议：只有 **仓库内 vendor 的 opentdx → 通达信 TCP** 一种；`streamTDX` C++ 服务与
+  `tdxview` 自带旧 `opentdx` 快照都不运行、不参与。
 - 实时：`LiveMarketService` / `FastTicker` / `ivchannel.intraday` 共用 gateway 的
   `TdxSessionPool`（不同用途分池只为连接隔离，不是多套协议）。
 - 历史：`data/warehouse/2026_12_parquet`（**729 天 / asOf 2026-12-24 / 4.52GB**）是唯一

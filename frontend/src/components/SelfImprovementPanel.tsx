@@ -78,7 +78,7 @@ function SelfBody({ m }: { m: OutcomeMetrics }) {
         <div>
           <span className="k">复盘可用日</span>
           <b>{r?.usable_days ?? '—'}/{r?.all_days ?? '—'}</b>
-          <em>原始严格命中 {pct(r?.raw_accuracy)}（仅审计）· changed 不计入严格命中</em>
+          <em>原始严格命中 {pct(r?.raw_accuracy)}（仅审计）· changed 已计入分母，不因幅度免责</em>
         </div>
         <div>
           <span className="k">校准 / 调权</span>
@@ -93,7 +93,7 @@ function SelfBody({ m }: { m: OutcomeMetrics }) {
         </div>
       </div>
       <div className="cf-self-note">
-        旧盘前/盘中 eod（只作审计，不计成绩）：已决 {leg.n_decided} · 命中 {pct(leg.hit_rate)} · ECE {leg.ece ?? '—'} · 已排除 invalid {m.diagnostics.invalid_ids} 个 ID。
+        旧可变形 eod（只作迁移审计，不计成绩）：已决 {leg.n_decided} · 命中 {pct(leg.hit_rate)} · ECE {leg.ece ?? '—'} · 已排除 invalid {m.diagnostics.invalid_ids} 个 ID。
         {m.note}
       </div>
     </>

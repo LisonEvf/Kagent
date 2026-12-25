@@ -1,4 +1,4 @@
-"""从 tdxview canonical ``md.bar`` 重建 Kagent 日线数据集（纯 Python，不用 pandas）。
+"""从 canonical ``md.bar`` 重建 Kagent 日线数据集（纯 Python，不用 pandas）。
 
 `scripts/build_history_dataset.py --source tdxview` 的实际实现。原 pandas 版在
 本机重复运行时触发过 Windows 原生 access violation（GC 期间）；这里改用逐票
@@ -55,7 +55,7 @@ def _qfq_mult(closes: list[float | None], pres: list[float | None]) -> list[floa
 
 def build_history_from_tdxview(out_dir: str | Path, days: int = 725, limit: int = 0) -> dict:
     from kagent.data import intraday_store
-    from kagent.data import tdxview_bridge as tv
+    from kagent.data import catalog as tv
 
     out = Path(out_dir)
     kline_dir = out / "kline"

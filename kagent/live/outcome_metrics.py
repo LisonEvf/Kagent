@@ -110,25 +110,25 @@ def _gates() -> dict:
     """校准 / 调权 / 人工反馈当前的闭环状态。"""
     out: dict[str, Any] = {}
     try:
-        from kagent.config import settings
-        from kagent.metrics.calibration import CalibrationStore, MIN_SAMPLES
+        from kagent.live import prediction_ledger as pl
 
-        store = CalibrationStore(settings.calibration_store_path)
-        n = int(store.n_samples("structure") or 0)
-        ece = None
-        try:
-            ce = store.calibration_ece("structure")
-            ece = ce.get("before") if isinstance(ce, dict) else None
-        except Exception as exc:    # noqa: BLE001
-            from kagent.runtime import faults as _faults
-            _faults.record('silent.live.outcome_metrics:122', exc, kind="degraded")
-            pass
-        out["calibration"] = {
-            "n": n, "min_required": int(MIN_SAMPLES),
-            "sufficient": n >= int(MIN_SAMPLES),
-            "ece": ece, "affects_gating": False,
-            "note": "不足时原始置信度生效；当前 calibrated 只写展示字段，不改 gating",
-        }
+        if pl.available():
+            st = pl.stats()
+            out["calibration"] = {
+                "n": st["n"], "min_required": MIN_EVAL_N,
+                "sufficient": bool(st["sufficient"]), "ece": st.get("ece"),
+                "affects_gating": False,
+                "note": ("只展示；预测账本未到门槛时不校准；"
+                         "校准目标为“冻结的次日预测是否命中”"),
+            }
+        else:
+            # 旧 CalibrationStore 是同一 ID nowcast 的“校准样本”，不能
+            # 在新的不可变预测口径出现前继续冒充当校准。
+            out["calibration"] = {
+                "n": 0, "min_required": MIN_EVAL_N, "sufficient": False,
+                "ece": None, "affects_gating": False,
+                "note": "等待冻结的日终预测到期；旧 nowcast 校准样本不用于新口径",
+            }
     except Exception as exc:  # noqa: BLE001
         out["calibration"] = {"error": f"{type(exc).__name__}: {exc}"}
     try:
@@ -190,6 +190,7 @@ def _gates() -> dict:
 def build(*, rows: list[dict] | None = None,
           invalid_ids: set[str] | None = None) -> dict:
     """构建自评快照；``rows`` / ``invalid_ids`` 供测试注入。"""
+    injected = rows is not None
     if rows is None:
         from kagent.live import memory_mirror
 
@@ -206,20 +207,62 @@ def build(*, rows: list[dict] | None = None,
     final = [r for r in clean if is_after_close_eod(r)]
     legacy = [r for r in clean if not is_after_close_eod(r)]
     canonical = _summarize(final, basis="after_close_eod")
+    legacy_canonical = dict(canonical)
     legacy_stats = _summarize(legacy, basis="preclose_eod_legacy_audit_only")
+
+    # 新口径：只认 immutable prediction ledger 里已经到期、按原始 checks
+    # 求过值的预测。旧的可变卡 eod 仅作迁移诊断，不再参与“是否变好”。
+    prediction_summary: dict[str, Any] | None = None
+    if not injected:
+        try:
+            from kagent.live import prediction_ledger as pl
+
+            if pl.available():
+                resolved = pl.resolved()
+                built_rows = [{
+                    "status": ("CONFIRMED" if r.get("outcome") == "confirmed"
+                               else "FALSIFIED"),
+                    "confidence": r.get("confidence", 0.0),
+                } for r in resolved]
+                canonical = _summarize(built_rows, basis="immutable_eod_prediction")
+                prediction_summary = {
+                    "pending": len(pl.pending()),
+                    "total": pl.stats().get("total", 0),
+                    "min_required": MIN_EVAL_N,
+                }
+        except Exception as exc:  # noqa: BLE001
+            prediction_summary = {"error": f"{type(exc).__name__}: {exc}"}
     canonical["verdict"] = (
         "证据不足：有效日终已决卡不足，不能判断是否提升"
         if canonical["n_decided"] < MIN_EVAL_N else "达到最低评估样本量（仍需对照）"
     )
 
     dates = sorted({str(r.get("as_of") or "") for r in eod if r.get("as_of")})
-    return {
-        "generated_at": datetime.now().isoformat(timespec="seconds"),
-        "as_of": dates[-1] if dates else "",
-        "definition": ("15:05 后的最终 eod + 唯一 (as_of, card_id) + 非 invalid；"
-                       "SUSPENDED 不计；n<30 不判断提升"),
-        "canonical": canonical,
-        "diagnostics": {
+    if prediction_summary is not None:
+        basis_note = ("以不可变 prediction ledger 为准：日终冻结、到期后用原 checks 验证；"
+                      "旧可变异步 eod 只在 diagnostics.legacy_mutable_eod 中审计")
+        diagnostics = {
+            "legacy_mutable_eod": {
+                "eod": legacy_canonical,
+                "preclose": legacy_stats,
+                "unique_eod_cards": len(eod),
+                "eod_after_close": len(final),
+                "eod_preclose": len(legacy),
+            },
+            # 旧前端/下游仍在读这些字段：保留同名的迁移诊断，不把界面打崩。
+            "legacy_preclose_eod": legacy_stats,
+            "unique_eod_cards": len(eod),
+            "eod_after_close": len(final),
+            "eod_preclose": len(legacy),
+            "immutable_predictions": prediction_summary,
+            "invalid_ids": len(invalid_ids),
+            "judgement_rows": len(rows),
+            "date_range": [dates[0], dates[-1]] if dates else [],
+        }
+    else:
+        basis_note = ("15:05 后的最终 eod + 唯一 (as_of, card_id) + 非 invalid；"
+                      "SUSPENDED 不计；n<30 不判断提升（旧可变形 eod，仅迁移期）")
+        diagnostics = {
             "legacy_preclose_eod": legacy_stats,
             "invalid_ids": len(invalid_ids),
             "judgement_rows": len(rows),
@@ -227,7 +270,13 @@ def build(*, rows: list[dict] | None = None,
             "eod_after_close": len(final),
             "eod_preclose": len(legacy),
             "date_range": [dates[0], dates[-1]] if dates else [],
-        },
+        }
+    return {
+        "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "as_of": dates[-1] if dates else "",
+        "definition": basis_note,
+        "canonical": canonical,
+        "diagnostics": diagnostics,
         "gates": _gates(),
         "note": ("只读自评：不改阈值/权重/置信度。当前仅证明“样本与回路状态”，"
                  "不把叙述或早盘确认当成绩。"),

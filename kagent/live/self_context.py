@@ -12,7 +12,7 @@
 | ``probability`` | ``live.iv_evidence``（``scanner_core`` 的区间规则命中汇总） | 规则给的方向分是多少？（**未校准**） |
 | ``strength`` | ``service.stock(code)["intraday"]``（分时 p/avg/v） | 日内是在走强还是走弱？ |
 | ``game`` | ``ivchannel.infer``（多日规则迁移 + 位置 → 博弈点） | 多日结构在博弈什么价位？ |
-| ``experience`` | ``memory_mirror`` / ``verdict_ledger`` / ``judgement_flips`` / ``stock_memory`` | 以前这么判对不对？有什么教训？ |
+| ``experience`` | 到期预测账本 / ``judgement_flips`` / ``stock_memory`` | 以前这么判对不对？有什么教训？ |
 
 ## 三条硬边界（继承项目自己的纪律）
 
@@ -261,8 +261,7 @@ def game_block(code: str, *, days: int = 10) -> dict:
 def experience_block(code: str = "") -> dict:
     """历史分析记录 + 反馈 → 上下文经验。
 
-    - 判断卡：``memory_mirror.accuracy()`` 的按主题确认/证伪统计（样本数 <30 标不足）；
-    - 证伪档案：``verdict_ledger.stats()`` 的 outcome / 命中率；
+    - 到期预测：不可变 prediction ledger 的按主题确认/证伪统计（样本数 <30 标不足）；
     - 盘中翻转：``judgement_flips`` 的最近教训（lesson_for）；
     - 复盘结算：``review_settlement.latest_settlements()`` 的 hit/miss/changed 计数；
     - 单票分析：``stock_memory.for_code(code)`` 的最近几条（action/confidence）。
@@ -273,26 +272,40 @@ def experience_block(code: str = "") -> dict:
     missing: list[str] = []
 
     try:
-        from kagent.live import memory_mirror
-        acc = memory_mirror.accuracy()
+        from kagent.live import prediction_ledger as pl
         themes = []
         confirmed = falsified = 0
-        for seq, s in acc.items():
-            confirmed += int(s.get("confirmed") or 0)
-            falsified += int(s.get("falsified") or 0)
-            if (s.get("decided") or 0) > 0:
-                themes.append({
-                    "seq": seq, "theme": s.get("theme"),
-                    "decided": s.get("decided"),
-                    "confirmed": s.get("confirmed"),
-                    "falsified": s.get("falsified"),
-                    "confirmed_rate": s.get("confirmed_rate"),
-                    "avg_confidence": s.get("avg_confidence"),
-                    "calibration": s.get("calibration"),
-                    "sufficient": s.get("sufficient"),
-                })
+        if pl.available():
+            # 新口径：只认冻结、到期、按原 checks 验证过的预测。
+            by_seq: dict[int, dict] = {}
+            for r in pl.resolved():
+                seq = int(r.get("seq") or 0)
+                slot = by_seq.setdefault(seq, {"confirmed": 0, "falsified": 0,
+                                               "confs": [], "title": r.get("title")})
+                slot["confirmed" if r.get("outcome") == "confirmed" else "falsified"] += 1
+                try:
+                    slot["confs"].append(float(r.get("confidence") or 0))
+                except (TypeError, ValueError):
+                    pass
+            for seq, s in by_seq.items():
+                confirmed += s["confirmed"]; falsified += s["falsified"]
+                decided = s["confirmed"] + s["falsified"]
+                if decided:
+                    themes.append({
+                        "seq": seq, "theme": s.get("title") or f"主题{seq}",
+                        "decided": decided, "confirmed": s["confirmed"],
+                        "falsified": s["falsified"],
+                        "confirmed_rate": round(s["confirmed"] / decided, 3),
+                        "avg_confidence": round(sum(s["confs"]) / len(s["confs"]), 3)
+                        if s["confs"] else None,
+                        "calibration": None,
+                        "sufficient": decided >= pl.MIN_EVAL_N,
+                    })
+        # 没有新预测账本时不回退旧 memory_mirror.accuracy：那是同 ID nowcast
+        # 的历史，不能作为“我以前判断准确率”注入 LLM。
         themes.sort(key=lambda x: -(x.get("decided") or 0))
         out["judgement"] = {
+            "source": "immutable_predictions" if pl.available() else "none",
             "confirmed": confirmed, "falsified": falsified,
             "decided": confirmed + falsified,
             "confirmed_rate": round(confirmed / (confirmed + falsified), 3)
@@ -304,12 +317,21 @@ def experience_block(code: str = "") -> dict:
         out["judgement"] = {"error": f"{type(exc).__name__}: {exc}"}
 
     try:
-        from kagent.live import verdict_ledger
-        st = verdict_ledger.stats()
-        out["verdict_ledger"] = {"settled": st.get("settled"),
-                                 "hit_rate": st.get("hit_rate"),
-                                 "by_outcome": st.get("by_outcome"),
-                                 "total": st.get("total")}
+        from kagent.live import prediction_ledger as pl
+        if pl.available():
+            st = pl.stats()
+            out["verdict_ledger"] = {
+                "source": "immutable_predictions",
+                "settled": st.get("n"),
+                "hit_rate": st.get("hit_rate"),
+                "by_outcome": {"confirmed": st.get("confirmed"),
+                               "falsified": st.get("falsified")},
+                "total": st.get("total"),
+            }
+        else:
+            out["verdict_ledger"] = {"source": "none", "settled": 0,
+                                     "hit_rate": None, "by_outcome": {},
+                                     "total": 0}
     except Exception as exc:  # noqa: BLE001
         missing.append("verdict_ledger")
         out["verdict_ledger"] = {"error": f"{type(exc).__name__}: {exc}"}
@@ -552,7 +574,7 @@ def to_fact_lines(ctx: dict) -> list[str]:
         )
     vl = e.get("verdict_ledger") or {}
     if vl.get("settled"):
-        out.append(f"· 证伪档案 settled {_fmt(vl.get('settled'))}"
+        out.append(f"· 到期预测 settled {_fmt(vl.get('settled'))}"
                    f" · hit_rate {_fmt(vl.get('hit_rate'))}")
     for ls in (e.get("lessons") or [])[:2]:
         out.append(f"· 教训：{_fmt(ls.get('title'))} → {_fmt(ls.get('lesson'))}")

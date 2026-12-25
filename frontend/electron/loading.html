@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Kagent · 正在启动</title>
+    <style>
+      :root { color-scheme: dark; }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; margin: 0; }
+      body {
+        display: grid;
+        place-items: center;
+        background: #071118;
+        color: #edf3ef;
+        font-family: "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif;
+      }
+      .box { display: flex; align-items: center; gap: 14px; }
+      .dot {
+        width: 7px; height: 7px; border-radius: 50%;
+        background: #dfae5c;
+        box-shadow: 0 0 0 0 rgba(223, 174, 92, .45);
+        animation: pulse 1.4s ease-out infinite;
+      }
+      .title { font-size: 13px; letter-spacing: .04em; color: #b8c7c5; }
+      .sub { margin-top: 5px; font-size: 11px; color: #6f8589; }
+      @keyframes pulse {
+        0% { box-shadow: 0 0 0 0 rgba(223, 174, 92, .45); }
+        70%, 100% { box-shadow: 0 0 0 8px rgba(223, 174, 92, 0); }
+      }
+      @media (prefers-reduced-motion: reduce) { .dot { animation: none; } }
+    </style>
+  </head>
+  <body>
+    <div class="box" role="status" aria-live="polite">
+      <span class="dot" aria-hidden="true"></span>
+      <div>
+        <div class="title">Kagent 正在启动本地工作台</div>
+        <div class="sub">加载行情会话与交易时段状态…</div>
+      </div>
+    </div>
+  </body>
+</html>

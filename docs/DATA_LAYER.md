@@ -1,0 +1,132 @@
+# 数据层（2026-12-26 重构后）
+
+这一版把「实时取数」和「canonical 历史查询」彻底分开：
+
+```text
+实时/盘中
+  LiveMarketService / FastTicker / IV / Adapter
+        │  租借 TdxClient(share_connection=False)
+        ▼
+  kagent/data/gateway.py  ──►  127.0.0.1:<随机 socket 端口>
+                                    │
+                              vendor/opentdx/bin/tdx_server.exe
+                              （--no-http，语义缓存 TTL=1s）
+                                    │
+                              多上游端点池 / 节流 / 失败冷却 / 换点
+
+批量（入库、全市场区间扫描、历史回补）
+  named pool ──► Python TdxClient 直连上游（不写 opentdxd 状态库）
+
+历史
+  ivchannel / scanner / minute_review / strategy / scripts
+        ▼
+  kagent/data/catalog.py  （DuckDB + canonical Parquet，进程内只读）
+        ├─ v_bars       日线
+        ├─ v_minutes    1 分钟点（手）
+        ├─ v_instruments / v_trading_day / v_quotes
+        └─ DataService  精简后的 OHLCV（1D/1W/1M，qfq/hfq/none）
+```
+
+## 实时：opentdxd
+
+- 入口：`kagent/data/opentdxd.py::ensure_started()`，由 FastAPI lifespan 在行情预热和
+  自动入库之前启动；`api.py` 暴露 `start_opentdxd/stop_opentdxd/opentdxd_status`。
+- 默认参数：`--no-http`（只开 Socket 兼容口）、`--quiet`、state DB 放到可写的
+  `data/cache/opentdxd/state.duckdb`、日志 `data/cache/opentdxd/opentdxd.log`；
+  三层 TTL 都设 1 秒，不在 Kagent 自己的 30s/120s/300s 缓存下再藏旧数据。
+- 协议：A 股客户端与扩展市场客户端都连同一个本地端口，由 `tdx_server.exe` 按
+  `msg_id` 路由到 std/mac/ex 上游族。`opentdx.TdxClient(endpoint=...)` 只改连接端点，
+  仍由 vendored Python 客户端编码请求、解析响应。
+- 批量绕行：`gateway.BATCH_POOL_NAMES = {"canonical-ingest", "iv-scan", "iv-backfill"}`
+  继续直连。这些场景是逐票、海量、一次性的请求，写进语义状态库会放大磁盘与全局锁。
+  其余命名池/匿名池走 opentdxd。
+- 环境变量：
+  - `KAGENT_OPENTDX_DAEMON=0`：全部退回 Python 直连（测试/排障）；
+  - `KAGENT_OPENTDXD_MODE=relay`：守护进程用 `--forward-ephemeral`，只做多上游代理；
+  - `KAGENT_OPENTDXD_HTTP=1`：额外开放 HTTP/SSE（动态回环端口）；默认关闭；
+  - `KAGENT_OPENTDXD_STATE_DB` / `KAGENT_OPENTDXD_LOG` / `KAGENT_OPENTDXD_REALTIME_TTL`
+    等覆盖默认运行参数。
+- 状态可观测：`GET /api/v2/ingest/status` 的 `opentdxd` 字段（running / pid / mode /
+  endpoint / stateDb / log）。HTTP 默认关闭，所以没有 `/healthz` 作为就绪信号；
+  管理器用 TCP connect 判断 Socket 就绪。
+
+### 守护进程相对旧直连的改动
+
+- 多上游：std 16 / mac 3 / ex 16 个候选、每端点 4 个会话（可调）、每端点 100ms
+  启动节流、失败冷却（30s 起、线性到 8×）、单次 fetch 最多换 2 个端点。
+- 语义缓存：相同语义 key 的并发只回源一次；Live/Reference/History 分层 TTL。
+  Kagent 默认把三层都压到 1 秒，并让实时/盘中调用走它、批量直连，避免语义库被
+  海量一次性请求淹没。
+- 仍复用 Python 协议层：业务调用面和返回 dict 不变，所有 `opentdx` 枚举/位图类型
+  继续可用。彻底去掉 Python 协议栈不是本次目标，HTTP 文档接口仍需要调用方自己
+  构造 TDX hex。
+
+### C++ 侧本地补丁
+
+见 `vendor/opentdx/README.md`：`--no-http`、对 GBK 原始中文名做 JSON UTF-8 安全
+序列化（保留 `*_hex` 供重编码），以及构建输出路径。没有这些补丁，0x122e/0x122d/
+0x1218 的文档会因 DuckDB `Invalid unicode` 失败。
+
+## 历史：catalog.py
+
+`kagent/data/catalog.py` 同时承担原 `tdxview_bridge.py` 的路径/单例/K 线形状适配
+和精简后的 `DataService`：
+
+- 只建 Kagent 实际消费的 6 个视图：`v_minutes`、`v_bars`、`v_bars_raw`、
+  `v_instruments`、`v_trading_day`、`v_quotes`；
+- 只保留 `health / refresh / ohlcv(1D,1W,1M) / _query / _one / close`；
+  `search/universe/quote/quotes/factor_*/load_research_panel` 等未使用能力已删除；
+- 原 `kagent/data/tdxview/` 整个目录、`tdxview_bridge.py`、`qlib_alpha158.py`
+  移除，tdxview 的 MIT 许可保留在 `kagent/data/LICENSE.tdxview`；
+- 列定义迁到 `kagent/data/warehouse_schema.py`；`schema/warehouse_tables.csv`
+  修正为 57 表；`warehouse_fields.csv` 同步为 1,051 字段（含
+  `md.intraday_minute_meta`）。计数按当前 730 天仓库重建；
+- `canonical_ingest.ingest_daily` 现在同时推进 `ref.trading_day` 与
+  `ref.trading_session`（之前只更新 trading_day，导致新日期的派生分钟 K 线
+ 在 `warehouse_views.sql` 里静默为空）；已补 2026-12-21..25 的 30 条时段。
+  `runtime_ingest` 启动时还会调用幂等的 `sync_trading_sessions()`，让其他机器/
+  旧仓库也能自动补齐。
+
+历史层仍是 canonical Parquet 的唯一入口；不依赖 opentdxd 的 HTTP 或状态库。
+外部仓库里的 `2026_12_catalog.duckdb` 不直接复制——它的视图写死外部仓库的
+绝对路径，打开会静默读旧数据。
+
+## 与旧版的模块对应
+
+| 旧 | 新 |
+|---|---|
+| `opentdx` Python 直连会话池 | TdxClient → 本机 opentdxd Socket（批量车道仍直连） |
+| `kagent/data/tdxview/data_service.py`（1,257 行） | `kagent/data/catalog.py::DataService`（约 600 行，含历史桥接） |
+| `kagent/data/tdxview_bridge.py`（323 行） | 合并进 `catalog.py` |
+| `kagent/data/tdxview/qlib_alpha158.py`（690 行） | 删除（无消费者） |
+| `kagent/data/tdxview/warehouse_schema.py` | `kagent/data/warehouse_schema.py` |
+| `schema/warehouse_tables.csv` 56 表旧快照 | 57 表、当前行数 |
+| `ref.trading_session` 停在 12-18 | 补到 12-25 |
+
+## 验证
+
+```powershell
+python -m pytest -q tests/test_opentdxd.py tests/test_gateway_registry.py `
+  tests/test_tdx_pool.py tests/test_vendored_opentdx.py `
+  tests/test_runtime_ingest.py tests/test_canonical_ingest.py `
+  tests/test_catalog.py tests/test_intraday_store.py tests/test_editions.py
+python -m pytest -q tests/test_opentdxd.py -m live   # 需要真实上游
+python run_backend.py 8765
+curl http://127.0.0.1:8765/api/v2/ingest/status
+```
+
+实时链路实测：Kagent 实际使用的 10 个高层方法里，9 个数据方法的返回与直连逐项一致，
+`server_info` 正常返回；启动 daemon 后
+`/api/v2/bootstrap`、`/api/v2/tick`、`/api/v2/stock/600000` 正常返回。
+全量后端回归：**2,676 passed / 1 skipped / 12 deselected，14:47**（`-q` 默认排除
+slow/live/integration）。
+
+## 已知边界
+
+- opentdxd 的状态库是单个 DuckDB 连接 + 全局锁；因此不用于批量入库/全市场扫描，
+  这些车道继续直连。SSE 在 `--no-http` 默认模式下不可用。
+- 最近 60 天 Kagent 自己入库的分钟 meta 仍有 `pre_close/first_avg_increment_raw=NULL`；
+  C++ 的 canonical `HistoryOrders` 离线快路径要求这两个字段非空，因此这些天会回退
+  上游。数据修复是独立任务，不在本次层替换里伪装为已完成。
+- 守护进程只开回环 Socket、状态库只写本地缓存目录；不要开启 `KAGENT_OPENTDXD_HTTP=1`
+  后把端口暴露到非回环地址（C++ 服务本身没有鉴权）。

@@ -32,7 +32,10 @@ from kagent.live.auction import auction_verdict, intraday_t, summarize_auction, 
 from kagent.config import settings
 from kagent.runtime import faults
 from kagent.live.analyst import PROFILES, PhaseAnalyst, analysis_to_message
-from kagent.live.discussion import build_discussion
+from kagent.live.decision_audit import (
+    build as build_decision_audit,
+    build_action_events as build_decision_action_events,
+)
 from kagent.live.judgements import (
     apply_narrative_fields,
     build_alerts,
@@ -52,6 +55,7 @@ from kagent.live.service import (
     candidate_rows,  # noqa: F401 - 模块级再导出（见上方说明），不要删
     is_lunch_break,
     market_open_now,
+    market_segment,
     next_phase_check,
     next_trading_day,
     session_phase,
@@ -60,7 +64,9 @@ from opentdx import PERIOD
 from kagent.strategy import gating, history_stats, kelly, playbook, regime
 from kagent.strategy import selection as strategy_selection
 from kagent.strategy.paper_engine import get_engine as get_paper_engine
+from kagent.strategy.paper_engine import persist_engine as persist_paper_engine
 from kagent.strategy.paper_engine import reset_engine as reset_paper_engine
+from kagent.strategy.paper_engine import state_warning as paper_state_warning
 
 router = APIRouter(prefix="/api/v2", tags=["ui-v2"])
 
@@ -320,9 +326,9 @@ def warm() -> None:
     # 2026-12-24：tdxview 数据源/数据库（canonical Parquet + DuckDB DataService）。
     # 后台初始化 DuckDB 视图；缺失/失败仅记录日志，历史分时会回退本地 parquet。
     try:
-        from kagent.data import tdxview_bridge
+        from kagent.data import api as market_data
 
-        if tdxview_bridge.warm():
+        if market_data.warm():
             import logging
 
             logging.getLogger(__name__).info("[tdxview] 本地数据源已就绪（canonical warehouse）")
@@ -844,8 +850,8 @@ def attach_strategy(payload: dict, snap: dict, cards: list[dict], ctx: dict) -> 
     # L2：只有市场状态与判断门控都允许开仓、且预算>0 时，才把 top 可成交模板候选
     # 并入策略计划池；今天（NO_TRADE / gate factor 0）走不到这里，行为不变。
     # 龙头 plans 保持在前，setup 排后，真正的 allocation 仍由 build_playbook 决定。
-    # W1：模板候选进入分配链需要独立的 setup 开关；默认关闭。
-    # 注册表里没有它时这不影响展示，只是不再生成 allocations/纸面买单。
+    # W1：模板候选进入分配链需要独立的 setup 开关；2026-12-26 起默认开启
+    # （用户明确解除默认关闭的闸），KAGENT_SETUP_ALLOC_ENABLED=0 可关回观察态。
     if _setup_allowed:
         _setup_budget = round(max(0.0, rg.max_total * gate_obj.factor), 3)
         if _setup_budget > 0:
@@ -930,47 +936,55 @@ def attach_strategy(payload: dict, snap: dict, cards: list[dict], ctx: dict) -> 
 
 
 def _timeline(snap: dict) -> list[dict]:
-    """当日时间轴：状态只有 done / now / next / todo，**当前阶段必须是 now**。
+    """当日时间轴：跟 ``market_segment`` 同一张精确边界，不再用粗粒度工作台阶段。
 
-    旧实现只有 done/next/todo，正在进行的阶段被标成 done，界面只能把 next
-    顶上去 → 用户看到"没到时间就进入下一个流程"。
-
-    节点按**当天**流程排序（盘前→竞价→开盘→盘中→做T→收盘→预案），
-    每个节点带 `focus`（这一阶段该看什么），供时间轴悬停注释使用。
+    旧轴没有午休、9:25 等开盘、14:57 收盘集合竞价，且“三档预案”节点
+    永远到不了 now（session_phase 在 15:00–17:00 都返回 CLOSE_JOURNAL）。
     """
     nxt = next_trading_day()
-    phase, _ = session_phase()
+    seg, _ = market_segment()
 
     nodes = [
         {"id": "premarket", "time": "08:30", "label": "盘前归因",
          "focus": "看隔夜消息与竞价前的预案：今天打不打、打多大、哪些票在计划里"},
         {"id": "auction", "time": "09:15", "label": "竞价验证",
          "focus": "看竞价高开比例、昨涨停溢价、龙头是否给溢价——决定今天敢不敢接力"},
+        {"id": "preopen", "time": "09:25", "label": "等开盘",
+         "focus": "开盘价已形成，冻结数据并检查停复牌/涨跌停；不当作连续竞价"},
         {"id": "open30", "time": "09:30", "label": "开盘 30 分钟",
          "focus": "看主线能不能延续、炸板率高不高；只确认不追高"},
         {"id": "intraday", "time": "10:00", "label": "盘中监控",
          "focus": "看资金往哪条线切、持仓是否触及止损；做 T 全天盘中（09:30–15:00）都可做，只动已有仓位"},
+        {"id": "lunch", "time": "11:30", "label": "午间休市",
+         "focus": "冻结上午结果；不调 LLM、不发新方向；13:00 重开后用新的日内基准"},
+        {"id": "afternoon", "time": "13:00", "label": "午后重开",
+         "focus": "13:00–13:05 先等数据稳定；午后不继承上午的盘中方向"},
         {"id": "t_window", "time": "14:00", "label": "尾盘",
          "focus": "尾盘收尾：决定留不留过夜。做 T 不是 14:00 才开始——全天盘中都可做，14:00 后重点是把未了结的 T 仓平掉"},
+        {"id": "close_auction", "time": "14:57", "label": "收盘竞价",
+         "focus": "14:57–15:00 是收盘集合竞价，不是连续竞价；冻结收盘状态"},
         {"id": "close", "time": "15:00", "label": "收盘复盘",
          "focus": "看复盘报告：今日结构/宽度/成交 + 昨日判断的次日结算；判断卡已并入复盘报告"},
         {"id": "plan", "time": "16:30", "label": "三档预案",
          "focus": "出明天的超预期/符合/低于预期三档，附证伪条件"},
     ]
 
-    # 阶段 → 节点 id（AFTER_HOURS_REVIEW / PLAN_READY 由 session_phase 之外的地方产出，
-    # 这里一并映射，避免出现"没匹配到就全 done"）
-    PHASE_NODE = {
+    SEGMENT_NODE = {
         "PREMARKET": "premarket",
-        "AUCTION": "auction",
-        "OPEN_VERIFY": "open30",
-        "INTRADAY_MONITOR": "intraday",
-        "T_WINDOW": "t_window",
-        "CLOSE_JOURNAL": "close",
-        "AFTER_HOURS_REVIEW": "close",
-        "PLAN_READY": "plan",
+        "CALL_AUCTION": "auction",
+        "PREOPEN_WAIT": "preopen",
+        "OPENING": "open30",
+        "MORNING": "intraday",
+        "LUNCH": "lunch",
+        "PM_REOPEN": "afternoon",
+        "AFTERNOON": "afternoon",
+        "TAIL": "t_window",
+        "CLOSE_AUCTION": "close_auction",
+        "POST_CLOSE": "close",
+        "REVIEW_PLAN": "plan",
+        "CLOSED": "",
     }
-    cur_id = PHASE_NODE.get(phase, "")
+    cur_id = SEGMENT_NODE.get(seg, "")
     cur = next((i for i, n in enumerate(nodes) if n["id"] == cur_id), -1)
 
     for i, n in enumerate(nodes):
@@ -991,6 +1005,14 @@ def _timeline(snap: dict) -> list[dict]:
             n["date"] = nxt
     return nodes
 def _bootstrap(snap: dict, cards: list[dict] | None = None) -> dict:
+    # 先用**上一交易日冻结的预测**对今日快照求值。必须放在当前 card 生成之前：
+    # 新预测不能拿自己的当前输入给自己打分。
+    try:
+        from kagent.live import prediction_ledger
+
+        prediction_ledger.evaluate_due(snap)
+    except Exception as exc:  # noqa: BLE001 - 预测评估只增账，不阻断首屏
+        faults.record("api.predictions.evaluate", exc, kind="degraded")
     cards = cards or build_judgements(snap)
     # 判断 ↔ 题材线：按全量成员反查，结果写进卡片，供前端双向联动
     try:
@@ -1026,6 +1048,14 @@ def _bootstrap(snap: dict, cards: list[dict] | None = None) -> dict:
         # 15:05 前只写 trail（不结案）；收盘后才写最终 eod。
         if memory_mirror._after_close():
             memory_mirror.record(enriched, snap.get("as_of", ""))
+            # 另起一本不可变预测账：只冻结此刻的最终卡，等 due_date 再验。
+            # 旧 verdict_log 的同 ID/同日 nowcast 不再作为“预测准确率”来源。
+            try:
+                from kagent.live import prediction_ledger
+
+                prediction_ledger.freeze_eod(enriched, snap.get("as_of", ""))
+            except Exception as exc:  # noqa: BLE001
+                faults.record("api.predictions.freeze", exc, kind="degraded")
         else:
             memory_mirror.record(enriched, snap.get("as_of", ""), force=True)
         mirror = memory_mirror.build_mirror()
@@ -1044,6 +1074,7 @@ def _bootstrap(snap: dict, cards: list[dict] | None = None) -> dict:
     except Exception as _exc:  # noqa: BLE001 - 复盘上下文失败不影响主链路
         faults.record("api.review_context", _exc, kind="degraded")
     phase, phase_note = session_phase()
+    segment, segment_note = market_segment()
     narrator = get_narrator()
     as_of = snap["as_of"]
     key = _narrative_key(snap)
@@ -1090,7 +1121,9 @@ def _bootstrap(snap: dict, cards: list[dict] | None = None) -> dict:
                           "enabled": narrator.enabled(),
                           "provider_info": narrator.describe()},
         },
-        "phase": {"name": phase, "note": phase_note, "next_check": next_phase_check()},
+        "phase": {"name": phase, "note": phase_note,
+                  "segment": segment, "segment_note": segment_note,
+                  "next_check": next_phase_check()},
         "market": {
             "date": snap["as_of"],
             "structure": snap["structure"],
@@ -1135,7 +1168,10 @@ def _bootstrap(snap: dict, cards: list[dict] | None = None) -> dict:
         "watchlist": build_watchlist(snap, cards, holdings_store.list_holdings(),
                                        get_service().stock),
         "alerts": build_alerts(snap, cards),
-        "discussion": build_discussion(snap, cards),
+        # 旧 build_discussion() 的模板情景不再进入主接口；保留空数组只为
+        # 老客户端/SSE 存储的兼容。新右栏使用 decision_audit。
+        "discussion": [],
+        "decision_audit": build_decision_audit(snap, cards),
         "verification": build_verification(snap, cards),
         "timeline": _timeline(snap),
         "risk": {
@@ -1492,49 +1528,31 @@ def _attach_intraday_points(cards: list[dict], snap: dict) -> list[dict]:
 
 
 def _attach_review_context(cards: list[dict]) -> list[dict]:
-    """把**历史复盘的结算结果**挂到判断卡上，让今天的判断基于"上次这么判对不对"。
+    """把**同主题、已到期且冻结验证过的预测结果**挂到卡上。
 
-    ## 为什么
-
-    用户要求「判断卡片的判断内容，也要基于复盘判断」。原来每张卡只看当天数据，
-    每天从零开始——前一天同类判断是对是错，对今天的判断没有任何影响。
-
-    现在每张卡带 ``review_context``：
-
-    - 该**主题**（seq）历史上被结算成多少次 ``hit`` / ``miss`` / ``changed``；
-    - 最近一次的结论与教训（尤其"曾被盘中诱骗"这类）；
-    - 一个 ``prior``（基于历史表现的概率先验），供置信度参考。
-
-    刻意**不自动改置信度**：先让证据可见，由人（或后续的复盘调权）决定怎么用。
-    自动改会掩盖"这个先验是怎么来的"。
+    旧实现把整日复盘结算冒充成“这张卡的历史准确率”，并丢掉 partly/changed；
+    而且没有按 seq 筛选。这里只使用 immutable prediction ledger：
+    - 每张卡只看自己 seq 的 confirmed / falsified；
+    - 样本不足（<30）不显示“准确率”，只显示原始计数；
+    - 不自动改置信度。
     """
     try:
         from kagent.live import judgement_flips as jf
-        from kagent.live import review_settlement as rs
+        from kagent.live import prediction_ledger as pl
     except Exception:  # noqa: BLE001
         return cards
 
     try:
-        settle = rs.latest_settlements()
+        resolved = pl.resolved()
         flips = jf.history(limit=200)
     except Exception:  # noqa: BLE001
         return cards
 
-    # 结算结果里没有主题字段，用"结构一致性"做粗粒度关联：
-    # 复盘日的结构 == 该卡当日结构，视为同类判断。
     by_theme: dict[int, dict[str, int]] = {}
-    for row in settle.values():
-        for d in (row.get("dims") or []):
-            pass
-        v = str(row.get("verdict") or "")
-        # 把整日结论按主题摊开没有意义，这里只统计"总体"
-        by_theme.setdefault(0, {})
-        by_theme[0][v] = by_theme[0].get(v, 0) + 1
-
-    overall = by_theme.get(0, {})
-    hit = overall.get("hit", 0)
-    miss = overall.get("miss", 0)
-    prior = round(hit / (hit + miss), 3) if (hit + miss) else None
+    for row in resolved:
+        seq = int(row.get("seq") or 0)
+        slot = by_theme.setdefault(seq, {"confirmed": 0, "falsified": 0})
+        slot["confirmed" if row.get("outcome") == "confirmed" else "falsified"] += 1
 
     # 每张卡按自己的 seq 找"同主题曾经被盘中诱骗过"的记录
     flips_by_title: dict[str, list[dict]] = {}
@@ -1552,13 +1570,23 @@ def _attach_review_context(cards: list[dict]) -> list[dict]:
     for card in cards:
         c = dict(card)
         mine = flips_by_title.get(str(c.get("title") or ""), [])
+        s = by_theme.get(int(c.get("seq") or 0), {})
+        confirmed = int(s.get("confirmed") or 0)
+        falsified = int(s.get("falsified") or 0)
+        total = confirmed + falsified
+        # 只有样本足够才把它叫准确率；n<30 只展示原始计数。
+        prior = round(confirmed / total, 3) if total >= 30 else None
         c["review_context"] = {
-            "settled_total": hit + miss + overall.get("changed", 0),
-            "hit": hit, "miss": miss, "changed": overall.get("changed", 0),
+            "source": "immutable_predictions",
+            "settled_total": total,
+            "hit": confirmed, "miss": falsified, "changed": 0,
             "accuracy": prior,
             "prior_note": (
-                f"历史复盘准确率 {round(prior * 100)}%（{hit} 成立 / {miss} 错）"
-                if prior is not None else "历史复盘样本不足，暂无先验"),
+                f"该主题已到期预测 {total} 条：{confirmed} 确认 / {falsified} 证伪，"
+                f"命中率 {round(prior * 100)}%"
+                if prior is not None else
+                f"该主题已到期预测 {total} 条（{confirmed} 确认 / {falsified} 证伪），"
+                "样本 <30，不显示准确率"),
             # 该判断**自己**曾经被证实后证伪过多少次（最该警惕的情况）
             "own_flips": len(mine),
             "own_flip_causes": sorted({str(f.get("cause_label") or "") for f in mine}),
@@ -1589,6 +1617,25 @@ def bootstrap(force: bool = False) -> dict:
         _cache["bootstrap"] = (time.time(), payload)
         _schedule_enrich(snap, payload["judgements"])
         return payload
+
+
+@router.post("/decision-audit/challenge")
+def decision_audit_challenge() -> dict:
+    """手动请求一次 LLM 反例（独立于决策与学习，不挂调度器）。"""
+    from kagent.live import decision_challenge as dc
+
+    data = bootstrap()
+    snap = get_service().market_snapshot()
+    rec = dc.generate_and_save(snap, data.get("judgements") or [])
+    # 生成后使 bootstrap 缓存失效，下次刷新可以看到新的反例区。
+    _cache.pop("bootstrap", None)
+    return {
+        "ok": bool(rec.get("ok")),
+        "run": rec,
+        "challenges": rec.get("challenges") or [],
+        "latest": dc.latest_for(str(snap.get("as_of") or "")),
+        "note": "AI 反例仅作 advisory；无投票权，不改 action/risk/仓位。",
+    }
 
 
 @router.get("/narrative")
@@ -1788,6 +1835,67 @@ def stock(code: str, chip_window: int | None = None) -> dict:
                             detail=f"行情不可用（{type(exc).__name__}）：稍后重试") from exc
 
 
+@router.get("/stock/{code}/kline")
+def stock_kline_page(
+    code: str,
+    before: str | None = Query(default=None, description="只返回该日期之前（不含）的日K；YYYY-MM-DD"),
+    limit: int = Query(default=120, ge=20, le=480),
+) -> dict:
+    """个股日K向前翻页：从本地历史日线读更早的 K 根。
+
+    ``/stock/{code}`` 的实时接口最多给 250 根；继续向左拖动时由这里补齐
+    本地 ``data/history/kline/<code>.jsonl`` 里的历史（可能到 700+ 个交易日）。
+    返回升序 bars；``next_before`` 是下一次请求应传的 before（当前最早一根）。
+    """
+    from kagent import paths
+    from kagent.live.service import bare_code
+
+    digits = bare_code(code)
+    if not (len(digits) == 6 and digits.isdigit()):
+        raise HTTPException(status_code=400, detail="code 必须是 6 位股票代码")
+    if before is not None and not (
+        len(before) == 10 and before[4] == "-" and before[7] == "-"
+        and before.replace("-", "").isdigit()
+    ):
+        raise HTTPException(status_code=400, detail="before 必须是 YYYY-MM-DD")
+
+    path = paths.data_root() / "history" / "kline" / f"{digits}.jsonl"
+    # 打包版的可写 data_root 在 %LOCALAPPDATA%/Kagent/data（用于缓存/状态），
+    # 只读的 history/kline 随包在 bundle 的 data/ 里；数据根没有时回退到只读包。
+    if not path.exists() and paths.is_frozen():
+        path = paths.bundle_dir() / "data" / "history" / "kline" / f"{digits}.jsonl"
+    rows: list[dict] = []
+    try:
+        with path.open(encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    r = json.loads(line)
+                    d = str(r.get("d") or "")[:10]
+                    if not d or (before is not None and d >= before):
+                        continue
+                    o, h, l, c, v = (float(r.get(k) or 0) for k in ("o", "h", "l", "c", "v"))
+                    if min(o, h, l, c) <= 0:
+                        continue
+                    rows.append({"d": d, "o": o, "h": h, "l": l, "c": c, "v": v})
+                except (TypeError, ValueError, json.JSONDecodeError):
+                    continue
+    except OSError:
+        rows = []
+    rows.sort(key=lambda x: x["d"])
+    page = rows[-limit:]
+    first = page[0]["d"] if page else None
+    return {
+        "code": digits,
+        "bars": page,
+        "n": len(page),
+        "has_more": len(rows) > len(page),
+        "next_before": first,
+        "earliest": rows[0]["d"] if rows else None,
+        # 前端据此在到边时显示「已到本地最早」，不静默停在边界。
+        "stop_reason": None if len(rows) > len(page) else "no-earlier-data",
+    }
+
+
 class DecisionBody(BaseModel):
     target: str = Field(..., description="判断卡 id / 告警 id / 代码")
     action: str = Field(..., description="accept | doubt | ignore | confirm")
@@ -1971,6 +2079,12 @@ def action() -> dict:
         # 时段结论：把 playbook / 门控 / 结构·情绪·量能 事实写成「现在做什么 / 不做什么」
         # 的一句结论（只读派生）。失败只记 faults，不影响行动台。
         _attach_slot_conclusion(payload, data)
+        # 真实 Playbook/风控闸事件单独挂到 action 端点（bootstrap 不调用
+        # action，避免递归）；前端审计流会合并这两段。
+        try:
+            payload["decision_audit_events"] = build_decision_action_events(payload, snap)
+        except Exception as exc:  # noqa: BLE001
+            faults.record("api.action.decision_audit", exc, kind="degraded")
         # 关键：完成时间，不是入口时间。构建 39.8s > TTL 30s 的旧写法会写即过期，
         # 导致 pulse 每次 action() 都重建、全部线程排队（09:36–09:42 卡死）。
         _cache["action"] = (time.time(), payload)
@@ -2166,6 +2280,32 @@ def start_monitor() -> None:
     except Exception as exc:  # noqa: BLE001 - 告警线程失败不影响主服务
         from kagent.runtime import faults as _faults
         _faults.record('silent.live.api:1746', exc, kind="degraded")
+
+
+def stop_monitor() -> None:
+    """停止 1s 快层与告警轮询；在关闭网关会话池之前调用。"""
+    global _fast
+    try:
+        _alerts.stop()
+    except Exception as exc:  # noqa: BLE001
+        from kagent.runtime import faults as _faults
+
+        _faults.record("silent.live.api.stop_monitor.alerts", exc, kind="degraded")
+    fast, _fast = _fast, None
+    if fast is None:
+        return
+    try:
+        fast.stop()
+        thread = getattr(fast, "_thread", None)
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=4.0)
+        client = getattr(fast, "_client", None)
+        if client is not None and hasattr(client, "close"):
+            client.close()
+    except Exception as exc:  # noqa: BLE001
+        from kagent.runtime import faults as _faults
+
+        _faults.record("silent.live.api.stop_monitor.fast", exc, kind="degraded")
 
 
 def _prev_limit_up_n(as_of: str) -> int | None:
@@ -2520,7 +2660,14 @@ def _trigger_selfcheck() -> dict:
 
         # 延迟 import：``api.app`` 会反过来 import 本模块（路由挂载），
         # 在模块顶层引它会形成循环导入。函数体内 import 时两边都已初始化完毕。
-        from kagent.api.app import app as _app
+        # 注意 ``api.app`` 是工厂模块，没有全局 ``app``；create_app 会把最近
+        # 装配的实例存到 ``_app_instance``。旧写法 ``from ... import app``
+        # 在线上恒抛 ImportError，自检从未真正跑过。
+        from kagent.api import app as _app_module
+
+        _app = getattr(_app_module, "_app_instance", None)
+        if _app is None:
+            return {"checked": False, "note": "应用实例尚未创建，自检未执行"}
 
         sched = getattr(_app.state, "trade_scheduler", None)
         if sched is None:
@@ -2708,29 +2855,19 @@ def monitor_simulate(kind: str = "T_OVERHEAT") -> dict:
     return {"ok": True, "new": fresh, "seq": _alerts.latest_seq()}
 
 
-@router.get("/stream")
-async def stream(request: Request, since: int = 0, topics: str = "") -> StreamingResponse:
-    """SSE：实时告警流 + 数据脉冲通知（15s 心跳）+ 可选 tick/market 完整快照。
+async def stream_events(since: int = 0, topics: str = ""):
+    """传输无关的实时事件生成器（SSE 与 bridge 轮询共用）。
 
-    ``type=alert`` 新告警；``type=pulse`` 后台完成了一次数据刷新（前端收到后
-    再拉对应 REST 缓存，替代各自的定时轮询，D7-15）；``type=ping`` 心跳。
-
-    2026-12-24：``topics=tick,market``（可选）让客户端直接订阅行情快照，不再
-    每秒/每 15 秒轮询 REST：
-    - 连接先 ``event: stream.ready``，随后每个 topic 一份**完整 snapshot**
-      （载荷与对应 REST 端点 JSON 同构）；
-    - 只在内容变化时再发完整 snapshot（不 delta、不重放；重连总是完整快照）；
-    - 默认 ``topics`` 为空时，事件流与旧版完全一致。
+    yield ``(event_name, data)``；``event_name`` 为 None 表示默认事件（SSE 的
+    无 event 行消息，前端 ``onmessage`` 接收）。bridge 的 stream poll 直接消费
+    这个生成器，避免在桥接层重写一套 tick / 告警 / 脉冲逻辑。
     """
     import asyncio
-    import json
-    from kagent.api.sse import enable_sse_disconnect_listener
 
     wanted = {t.strip().lower() for t in str(topics or "").split(",") if t.strip()}
     unknown = wanted - {"tick", "market"}
     if unknown:
-        raise HTTPException(status_code=400,
-                            detail=f"未知 topics：{sorted(unknown)}（支持 tick / market）")
+        raise ValueError(f"未知 topics：{sorted(unknown)}（支持 tick / market）")
     want_tick = "tick" in wanted
     want_market = "market" in wanted
 
@@ -2743,111 +2880,118 @@ async def stream(request: Request, since: int = 0, topics: str = "") -> Streamin
         meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
         return (meta.get("observed_at"), structure.get("type"))
 
+    seq = since or _alerts.latest_seq()
+    last_pulse = _pulse_state["seq"]
+    last_analysis = 0
+    last_ping = 0.0
+    last_tick_key = None
+    last_market_key = None
+    last_market_check = 0.0
+    if wanted:
+        ready = {"topics": sorted(wanted), "initial_state": "snapshot",
+                 "server_time": datetime.now().astimezone().isoformat(timespec="seconds")}
+        yield "stream.ready", ready
+        if want_tick:
+            try:
+                tp = _tick_payload()
+            except Exception:  # noqa: BLE001 - 逐笔层未就绪不阻塞其它 topic
+                tp = None
+            if tp is not None:
+                last_tick_key = _tick_key(tp)
+                yield "tick.snapshot", tp
+                last_ping = time.time()
+        if want_market:
+            try:
+                mp = _sse_market_payload()
+            except Exception:  # noqa: BLE001 - 快照未就绪不阻塞其它 topic
+                mp = None
+            if mp is not None:
+                last_market_key = _market_key(mp)
+                yield "market.snapshot", mp
+                last_ping = time.time()
+    while True:
+        fresh = _alerts.since(seq)
+        if fresh:
+            seq = fresh[-1]["seq"]
+            for a in fresh:
+                yield None, {"type": "alert", "alert": a}
+                yield None, {"type": "message", "message": alert_to_message(a)}
+            last_ping = time.time()
+        with _analysis_lock:
+            a_seq = _analysis_state["seq"]
+            a_latest = _analysis_state["latest"]
+        if a_seq != last_analysis and a_latest:
+            last_analysis = a_seq
+            yield None, {"type": "analysis", "analysis": a_latest}
+            yield None, {"type": "message", "message": analysis_to_message(a_latest)}
+        if _pulse_state["seq"] != last_pulse:
+            last_pulse = _pulse_state["seq"]
+            with _pulse_lock:
+                payload = {"type": "pulse", **{k: _pulse_state[k] for k in
+                           ("seq", "phase", "collected_at", "alerts_seq", "duration_ms")}}
+            yield None, payload
+            last_ping = time.time()
+        now = time.time()
+        if want_tick:
+            try:
+                tp = _tick_payload()
+            except Exception:  # noqa: BLE001 - 单 tick 失败保持连接
+                tp = None
+            if tp is not None:
+                key = _tick_key(tp)
+                if key != last_tick_key:
+                    last_tick_key = key
+                    yield "tick.snapshot", tp
+                    last_ping = now
+        if want_market and now - last_market_check >= 2.0:
+            last_market_check = now
+            try:
+                mp = _sse_market_payload()
+            except Exception:  # noqa: BLE001 - 单市场切片失败保持连接
+                mp = None
+            if mp is not None:
+                key = _market_key(mp)
+                if key != last_market_key:
+                    last_market_key = key
+                    yield "market.snapshot", mp
+                    last_ping = now
+        if not fresh and time.time() - last_ping >= 15:
+            yield None, {"type": "ping", "seq": seq}
+            last_ping = time.time()
+        await asyncio.sleep(1.0 if want_tick else 2.0)
+
+
+@router.get("/stream")
+async def stream(request: Request, since: int = 0, topics: str = "") -> StreamingResponse:
+    """SSE 适配器：把 stream_events 编成 text/event-stream（HTTP 开发/兼容路径）。"""
+    import json
+
+    from kagent.api.sse import enable_sse_disconnect_listener
+
+    wanted = {t.strip().lower() for t in str(topics or "").split(",") if t.strip()}
+    unknown = wanted - {"tick", "market"}
+    if unknown:
+        raise HTTPException(status_code=400,
+                            detail=f"未知 topics：{sorted(unknown)}（支持 tick / market）")
     enable_sse_disconnect_listener(request.scope)
 
     async def gen():
-        seq = since or _alerts.latest_seq()
-        last_pulse = _pulse_state["seq"]
-        last_analysis = 0
         yield "retry: 3000\n\n"
-        last_ping = 0.0
-        last_tick_key = None
-        last_market_key = None
-        last_market_check = 0.0
-        if wanted:
-            ready = {"topics": sorted(wanted), "initial_state": "snapshot",
-                     "server_time": datetime.now().astimezone().isoformat(timespec="seconds")}
-            yield f"event: stream.ready\ndata: {json.dumps(ready, ensure_ascii=False)}\n\n"
-            if want_tick:
-                try:
-                    tp = _tick_payload()
-                except Exception:  # noqa: BLE001 - 逐笔层未就绪不阻塞其它 topic
-                    tp = None
-                if tp is not None:
-                    last_tick_key = _tick_key(tp)
-                    yield f"event: tick.snapshot\ndata: {json.dumps(tp, ensure_ascii=False)}\n\n"
-                    last_ping = time.time()
-            if want_market:
-                try:
-                    mp = _sse_market_payload()
-                except Exception:  # noqa: BLE001 - 快照未就绪不阻塞其它 topic
-                    mp = None
-                if mp is not None:
-                    last_market_key = _market_key(mp)
-                    yield f"event: market.snapshot\ndata: {json.dumps(mp, ensure_ascii=False)}\n\n"
-                    last_ping = time.time()
-        while True:
-            fresh = _alerts.since(seq)
-            if fresh:
-                seq = fresh[-1]["seq"]
-                for a in fresh:
-                    yield f"data: {json.dumps({'type': 'alert', 'alert': a}, ensure_ascii=False)}\n\n"
-                    yield (f"data: {json.dumps({'type': 'message', 'message': alert_to_message(a)}, ensure_ascii=False)}\n\n")
-                last_ping = time.time()
-            with _analysis_lock:
-                a_seq = _analysis_state["seq"]
-                a_latest = _analysis_state["latest"]
-            if a_seq != last_analysis and a_latest:
-                last_analysis = a_seq
-                yield f"data: {json.dumps({'type': 'analysis', 'analysis': a_latest}, ensure_ascii=False)}\n\n"
-                yield (f"data: {json.dumps({'type': 'message', 'message': analysis_to_message(a_latest)}, ensure_ascii=False)}\n\n")
-            if _pulse_state["seq"] != last_pulse:
-                last_pulse = _pulse_state["seq"]
-                with _pulse_lock:
-                    payload = {"type": "pulse", **{k: _pulse_state[k] for k in
-                               ("seq", "phase", "collected_at", "alerts_seq", "duration_ms")}}
-                yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
-                last_ping = time.time()
-            now = time.time()
-            if want_tick:
-                try:
-                    tp = _tick_payload()
-                except Exception:  # noqa: BLE001 - 单 tick 失败保持连接
-                    tp = None
-                if tp is not None:
-                    key = _tick_key(tp)
-                    if key != last_tick_key:
-                        last_tick_key = key
-                        yield (f"event: tick.snapshot\ndata: "
-                               f"{json.dumps(tp, ensure_ascii=False)}\n\n")
-                        last_ping = now
-            if want_market and now - last_market_check >= 2.0:
-                last_market_check = now
-                try:
-                    mp = _sse_market_payload()
-                except Exception:  # noqa: BLE001 - 单市场切片失败保持连接
-                    mp = None
-                if mp is not None:
-                    key = _market_key(mp)
-                    if key != last_market_key:
-                        last_market_key = key
-                        yield (f"event: market.snapshot\ndata: "
-                               f"{json.dumps(mp, ensure_ascii=False)}\n\n")
-                        last_ping = now
-            if not fresh and time.time() - last_ping >= 15:
-                yield f"data: {json.dumps({'type': 'ping', 'seq': seq})}\n\n"
-                last_ping = time.time()
-            await asyncio.sleep(1.0 if want_tick else 2.0)
+        async for name, data in stream_events(since=since, topics=topics):
+            payload = json.dumps(data, ensure_ascii=False, default=str)
+            if name:
+                yield f"event: {name}\ndata: {payload}\n\n"
+            else:
+                yield f"data: {payload}\n\n"
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
-
-
-
-
-
-
-
-
-
-
-
-
 def _market_block(snap: dict) -> dict:
     """与 bootstrap.market 同构的行情块（从最新快照现算，不吃 bootstrap 30s 缓存）。"""
     phase, phase_note = session_phase()
+    segment, segment_note = market_segment()
     from kagent.live.freshness import stamp as _fresh_stamp
 
     _snap_ttl_s = None
@@ -2874,6 +3018,7 @@ def _market_block(snap: dict) -> dict:
             "next_trading_day": next_trading_day(),
         },
         "phase": {"name": phase, "note": phase_note,
+                  "segment": segment, "segment_note": segment_note,
                   "next_check": next_phase_check()},
         "market": {
             "date": snap["as_of"],
@@ -3156,9 +3301,13 @@ def _paper_run() -> dict:
         ctx = _paper_inputs()
         if not ctx["as_of"]:
             return {"ok": False, "reason": "no_as_of"}
-        return get_paper_engine().run_day(
+        eng = get_paper_engine()
+        res = eng.run_day(
             as_of=ctx["as_of"], prices=ctx["prices"], plans=ctx["plans"],
             playbook=ctx["playbook"], bars_fn=ctx["bars_fn"])
+        # 即使当日没成交，last_run/runs/决策解释也已经变化，必须落盘。
+        persist_paper_engine(eng)
+        return res
     except Exception as exc:  # noqa: BLE001 - 纸面执行失败不影响主链路
         return {"ok": False, "reason": f"{type(exc).__name__}: {exc}"}
 
@@ -3182,6 +3331,7 @@ def paper_status() -> dict:
         "why_idle": why,
         "log": eng.log[-30:],
         "review": review,
+        "state_warning": paper_state_warning(),
     })
     return payload
 

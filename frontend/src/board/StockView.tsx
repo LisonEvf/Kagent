@@ -6,7 +6,7 @@
  *   ├────────────┬───────────────────────────────┬───────────────────────────┤
  *   │ 竞价竖条    │ 主图（与所选周期一致）          │ 筹码分布（高度=主图高度）  │
  *   │ 09:15–09:25│ 量                             │ 周期同步：日K↔60日筹码     │
- *   │            │ 资金流                          │ 5分↔近10日 15分↔近20日     │
+ *   │            │ 资金流                          │ 5分↔近10日                │
  *   └────────────┴───────────────────────────────┴───────────────────────────┘
  *
  * 关键修正（都来自你的原话）：
@@ -17,7 +17,7 @@
  *   - **搜索指定标的 + 看指定 K 线的分时**：页头搜索框 + 日期下拉 + 点日K 的某根看当日分时。
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import type { IvChartResponse, StockDetail } from '../types'
 import { pct, toneOf, yi } from '../format'
@@ -33,11 +33,10 @@ import { useSize } from './useSize'
 import { useStore } from '../store/useStore'
 import { QuickFillEntry } from '../components/QuickFillEntry'
 import { StockSearch } from './StockSearch'
-import { VolumeStructurePanel } from '../components/VolumeStructurePanel'
 
-const PERIOD_OF: Record<string, number> = { intraday: 1, m5: 5, volume: 1, m15: 15, m30: 30, m60: 60 }
+const PERIOD_OF: Record<string, number> = { intraday: 1, m5: 5 }
 
-/** 筹码窗口跟随周期：日K 看 60 日筹码，5分看 10 日，15分看 20 日 */
+/** 筹码窗口跟随周期：日K 看 60 日筹码，5分看 10 日 */
 /** 页签 → 筹码窗口（日线根数）。分时看当日成本，5 分看 5 日，日K 看 60 日 */
 /**
  * 页签 → 筹码口径。
@@ -48,7 +47,6 @@ const PERIOD_OF: Record<string, number> = { intraday: 1, m5: 5, volume: 1, m15: 
 const CHIP_WINDOW_BARS: Record<string, number> = {
   intraday: 0,
   m5: -5,
-  volume: 0,
   daily: 60,
   chip: 120,
   auction: 60,
@@ -140,11 +138,69 @@ export function StockView({ focusCode, focusName }: { focusCode: string; focusNa
     return barsToIntraday(iv.data?.bars ?? [])
   }, [stock, iv.data, reviewDay])
 
-  const dailyBars = useMemo<Bar[]>(
-    // t 只用于坐标轴显示；d 保留完整日期，供"点 K 线看当天分时"使用
-    () => (stock?.kline ?? []).slice(-120).map((k) => ({ t: k.d.slice(2), d: k.d, o: k.o, h: k.h, l: k.l, c: k.c, v: k.v })),
-    [stock],
-  )
+  // 日K分页：先展示 /stock/{code} 自带的近 250 根，拖到左缘再向前读本地历史。
+  // 不截成 120：详情接口已有的更早 K 根先免费给出，真正到边才发请求。
+  const [dailyOlder, setDailyOlder] = useState<Bar[]>([])
+  const [dailyMore, setDailyMore] = useState(true)
+  const [dailyLoading, setDailyLoading] = useState(false)
+  const [dailyMsg, setDailyMsg] = useState('')
+  const dailyBusyRef = useRef(false)
+  const dailyCodeRef = useRef(code)
+
+  useEffect(() => {
+    dailyCodeRef.current = code
+    dailyBusyRef.current = false
+    setDailyOlder([])
+    setDailyMore(true)
+    setDailyLoading(false)
+    setDailyMsg('')
+  }, [code])
+
+  const dailyBars = useMemo<Bar[]>(() => {
+    const byDate = new Map<string, Bar>()
+    for (const k of stock?.kline ?? []) {
+      // t 只用于坐标轴显示；d 保留完整日期，供"点 K 线看当天分时"使用
+      byDate.set(k.d, { t: k.d.slice(2), d: k.d, o: k.o, h: k.h, l: k.l, c: k.c, v: k.v })
+    }
+    for (const b of dailyOlder) {
+      if (b.d && !byDate.has(b.d)) byDate.set(b.d, b)
+    }
+    return [...byDate.values()].sort((a, b) => String(a.d).localeCompare(String(b.d)))
+  }, [stock, dailyOlder])
+
+  const loadMoreDaily = async () => {
+    if (dailyBusyRef.current || !dailyMore) return
+    const oldest = dailyBars[0]?.d
+    if (!oldest) return
+    dailyBusyRef.current = true
+    const reqCode = code
+    setDailyLoading(true)
+    setDailyMsg('')
+    try {
+      const r = await api.stockKlinePage(reqCode, { before: oldest, limit: 120 })
+      if (dailyCodeRef.current !== reqCode) return
+      const older = r.bars
+        .filter((k) => k.d && k.d < oldest)
+        .map((k) => ({ t: k.d.slice(2), d: k.d, o: k.o, h: k.h, l: k.l, c: k.c, v: k.v }))
+      if (older.length) {
+        setDailyOlder((prev) => {
+          const seen = new Set(prev.map((b) => b.d))
+          return [...older.filter((b) => !seen.has(b.d)), ...prev]
+        })
+      }
+      setDailyMore(Boolean(r.has_more) && older.length > 0)
+      if (!r.has_more) {
+        setDailyMsg(r.earliest ? `已到本地最早历史 ${r.earliest}` : '已到本地最早历史')
+      }
+    } catch {
+      if (dailyCodeRef.current === reqCode) setDailyMsg('加载更早日K失败，拖到左缘可重试')
+    } finally {
+      if (dailyCodeRef.current === reqCode) {
+        dailyBusyRef.current = false
+        setDailyLoading(false)
+      }
+    }
+  }
 
   const q = stock?.quote
 
@@ -229,10 +285,22 @@ export function StockView({ focusCode, focusName }: { focusCode: string; focusNa
         ) : (
           reviewDay && <span className="tag3 warn">回看 {reviewDay}</span>
         )}
+        {reviewDay && (
+          <button
+            className="review-today-btn"
+            onClick={() => { setCovMsg(null); setReviewDay(''); setTab('intraday') }}
+            title="退出历史回看，返回当日分时"
+          >
+            ← 回到当日分时
+          </button>
+        )}
         {tab === 'daily' && covDays.length > 0 && !covMsg && (
           <span className="faint" style={{ fontSize: 12 }}>点某根K线看该日分时（本地 {covDays.length} 天有分钟数据）</span>
         )}
         {iv.loading && <span className="faint" style={{ fontSize: 12.5 }}>取数中…</span>}
+        {tab === 'daily' && (dailyLoading || dailyMsg) && (
+          <span className="faint" style={{ fontSize: 12 }}>{dailyLoading ? '加载更早历史中…' : dailyMsg}</span>
+        )}
       </div>
 
       <div className="stock-body">
@@ -263,27 +331,14 @@ export function StockView({ focusCode, focusName }: { focusCode: string; focusNa
                   setCovMsg({ day: d, nearest })
                 }
               }}
-              levels={stock?.key_levels} />
+              levels={stock?.key_levels}
+              onReachStart={() => void loadMoreDaily()} />
           )}
           {tab === 'm5' && <M5Pager code={code} reviewDay={reviewDay} />}
-          {tab === 'volume' && (
-            <div className="pane-grow volume-pane">
-              <VolumeStructurePanel code={code} day={reviewDay || undefined} />
-            </div>
-          )}
-          {(tab === 'm15' || tab === 'm30' || tab === 'm60') && (
-            <CandlePane
-              bars={(iv.data?.bars ?? [])
-                .filter((b) => b.c !== null)
-                .map((b) => ({ t: b.t, o: b.o ?? 0, h: b.h ?? 0, l: b.l ?? 0, c: b.c as number, v: b.v }))}
-              empty={`该交易日没有 ${PERIOD_OF[tab]} 分钟数据`}
-              levels={stock?.key_levels}
-            />
-          )}
           {tab === 'analysis' && (
-            <div className="pane-grow analysis-pane"><AnalysisPane code={code} /></div>
+            <div className="pane-grow analysis-pane"><AnalysisPane code={code} day={reviewDay || undefined} /></div>
           )}
-          {(tab === 'intraday' || tab === 'daily' || tab === 'm5' || tab === 'm15' || tab === 'm30' || tab === 'm60') && q && <FlowPane stock={stock} />}
+          {(tab === 'intraday' || tab === 'daily' || tab === 'm5') && q && <FlowPane stock={stock} />}
         </div>
 
         {/* 右栏（仿 Binance）：筹码在上、竞价在下，**常驻**，不再是页签 */}
@@ -408,6 +463,7 @@ function MarkDetail({ mark, onClose }: { mark: IvMark; onClose: () => void }) {
  * 交互：图左上角按钮「加载更早」；每次 48 根（≈一个交易日）。
  * 数据：`/api/v2/iv/bars`，服务端会用 `before=HH:MM` 返回更早的一页，
  * 当天翻完之后再接上一交易日的尾部，保证连续。
+ * 向前拖/缩到左缘时也会自动调用同一分页接口（按钮保留为可发现的手动入口）。
  */
 function M5Pager({ code, reviewDay }: { code: string; reviewDay: string }) {
   const [bars, setBars] = useState<Bar[]>([])
@@ -418,6 +474,8 @@ function M5Pager({ code, reviewDay }: { code: string; reviewDay: string }) {
   const [backfillMsg, setBackfillMsg] = useState('')
   const [loading, setLoading] = useState(false)
   const [nonce, setNonce] = useState(0)
+  const [pageErr, setPageErr] = useState('')
+  const loadingRef = useRef(false)
   const { ref, h } = useSize<HTMLDivElement>()
 
   // 首次加载 / 换票 / 换回看日 → 重置
@@ -427,17 +485,50 @@ function M5Pager({ code, reviewDay }: { code: string; reviewDay: string }) {
     setCursor(null)
     setHasMore(false)
     setLoading(true)
+    setPageErr('')
+    loadingRef.current = true
+    // ETF/LOF 的分钟数据没有本地落盘（tdxview canonical 仅覆盖个股），
+    // 直接用实时的今日 5 分钟接口，避免 /iv/bars 在候选日里空转。
+    if (!reviewDay && /^(?:1|5)\d{5}$/.test(code)) {
+      api.ivChart(code, undefined, 5)
+        .then((r) => {
+          if (!alive) return
+          setBars((r.bars ?? [])
+            .filter((b) => b.c !== null)
+            .map((b) => ({
+              t: `${r.day.slice(5)} ${b.t}`, d: r.day,
+              o: b.o ?? 0, h: b.h ?? 0, l: b.l ?? 0, c: b.c as number, v: b.v,
+            })))
+          setCursor(null)
+          setHasMore(false)
+          setEarliestDay('')
+        })
+        .catch(() => { if (alive) setBars([]) })
+        .finally(() => {
+          if (!alive) return
+          loadingRef.current = false
+          setLoading(false)
+        })
+      return () => { alive = false }
+    }
     api.ivBarsPage(code, { period: 5, day: reviewDay || undefined, limit: 48 })
       .then((r) => {
         if (!alive) return
-        setBars(r.bars.map((b) => ({ t: `${r.day.slice(5)} ${b.t}`, o: b.o ?? 0, h: b.h ?? 0, l: b.l ?? 0, c: b.c ?? 0, v: b.v })))
+        setBars(r.bars.map((b) => ({
+          t: `${r.day.slice(5)} ${b.t}`, d: r.day,
+          o: b.o ?? 0, h: b.h ?? 0, l: b.l ?? 0, c: b.c ?? 0, v: b.v,
+        })))
         // 游标用本页第一根的原始时刻（HH:MM），跨日时后端会接上一交易日的尾部
         setCursor({ day: r.next_day ?? r.day, before: r.next_before ?? '' })
         setHasMore(Boolean(r.has_more))
         setEarliestDay(r.earliest ?? '')
       })
       .catch(() => { if (alive) setBars([]) })
-      .finally(() => { if (alive) setLoading(false) })
+      .finally(() => {
+        if (!alive) return
+        loadingRef.current = false
+        setLoading(false)
+      })
     return () => { alive = false }
   }, [code, reviewDay, nonce])
 
@@ -479,8 +570,10 @@ function M5Pager({ code, reviewDay }: { code: string; reviewDay: string }) {
   }
 
   const loadEarlier = async () => {
-    if (loading || !cursor?.day) return
+    if (loadingRef.current || !hasMore || !cursor?.day) return
+    loadingRef.current = true
     setLoading(true)
+    setPageErr('')
     try {
       const r = await api.ivBarsPage(code, {
         period: 5,
@@ -489,7 +582,10 @@ function M5Pager({ code, reviewDay }: { code: string; reviewDay: string }) {
         limit: 48,
       })
       // 用「日期 时间」做唯一键：跨日时仅 HH:MM 会与上一页重名，React 会把它们合并掉
-      const older = r.bars.map((b) => ({ t: `${r.day.slice(5)} ${b.t}`, o: b.o ?? 0, h: b.h ?? 0, l: b.l ?? 0, c: b.c ?? 0, v: b.v }))
+      const older = r.bars.map((b) => ({
+        t: `${r.day.slice(5)} ${b.t}`, d: r.day,
+        o: b.o ?? 0, h: b.h ?? 0, l: b.l ?? 0, c: b.c ?? 0, v: b.v,
+      }))
       setBars((prev) => {
         const seen = new Set(prev.map((x) => x.t))
         return [...older.filter((x) => !seen.has(x.t)), ...prev]
@@ -499,14 +595,12 @@ function M5Pager({ code, reviewDay }: { code: string; reviewDay: string }) {
       setHasMore(Boolean(r.has_more))
       setEarliestDay(r.earliest ?? earliestDay)
     } catch {
-      setHasMore(false)
+      setPageErr('加载更早失败，拖到左缘可重试')
     } finally {
+      loadingRef.current = false
       setLoading(false)
     }
   }
-
-  // 「向前」= 更早：用负方向滚动放大可视范围
-  const [zoom, setZoom] = useState(1)
 
   return (
     <div className="pane-grow" ref={ref}>
@@ -525,11 +619,14 @@ function M5Pager({ code, reviewDay }: { code: string; reviewDay: string }) {
           </button>
         )}
         {backfillMsg && <span className="faint m5-msg">{backfillMsg}</span>}
-        <button className="icobtn wide" onClick={() => setZoom((z) => Math.min(4, z + 1))}>缩小</button>
-        <button className="icobtn wide" onClick={() => setZoom((z) => Math.max(1, z - 1))}>放大</button>
+        {pageErr && <span className="faint m5-msg">{pageErr}</span>}
       </div>
       {h > 0 && bars.length > 1
-        ? <CandleChart bars={bars.slice(-Math.round(bars.length / zoom))} height={Math.max(120, h - 28)} />
+        ? <CandleChart
+            bars={bars}
+            height={Math.max(120, h - 28)}
+            onReachStart={() => void loadEarlier()}
+          />
         : (
           <div className="m5-empty">
             <span>{loading ? '取数中…' : '该交易日没有 5 分钟数据'}</span>
@@ -545,12 +642,18 @@ function M5Pager({ code, reviewDay }: { code: string; reviewDay: string }) {
   )
 }
 
-function CandlePane({ bars, empty, onPickBar, levels }: { bars: Bar[]; empty: string; onPickBar?: (d: string) => void; levels?: Array<{ label: string; value: number; type?: string }> }) {
+function CandlePane({ bars, empty, onPickBar, levels, onReachStart }: {
+  bars: Bar[]
+  empty: string
+  onPickBar?: (d: string) => void
+  levels?: Array<{ label: string; value: number; type?: string }>
+  onReachStart?: () => void
+}) {
   const { ref, h } = useSize<HTMLDivElement>()
   return (
     <div className="pane-grow" ref={ref}>
       {h > 0 && bars.length > 1
-        ? <CandleChart bars={bars} height={h} onPickBar={onPickBar} levels={levels} />
+        ? <CandleChart bars={bars} height={h} onPickBar={onPickBar} levels={levels} onReachStart={onReachStart} />
         : <div className="cmp-empty" style={{ height: '100%' }}>{empty}</div>}
     </div>
   )

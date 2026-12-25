@@ -118,14 +118,14 @@ def build_snapshot(
     from kagent.scanner_core.bars import build_day_bars, interval_slices
     from kagent.scanner_core.config import load_interval_table
 
-    from kagent.data import intraday_store
+    from kagent.data import api as market_data
 
     src = intraday_dir or _default_intraday_dir()
-    if intraday_dir is None and not intraday_store.legacy_mode():
+    if intraday_dir is None and not market_data.legacy_mode():
         # 2026-12-24：生产默认从 canonical DataService 取历史分钟（canonical 未覆盖
         # 的尾部日期在 store 内回退旧 parquet）。
         day_files: list[tuple[str, object]] = [
-            (d, None) for d in intraday_store.available_days(before=hday)[-lookback:]
+            (d, None) for d in market_data.available_days(before=hday)[-lookback:]
         ]
         if not day_files:
             raise FileNotFoundError(f"canonical/legacy 都没有 {hday} 之前的分钟数据")
@@ -146,7 +146,7 @@ def build_snapshot(
     for day, f in day_files:
         try:
             if f is None:
-                rows = intraday_store.load_day_rows(day) or []
+                rows = market_data.load_day_rows(day) or []
             else:
                 import pyarrow.parquet as pq
 

@@ -39,14 +39,13 @@ import { StageArea } from './StageArea'
 import { JudgeRail } from './JudgeRail'
 import { EvidenceLayerProvider, suppressEvidenceFocus } from './EvidenceLayer'
 
-import { DiscussionFlow } from '../components/DiscussionFlow'
+import { DecisionAuditFlow } from '../components/DecisionAuditFlow'
 import { EvidenceDrawer } from '../components/EvidenceDrawer'
 import { AttentionModal } from '../components/AttentionModal'
 import { HistoryPage } from '../components/HistoryPage'
 import { AlertHistory } from '../components/AlertHistory'
 import { WatchArchivePanel } from '../components/WatchArchivePanel'
 import { FollowWatchPanel } from '../components/FollowWatchPanel'
-import { VerdictLedger } from '../components/VerdictLedger'
 import { WeightPanel } from '../components/WeightPanel'
 import { AdvisorPanel } from '../components/AdvisorPanel'
 import { ReviewPanel } from '../components/ReviewPanel'
@@ -55,7 +54,9 @@ import { IvChartPage } from '../components/IvChartPage'
 import { HoldingsManager } from '../components/HoldingsManager'
 import { CloudAccount } from '../components/CloudAccount'
 import { LlmSettings } from '../components/LlmSettings'
+import { IngestBanner } from '../components/IngestBanner'
 import { isCloudClient } from '../cloud'
+import { api } from '../api'
 import { useCollapse } from '../useCollapse'
 import { useFocus, type StockTab } from './useFocus'
 import { usePhaseRecipe } from './usePhaseRecipe'
@@ -65,13 +66,9 @@ import { useStore } from '../store/useStore'
 import { whenDesktopReady } from '../desktop'
 
 export default function App() {
-  // 是否运行在桌面客户端（无边框窗口）：决定顶栏兼作标题栏并显示自绘按钮。
-  // 浏览器里 window.pywebview 不存在 → 恒为 false → 一个按钮都不渲染。
+  // 是否运行在 Electron 桌面客户端（无边框窗口）：决定顶栏兼作标题栏并显示自绘按钮。
+  // 浏览器里 window.kagentDesktop 不存在 → 恒为 false → 一个按钮都不渲染。
   const [desktop, setDesktop] = useState(false)
-  // 顶栏 DOM 节点：拖动 / 双击最大化挂在它上面（见 useWindowDrag）。
-  // 用 useRef<HTMLHeadElement> 让 TS 推成 RefObject<HTMLHeadElement>，
-  // 直接匹配 <header ref> 的类型；传出去时向上兼容成 HTMLElement。
-  const barRef = useRef<HTMLHeadElement>(null)
   useEffect(() => {
     let alive = true
     void whenDesktopReady().then((ready) => {
@@ -167,7 +164,6 @@ export default function App() {
   const [showHistory, setShowHistory] = useState(false)
   const [showWatchArchive, setShowWatchArchive] = useState(false)
   const [showFollowWatch, setShowFollowWatch] = useState(false)
-  const [showLedger, setShowLedger] = useState(false)
   const [showWeights, setShowWeights] = useState(false)
   const [showAdvisors, setShowAdvisors] = useState(false)
   const [showReview, setShowReview] = useState(false)
@@ -220,24 +216,19 @@ export default function App() {
 
   const lastPulseRefresh = useRef(0)
   useEffect(() => {
-    // 2026-12-24：订阅 tick/market 完整快照（载荷与 REST 同构），不再定时轮询这两项。
-    // 默认事件（alert/message/analysis/pulse）保持原样；重连后服务端会先发完整 snapshot。
-    const es = new EventSource('/api/v2/stream?topics=tick,market')
-    es.addEventListener('tick.snapshot', (ev) => {
+    // 事件流经 ApiTransport：HTTP 下是 EventSource，打包桌面下是 bridge stream.poll。
+    const off = api.stream(['tick', 'market'], (eventName, data) => {
       try {
-        const tick = JSON.parse((ev as MessageEvent).data)
-        useStore.getState().ingestTick(tick as never)
-      } catch { /* 坏消息忽略，等下一帧完整快照 */ }
-    })
-    es.addEventListener('market.snapshot', (ev) => {
-      try {
-        const market = JSON.parse((ev as MessageEvent).data)
-        useStore.getState().ingestMarket(market as never)
-      } catch { /* 坏消息忽略，等下一帧完整快照 */ }
-    })
-    es.onmessage = (ev) => {
-      try {
-        const msg = JSON.parse(ev.data) as {
+        if (eventName === 'tick.snapshot') {
+          useStore.getState().ingestTick(data as never)
+          return
+        }
+        if (eventName === 'market.snapshot') {
+          useStore.getState().ingestMarket(data as never)
+          return
+        }
+        if (eventName !== 'message') return
+        const msg = data as {
           type?: string; alert?: unknown; message?: unknown; analysis?: unknown; phase?: string
         }
         if (msg.type === 'alert' && msg.alert) { pushLiveAlert(msg.alert as never); return }
@@ -254,9 +245,9 @@ export default function App() {
           void st.loadAction()
           if (msg.phase === 'AUCTION') void st.loadAuction()
         }
-      } catch { /* 忽略心跳/坏消息 */ }
-    }
-    return () => es.close()
+      } catch { /* 坏消息/心跳忽略，等下一帧完整快照 */ }
+    })
+    return off
   }, [pushLiveAlert, appendLiveMessage, setAnalysis])
 
   const phaseName = data?.phase.name ?? ''
@@ -438,7 +429,6 @@ export default function App() {
         onOpenSearch={() => { setSearchSeed(''); setShowSearch(true) }}
         onOpenFollowWatch={() => setShowFollowWatch(true)}
         desktop={desktop}
-        barRef={barRef}
         more={{
           history: () => setShowHistory(true),
           watchArchive: () => setShowWatchArchive(true),
@@ -446,7 +436,6 @@ export default function App() {
           review: () => setShowReview(true),
           ivScan: () => setShowIvScan(true),
           ivChart: () => { setIvChartCode(''); setShowIvChart(true) },
-          ledger: () => setShowLedger(true),
           weights: () => setShowWeights(true),
           advisors: () => setShowAdvisors(true),
           holdings: () => setShowHoldings(true),
@@ -456,6 +445,7 @@ export default function App() {
           cloudAccount: isCloudClient() ? () => setShowCloudAccount(true) : undefined,
         }}
       />
+      <IngestBanner />
 
       {/* 建议 + 仓位纪律 + 持仓合成一条 40px 的「决策带」：
           原来 stancebar(30) + posstrip(28) 两条灰带权重一样，现在留给建议最大的字。 */}
@@ -575,7 +565,7 @@ export default function App() {
                 onClick={() => chooseInsightTab('feed')}
                 onKeyDown={onInsightTabKeyDown}
               >
-                团队讨论<span className="n">{data.discussion.length}</span>
+                决策审计<span className="n">{data.decision_audit.events.length + (action?.decision_audit_events?.length ?? 0)}</span>
               </button>
             </div>
             <button
@@ -599,9 +589,10 @@ export default function App() {
             {insightTab === 'judge' ? (
               <JudgeRail data={data} onOpen={(j) => openEvidence(j, 'input')} />
             ) : (
-              <DiscussionFlow
+              <DecisionAuditFlow
                 data={data}
                 analysis={analysis}
+                action={action}
                 onRunAnalysis={() => void runAnalysis()}
                 onEvidence={(cardId) => {
                   const j = cardId ? data.judgements.find((x) => x.id === cardId) : undefined
@@ -615,7 +606,6 @@ export default function App() {
       </div>
 
       {/* ─────── 浮层（暂时沿用旧组件，PR2–PR5 逐个迁走） ─────── */}
-      {showLedger && <VerdictLedger onClose={() => setShowLedger(false)} />}
         {showFollowWatch && (
           <FollowWatchPanel
             onClose={() => setShowFollowWatch(false)}

@@ -154,12 +154,35 @@ def _isolate_all_data_writes(tmp_path_factory):
     _old_ra = os.environ.get("KAGENT_REBUILT_ACTUALS_PATH")
     os.environ["KAGENT_REBUILT_ACTUALS_PATH"] = str(tmp / "memory" / "review_actuals_rebuilt.json")
 
+    # 纸面账户也会持久化；不隔离会让单测读到/改写真实账户。
+    _old_paper = os.environ.get("KAGENT_PAPER_STATE")
+    os.environ["KAGENT_PAPER_STATE"] = str(tmp / "memory" / "paper_account.json")
+
+    # 不可变预测账本：测试绝不能读取或写出生产的“已到期预测”，否则
+    # 不同用例会互相看到对方的命中率/权重样本。
+    _old_predictions = os.environ.get("KAGENT_PREDICTIONS_PATH")
+    os.environ["KAGENT_PREDICTIONS_PATH"] = str(tmp / "memory" / "predictions.jsonl")
+    _old_challenges = os.environ.get("KAGENT_CHALLENGES_PATH")
+    os.environ["KAGENT_CHALLENGES_PATH"] = str(tmp / "memory" / "decision_challenges.jsonl")
+
     yield
 
+    if _old_challenges is None:
+        os.environ.pop("KAGENT_CHALLENGES_PATH", None)
+    else:
+        os.environ["KAGENT_CHALLENGES_PATH"] = _old_challenges
+    if _old_predictions is None:
+        os.environ.pop("KAGENT_PREDICTIONS_PATH", None)
+    else:
+        os.environ["KAGENT_PREDICTIONS_PATH"] = _old_predictions
     if _old_ra is None:
         os.environ.pop("KAGENT_REBUILT_ACTUALS_PATH", None)
     else:
         os.environ["KAGENT_REBUILT_ACTUALS_PATH"] = _old_ra
+    if _old_paper is None:
+        os.environ.pop("KAGENT_PAPER_STATE", None)
+    else:
+        os.environ["KAGENT_PAPER_STATE"] = _old_paper
     if _old_md is None:
         os.environ.pop("KAGENT_MINUTE_DIR", None)
     else:
@@ -228,3 +251,13 @@ def _reset_shared_dedup():
     reset_dedup()
     yield
     reset_dedup()
+
+
+@pytest.fixture(autouse=True)
+def _reset_paper_engine_state():
+    """纸面账户是带文件持久化的进程单例：每个用例从干净的内存+文件开始。"""
+    from kagent.strategy import paper_engine
+
+    paper_engine._reset_for_tests()
+    yield
+    paper_engine._reset_for_tests()

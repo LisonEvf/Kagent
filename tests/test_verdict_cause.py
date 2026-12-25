@@ -40,6 +40,8 @@ from kagent.live import memory_mirror, verdict_ledger
 def ledger(tmp_path, monkeypatch):
     monkeypatch.setattr(verdict_ledger, "DEFAULT_PATH", tmp_path / "verdict.jsonl")
     monkeypatch.setattr(memory_mirror, "HISTORY_PATH", tmp_path / "history.jsonl")
+    # 旧 verdict_log 自动结案用例：隔离 session 共享的预测账本路径。
+    monkeypatch.setenv("KAGENT_PREDICTIONS_PATH", str(tmp_path / "predictions.jsonl"))
     memory_mirror.HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
     return verdict_ledger
 

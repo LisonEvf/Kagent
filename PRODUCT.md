@@ -37,7 +37,7 @@ Kagent 把行情、规则判定、LLM 判断、证据、讨论与验证结果放
 
 ## Evidence on Hand
 
-`README.md`、`DECISIONS.md`、`frontend/README.md` 记录了产品机制与近期 UI 决策；`docs/ui-shots/` 和 `var/ui-review/` 有当前界面截图；`frontend/src/` 是 React 18 + TypeScript + Vite 实现；真实测试数据与行情快照在本地后端中。
+`README.md`、`DECISIONS.md`、`frontend/README.md` 记录了产品机制与近期 UI 决策；`docs/ui-shots/` 有 README 使用的界面截图；`frontend/src/` 是 React 19 + TypeScript + Vite 7 实现（Electron 45 桌面壳 + Lightweight Charts 5.4）；真实测试数据与行情快照在本地后端中。
 
 ## Product Principles
 

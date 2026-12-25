@@ -25,6 +25,10 @@ def _isolate(tmp_path, monkeypatch):
     monkeypatch.setenv("KAGENT_FACTOR_WEIGHTS_PATH", str(tmp_path / "w.json"))
     monkeypatch.setenv("KAGENT_FACTOR_WEIGHTS_AUDIT", str(tmp_path / "w_audit.jsonl"))
     monkeypatch.setenv("KAGENT_VERDICT_LEDGER_PATH", str(tmp_path / "v.jsonl"))
+    # 这是旧 verdict_log 迁移口径的测试：不要让同进程里其他用例写出的
+    # prediction ledger 把 analyze() 切到新口径。
+    monkeypatch.setenv("KAGENT_PREDICTIONS_PATH", str(tmp_path / "predictions-none.jsonl"))
+    monkeypatch.setenv("KAGENT_ALLOW_LEGACY_WEIGHTS", "1")
     yield
 
 

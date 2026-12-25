@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from kagent.live.service import is_lunch_break, session_phase
+from kagent.live.service import is_lunch_break, market_segment, session_phase
 
 # 各时段的脉冲间隔（秒）。AUCTION/OPEN_VERIFY 最快——这两段是验证窗口，
 # 数据每分钟都在变；盘中 30s 平衡时效与 opentdx 窗口限流；盘后 10 分钟
@@ -41,6 +41,24 @@ DEFAULT_POLL_S = 60
 # 保留低频刷新只是为了 13:00 开盘时缓存已就绪、以及盘面若有大宗/公告能反映。
 LUNCH_POLL_S = 300
 
+# 精确市场时段 → 轮询间隔。与 workflow phase 分开：午休、等开盘、收盘集合
+# 竞价不应沿用上午/尾盘的 30 秒高频轮询。
+MARKET_POLL_S: dict[str, int] = {
+    "PREMARKET": 60,
+    "CALL_AUCTION": 20,
+    "PREOPEN_WAIT": 60,
+    "OPENING": 30,
+    "MORNING": 30,
+    "LUNCH": LUNCH_POLL_S,
+    "PM_REOPEN": 20,
+    "AFTERNOON": 30,
+    "TAIL": 30,
+    "CLOSE_AUCTION": 20,
+    "POST_CLOSE": 120,
+    "REVIEW_PLAN": 600,
+    "CLOSED": 600,
+}
+
 # 需要评估告警/刷新行动台的交易时段（与 monitor.AlertHub 的门槛一致）
 # Area 10 fix: CLOSE_JOURNAL 加入交易时段，收盘后脉冲继续运行
 TRADING_PHASES = ("AUCTION", "OPEN_VERIFY", "INTRADAY_MONITOR", "T_WINDOW", "CLOSE_JOURNAL")
@@ -53,10 +71,15 @@ def poll_interval(phase: str | None = None, now: datetime | None = None) -> int:
     ``INTRADAY_MONITOR``），一律按 ``LUNCH_POLL_S`` 降频。
     """
     now = now or datetime.now()
-    if is_lunch_break(now):
-        return LUNCH_POLL_S
-    p = phase or session_phase(now)[0]
-    return PHASE_POLL_S.get(p, DEFAULT_POLL_S)
+    if phase is not None:
+        # 兼容旧调用/测试：显式 phase 时保留工作台阶段的节奏。
+        if is_lunch_break(now):
+            return LUNCH_POLL_S
+        return PHASE_POLL_S.get(phase, DEFAULT_POLL_S)
+    seg, _ = market_segment(now)
+    if seg == "CLOSED" and now.weekday() >= 5:
+        return 600
+    return MARKET_POLL_S.get(seg, DEFAULT_POLL_S)
 
 
 def llm_allowed(now: datetime | None = None) -> bool:
@@ -66,7 +89,13 @@ def llm_allowed(now: datetime | None = None) -> bool:
     此时调模型既浪费预算又只会产出与上午重复的内容。
     注意：用户手动触发的 ``/llm/regenerate`` 不受此限制。
     """
-    return not is_lunch_break(now)
+    now = now or datetime.now()
+    if is_lunch_break(now):
+        return False
+    seg, _ = market_segment(now)
+    # 竞价刚结束的 5 分钟、午后重开的 5 分钟、收盘集合竞价都不新增 LLM 判断。
+    # 非交易日保持旧行为（不让离线探查被误判成午休）。
+    return seg not in ("PREOPEN_WAIT", "PM_REOPEN", "CLOSE_AUCTION")
 
 
 def is_trading(phase: str | None = None) -> bool:

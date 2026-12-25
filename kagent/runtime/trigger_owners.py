@@ -63,7 +63,7 @@ OWNERS: dict[str, dict] = {
     "open30": {"owner": "scheduler", "what": "开盘 30 分（10:00）：宽度/炸板快照落盘"},
     "t_window": {"owner": "scheduler", "what": "做 T 窗口（14:00）：持仓触达统计"},
     "t_window_stop": {"owner": "scheduler", "what": "做 T 窗口收盘（14:57）：窗口关闭留痕"},
-    "journal": {"owner": "scheduler", "what": "收盘 journal → run_day 闭环（15:00）"},
+    "journal": {"owner": "scheduler", "what": "收盘对账补算 + 调度留痕（15:00；旧 LangGraph run_day 已退出应用主链）"},
     "iv_scan": {"owner": "scheduler", "what": "区间扫描：按区间边界跑全市场量价规则并落库"},
     # ---- 在线看板（按秒、只在有人看时才有意义）----
     "snapshot_refresh": {"owner": "pulse", "what": "全 A 快照刷新 + 缓存"},
@@ -87,11 +87,10 @@ OWNERS: dict[str, dict] = {
 # 已知的语义重叠：只记录、不自动消解（需要人工决策后改动代码）
 OVERLAPS: list[dict] = [
     {"a": "journal", "b": "paper_execute",
-     "why": "journal 走 run_day 写 JournalEntry / DeviationRecord；pulse 的 paper_execute "
-            "也在写纸面成交（plan_ref 带日期）。两者都只追加、都幂等，不会重复记账，"
-            "但『今天的交易由谁记录』在文档上说不清。",
-     "resolution": "定义清楚：journal 记『复盘结论』，paper_execute 记『模拟成交』；"
-                   "二者共用 trade_date，禁止互相覆盖（目前靠只追加 + 幂等键保证）。"},
+     "why": "曾存在两份收盘闭环：journal 走旧 run_day 写 JournalEntry，pulse 的 "
+            "paper_execute 写纸面成交。",
+     "resolution": "已消解：应用主链的 journal 只触发复盘结算补算/留痕，不再调用 "
+                   "run_day；paper_execute 是纸面成交唯一写入者。"},
     {"a": "sentinel_tick", "b": "alert_eval",
      "why": "sentinel_tick（30s，APScheduler）与 pulse 的 alert_eval（20~120s，后台线程）"
             "都在做「盘中异动检测」。",

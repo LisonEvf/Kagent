@@ -243,8 +243,9 @@ def t_window_stop(date: str) -> dict:
 def close_pipeline(date: str) -> dict:
     """收盘（15:05）：记录当日收盘事实 + 标记「可以结案了」。
 
-    ⚠️ 这里**刻意不调用** ``run_day``：``journal``（15:00）已经在跑完整闭环。
-    两台机器都跑一遍会重复写账本。收盘流水线只负责**收尾观测**。
+    ⚠️ 这里**刻意不调用** ``run_day``：旧 LangGraph 闭环已退出应用主链
+    （逻辑仍在 ``kagent.agents`` 供历史回归，调度器默认路径不连接它）。
+    收盘流水线只负责**收尾观测**。
     """
     def run(d: str) -> dict:
         snap = _snapshot()
@@ -299,6 +300,36 @@ def close_pipeline(date: str) -> dict:
     return _safe("close_pipeline", run, _today(date))
 
 
+def journal(date: str) -> dict:
+    """15:00 收盘对账入口（替代旧 LangGraph ``run_day``）。
+
+    应用主链的日终冻结/验证由 ``bootstrap``/pulse 完成；这里只负责触发
+    复盘结算补算并留下调度痕迹，不跑旧闭环、不写第二套账。
+    """
+    def run(d: str) -> dict:
+        rows: dict = {"date": d}
+        try:
+            from kagent.live import review_source
+
+            res = review_source.auto_settle() or {}
+            rows["review_ran"] = bool(res.get("ran"))
+            rows["review_settled"] = len(res.get("settled") or [])
+            rows["review_reason"] = str(res.get("reason") or "")[:80]
+        except Exception as exc:  # noqa: BLE001 - 对账补算失败不拖垮调度器
+            from kagent.runtime import faults as _faults
+            _faults.record("jobs.journal.review", exc, kind="degraded")
+        try:
+            from kagent.live import phase_marks
+
+            phase_marks.mark(d, "journal", rows)
+        except Exception as exc:  # noqa: BLE001
+            from kagent.runtime import faults as _faults
+            _faults.record("silent.runtime.job_handlers:journal", exc, kind="degraded")
+        return rows
+
+    return _safe("journal", run, _today(date))
+
+
 #: job 名 → handler（供 ``register_defaults(handlers=...)`` 使用）
 PHASE_HANDLERS = {
     "premarket": premarket,
@@ -307,6 +338,7 @@ PHASE_HANDLERS = {
     "t_window": t_window,
     "t_window_stop": t_window_stop,
     "close_pipeline": close_pipeline,
+    "journal": journal,
 }
 
 
@@ -333,4 +365,4 @@ def as_async_handlers() -> dict:
 
 
 __all__ = ["PHASE_HANDLERS", "as_async_handlers", "premarket", "auction",
-           "open30", "t_window", "t_window_stop", "close_pipeline"]
+           "open30", "t_window", "t_window_stop", "close_pipeline", "journal"]

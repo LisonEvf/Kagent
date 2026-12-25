@@ -22,7 +22,14 @@ type AltItem = NonNullable<
 >[number]
 
 function openVolume(code: string, name: string) {
-  useFocus.getState().openStock(code, name, 'volume')
+  useFocus.getState().openStock(code, name, 'analysis')
+  // 分析页较长：从「量能结构」入口进来时直接滚到合并后的量能 section。
+  const jump = (left: number) => {
+    const el = document.getElementById('volume-structure')
+    if (el) { el.scrollIntoView({ block: 'start' }); return }
+    if (left > 0) window.setTimeout(() => jump(left - 1), 80)
+  }
+  window.setTimeout(() => jump(5), 60)
 }
 
 function SetupLine({ s, watchOnly, radar }: {

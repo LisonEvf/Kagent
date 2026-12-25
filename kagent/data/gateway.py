@@ -1,52 +1,51 @@
-"""上游行情网关：Kagent **唯一**创建 TdxClient 的入口（2026-12-24）。
+"""上游行情网关：Kagent **唯一**创建 TdxClient 的入口。
 
-为什么需要它
-------------
+当前运行时优先把 TdxClient 指向本机 opentdxd（C++ 双入口行情服务，
+``kagent/data/opentdxd.py``）的 TDX Socket 兼容口：
 
-``opentdx 0.2.4`` 的 ``TdxClient`` 默认 ``share_connection=True``：**整个进程的
-所有调用共用同一对 socket**，Transport 用一把锁把一次 send+recv 全包住。于是：
+- 多上游端点、每端点会话池、节流、失败冷却与换点由 C++ 完成；
+- Python 侧仍保留 ``TdxClient`` 做 TDX 帧的编解码，业务返回结构不变；
+- 没有 opentdxd（测试、脚本、禁用环境变量）时自动退回 Python 直连。
 
-- 全 A 快照的 ~178 次串行 RPC 在跑时，1 秒逐笔层 / 个股页 / 分时页只能在锁上排队；
-- 反过来，任何一处的慢请求都会拖慢整条链路；
-- 上游坏一台时只有一个主机可重试（选服缓存 300s）。
-
-这里用 **N 个独立 ``TdxClient(share_connection=False)`` 会话** 放在一个队列里，
-每次上游方法调用租一个会话、用完归还。不同调用可以并行，同一会话永远一次只服务
-一个调用（不跨线程共用 socket，避开 ``WinError 10038``）。
-
-统一架构（详见 docs/MARKET_DATA_PATH.md）
---------------------------------------
-所有行情都走同一条 TDX 二进制协议；区别只在「谁在说」和「数据放哪」：
-
-- **实时/盘中**：本网关的会话池 → ``LiveMarketService``（慢层快照）、``FastTicker``
-  （快层逐笔）、``ivchannel``（区间扫描/历史回补）、健康探活/旧适配器，全部在这里
-  租会话；不再有第二套实时客户端实现（streamTDX 服务/tdxview 旧 opentdx 均不启用）。
-- **历史**：tdxview 迁入的 canonical Parquet 仓库 + DuckDB ``DataService``
-  （``kagent.data.tdxview_bridge``），只读、不联网、不再发 TDX 请求。
-
-命名池（``get_pool``）只做**按用途隔离连接**（快层不能被慢层堵住、区间扫描 8 条
-连接独立等），不是另起协议栈；所有池共用本模块的 ``new_tdx_client``。
-
-还没做的（需要 opentdx 客户端侧）：多端点候选表、每端点节流、失败冷却/换点。
+每个 ``TdxSessionPool`` 仍用 N 个独立 ``TdxClient(share_connection=False)`` 会话，
+保证同一 socket 不跨线程共用。命名池的用途隔离继续保留；其中批量车道
+（``BATCH_POOL_NAMES``）默认绕开语义缓存直连上游：全市场区间扫描和入库是海量
+一次性请求，写进 opentdxd 的 DuckDB 状态库只会放大磁盘和锁竞争。
 """
 
 from __future__ import annotations
 
+import logging
+import os
 import queue
 import threading
 from collections.abc import Callable
 from typing import Any
 
+log = logging.getLogger("kagent.data.gateway")
 
-def new_tdx_client():
+BATCH_POOL_NAMES = frozenset({"canonical-ingest", "iv-scan", "iv-backfill"})
+
+
+def new_tdx_client(*, use_daemon: bool = True):
     """创建一个不共享连接的 TdxClient。
 
-    兼容旧版 opentdx / 测试替身：它们可能不接受 ``share_connection`` 关键字，
-    此时退回无参构造（旧版仍共享连接，但不会因此崩溃）。
+    ``use_daemon=True`` 且本进程 opentdxd 已就绪时，A 股与扩展市场两个逻辑
+    客户端都连它的同一个 Socket 兼容端口；否则直连上游。兼容旧版测试替身：
+    不接受 ``share_connection`` 关键字时退回无参构造。
     """
     import opentdx
+    from kagent.data import opentdxd
+
+    if use_daemon and os.environ.get("KAGENT_OPENTDX_DAEMON", "").strip().lower() in {
+        "1", "on", "true", "yes",
+    }:
+        opentdxd.ensure_started()
+    endpoint = opentdxd.active_endpoint() if use_daemon else None
 
     try:
+        if endpoint:
+            return opentdx.TdxClient(share_connection=False, endpoint=endpoint)
         return opentdx.TdxClient(share_connection=False)
     except TypeError:
         return opentdx.TdxClient()
@@ -55,11 +54,14 @@ def new_tdx_client():
 class TdxSessionPool:
     """按调用租借的 TdxClient 会话池；对外透传客户端的任意公开方法。"""
 
-    def __init__(self, size: int = 4, factory: Callable[[], Any] | None = None):
+    def __init__(self, size: int = 4, factory: Callable[[], Any] | None = None,
+                 *, use_daemon: bool = True):
         self.size = max(1, int(size or 1))
-        self._factory = factory or new_tdx_client
+        self.use_daemon = bool(use_daemon)
+        self._factory = factory or (lambda: new_tdx_client(use_daemon=self.use_daemon))
         self._q: queue.Queue[Any] = queue.Queue()
         self._clients: list[Any] = []
+        self._grow_lock = threading.Lock()
         for _ in range(self.size):
             c = self._factory()
             self._clients.append(c)
@@ -85,6 +87,24 @@ class TdxSessionPool:
         _call.__doc__ = f"租用一个 Tdx 会话调用 {name}(*args, **kwargs)"
         return _call
 
+    def ensure_size(self, size: int) -> int:
+        """把池扩到至少 ``size`` 条会话（只增不减，已借出的会话不受影响）。
+
+        同一个 name 先被 size=1 创建、随后全市场落库要 size=8 时，旧实现会
+        直接复用 1 条连接的池，``KAGENT_INGEST_WORKERS`` 实际失效。这里原地
+        补齐新会话，不重建池（正在租用的调用不会拿到已关闭的连接）。
+        """
+        target = max(1, int(size))
+        with self._grow_lock:
+            if self._closed:
+                raise RuntimeError("TdxSessionPool 已关闭")
+            while len(self._clients) < target:
+                c = self._factory()
+                self._clients.append(c)
+                self._q.put(c)
+            self.size = len(self._clients)
+        return self.size
+
     def close(self) -> None:
         """断开所有会话（尽力而为；重复调用安全）。"""
         with self._close_lock:
@@ -99,21 +119,17 @@ class TdxSessionPool:
                 if hasattr(c, "__exit__"):
                     c.__exit__(None, None, None)
             except Exception as exc:  # noqa: BLE001 - 关闭失败不应阻塞进程退出
-                from kagent.runtime import faults as _faults
-
-                _faults.record("silent.data.gateway.close", exc, kind="degraded")
+                log.warning("关闭行情会话失败：%s: %s", type(exc).__name__, exc)
 
 
-def make_session_pool(size: int | None = None) -> TdxSessionPool:
-    """按配置创建会话池（配置读取延迟到调用时，便于测试/环境变量）。"""
+def make_session_pool(size: int | None = None, *, use_daemon: bool = True) -> TdxSessionPool:
+    """按配置创建会话池；数据层只读环境变量，不依赖应用配置模块。"""
     if size is None:
         try:
-            from kagent.config import settings
-
-            size = settings.opentdx_pool_size
-        except Exception:  # noqa: BLE001
+            size = int(os.environ.get("KAGENT_OPENTDX_POOL_SIZE", "4") or 4)
+        except (TypeError, ValueError):
             size = 4
-    return TdxSessionPool(size=int(size or 4))
+    return TdxSessionPool(size=int(size or 4), use_daemon=use_daemon)
 
 
 _pools: dict[str, TdxSessionPool] = {}
@@ -128,8 +144,12 @@ def get_pool(name: str, *, size: int | None = None) -> TdxSessionPool:
     with _pools_lock:
         pool = _pools.get(name)
         if pool is None or getattr(pool, "_closed", False):
-            pool = make_session_pool(size=size)
+            pool = make_session_pool(size=size, use_daemon=name not in BATCH_POOL_NAMES)
             _pools[name] = pool
+        elif size is not None and int(size) > int(getattr(pool, "size", 0) or 0):
+            grow = getattr(pool, "ensure_size", None)
+            if callable(grow):
+                grow(int(size))
         return pool
 
 
@@ -141,13 +161,16 @@ def release_pool(name: str) -> None:
         try:
             pool.close()
         except Exception as exc:  # noqa: BLE001 - 关闭失败不应阻塞退出
-            from kagent.runtime import faults as _faults
-
-            _faults.record("silent.data.gateway.release_pool", exc, kind="degraded")
+            log.warning("释放行情会话池失败：%s: %s", type(exc).__name__, exc)
 
 
 def reset_pools_for_tests() -> None:
     """测试隔离：关闭并清空所有命名池。"""
+    close_pools()
+
+
+def close_pools() -> None:
+    """关闭并清空所有命名池（应用关闭时调用，避免守护进程退出后残留心跳重连）。"""
     with _pools_lock:
         names = list(_pools)
     for name in names:
@@ -155,6 +178,6 @@ def reset_pools_for_tests() -> None:
 
 
 __all__ = [
-    "TdxSessionPool", "get_pool", "make_session_pool", "new_tdx_client",
+    "TdxSessionPool", "close_pools", "get_pool", "make_session_pool", "new_tdx_client",
     "release_pool", "reset_pools_for_tests",
 ]

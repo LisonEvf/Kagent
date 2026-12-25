@@ -5,6 +5,7 @@ __pycache__/
 .eggs/
 build/
 dist/
+vendor/opentdx/bin/obj/
 .pytest_cache/
 .mypy_cache/
 .venv/
@@ -66,3 +67,4 @@ data/regime_stability.json
 /remote_url.txt
 /backend_port.txt
 /webview/
+frontend/.cache/

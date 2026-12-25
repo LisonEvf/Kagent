@@ -1,15 +1,18 @@
 /** 桌面客户端的机器码会话（仅 cloud 版）。
  *
- * 桌面 exe 当前加载本地 agent：
- *   http://127.0.0.1:<port>/?kagent_machine=KAG-XXXX-XXXX-XXXX-XXXX
+ * Electron main 在本地页面 URL 上带 `?kagent_machine=KAG-...`；页面启动时记住
+ * 机器码并把它从地址栏移除。机器码同时由 Electron main 转给本地 Python 后端。
  *
  * local 无后端版没有 machine 参数；启动时 `syncAppMode()` 会清掉旧 profile 里
  * 残留的 cloud 标记，`cloudBootstrap()` 保持无操作。
  *
  * 机器码直接当 Sub2API 的 API Key 用（Bearer），没有激活交换、也没有会话
  * cookie。页面只把机器码记进 sessionStorage 并将它从地址栏去掉；本机 Python
- * 侧持有同一个机器码去调 Sub2API。
+ * 后端持有同一个机器码去调 Sub2API。账户/兑换请求也统一走 ApiTransport：
+ * Electron 里是 IPC bridge，浏览器里是 HTTP。
  */
+
+import { getTransport } from './transport/index.ts'
 
 export interface CloudMe {
   ok: boolean
@@ -56,12 +59,10 @@ export function cloudMachineCode(): string {
   return storage()?.getItem(MACHINE_KEY) ?? ''
 }
 
-/** 后端是唯一事实源：local 版清掉旧 WebView profile 里可能残留的云端会话标记。 */
+/** 后端是唯一事实源：local 版清掉旧桌面 profile 里可能残留的云端会话标记。 */
 export async function syncAppMode(): Promise<AppMode | null> {
   try {
-    const res = await fetch('/api/v2/app/mode', { cache: 'no-store' })
-    if (!res.ok) return null
-    const mode = (await res.json()) as AppMode
+    const mode = await getTransport().invoke<AppMode>('app.get_mode', undefined, { timeoutMs: 5000 })
     if (!mode.cloud_account) {
       storage()?.removeItem(ACTIVE_KEY)
       storage()?.removeItem(MACHINE_KEY)
@@ -70,16 +71,6 @@ export async function syncAppMode(): Promise<AppMode | null> {
   } catch {
     return null
   }
-}
-
-function errorDetail(body: unknown, fallback: string): string {
-  if (body && typeof body === 'object') {
-    for (const key of ['detail', 'message', 'error'] as const) {
-      const d = (body as Record<string, unknown>)[key]
-      if (typeof d === 'string' && d) return d
-    }
-  }
-  return fallback
 }
 
 /** 桌面端带 ?kagent_machine=... 进来时，记住机器码并移除地址栏参数。
@@ -103,20 +94,22 @@ export async function cloudBootstrap(): Promise<boolean> {
 }
 
 export async function fetchCloudMe(): Promise<CloudMe> {
-  const res = await fetch('/cloud/v1/me', { credentials: 'same-origin' })
-  if (!res.ok) {
-    let body: unknown = null
-    try { body = await res.json() } catch { /* ignore */ }
-    throw new Error(errorDetail(body, `读取账户失败（HTTP ${res.status}）`))
+  try {
+    return await getTransport().request<CloudMe>('/cloud/v1/me', undefined, 30_000)
+  } catch (err) {
+    throw new Error(err instanceof Error ? err.message : '读取账户失败')
   }
-  return (await res.json()) as CloudMe
 }
 
 export async function fetchCloudUsage(limit = 20): Promise<CloudUsageItem[]> {
-  const res = await fetch(`/cloud/v1/usage?limit=${limit}`, { credentials: 'same-origin' })
-  if (!res.ok) return []
-  const data = (await res.json()) as { items?: CloudUsageItem[] }
-  return data.items ?? []
+  try {
+    const data = await getTransport().request<{ items?: CloudUsageItem[] }>(
+      `/cloud/v1/usage?limit=${limit}`, undefined, 30_000,
+    )
+    return data.items ?? []
+  } catch {
+    return []
+  }
 }
 
 export interface CloudRedeemResult {
@@ -127,14 +120,13 @@ export interface CloudRedeemResult {
 }
 
 export async function redeemCloudCode(code: string): Promise<CloudRedeemResult> {
-  const res = await fetch('/cloud/v1/redeem', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ code }),
-  })
-  let body: unknown = null
-  try { body = await res.json() } catch { /* ignore */ }
-  if (!res.ok) throw new Error(errorDetail(body, `兑换失败（HTTP ${res.status}）`))
-  return body as CloudRedeemResult
+  try {
+    return await getTransport().request<CloudRedeemResult>('/cloud/v1/redeem', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code }),
+    }, 30_000)
+  } catch (err) {
+    throw new Error(err instanceof Error ? err.message : '兑换失败')
+  }
 }

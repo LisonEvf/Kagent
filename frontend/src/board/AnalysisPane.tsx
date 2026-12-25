@@ -20,10 +20,11 @@ import { useStore } from '../store/useStore'
 import { StockAnalysisCard, AnalysisTimeline } from '../components/StockAnalysisCard'
 import { SelfContextPanel } from '../components/SelfContextPanel'
 import { TracePanel } from '../components/TracePanel'
+import { VolumeStructurePanel } from '../components/VolumeStructurePanel'
 import { IvInferPane } from './IvInferPane'
 import type { AnalysisTrace } from '../types'
 
-export function AnalysisPane({ code }: { code: string }) {
+export function AnalysisPane({ code, day }: { code: string; day?: string }) {
   const analysis = useStore((s) => s.stockAnalysis)
   const history = useStore((s) => s.stockAnalysisHistory)
   const running = useStore((s) => s.analysisRunning)
@@ -66,6 +67,11 @@ export function AnalysisPane({ code }: { code: string }) {
       </div>
 
       <StockAnalysisCard analysis={analysis} running={running} error={error} />
+
+      {/* 量能结构从独立页签并入分析：与结论/存档/推演在同一滚动区里。 */}
+      <div className="analysis-sec" id="volume-structure">
+        <VolumeStructurePanel code={code} day={day} />
+      </div>
 
       <div className="analysis-sec">
         <div className="analysis-sec-h">

@@ -158,6 +158,83 @@
 .wa-fold[open] > summary::before { content: '▾ '; }
 .wa-fold[open] > .wcards { margin-top: 8px; }
 
+/* ── 盘中聚焦关注：并列实时分时图 + 原因 + 关键线段 ── */
+.focus-chart-deck {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 12px;
+  margin: 8px 0 4px;
+}
+.focus-chart-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--line-soft, #223044);
+  border-radius: 10px;
+  background: rgba(10, 16, 24, .72);
+  overflow: hidden;
+}
+.fcc-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  padding: 9px 11px 7px;
+}
+.fcc-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+}
+.fcc-title b { font-size: 15px; }
+.fcc-title code { font-family: var(--mono); font-size: 11px; color: var(--faint); }
+.fcc-title:hover b, .fcc-title:focus-visible b { color: #7dd3fc; }
+.fcc-chg { font-size: 14px; font-weight: 700; font-family: var(--mono); }
+.fcc-score { margin-left: auto; font-size: 11px; }
+.fcc-chart { border-top: 1px solid var(--line-soft); border-bottom: 1px solid var(--line-soft); }
+.fcc-chart .intraday-legend { top: 3px; left: 7px; gap: 7px; font-size: 10.5px; opacity: .9; }
+.fcc-empty {
+  height: 232px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--faint);
+  font-size: 12.5px;
+}
+.fcc-seg {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 11px 0;
+  font-size: 12px;
+}
+.fcc-seg-k {
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, .45);
+  border-radius: 4px;
+  padding: 0 5px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.fcc-seg b { color: #cfe9ff; font-size: 12px; }
+.fcc-seg-gain { color: var(--up, #e05454); font-family: var(--mono); font-weight: 700; }
+.fcc-seg-method { font-size: 11px; }
+.fcc-live { margin-left: auto; font-size: 10.5px; white-space: nowrap; }
+.fcc-why { padding: 8px 11px 11px; }
+.fcc-why-title { font-size: 11px; letter-spacing: .06em; color: var(--faint); margin-bottom: 4px; }
+.fcc-why ul { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 3px; }
+.fcc-why li { font-size: 12.5px; line-height: 1.5; color: var(--text); }
+@media (max-width: 720px) {
+  .focus-chart-deck { grid-template-columns: 1fr; }
+}
+
 /* ── D15-40：关注档案面板里嵌入选中的「时段结论」（冻结快照） ── */
 .wa-concl { margin: 4px 0 8px; }
 .wa-concl .sc-card { background: #0f1922; }

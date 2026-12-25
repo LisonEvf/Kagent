@@ -16,8 +16,9 @@ Algorithm (event volume profile):
     → 归一化后按价格分箱，导出 avg_cost / profit_ratio / range90 / peak
 
 与 `chips.py` 的日线版本相比，这里的分辨率是**分钟**而不是日内高低点，
-所以能反映"今天在哪个价位换手"。数据来源是 opentdx 已落盘的
-`data/intraday/YYYY-MM-DD.parquet`（每行一天、全市场分钟成交）。
+所以能反映"今天在哪个价位换手"。数据来源是 canonical
+``md.intraday_minute``（经 ``kagent.data.api`` 统一读取，旧 ``data/intraday``
+已退役；ETF 与 A 股走同一入口）。
 
 ⚠ 流通股来自日线快照；拿不到时退化为"按分钟量占比的相对换手"，
 并在结果里标 `basis="relative"`，不假装是绝对换手率。
@@ -26,7 +27,6 @@ Algorithm (event volume profile):
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 from typing import Any
 
 log = logging.getLogger(__name__)
@@ -34,45 +34,42 @@ log = logging.getLogger(__name__)
 BINS = 56
 
 
-def _intraday_root() -> Path:
-    """数仓根目录，统一由 :func:`kagent.paths.data_root` 解析（不再各自猜目录布局）。"""
-    from kagent import paths
-
-    return paths.data_root()
-
-
 def _load_minutes(code: str, day: str) -> list[dict]:
     """读某只票某天的分钟成交（升序）。"""
-    p = _intraday_root() / "intraday" / f"{day}.parquet"
-    if not p.exists():
-        return []
     try:
-        import pyarrow.parquet as pq
+        from kagent.data import api as market_data
 
-        t = pq.read_table(p, columns=["symbol_key", "time", "price", "vol"])
-        df = t.to_pandas()
-        key = f"SZ.{code}" if code.startswith(("0", "3")) else f"SH.{code}"
-        sub = df[df["symbol_key"].astype(str) == key]
-        if sub.empty:
-            sub = df[df["symbol_key"].astype(str).str.endswith(code)]
-        if sub.empty:
+        df = market_data.load_symbol_day_frame(code, day, columns=["time", "price", "vol"])
+        if df is None or getattr(df, "empty", True):
             return []
-        sub = sub.sort_values("time")
-        return [
-            {"t": str(r["time"])[:8], "p": float(r["price"]), "v": float(r["vol"])}
-            for _, r in sub.iterrows()
-            if float(r["price"]) > 0 and float(r["vol"]) > 0
-        ]
+        out: list[dict] = []
+        for r in df.to_dict("records"):
+            try:
+                p = float(r.get("price") or 0)
+                v = float(r.get("vol") or 0)
+            except (TypeError, ValueError):
+                continue
+            if p <= 0 or v <= 0:
+                continue
+            t = r.get("time")
+            t = t.strftime("%H:%M:%S") if hasattr(t, "strftime") else str(t)[:8]
+            out.append({"t": t, "p": p, "v": v})
+        out.sort(key=lambda x: x["t"])
+        return out
     except Exception as exc:  # noqa: BLE001 - 分时筹码是增强项，失败不影响主图
         log.warning("[chip] 读分钟成交失败 %s %s：%s", code, day, exc)
         return []
 
 
 def _available_days() -> list[str]:
-    root = _intraday_root() / "intraday"
-    if not root.exists():
+    """可用分钟交易日，降序（canonical + 过渡期 legacy 由 intraday_store 统一合并）。"""
+    try:
+        from kagent.data import api as market_data
+
+        return sorted(market_data.available_days(), reverse=True)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("[chip] 读分钟交易日失败：%s", exc)
         return []
-    return sorted((p.stem for p in root.glob("*.parquet")), reverse=True)
 
 
 def _tri_kernel(prices: list[float], lo: float, hi: float, bins: int = BINS) -> list[float]:
@@ -112,7 +109,8 @@ def intraday_chip(
         return None
 
     frames: list[dict] = []
-    for d in use_days:
+    # use_days 是新→旧（as_of 取 use_days[0]）；成交与「最新收盘」必须按旧→新处理。
+    for d in reversed(use_days):
         frames.extend(_load_minutes(code, d))
     if len(frames) < 10:
         return None
@@ -184,7 +182,7 @@ def intraday_chip(
         "basis": basis,
         "window": f"{days_n}d-intraday",
         "days": use_days,
-        "window_src": "intraday",
+        "window_src": "tdxview:md.intraday_minute",
         "as_of": use_days[0],
     }
 
@@ -197,9 +195,8 @@ def float_shares_hint(code: str) -> float | None:
     取数失败或数值离谱（<1e6 股 / >1e13 股）时返回 None，由调用方回落相对换手。
     """
     try:
-        from opentdx import MARKET
-
         from kagent.live.service import market_of
+        from opentdx import MARKET
 
         client = __import__("kagent.live.api", fromlist=["get_service"]).get_service().client()
         mk = MARKET.SH if market_of(code) == "SH" else MARKET.SZ

@@ -1,5 +1,5 @@
 
-"""真实行情服务（opentdx 0.2.4，与 MCP local server 同源）。
+"""真实行情服务（本机 opentdxd C++ 服务，经 opentdx Socket 客户端解析）。
 
 职责：
 - 拉取全 A 快照 / 指数 / 板块 / 龙头 / 个股（K 线、分时、资金、所属板块）；
@@ -188,10 +188,13 @@ def _theme_lines_block(svc: "LiveMarketService", rows: list[dict], trade_date: s
 # ---------------------------------------------------------------- helpers
 
 def market_of(code: str) -> MARKET:
-    c = code.strip().upper()
-    if c.startswith(("SH", "6")):
+    """资金/股票/ETF 统一市场判定；ETF 5xxxxx 归上交所、1xxxxx 归深交所。"""
+    from kagent.data.api import market_of_code
+
+    m = market_of_code(code)
+    if m == "SH":
         return MARKET.SH
-    if c.startswith(("BJ", "4", "8", "92")):
+    if m == "BJ":
         return MARKET.BJ
     return MARKET.SZ
 
@@ -479,11 +482,13 @@ class LiveMarketService:
     # ---- client
     def client(self):
         if self._client is None:
-            from kagent.data.gateway import make_session_pool
+            from kagent.config import settings
+            from kagent.data import api as market_data
 
             # 2026-12-24：单共享 socket（全进程串行）→ 每调用租借的会话池。
             # 并发不再靠「不要改成并发」的注释来维持；同一会话仍一次只服务一个调用。
-            client = make_session_pool()
+            # 池大小由应用配置显式注入，数据层不再反向读取 kagent.config。
+            client = market_data.make_session_pool(size=settings.opentdx_pool_size)
             # 首连握手：opentdx 新建连接后第一次请求可能被丢（返回 None），
             # 先用一次廉价调用把连接打热，避免首屏快照拿到空数据。
             try:
@@ -515,7 +520,15 @@ class LiveMarketService:
 
     def _disk_path(self, key: str) -> Path:
         self.cache_dir.mkdir(parents=True, exist_ok=True)
-        return self.cache_dir / f"{key}.json"
+        root = self.cache_dir.resolve()
+        path = (self.cache_dir / f"{key}.json").resolve()
+        try:
+            path.relative_to(root)
+        except ValueError as exc:
+            # 代码/板块/日期等 key 都来自外部输入；反斜杠在 Windows 上是分隔符，
+            # 必须拦截，否则会被拼成缓存目录外的任意 *_w0.json 写盘。
+            raise ValueError(f"非法缓存键：{key!r}") from exc
+        return path
 
     def _read_disk(self, key: str) -> Any | None:
         p = self._disk_path(key)
@@ -1368,10 +1381,19 @@ class LiveMarketService:
             structure_ref = None
             rule_tags, rule_basis = [], "unavailable"
 
+        try:
+            from kagent.data import api as _data_api
+
+            _daemon = _data_api.opentdxd_status().get("running")
+        except Exception:  # noqa: BLE001
+            _daemon = False
         snap = {
             "as_of": daily[-1]["d"] if daily else datetime.now().strftime("%Y-%m-%d"),
             "collected_at": datetime.now().isoformat(timespec="seconds"),
-            "source": "opentdx 0.2.4（与 MCP local server 同源）",
+            "source": (
+                "opentdxd C++ 语义服务（TDX Socket 兼容口）"
+                if _daemon else "opentdx 0.2.4 Python 客户端（直连）"
+            ),
             "quality": "ok",
             "breadth": breadth,
             "indexes": indexes,
@@ -1524,6 +1546,8 @@ class LiveMarketService:
     # ---- 个股
     def stock(self, code: str, chip_window: int | None = None) -> dict:
         code = bare_code(code)
+        if not (len(code) == 6 and code.isdigit()):
+            raise ValueError(f"非法股票代码：{code!r}")
         # 筹码窗口进缓存键：不同周期各自缓存，互不覆盖
         key = f"stock_{code}_w{chip_window or 0}"
         snap = self.market_snapshot()
@@ -2179,8 +2203,10 @@ def next_phase_check(now: datetime | None = None) -> str:
     ``next_trading_day()`` 在 15:00 前返回“今天”，它表达的是“下一个交易日”，
     不是“下一次验证”。旧代码拿它拼 ``09:15``，于是 09:44 的页头还写
     “下一验证 09:15 · 已到点”。这里按当日时间轴向前找下一个节点：
-    盘前 08:30 → 竞价 09:15 → 开盘 09:30 → 盘中 10:00 → 尾盘 14:00 →
-    收盘 15:00 → 三档预案 16:30；过 16:30 或非交易日回到下一交易日 09:15。
+    与 ``market_segment`` 使用同一条边界表：盘前 08:30 → 集合竞价 09:15 →
+    等开盘 09:25 → 开盘 09:30 → 10:00 → 午休 11:30 → 午后重开 13:00 →
+    13:05 → 尾盘 14:00 → 收盘竞价 14:57 → 15:00 → 复盘 15:30 → 16:30。
+    过 16:30 或非交易日回到下一交易日 08:30。
     """
     from kagent.data.calendar import is_trading_day
 
@@ -2189,11 +2215,12 @@ def next_phase_check(now: datetime | None = None) -> str:
         return f"{next_trading_day(now)} 09:15"
     hm = now.hour * 60 + now.minute
     today = now.date().isoformat()
-    for target in (8 * 60 + 30, 9 * 60 + 15, 9 * 60 + 30, 10 * 60,
-                   14 * 60, 15 * 60, 16 * 60 + 30):
+    for target in (8 * 60 + 30, 9 * 60 + 15, 9 * 60 + 25, 9 * 60 + 30,
+                   10 * 60, 11 * 60 + 30, 13 * 60, 13 * 60 + 5,
+                   14 * 60, 14 * 60 + 57, 15 * 60, 15 * 60 + 30, 16 * 60 + 30):
         if hm < target:
             return f"{today} {target // 60:02d}:{target % 60:02d}"
-    return f"{next_trading_day(now)} 09:15"
+    return f"{next_trading_day(now)} 08:30"
 
 
 def session_phase(now: datetime | None = None) -> tuple[str, str]:
@@ -2233,6 +2260,51 @@ def session_phase(now: datetime | None = None) -> tuple[str, str]:
     if 900 <= hm < 1020:
         return "CLOSE_JOURNAL", "收盘日志"
     return "IDLE", "盘后空闲 · 复盘判断挂起"
+
+
+def market_segment(now: datetime | None = None) -> tuple[str, str]:
+    """精确的市场机制时段（与 workflow 阶段分开）。
+
+    ``session_phase`` 回答“用户现在在哪个工作台”，这里回答“交易所现在处于
+    什么机制”：集合竞价、等开盘、开盘验证、上午、午休、午后重开、下午、
+    尾盘、收盘集合竞价、收盘后、复盘/预案。两套轴分开后，午休不会被
+    继续标成 ``INTRADAY_MONITOR``，9:25–9:30 也不会被叫“竞价撮合中”。
+
+    这是后端唯一精确时间口径；UI 时段提示、LLM 门控和轮询节奏应从这里派生。
+    """
+    from kagent.data.calendar import is_trading_day
+
+    now = now or datetime.now()
+    hm = now.hour * 60 + now.minute
+    if now.weekday() >= 5 or not is_trading_day(now):
+        return "CLOSED", "非交易日"
+    if hm < 8 * 60 + 30:
+        return "PREMARKET", "盘前准备（08:30 进入流程）"
+    if hm < 9 * 60 + 15:
+        return "PREMARKET", "盘前 · 等 09:15 集合竞价"
+    if hm < 9 * 60 + 25:
+        return "CALL_AUCTION", "开盘集合竞价"
+    if hm < 9 * 60 + 30:
+        return "PREOPEN_WAIT", "开盘价已形成，等待 09:30 连续竞价"
+    if hm < 10 * 60:
+        return "OPENING", "开盘 30 分钟验证"
+    if hm < 11 * 60 + 30:
+        return "MORNING", "上午连续交易"
+    if hm < 13 * 60:
+        return "LUNCH", "午间休市 · 不调 LLM、不产生新方向"
+    if hm < 13 * 60 + 5:
+        return "PM_REOPEN", "午后重开观察 · 等数据稳定"
+    if hm < 14 * 60:
+        return "AFTERNOON", "下午连续交易"
+    if hm < 14 * 60 + 57:
+        return "TAIL", "尾盘收尾（14:57 起收盘集合竞价）"
+    if hm < 15 * 60:
+        return "CLOSE_AUCTION", "收盘集合竞价"
+    if hm < 15 * 60 + 30:
+        return "POST_CLOSE", "收盘确认 / 数据落定"
+    if hm < 16 * 60 + 30:
+        return "REVIEW_PLAN", "复盘与次日预案"
+    return "CLOSED", "盘后"
 
 
 def market_open_now(now: datetime | None = None) -> bool:
