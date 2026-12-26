@@ -41,7 +41,7 @@ npm run dev        # http://localhost:5173（/api 代理到 127.0.0.1:8000，仅
 | `npm start` | 用已构建的 dist 启动 Electron（系统 Python 拉 sidecar） |
 | `npm run dist:win` | electron-builder `--win dir`（需先有 `dist/backend`） |
 | `npm run typecheck` | 类型检查 |
-| `npm test` | Node test runner 前端单测（`tests/*.test.mjs`，58 条） |
+| `npm test` | Node test runner 前端单测（`tests/*.test.mjs`，59 条） |
 | `npm run smoke` | Playwright 冒烟（需先 `build` + `preview`） |
 | `npm run perf` | 首屏 / 图表打开耗时 |
 | `node scripts/frontend-smoke-all.mjs` | 70 条功能冒烟（需隔离后端 / 预览服务） |
@@ -57,11 +57,11 @@ npm run dev        # http://localhost:5173（/api 代理到 127.0.0.1:8000，仅
 ```
 顶栏 48px：阶段·数据日 │ 涨停/涨占/跌停 │ 量能·中位 │ 仓位纪律 │ 风控 │ 数据源 │ 告警/搜索/设置/取数
 决策带 44px：今日建议 + 仓位纪律 + 持仓
-时间轴 36px：7 节点闭环（08:30 → 16:30）+ 下一验证节点倒计时
+时间轴 36px：11 节点时段轴（08:30 → 16:30）+ 下一验证节点倒计时
 工作区（三栏）：
   左 244–288px：L1 大盘 / L2 题材线（可折叠、可点个股）/ 自选观察
   中 1fr：盘后=复盘报告；盘中=时段报告；底部=当前时段具体判断
-  右 320–372px：整体判断 / 团队讨论（同一栏的标签切换）+ 风控裁决
+  右 320–372px：整体判断 / 决策审计（同一栏的标签切换）+ 风控裁决
 浮层：关注弹窗（自动，点空白可关）· 证据链抽屉 · 个股原位视图 · 告警历史 · 搜索（A 股 + ETF，点空白 / Esc 关）· 历史记忆 / 纸面账户
 ```
 
@@ -76,12 +76,12 @@ npm run dev        # http://localhost:5173（/api 代理到 127.0.0.1:8000，仅
 | `JudgementCard.tsx` | 判断卡：挂起状态条 + 结论 + 指标 + WHEN/WHY/HOW + 证伪 + 置信度曲线 + 证据/验证/采纳/存疑 |
 | `MarketPulse.tsx` | 指数（20 日迷你走势）、涨跌宽度、涨停、量能倍数、大小盘价差、概念热度 |
 | `VerificationPlanCard.tsx` | 下一交易日三段验证点（竞价 / 开盘 30 分钟 / 盘中），全部 pending |
-| `DiscussionFlow.tsx` | 团队讨论：角色配色、@ 责任链、event_id、证据 chip、过滤器；风控裁决卡 |
+| `DecisionAuditFlow.tsx` | 决策审计：真实规则判断、盘中验证、冻结预测、到期结果与人工留痕；旧 `DiscussionFlow.tsx` 只保留类型兼容，不再挂到主看板 |
 | `EvidenceDrawer.tsx` | 四 TAB：自动输入 / 推理链 / 规则命中 / 验证记录 + 原始 JSON |
 | `AttentionModal.tsx` | 关注弹窗：为什么弹 + Agent 判断 + 二次确认 + K 线/分时（SVG）+ 筹码概览 |
 | `HistoryPage.tsx` | 历史记忆：日期时间线、单日档案；打开「纸面账户与教训」时切成完整纸面视图 |
 | `PaperAccount.tsx` | 纸面账户：立即执行一次、当前持仓、成交 / 已平仓、教训与提案；仅模拟，不接券商 |
-| `ReviewReport.tsx` / `JudgeRail.tsx` | 盘后复盘报告（连续纸面、判断账本、结算）与整体判断 / 团队讨论右栏 |
+| `ReviewReport.tsx` / `JudgeRail.tsx` | 盘后复盘报告（连续纸面、判断账本、结算）与右栏“整体判断 / 决策审计”的标签切换 |
 | `VerificationPanel.tsx` | 核验面板：分时 / 日 K（lightweight-charts，关键位）+ 筹码分布（SVG） |
 | `ChipProfile.tsx` | 筹码分布：对数价格轴、60 日收盘路径、价格分箱筹码柱、现价/成本/峰/90% 区间 |
 | `MiniChart.tsx` / `Sparkline.tsx` | 纯 SVG 迷你图（弹窗与卡片用，避免图表库初始化开销） |
@@ -105,7 +105,7 @@ kagent/live/service.py（全 A + 指数 + 板块 + 个股 + 筹码，45s TTL / �
 
 关键约束：
 
-- 结构类型由规则引擎判定（`classify_structure`），UI 以「规则判定」标签与 LLM 判断卡并列展示，两者不混为一谈。
+- 结构类型由 `RuleEngine.evaluate_all` 判定，页面主读 `market_read` 四维读数；`classify_structure` 仅是旧宽度标签的兼容别名。UI 以「规则判定」标签与 LLM 判断卡并列展示，两者不混为一谈。
 - 资金流字段在证据与讨论中均标注「仅交叉验证，不进入触发条件」。
 - 徽章只由验证 Agent 写入；挂起判断上限置信度 0.90。
 
@@ -136,7 +136,7 @@ kagent/live/service.py（全 A + 指数 + 板块 + 个股 + 筹码，45s TTL / �
 | 项 | 结果 |
 |---|---|
 | 类型检查 / 构建 | ✅ `tsc -b && vite build` |
-| 前端单测 | ✅ `npm test` 58 / 58 |
+| 前端单测 | ✅ `npm test` 59 / 59 |
 | 冒烟 | ✅ 70 条功能冒烟（2026-12-16，`trade_date=2026-12-15` 盘后基线） |
 | 纸面回归 | ✅ `tests/test_paper.py` 48 passed（同一档案第 4 节） |
 | 首屏 | 见 `perf-firstscreen.mjs`（FCP 口径） |

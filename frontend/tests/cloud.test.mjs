@@ -116,4 +116,10 @@ test('cloud 版启动：保留机器码会话，不把它当作 local', async ()
   assert.equal(mode.local_llm, false)
   assert.equal(isCloudClient(), true)
   assert.equal(cloudMachineCode(), MC)
+  // 模拟刷新：URL 里的机器码已被 replaceState 清掉，但后端仍是 cloud，
+  // syncAppMode 不能清掉会话标记，cloudBootstrap 也不需要再看到 URL 参数。
+  window.location.href = 'https://cloud.example/'
+  assert.equal(await cloudBootstrap(), true)
+  assert.equal(isCloudClient(), true)
+  assert.equal(cloudMachineCode(), MC)
 })

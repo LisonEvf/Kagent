@@ -103,7 +103,9 @@ React UI
 5. 前端 `initTransport()`：有 `window.kagentDesktop.rpc + windowCmd` 选 bridge，
    否则 HTTP；`window.__kagentTransportKind` 记录结果；
 6. 页面关闭 → main `before-quit` 关闭 stdin → Python 读到 EOF 后
-   `host.close()` / `stdout` 收尾 → main 1.8s 等不到就 `child.kill()` → `app.exit(0)`。
+   `host.close()` / `stdout` 收尾（其中 lifespan 要停 scheduler / FastTicker / opentdxd）→
+   main 最多等 15s；超时用 `taskkill /pid <后端> /T /F` 结束整个进程树，避免
+   `tdx_server.exe` 成为孤儿继续锁住 `state.duckdb` → `app.exit(0)`。
 
 源码态的浏览器开发仍然是 HTTP（`npm run dev` + `python run_backend.py 8000`）。
 桌面开发（`npm run dev:desktop`）和打包版永远走 Electron bridge；不再有

@@ -1,9 +1,9 @@
 # 云网关：公共行情 · LLM 转发 · 机器计费
 
-> **2026-12-24 两版本收敛**：只保留 `local`（无后端桌面版）与 `cloud`（云端网关版）。
+> **2026-12-24 两版本收敛**：只保留 `local`（本地桌面版）与 `cloud`（云端网关版）。
 > `cloud` 版沿用下面当前分支的远程链路（Sub2API 直连 / 云网关），并在本地关闭
 > `/api/v2/llm/*`，LLM 只由后端分配；`local` 版不连远端，使用自己的「模型接入」。
-> 两版都使用 tdxview 迁移代码与 canonical 数据库（本地进程内 DuckDB，不另启服务）。
+> 两版都使用 `kagent.data`（opentdxd + catalog）与 canonical 数据库（本地进程内 DuckDB，不另启服务）。
 > 构建与对照见 [`EDITIONS.md`](EDITIONS.md)。
 
 > **2026-12-18 晚更新（当前桌面端）**：`Kagent.exe` 已改为 **Sub2API 直连** ——
@@ -31,28 +31,35 @@
 
 ## 拓扑
 
-```
-Kagent.exe（每台机器 / 每个 Windows 用户一份本地 workspace）
-  ├─ 本地 agent app（完整 Kagent，127.0.0.1:<临时端口>）+ 本地前端 bundle
-  ├─ %LOCALAPPDATA%\Kagent\data   ← 所有个人状态与本地缓存
-  ├─ 硬件指纹 → 机器码 KAG-XXXX-XXXX-XXXX-XXXX
-  ├─ POST <gateway>/cloud/v1/activate  → 机器会话 token（也返回 llm_model）
-  ├─ 本地 LLM provider → <gateway>/api/llm/v1/*（api_key = 机器会话 token）
-  └─ 本地 /cloud/v1/* 账户桥 → 云网关（带 Bearer token）
+先分清两条链路：**当前桌面的 `cloud` 版不依赖 `python -m kagent.cloud`**。桌面
+`local` / `cloud` 都是 Electron → Python sidecar（stdio JSON-RPC，不开放业务 HTTP
+端口），差异只在是否建立 Sub2API 会话；`kagent.cloud` 是独立的可选云网关。
 
-云网关（无个人状态）
-  ├─ /api/v2/*        公共行情（只读白名单：market / stock / search / flow / regime /
-  │                   index-tick / tick / iv* / minute-review / context）
-  ├─ /api/llm/v1/*    OpenAI 兼容转发（chat/completions、models、info）
-  ├─ /api/stream      旧 LLMClient / pi-ai SSE 契约，同一出口、同一计费
-  ├─ /cloud/v1/*      机器激活 / 余额 / 充值码 / 用量 / 管理员
-  └─ /admin           管理台（连接 / 负载 / 充值 / 上游 LLM 负载）
+```
+当前桌面端（local / cloud 共用；cloud 只多一个远端账户/LLM 会话）
+
+Kagent-local.exe / Kagent-cloud.exe（Electron 45）
+  └─ preload IPC → Python sidecar（JSON-RPC over stdio，无业务端口）
+       ├─ create_desktop_app(edition)：本地 opentdxd + catalog + 个人 workspace
+       └─ cloud 额外：
+            ├─ 机器码 = Bearer → <sub2api>/v1/chat/completions
+            └─ /cloud/v1/me、/cloud/v1/redeem 透视到 /v1/usage、/v1/kagent/redeem
 ```
 
-**行情来源说明**：云端的 `/api/v2/*` 是独立的公共行情数据源；桌面本地 agent
-里原有的 `LiveMarketService` 仍保留（它只读公共行情、经 `SemanticClient` 走本机 opentdxd，不承载任何个人
-状态，也仍支持离线/降级缓存）。要把本地 agent 的行情读取也统一收口到云 API，下一步
-只需把 `get_service()` 换成 HTTP market adapter —— 数据契约已经分开。
+**可选云网关 `python -m kagent.cloud`**（FastAPI + SQLite `var/cloud/cloud.db`）：
+
+```
+  ├─ /cloud/v1/*        机器账户 / 余额 / 充值码 / 用量 / 管理员
+  ├─ /api/llm/v1/*      OpenAI 兼容转发（上游 key 只在服务器，按 usage 计费）
+  ├─ /api/stream        旧 LLMClient / pi-ai SSE 契约
+  ├─ /api/v2/*          公共行情白名单（只读共享数据）
+  ├─ /api/opentdx/*     可选行情代理
+  └─ /admin             管理台
+```
+
+**行情来源说明**：桌面 `local` / `cloud` 的 `LiveMarketService` 都直接经
+`SemanticClient` 读本机 opentdxd，并读本地 canonical；**不把行情读取统一到云 API**。
+`kagent.cloud` 的 `/api/v2/*` 只是独立可选服务，不能被当作当前桌面客户端的行情依赖。
 
 ## 启动云端网关
 

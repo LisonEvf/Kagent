@@ -15,7 +15,7 @@
  */
 
 const { app, BrowserWindow, Menu, Tray, dialog, ipcMain } = require('electron');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
@@ -26,6 +26,9 @@ const APP_ID = 'com.kagent.desktop';
 const IS_WIN = process.platform === 'win32';
 const DEBUG = process.argv.includes('--debug') || process.env.KAGENT_DESKTOP_DEBUG === '1';
 const START_HIDDEN = process.argv.includes('--hidden');
+// Python lifespan 要依次停 scheduler / FastTicker / opentdxd；1.8s 不够，
+// 过早 child.kill() 会留下孤儿 tdx_server，占住 state.duckdb 让下次启动失败。
+const BACKEND_STOP_TIMEOUT_MS = 15_000;
 
 let mainWindow = null;
 let backend = null;
@@ -142,6 +145,21 @@ function ipcError(id, message, code = 'backend_unavailable', retryable = false) 
     id: id ?? null,
     error: { code: -32000, message, data: { code, retryable } },
   };
+}
+
+function killProcessTree(child) {
+  if (!child) return;
+  if (IS_WIN && child.pid) {
+    try {
+      // Windows 的 child.kill() 只杀 Python；用 taskkill /T 连同 opentdxd
+      // 等孙进程一起收掉，避免残留 daemon 锁住 state.duckdb。
+      spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+        stdio: 'ignore', windowsHide: true,
+      });
+      return;
+    } catch { /* fall through to child.kill */ }
+  }
+  try { child.kill(); } catch { /* ignore */ }
 }
 
 class BackendBridge {
@@ -323,9 +341,10 @@ class BackendBridge {
         resolve();
       };
       const timer = setTimeout(() => {
-        try { child.kill(); } catch { /* ignore */ }
+        log(`后端 ${BACKEND_STOP_TIMEOUT_MS}ms 内未退出，强制结束进程树`);
+        killProcessTree(child);
         finish();
-      }, 1800);
+      }, BACKEND_STOP_TIMEOUT_MS);
       child.once('exit', finish);
     });
   }

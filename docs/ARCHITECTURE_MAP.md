@@ -62,11 +62,15 @@ kagent/live/     LiveMarketService / FastTicker / pulse / judgements / action / 
 | `strategy/` | 市场状态、计划、剧本与账户：`regime.py` `plan_source.py` `playbook.py` `selection.py` `portfolio.py` `paper_engine.py` `paper_store.py` `backtest.py` `gating.py` `history_dataset.py` `history_data.py` `ledger.py` `lessons.py` `kelly.py` `attribution.py` `hypotheses/` |
 | `scanner_core/` | 规则扫描、强弱基线、区间扫描核心与 `config/*.yaml` |
 | `ivchannel/` | 区间扫描作业、快照、覆盖、回补、落库 |
-| `agents/` | 阶段节点、顾问、认领/计划/风控/复盘子 Agent（legacy LangGraph 编排，仍有 job/顾问/徽章等生产引用） |
+| `agents/` | 阶段节点、顾问、认领/计划/风控/复盘子 Agent（legacy LangGraph 编排；`orchestrator` 不在 bootstrap/action/pulse 主链，但 `iv_scan` job 仍走其 StateGraph，顾问 API 与徽章校验也有引用） |
 | `rules/` · `analysis/` · `metrics/` | 规则引擎、专题分析、行动摘要/校准/证据渲染 |
 | `contracts/` | Pydantic 数据契约（生成 `docs/contracts/` 与 `frontend/src/types.gen.ts`） |
 | `memory/` · `prompts/` · `llm/` | 本地记忆、Prompt 注册表、OpenAI 兼容接入与设置 |
 | `cloud/` | cloud 版网关：`api.py` `gateway.py` `auth.py` `metering.py` `llm_proxy.py` `llm_sources.py` `cliproxy*.py` `opentdx_proxy.py` `admin*.py` `store.py` `middleware.py` `metrics.py` `static/` |
+
+> 结构口径：当前主读是 `market_read` 四维（宽度 / 情绪 / 量能 / 主线+风格），不造综合分；
+> `RuleEngine.evaluate_all` 产出结构标签作参考，`classify_structure` 只是 `legacy_breadth_label`
+> 的兼容别名。唯一动作入口是 `regime → gating → playbook → entry_gate`，不是旧 `RiskAgent`。
 
 ## 4. 前端 `frontend/`
 

@@ -7,13 +7,14 @@
 
 | 层 | 命令 | 耗时 | 什么时候跑 |
 |---|---|---|---|
-| **L1 快速门禁** | `pytest -m "not slow"` | ~50s | 每次改动、每次提交前 |
-| **L2 完整回归** | `pytest` | ~55s | 合入前、发版前 |
+| **L1 快速门禁** | `python -m pytest -q`（默认排除 slow/live/integration） | ~50s | 每次改动、每次提交前 |
+| **L2 完整离线回归** | `python -m pytest -q -m "not live and not integration"` | ~55s | 合入前、发版前 |
 | **L3 真实数据** | `pytest -m slow` | ~75s | 涉及历史数据集 / regime 标定 / 回测时 |
 | **L4 联网冒烟** | `pytest -m live` | ~10s | 改数据源、改取数路径时 |
 | **L5 端到端** | `python scripts/verify_e2e.py` | ~5s | 改 API 出口 / 新增对外字段时（需先起后端） |
 
-L1 与 L2 的差别只是 `slow` 标记；日常用 L1 即可。
+L1 与 L2 的差别是是否包含 `slow`；两者都排除 `live/integration`。`pyproject.toml`
+的默认 addopts 已排除三类，日常用 L1 即可。
 
 ## 二、硬性纪律（这几条都是踩过坑才立的）
 

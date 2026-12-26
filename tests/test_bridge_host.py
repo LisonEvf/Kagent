@@ -56,6 +56,31 @@ def test_bridge_rpc_operation_and_route_fallback():
         host.close()
 
 
+def test_bridge_cloud_mode_matches_http_route():
+    """cloud 桌面的 IPC 与 HTTP 模式必须同源；刷新后不能把 cloud 误判成 local。"""
+    app = create_app(
+        InMemoryMemoryStore(), EventBus(), serve_frontend=False, client_cloud=True
+    )
+    host = BridgeHost(app, start_runtime=False)
+    host.start()
+    try:
+        mode = host.rpc({
+            "jsonrpc": "2.0", "id": "cloud-mode",
+            "method": "app.get_mode", "params": {},
+        })
+        assert mode["result"] == {
+            "edition": "cloud", "local_llm": False, "cloud_account": True,
+        }
+        route_mode = host.rpc({
+            "jsonrpc": "2.0", "id": "cloud-route",
+            "method": "route.call",
+            "params": {"method": "GET", "path": "/api/v2/app/mode"},
+        })
+        assert route_mode["result"] == mode["result"]
+    finally:
+        host.close()
+
+
 def test_bridge_rpc_errors_are_structured():
     host = _host()
     host.start()

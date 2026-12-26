@@ -53,8 +53,10 @@ Python 后端会随 lifespan 启动/回收 vendor 的 `opentdxd` C++ 子进程�
    `?kagent_machine=...` 加到页面 URL，前端启动后记入 sessionStorage 并从地址栏移除。
 5. 页面首次调用 `initTransport()` 时检测到 `window.kagentDesktop.rpc`，选
    `BridgeTransport`（JSON-RPC 2.0）；浏览器里没有 preload 时回退 `HttpTransport`。
-6. 关闭窗口触发 `before-quit` → 关闭后端 stdin → 等待退出（1.8s 超时后
-   `child.kill()`）→ `app.exit(0)`。后端在 stdin EOF 后关闭 BridgeHost / lifespan。
+6. 关闭窗口触发 `before-quit` → 关闭后端 stdin → 等待退出（**15s** 超时后
+   用 `taskkill /T /F` 结束整个后端进程树，连同 opentdxd）→ `app.exit(0)`。
+   后端在 stdin EOF 后关闭 BridgeHost / lifespan；给足收尾时间是为了避免
+   提前 kill Python 后留下孤儿 `tdx_server.exe` 锁住 `state.duckdb`。
 
 后端启动预热（live warm、调度器追赶、复盘补算）可能耗时数十秒：main 的等待上限
 是 300 秒；`kagent.desktop` 调 `BridgeHost.start(timeout=180)`，超过就给 fatal，不会

@@ -53,7 +53,13 @@ class BridgeHost:
         max_events: int = 1000,
     ) -> None:
         self.app = app
-        self.services = services or AppServices()
+        if services is None:
+            # AppServices 的 edition/local_llm/cloud_account 必须与 FastAPI 的
+            # /api/v2/app/mode 同源；否则 cloud 桌面经 IPC 调 app.get_mode 会
+            # 读回 local，前端的 syncAppMode() 会把 cloud 会话标记清掉。
+            mode = getattr(getattr(app, "state", None), "app_mode", None) or {}
+            services = AppServices(**mode)
+        self.services = services
         self.registry = OperationRegistry(self.services)
         self._start_runtime = bool(start_runtime)
         self._events: deque[dict] = deque(maxlen=max(10, int(max_events)))

@@ -22,3 +22,10 @@ test('打包版托盘菜单可设置开机自启并 --hidden 启动', () => {
   assert.match(source, /args: enabled \? \['--hidden'\] : \[\]/)
   assert.match(source, /START_HIDDEN/)
 })
+
+test('退出时给后端收尾时间，超时按进程树清理 opentdxd', () => {
+  assert.match(source, /BACKEND_STOP_TIMEOUT_MS\s*=\s*15_000/)
+  assert.match(source, /child\.stdin\.end\(\)/)
+  assert.match(source, /spawnSync\('taskkill', \['\/pid', String\(child\.pid\), '\/T', '\/F'\]/)
+  assert.match(source, /killProcessTree\(child\)/)
+})

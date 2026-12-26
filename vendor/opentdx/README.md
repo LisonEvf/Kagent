@@ -37,4 +37,5 @@ commit `5812523`（2026-12-26 复制）。MIT License，见同目录 `LICENSE`�
 `bin/duckdb.dll` 已随仓库提供。重建产物：`bin/tdx_server.exe`。
 
 Kagent 默认以 `--no-http --quiet` 启动它（语义缓存模式，TTL 统一 1 秒），
-由 `kagent/data/opentdxd.py` 管理生命周期；批量入库/区间扫描不经过它。
+由 `kagent/data/opentdxd.py` 管理生命周期；实时行情、canonical 批量入库、
+区间扫描与历史回补现在都经它取数（D16-21 起不再有 Python 直连旁路）。

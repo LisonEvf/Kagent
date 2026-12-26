@@ -361,6 +361,14 @@ def create_app(store: MemoryStore, event_bus: EventBus,
     # 闭环任务拿到 None 后落到临时 InMemoryMemoryStore 导致幂等与结果落库失效。
     app.state.store = store
     app.state.event_bus = event_bus
+    # 发行版模式只在这里定义一次：HTTP 的 /api/v2/app/mode 与 Electron bridge
+    # 的 AppServices 都从 app.state 读取，避免两条传输给出不同答案（cloud 会被
+    # 误判成 local，进而在刷新时清掉 sessionStorage 的云端标记）。
+    app.state.app_mode = {
+        "edition": "cloud" if client_cloud else "local",
+        "local_llm": bool(local_llm),
+        "cloud_account": bool(client_cloud),
+    }
 
     # UI v2：真实行情 + 挂起判断 + 讨论流（只读 + 人工复核留痕）
     app.include_router(live_router)
@@ -461,11 +469,7 @@ def create_app(store: MemoryStore, event_bus: EventBus,
     @app.get("/api/v2/app/mode")
     async def app_mode() -> dict:
         """前后端共享的发行版事实：本地版可配 LLM，云版隐藏并禁用本地改写。"""
-        return {
-            "edition": "cloud" if client_cloud else "local",
-            "local_llm": bool(local_llm),
-            "cloud_account": bool(client_cloud),
-        }
+        return dict(app.state.app_mode)
 
     # ---------- D2 事件流 ----------
 
