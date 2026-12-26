@@ -237,7 +237,7 @@ def _auction_ticks(code: str, day: str | None = None) -> tuple[list[dict], str]:
         return [], "none"
 
     try:
-        from opentdx import MARKET
+        from kagent.data.enums import MARKET
 
         from kagent.live.api import get_service
         from kagent.live.service import market_of
@@ -836,7 +836,7 @@ def iv_auction_detail(code: str) -> dict:
     from kagent.live.service import market_of
 
     try:
-        from opentdx import MARKET
+        from kagent.data.enums import MARKET
 
         from kagent.live.api import get_service
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from opentdx import MARKET
+from kagent.data.enums import MARKET
 
 from kagent.data.intraday_store import _old_symbol_to_instrument
 from kagent.data.normalize import market_of_code

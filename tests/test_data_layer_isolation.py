@@ -13,6 +13,9 @@ ALLOWED_PREFIXES = ("kagent.data", "kagent.contracts")
 PUBLIC_UPPER_ENTRYPOINTS = {
     "kagent.data.api",
     "kagent.data.calendar",
+    # 本地协议常量/字段位图是上层构造请求参数的公开类型，不暴露实现细节。
+    "kagent.data.enums",
+    "kagent.data.fields",
     "kagent.data.limit_rules",
 }
 

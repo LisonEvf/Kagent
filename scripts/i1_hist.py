@@ -65,7 +65,7 @@ NEW = '''def _auction_ticks(code: str, day: str | None = None) -> tuple[list[dic
         return [], "none"
 
     try:
-        from opentdx import MARKET
+        from kagent.data.enums import MARKET
 
         from kagent.live.api import get_service
         from kagent.live.service import market_of

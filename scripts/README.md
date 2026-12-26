@@ -34,7 +34,6 @@
 | 脚本 | 用途 |
 |---|---|
 | `mock_llm_server.py` | 本地 LLM 网关替身（离线调试叙述层） |
-| `probe_mcp_live.py` / `probe_mcp_live2.py` | MCP 行情源探活 |
 | `ornith_ask.py` | 对本地模型的一次性提问工具 |
 
 ## 已删除（一次性，误跑有破坏性）

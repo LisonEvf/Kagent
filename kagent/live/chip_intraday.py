@@ -196,7 +196,7 @@ def float_shares_hint(code: str) -> float | None:
     """
     try:
         from kagent.live.service import market_of
-        from opentdx import MARKET
+        from kagent.data.enums import MARKET
 
         client = __import__("kagent.live.api", fromlist=["get_service"]).get_service().client()
         mk = MARKET.SH if market_of(code) == "SH" else MARKET.SZ

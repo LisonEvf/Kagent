@@ -69,11 +69,11 @@ def _fetch_one(client, sym: str, end_hm: str) -> list[dict]:
     返回行结构与数仓同构：``symbol_key / time / price / vol / avg``。
     ``avg`` 是**当日累计均价**——差分重建分钟 VWAP 在 ``bars.py`` 里做。
     """
-    import opentdx
+    from kagent.data.enums import MARKET
 
     from kagent.ivchannel.datasource import _bare, _market_of, _to_time, _warehouse_key
 
-    market = getattr(opentdx.MARKET, _market_of(sym))
+    market = getattr(MARKET, _market_of(sym))
     rows = client.stock_tick_chart(market, _bare(sym)) or []
     out: list[dict] = []
     lim = int(end_hm[:2]) * 60 + int(end_hm[3:5])

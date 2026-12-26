@@ -1,15 +1,15 @@
-"""上游行情网关：Kagent **唯一**创建 TdxClient 的入口。
+"""上游行情网关：Kagent **唯一**创建 SemanticClient 的入口。
 
 所有调用——实时、全市场扫描、canonical 入库、历史回补——统一连接本机
-opentdxd（C++ 语义行情服务，``kagent/data/opentdxd.py``）的 TDX Socket 兼容口：
+opentdxd（C++ 语义行情服务，``kagent/data/opentdxd.py``）的方法级 RPC：
 
 - 多上游端点、每端点会话池、节流、失败冷却与换点由 C++ 完成；
 - 全量请求共享 opentdxd 的语义缓存（实时/参考 TTL、历史 finalized）；
-- Python 侧只保留 ``TdxClient`` 做 TDX 帧的编解码，业务返回结构不变；
+- Python 侧只发方法名+参数（``SemanticClient``），TDX 请求装配/解析由 C++ 完成；
 - 不保留 Python 直连上游的旁路：opentdxd 不可用时直接抛错，由上层降级/
   报错，不能悄悄绕过统一数据源。
 
-每个 ``TdxSessionPool`` 仍用 N 个独立 ``TdxClient(share_connection=False)`` 会话，
+每个 ``TdxSessionPool`` 仍用 N 个独立 ``SemanticClient`` 会话，
 保证同一 socket 不跨线程共用。命名池的用途隔离继续保留，但只是连接车道，
 不再代表第二套上游取数路径。
 """
@@ -29,12 +29,11 @@ log = logging.getLogger("kagent.data.gateway")
 
 
 def new_tdx_client():
-    """创建一个不共享连接的 TdxClient。
+    """创建一个不共享连接的本机 SemanticClient。
 
-    A 股与扩展市场两个逻辑客户端都连 opentdxd 的同一个 Socket 兼容端口。
-    opentdxd 未启动时会先尝试拉起；启动失败直接抛错，绝不回退直连上游。
+    opentdxd 未启动时会先尝试拉起；启动失败直接抛错，绝不回退 Python 直连。
     """
-    import opentdx
+    from kagent.data.semantic_client import SemanticClient
 
     endpoint = opentdxd.active_endpoint()
     if endpoint is None:
@@ -42,12 +41,11 @@ def new_tdx_client():
         endpoint = handle.endpoint if handle else opentdxd.active_endpoint()
     if endpoint is None:
         raise RuntimeError("opentdxd 未就绪：行情数据层拒绝退回 Python 上游直连")
-    return opentdx.TdxClient(share_connection=False, endpoint=endpoint,
-                             structured_docs=True)
+    return SemanticClient(endpoint)
 
 
 class TdxSessionPool:
-    """按调用租借的 TdxClient 会话池；对外透传客户端的任意公开方法。"""
+    """按调用租借的 SemanticClient 会话池；对外透传客户端的任意公开方法。"""
 
     def __init__(self, size: int = 4, factory: Callable[[], Any] | None = None):
         self.size = max(1, int(size or 1))

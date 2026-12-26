@@ -76,10 +76,10 @@ def _ensure_client():
 
 def fetch_intraday(sym: str, hday: str) -> list[dict] | None:
     """拉一只票某一日的分时。异常向上抛（由 backfill 计数失败）。"""
-    import opentdx
+    from kagent.data.enums import MARKET
 
     c = _ensure_client()
-    market = getattr(opentdx.MARKET, _market_of(sym))
+    market = getattr(MARKET, _market_of(sym))
     d = date.fromisoformat(hday)
     rows = c.stock_tick_chart(market, _bare(sym), query_date=d)
     if not rows:

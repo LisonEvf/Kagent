@@ -17,7 +17,7 @@ import os
 from dataclasses import dataclass
 from datetime import datetime
 
-from opentdx import MARKET, PERIOD
+from kagent.data.enums import MARKET, PERIOD
 
 from kagent.contracts.market import (
     AuctionPoint,

@@ -1,13 +1,15 @@
 # 行情数据完整路径（2026-12-24 详录；已由 DATA_LAYER 取代）
 
 > **2026-12-26 重构后请先读 [`DATA_LAYER.md`](DATA_LAYER.md)。** 现行链路是：
-> `opentdxd` C++ 守护进程（只开回环 Socket，多上游调度、全量语义缓存）→ Python
-> `TdxClient` 解析；实时与批量统一走它，无直连旁路；历史统一走精简后的
+> `opentdxd` C++ 守护进程（只开回环 Socket，多上游调度、全量语义缓存、自身装配
+> TDX 请求并解析）→ Python `SemanticClient` 方法级 JSON-RPC 与薄结果适配；实时与
+> 批量统一走它，无直连旁路；Python `opentdx` / `opentdx_protocol` 已从仓库删除；
+> 历史统一走精简后的
 > `kagent/data/catalog.py`。
 > 下文关于 `kagent/data/tdxview`、`tdxview_bridge.py`、同进程会话池和“不监听端口”
 > 的描述属于上一版，保留为数据口径/迁移背景，不再是当前实现说明。
 
-> 2026-12-25 清理与补齐：`data/history` 仅保留运行所需的 `names.json` + `kline/`（其余回测缓存与 `var/` 已移除）；canonical 仓库 `data/warehouse/` 保留。TDX 客户端源码已迁入仓库根 `opentdx/` + `opentdx_protocol/`，实时层不再依赖外部 `opentdx` 安装或 tdxview 目录。同日补上**运行时自动落库**：空 canonical 仓库可用零行视图启动，`runtime_ingest` 自动回补最近 60 个交易日（`KAGENT_BACKFILL_DAYS`，含 A 股 + ETF）并在 15:30 后/启动时 catch-up（状态 `/api/v2/ingest/status`）。下文涉及已移除目录的条数/体积是生成时记录，需要时按下文命令重建。
+> 2026-12-25 清理与补齐：`data/history` 仅保留运行所需的 `names.json` + `kline/`（其余回测缓存与 `var/` 已移除）；canonical 仓库 `data/warehouse/` 保留。TDX 客户端源码曾迁入仓库根 `opentdx/` + `opentdx_protocol/`，实时层不再依赖外部 `opentdx` 安装或 tdxview 目录；**2026-12-26 进一步改为 C++ 方法级 RPC 后，两个 Python 协议包已删除**。同日补上**运行时自动落库**：空 canonical 仓库可用零行视图启动，`runtime_ingest` 自动回补最近 60 个交易日（`KAGENT_BACKFILL_DAYS`，含 A 股 + ETF）并在 15:30 后/启动时 catch-up（状态 `/api/v2/ingest/status`）。下文涉及已移除目录的条数/体积是生成时记录，需要时按下文命令重建。
 >
 > 一句话：**只有一种上游协议（通达信二进制 TCP），只有一个客户端入口
 > `kagent/data/gateway.py`；实时走 opentdx 会话池，历史走迁入的 tdxview canonical

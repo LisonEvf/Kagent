@@ -49,7 +49,7 @@ def _auction_ticks(code: str) -> list[dict]:
     失败返回空列表——竞价只是把分时前段补齐，取不到不该影响主图。
     """
     try:
-        from opentdx import MARKET
+        from kagent.data.enums import MARKET
 
         from kagent.live.api import get_service
         from kagent.live.service import market_of

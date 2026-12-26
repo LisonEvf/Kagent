@@ -20,7 +20,7 @@
 │   ├─ OperationRegistry → AppServices（高频读取 / 纸面账户）                    │
 │   ├─ route.call → httpx.ASGITransport → 旧 FastAPI /api/v2/*（进程内，无端口） │
 │   ├─ stream.poll → stream_events（tick / market / message，环形缓冲）          │
-│   ├─ 数据网关（TdxClient → 本机 opentdxd Socket）+ catalog（DuckDB/Parquet）  │
+│   ├─ 数据网关（SemanticClient → 本机 opentdxd 方法级 RPC）+ catalog（DuckDB/Parquet）  │
 │   └─ opentdxd 子进程：C++ 多上游调度，--no-http，仅回环随机 Socket 端口       │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -130,7 +130,7 @@ cd frontend && npm run dev
 1. `frontend`：`npm run build:electron` → React 19/Vite 7 产物（带 CSP，资源相对路径）；
 2. `scripts/make_icon.py`：256px 母图生成 16–256 多尺寸 `assets/kagent.ico`；
 3. PyInstaller：入口 `kagent/desktop.py` → `dist/backend/Kagent-backend/Kagent-backend.exe`
-   （one-folder；含 Python、opentdx、DuckDB、schema、canonical Parquet、`vendor/opentdx/bin`）；
+（one-folder；含 Python、DuckDB、schema、canonical Parquet、`vendor/opentdx/bin`）；
 4. electron-builder：`--win dir` → `dist/electron/win-unpacked`（`Kagent-<edition>.exe`，
    `resources/app.asar`，`resources/backend`）；
 5. 脚本移动到 `dist/Kagent-<edition>/`，写 `edition.txt`，再做结构冒烟。
@@ -145,7 +145,7 @@ dist/Kagent-local/
     app.asar                          dist + electron/main/preload + package.json
     backend/
       Kagent-backend.exe              Python sidecar
-      _internal/                      Python / opentdx / duckdb / vendor/opentdx/bin / data / schema ...
+_internal/                      Python / duckdb / vendor/opentdx/bin / data / schema ...
 ```
 
 不再有 `_internal/web` 和 `bridge.html`：前端只从 `app.asar` 的 `dist/` 加载，Python

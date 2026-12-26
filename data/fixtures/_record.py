@@ -7,8 +7,8 @@
 
 设计要点（对应 opentdx 0.2.4 的行为坑）:
 
-1. **单条持久连接** ``TdxClient()``（``share_connection=True`` 默认）。
-   持久连接维持心跳、复用 TCP，是最省 IP 限流的做法；一次性连多次调，避免
+1. **单条持久连接** ``new_tdx_client()``（本机 opentdxd）。
+   持久连接复用 TCP，是最省 IP 限流的做法；一次性连多次调，避免
    反复建连触发服务器窗口限流。
 2. **方法调用间留间隔**（默认 5s，``--interval`` 可调）。服务器对源 IP 做窗口
    限流，密集连接会触发空返回；调用间静默等待即可。
@@ -26,10 +26,10 @@ import os
 import time
 from datetime import date
 
-from opentdx import ADJUST, MARKET, PERIOD
-from opentdx.tdxClient import TdxClient, SORT_ORDER, SORT_TYPE
-
 import synth  # noqa: E402  (同目录合成生成器，运行脚本时 sys.path[0] 含本目录)
+
+from kagent.data.enums import ADJUST, MARKET, PERIOD, SORT_ORDER, SORT_TYPE
+from kagent.data.gateway import new_tdx_client
 
 FIXTURE_DIR = os.path.dirname(os.path.abspath(__file__))
 STOCK_DIR = os.path.join(FIXTURE_DIR, "stocks")
@@ -46,7 +46,7 @@ def _market_of(code: str) -> MARKET:
     return MARKET.SH if code.startswith("SH") else MARKET.SZ
 
 
-def _call(c: TdxClient, fn, *args, tries: int, interval: float, **kwargs):
+def _call(c, fn, *args, tries: int, interval: float, **kwargs):
     """带退避重试：服务器间歇性返回空列表（窗口限流/降级节点），
     在持久连接上以指数退避重试，直到非空或耗尽尝试。"""
     last = None
@@ -62,7 +62,7 @@ def _call(c: TdxClient, fn, *args, tries: int, interval: float, **kwargs):
     raise RuntimeError(f"{fn.__name__} 在 {tries} 次尝试后仍失败: {last}")
 
 
-def record_stock(c: TdxClient, code: str, recorded_on: str, tries: int, interval: float) -> dict:
+def record_stock(c, code: str, recorded_on: str, tries: int, interval: float) -> dict:
     m = _market_of(code)
     print(f"[个股] {code}", flush=True)
     d = {"stock_code": code, "recorded_at": recorded_on, "source": "opentdx 0.2.4 live"}
@@ -98,7 +98,7 @@ def record_stock(c: TdxClient, code: str, recorded_on: str, tries: int, interval
     return d
 
 
-def record_sector(c: TdxClient, board_symbol: str, name: str, recorded_on: str,
+def record_sector(c, board_symbol: str, name: str, recorded_on: str,
                   tries: int, interval: float) -> dict:
     print(f"[板块] {board_symbol} ({name})", flush=True)
 
@@ -140,10 +140,10 @@ def main() -> None:
     ap.add_argument("--tries", type=int, default=4, help="每字段最大重试（固定间隔，最大 = interval*tries）")
     args = ap.parse_args()
 
-    # 持久连接：先 server_info 探活，失败则整体降级
-    with TdxClient() as c:
+    # 持久连接：先个股信息探活，失败则整体降级
+    with new_tdx_client() as c:
         try:
-            c.server_info()
+            c.stock_symbol_info(MARKET.SH, "000001")
         except Exception as e:  # noqa: BLE001
             raise SystemExit(f"连接失败，服务器可能限流: {e}")
 

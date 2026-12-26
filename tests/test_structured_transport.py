@@ -1,4 +1,4 @@
-"""Native structured opentdxd transport: adapters + live parity with legacy frames."""
+"""Native structured opentdxd RPC: local adapters + live client smoke test."""
 
 from __future__ import annotations
 
@@ -7,7 +7,8 @@ from datetime import date, datetime, time
 
 import pytest
 
-from opentdx.client.structured_docs import (
+from kagent.data.enums import MARKET, PERIOD
+from kagent.data.semantic_adapters import (
     auction_result,
     board_list_items,
     kline_charts,
@@ -15,7 +16,6 @@ from opentdx.client.structured_docs import (
     symbol_info,
     tick_charts,
 )
-from opentdx.const import MARKET, PERIOD
 
 
 def test_kline_adapter_builds_legacy_shaped_charts():
@@ -111,38 +111,35 @@ def test_symbol_info_adapter_restores_fields_from_padding_hex():
 
 
 @pytest.mark.live
-def test_live_structured_replies_match_legacy_frames(monkeypatch, tmp_path):
+def test_live_semantic_client_shapes(monkeypatch, tmp_path):
     """Network + real opentdxd binary; excluded from default pytest."""
     from kagent.data import opentdxd
-    from opentdx import ADJUST, BOARD_TYPE, TdxClient
-    from opentdx.utils.bitmap import PresetField
+    from kagent.data.enums import ADJUST, BOARD_TYPE
+    from kagent.data.fields import PresetField
+    from kagent.data.semantic_client import SemanticClient
 
     monkeypatch.setenv("KAGENT_OPENTDXD_STATE_DB", str(tmp_path / "state.duckdb"))
     monkeypatch.setenv("KAGENT_OPENTDXD_LOG", str(tmp_path / "daemon.log"))
     handle = opentdxd.ensure_started()
     if handle is None:
         pytest.skip("opentdxd binary unavailable")
-    old = TdxClient(share_connection=False, endpoint=handle.endpoint)
-    new = TdxClient(share_connection=False, endpoint=handle.endpoint, structured_docs=True)
-    old.__enter__()
-    new.__enter__()
+    client = SemanticClient(handle.endpoint, raise_exception=True)
+    client.connect()
     try:
-        cases = [
-            lambda c: c.stock_kline(MARKET.SH, "600000", PERIOD.DAILY, count=5, adjust=ADJUST.QFQ),
-            lambda c: c.stock_tick_chart(MARKET.SH, "600000"),
-            lambda c: c.stock_tick_chart(MARKET.SH, "600000", query_date=date(2026, 12, 18)),
-            lambda c: c.stock_auction(MARKET.SH, "600000"),
-            lambda c: c.stock_board_list(BOARD_TYPE.ALL, count=10),
-            lambda c: c.stock_board_members("881001", count=20),
-            lambda c: c.stock_belong_board(MARKET.SH, "600000"),
-            lambda c: c.stock_capital_flow(MARKET.SH, "600000"),
-            lambda c: c.stock_quotes_fields([(MARKET.SH, "600000")]),
-            lambda c: c.stock_quotes_fields([(MARKET.SH, "600000")], PresetField.HANDICAP),
-            lambda c: c.stock_symbol_info(MARKET.SH, "600000"),
-        ]
-        for call in cases:
-            assert call(new) == call(old)
+        assert len(client.stock_kline(MARKET.SH, "600000", PERIOD.DAILY,
+                                      count=5, adjust=ADJUST.QFQ)) == 5
+        assert len(client.stock_tick_chart(MARKET.SH, "600000")) == 240
+        assert len(client.stock_tick_chart(MARKET.SH, "600000",
+                                           query_date=date(2026, 12, 18))) == 240
+        assert client.stock_auction(MARKET.SH, "600000")["code"] == "600000"
+        assert len(client.stock_board_list(BOARD_TYPE.ALL, count=10)) == 10
+        assert len(client.stock_board_members("881001", count=20)) == 20
+        assert len(client.stock_belong_board(MARKET.SH, "600000")) == 13
+        assert client.stock_capital_flow(MARKET.SH, "600000")["今日主力净流入"]
+        assert len(client.stock_quotes_fields([(MARKET.SH, "600000")])) == 1
+        assert client.stock_quotes_fields(
+            [(MARKET.SH, "600000")], PresetField.HANDICAP)[0]["bid_price"]
+        assert client.stock_symbol_info(MARKET.SH, "600000")["name"] == "浦发银行"
     finally:
-        new.__exit__(None, None, None)
-        old.__exit__(None, None, None)
+        client.disconnect()
         opentdxd.stop()

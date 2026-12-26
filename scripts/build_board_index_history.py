@@ -41,7 +41,7 @@ def _retry(fn, *, tries: int = 4):
 
 
 def build(days: int = 400) -> dict:
-    from opentdx import BOARD_TYPE, MARKET, PERIOD
+    from kagent.data.enums import BOARD_TYPE, MARKET, PERIOD
 
     from kagent.live.service import LiveMarketService
 

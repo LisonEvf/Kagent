@@ -2894,3 +2894,39 @@ python 直连去掉**。
   （`var/full_pytest_structured.log`；新增 4 个适配器单测，live 对账 1 个
   默认 deselect，已用 `-m live` 单独通过）。
 - **收尾清理**：结构化应答的 JSON 拼装在 `main.cpp` 抽成 `build_structured_reply()`（不再堆在 `handle_client` 主循环）；删除未用 `_f32` 参数/导入、`test_tdx_pool` 遗留导入，新建/测试文件做 ruff 导入排序；移除 `var/structured_shapes` 与 `bin/obj` 临时产物。结构化对账 live 再次通过。
+
+## D16-23 彻底精简：删除 Python opentdx/opentdx_protocol，请求构造迁入 C++（2026-12-26）
+
+用户要求「彻底精简」：不能只去掉响应二次解析，要把请求构造也搬进 C++，让 Python
+只传方法参数，Python 协议包退出运行时与打包。
+
+- **C++ 方法级 RPC**：新 msg `0x7FFD`，body = JSON
+  `{"method":"stock_kline","params":{...}}`；`main.cpp::build_method_reply()` 负责
+  9 个方法的原始 TDX 请求装配（参数/位图/GBK code 补零），再走
+  `SemanticService::handle_extra(..., structured_only=true)`，以 `TDXJ` JSON 返回。
+  覆盖 stock_kline / stock_tick_chart / stock_auction / stock_board_list /
+  stock_board_members / stock_belong_board / stock_capital_flow /
+  stock_quotes_fields / stock_symbol_info；分页和适配仍在 Python。
+- **Python 瘦客户端**：`kagent/data/semantic_client.py::SemanticClient` 只做
+  JSON-RPC + socket 生命周期 + 分页 + 调用本地适配器；`gateway.new_tdx_client()`
+  返回它。`kagent/data/semantic_adapters.py` 承载 JSON→旧返回形状；本地
+  `kagent/data/enums.py`（原 const）与 `kagent/data/fields.py`（原 bitmap/字段常量）
+  替代协议包；所有 kagent 模块改从本地 enums/fields 导入。
+- **删除**：整个 `opentdx/` 与 `opentdx_protocol/`（约 4,200 行 Python）、
+  `tests/test_vendored_opentdx.py`、旧 `scripts/probe_mcp_live*.py`；pyproject
+  去掉 `click`/opentdx 包声明与 package-data，kagent.spec 去掉 collect_all /
+  collect_submodules("opentdx*") 收集。
+- **健康探活**：`health._probe_live()` 从 `server_info()`（旧 Python parser）改为
+  `stock_symbol_info(MARKET.SH, "000001")`（结构化方法）；未支持的其他旧方法不再
+  在运行时提供。
+- **脚本/data**：audit_data_capabilities 去掉 transaction 探针；build_history /
+  build_board / build_shares / backfill_names / fixture recorder 改本地 types +
+  new_tdx_client；`scripts/probe_mcp_live*.py` 删除并更新 README。
+- **测试**：structured adapters 测试改为导入 kagent.data.semantic_adapters；
+  live 改为 SemanticClient smoke；opentdxd 测试去掉 TdxClient/MacClient；
+  data_layer 隔离白名单允许 kagent.data.enums/fields（公开协议类型）。
+- **验证**：C++ 重编译通过；方法级 RPC 新客户端对 9 个运行时方法逐项通过
+  （K线/实时与历史分时/竞价/板块列表/成分/所属板块/资金流/报价/个股信息）；
+  `tests/test_structured_transport.py` 与 `tests/test_opentdxd.py -m live`
+  通过；全量回归 **2,678 passed / 1 skipped / 13 deselected，18:23**，exit 0
+  （`var/full_pytest_no_opentdx2.log`）。

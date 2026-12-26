@@ -1,8 +1,11 @@
 # coding=utf-8
 from __future__ import annotations
+
+import logging
 from enum import Enum, IntEnum
 from typing import Iterable, TypeAlias
-from opentdx_protocol.log import log
+
+log = logging.getLogger(__name__)
 
 # 统一的字段选择类型（真正的 TypeAlias 定义在模块末尾，见 `Fields = ...`）
 
@@ -188,7 +191,7 @@ def _post_ah_code(value, stock):
     """A/H股代码补齐位数"""
     if not value:
         return ''
-    from opentdx_protocol.const import MARKET
+    from kagent.data.enums import MARKET
     width = 5 if stock.get('market') in (MARKET.SZ, MARKET.SH, MARKET.BJ) else 6
     return str(value).zfill(width)
 
@@ -369,4 +372,3 @@ def build_bitmap_new(fields: Fields) -> bytearray:
 
 # 统一的字段选择类型（放在文件末尾：所有被引用的类都已定义）
 Fields: TypeAlias = FieldBit | PresetField | FieldSelection | Iterable[FieldBit]
-

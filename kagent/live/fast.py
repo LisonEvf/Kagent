@@ -16,7 +16,7 @@ import threading
 import time
 from datetime import datetime
 
-from opentdx import MARKET
+from kagent.data.enums import MARKET
 
 from kagent.live.service import (
     LiveMarketService,

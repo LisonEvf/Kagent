@@ -36,17 +36,13 @@ def test_http_flag_never_enables_ephemeral(monkeypatch):
     assert args[args.index("--realtime-ttl-sec") + 1] == "0.5"
 
 
-def test_tdx_client_endpoint_uses_one_socket_port():
-    from opentdx import TdxClient
-    from opentdx.client import MacExtendedClient, MacStandardClient
+def test_semantic_client_uses_loopback_endpoint():
+    from kagent.data.semantic_client import SemanticClient
 
-    with pytest.raises(ValueError):
-        TdxClient(share_connection=True, endpoint=("127.0.0.1", 19001))
-    a = MacStandardClient(True, True, False, False, endpoint=("127.0.0.1", 19001))
-    b = MacExtendedClient(True, True, False, False, endpoint=("127.0.0.1", 19001))
-    assert a._t.hosts == [("opentdxd", "127.0.0.1", 19001)]
-    assert b._t.hosts == [("opentdxd", "127.0.0.1", 19001)]
-    assert a.connected is False and b.connected is False
+    c = SemanticClient(("127.0.0.1", 19001))
+    assert c._endpoint == ("127.0.0.1", 19001)
+    c.disconnect()
+    assert c._sock is None
 
 
 def test_all_pools_use_daemon(monkeypatch):
@@ -81,8 +77,9 @@ def test_gateway_uses_daemon_endpoint_and_never_direct(monkeypatch):
     client = gw.new_tdx_client()
     try:
         assert client._endpoint == endpoint
-        assert client._share_connection is False
-        assert client._structured_docs is True
+        from kagent.data.semantic_client import SemanticClient
+
+        assert isinstance(client, SemanticClient)
     finally:
         client.__exit__(None, None, None)
 
@@ -112,7 +109,9 @@ def test_gateway_autostarts_daemon_when_no_active_endpoint(monkeypatch):
     client = gw.new_tdx_client()
     try:
         assert client._endpoint == endpoint
-        assert client._structured_docs is True
+        from kagent.data.semantic_client import SemanticClient
+
+        assert isinstance(client, SemanticClient)
     finally:
         client.__exit__(None, None, None)
 
@@ -126,15 +125,16 @@ def test_live_opentdxd_kline(monkeypatch, tmp_path):
     if handle is None:
         pytest.skip("opentdxd 二进制不可用")
     try:
-        from opentdx import ADJUST, MARKET, PERIOD, TdxClient
+        from kagent.data.enums import ADJUST, MARKET, PERIOD
+        from kagent.data.semantic_client import SemanticClient
 
-        via = TdxClient(share_connection=False, endpoint=handle.endpoint)
-        via.__enter__()
+        via = SemanticClient(handle.endpoint, raise_exception=True)
+        via.connect()
         try:
             b = via.stock_kline(MARKET.SH, "600000", PERIOD.DAILY, count=3, adjust=ADJUST.QFQ)
             assert len(b) == 3
             assert b[-1]["close"] > 0
         finally:
-            via.__exit__(None, None, None)
+            via.disconnect()
     finally:
         opentdxd.stop()

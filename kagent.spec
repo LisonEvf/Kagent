@@ -67,10 +67,6 @@ hiddenimports = [
     "dotenv",
 ]
 
-# opentdx 已 vendor 到仓库根目录（不再使用外部 editable 安装），PyInstaller
-# 仍靠模块扫描收全；这里显式收集子模块，防止某些 parser 在运行时才被点开。
-hiddenimports += collect_submodules("opentdx")
-
 # ─────────────────────────────────────────── 随包分发的数据
 datas = []
 
@@ -112,28 +108,13 @@ if os.environ.get("KAGENT_BUNDLE_WAREHOUSE", "1") != "0" and warehouse_dir.is_di
     datas.append((str(warehouse_dir), "data/warehouse/2026_12_parquet"))
 
 # ─────────────────────────────────────────── 一次性收集（含子模块 + 数据 + 二进制）
-# opentdx 若附带数据文件（协议表/常量）一并带上
-opentdx_datas, opentdx_bins, opentdx_hidden = collect_all("opentdx")
-datas += opentdx_datas
-binaries = list(opentdx_bins)
-hiddenimports += opentdx_hidden
+binaries = []
 
 # tdxview DataService 的默认后端：进程内 DuckDB 直接读 canonical Parquet。
 duckdb_datas, duckdb_bins, duckdb_hidden = collect_all("duckdb")
 datas += duckdb_datas
 binaries += duckdb_bins
 hiddenimports += duckdb_hidden
-
-# opentdx 的协议实现已拆到随仓库一并 vendor 的 ``opentdx_protocol`` 包。
-# ``opentdx.*`` 的兼容层是 ``from opentdx_protocol... import *``，
-# PyInstaller 不跟 `import *` —— 不显式整包收，冻结后的 exe 一起动就报
-# ``ModuleNotFoundError: No module named 'opentdx_protocol'``。
-opentdx_protocol_datas, opentdx_protocol_bins, opentdx_protocol_hidden = collect_all(
-    "opentdx_protocol"
-)
-datas += opentdx_protocol_datas
-binaries += opentdx_protocol_bins
-hiddenimports += opentdx_protocol_hidden
 
 # 本机行情守护进程：C++17 tdx_server.exe + DuckDB DLL。由 Python sidecar
 # 作为子进程启动，不是 Python 扩展，所以放到 datas 原样随包解压到 _internal。

@@ -145,13 +145,8 @@ def main() -> None:
         _build_from_tdxview(args)
         return
 
-    try:
-        import opentdx
-        from opentdx import ADJUST, CATEGORY, PERIOD, MARKET
-    except Exception as exc:  # pragma: no cover - 依赖缺失时给出明确指引
-        raise SystemExit(f"需要 opentdx（pip install -e .）：{exc}")
-
     from kagent.data.calendar import is_trading_day
+    from kagent.data.enums import ADJUST, CATEGORY, PERIOD, MARKET
     from kagent.data.gateway import new_tdx_client
 
     out_dir = Path(args.out)
@@ -258,7 +253,7 @@ def main() -> None:
     days = sorted(all_days)
     meta = {
         "generated_at": datetime.now().isoformat(timespec="seconds"),
-        "source": f"opentdx {getattr(opentdx, '__version__', '0.2.4')}",
+        "source": "opentdxd C++ semantic RPC",
         "stocks_saved": saved,
         "stocks_skipped": skipped,
         "days_requested": args.days,

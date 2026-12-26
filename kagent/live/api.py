@@ -60,7 +60,7 @@ from kagent.live.service import (
     next_trading_day,
     session_phase,
 )
-from opentdx import PERIOD
+from kagent.data.enums import PERIOD
 from kagent.strategy import gating, history_stats, kelly, playbook, regime
 from kagent.strategy import selection as strategy_selection
 from kagent.strategy.paper_engine import get_engine as get_paper_engine
@@ -3539,7 +3539,7 @@ def index_tick(refresh: bool = False) -> dict:
     if not refresh and cached and now - float(_INDEX_TICK_CACHE.get("at") or 0) < _TTL.INDEX_TICK:
         return cached
 
-    from opentdx.const import MARKET
+    from kagent.data.enums import MARKET
 
     mk_map = {"SH": MARKET.SH, "SZ": MARKET.SZ}
     try:

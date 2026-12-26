@@ -23,7 +23,6 @@
 - [`docs/DATA_FLOW.md`](DATA_FLOW.md) — Mermaid 数据流程图
 - [`docs/STRENGTH_ROLE_ONTOLOGY.md`](STRENGTH_ROLE_ONTOLOGY.md) — 强势角色字段合同
 - [`vendor/opentdx/README.md`](../vendor/opentdx/README.md) — vendored C++ 行情服务、补丁与重建
-- [`opentdx/VENDORED.md`](../opentdx/VENDORED.md) — 随仓库 vendor 的 Python TDX 协议客户端来源与升级
 - [`schema/`](../schema) — tdxview 数仓表 / 字段 / 视图
 
 ## 工程约束与记录

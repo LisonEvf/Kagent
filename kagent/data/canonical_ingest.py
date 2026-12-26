@@ -105,7 +105,7 @@ def _dec_vals(values: Iterable[Any], precision: int, scale: int):
 
 
 def _market_enum(code: str):
-    from opentdx import MARKET
+    from kagent.data.enums import MARKET
 
     if code.startswith(("4", "8", "92")):
         return MARKET.BJ
@@ -427,7 +427,7 @@ def discover_etf_codes() -> list[str]:
     """从 TDX 的 ETF 板块取当前 ETF 代码表（用于补 ETF 分钟/日线，不依赖搜索快照）。"""
     try:
         from kagent.data.gateway import get_pool
-        from opentdx import CATEGORY
+        from kagent.data.enums import CATEGORY
 
         rows = get_pool("universe-discovery", size=1).stock_board_members(CATEGORY.ETF) or []
         return sorted({
@@ -495,7 +495,7 @@ def fetch_daily_rows(
     交易日数 + 5（上限 800），保证首个请求日也有前一交易日可供 pre_close 推导。
     """
     from kagent.data.gateway import get_pool
-    from opentdx import ADJUST, PERIOD
+    from kagent.data.enums import ADJUST, PERIOD
 
     root = _root(root)
     want = {str(d)[:10] for d in days}

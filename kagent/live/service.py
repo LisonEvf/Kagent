@@ -36,8 +36,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, ClassVar
 
-import opentdx
-from opentdx import ADJUST, BOARD_TYPE, MARKET, PERIOD
+from kagent.data.enums import CATEGORY
+from kagent.data.enums import ADJUST, BOARD_TYPE, MARKET, PERIOD
 
 from kagent.live import pool_store
 from kagent.live import cache_policy as _TTL
@@ -805,7 +805,7 @@ class LiveMarketService:
     def _build_etf_rows(self) -> list[dict]:
         c = self.client()
         raw = self._retry(
-            lambda: c.stock_board_members(opentdx.CATEGORY.ETF),
+            lambda: c.stock_board_members(CATEGORY.ETF),
             tries=3, delay=0.6, validate=lambda r: bool(r),
         ) or []
         out: list[dict] = []
@@ -861,7 +861,7 @@ class LiveMarketService:
 
         c = self.client()
         members = self._retry(
-            lambda: c.stock_board_members(opentdx.CATEGORY.A),
+            lambda: c.stock_board_members(CATEGORY.A),
             tries=4, delay=0.8,
             validate=lambda r: bool(r) and len(r) > 1000,
         ) or []

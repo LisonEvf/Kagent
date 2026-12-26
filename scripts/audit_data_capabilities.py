@@ -202,11 +202,11 @@ def audit_warehouse(root: Path) -> dict[str, Any]:
 
 def audit_live(code: str = "600519") -> dict[str, Any]:
     """小样本实盘探针：只判断字段是否存在，不做行情结论。"""
+    from kagent.data.enums import MARKET, PERIOD
+    from kagent.data.fields import PresetField
+    from kagent.data.gateway import new_tdx_client
     from kagent.data.health import health_check
     from kagent.data.normalize import norm_capital_flow
-    from opentdx import MARKET
-    from opentdx_protocol.bitmap import PresetField
-    from kagent.data.gateway import new_tdx_client
 
     h = health_check()
     out: dict[str, Any] = {"health": {
@@ -220,11 +220,10 @@ def audit_live(code: str = "600519") -> dict[str, Any]:
         info = client.stock_symbol_info(*stock)
         q = client.stock_quotes_fields([stock])[0]
         depth = client.stock_quotes_fields([stock], fields=PresetField.HANDICAP)[0]
-        k = client.stock_kline(stock[0], stock[1], __import__("opentdx").PERIOD.DAILY, count=5)
+        k = client.stock_kline(stock[0], stock[1], PERIOD.DAILY, count=5)
         tick = client.stock_tick_chart(stock[0], stock[1])
         auction = client.stock_auction(stock[0], stock[1])
         flow = client.stock_capital_flow(stock[0], stock[1]) or {}
-        txn = client.stock_transaction(stock[0], stock[1], count=10)
         out["sample"] = code
         out["fields"] = {
             "symbol_info": list(info.keys()),
@@ -237,13 +236,11 @@ def audit_live(code: str = "600519") -> dict[str, Any]:
             "kline": list(k[0].keys()) if k else [],
             "tick": list(tick[0].keys()) if tick else [],
             "auction": list((auction.get("items") or [{}])[0].keys()),
-            "transaction": list(txn[0].keys()) if txn else [],
         }
         items = auction.get("items") or []
         out["counts"] = {
             "kline": len(k), "tick": len(tick), "auction_items": len(items),
             "auction_negative_unmatched": sum(1 for x in items if (x.get("unmatched") or 0) < 0),
-            "transaction": len(txn),
         }
     return out
 

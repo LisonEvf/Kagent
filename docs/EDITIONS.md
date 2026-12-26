@@ -13,7 +13,7 @@
 | LLM 配置文件 | `data/settings/llm.json`（本地版独立） | `data/settings/llm.cloud.json`（启动时指向后端，不覆盖本地版） |
 | 机器码 / 账户 / 遥测 | 不需要，不显示账户入口 | 沿用当前分支：机器码 + 远端账户 / 余额 / 兑换码 / 遥测 |
 | 历史数据库 | 进程内 catalog（DuckDB）读取随包 canonical Parquet | 进程内 catalog（DuckDB）读取随包 canonical Parquet；云端网关也使用同一份数据层 |
-| 实时/批量行情 | 本机 opentdxd C++ 子进程（`--no-http`，仅回环 Socket，全量语义缓存）+ TdxClient 解析 | 同左，沿用同一 gateway 与缓存 |
+| 实时/批量行情 | 本机 opentdxd C++ 子进程（`--no-http`，仅回环 Socket，全量语义缓存）+ SemanticClient 方法级 JSON-RPC | 同左，沿用同一 gateway 与缓存 |
 | 个人状态 | `%LOCALAPPDATA%/Kagent/data`（本地） | `%LOCALAPPDATA%/Kagent/data`（本地；与后端账户分离） |
 
 两个版本共享同一份源码、同一套前端 bundle、同一套规则与 `kagent.data` 数据层。没有第三套

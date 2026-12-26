@@ -89,6 +89,15 @@ bool send_all(SOCKET s, const std::uint8_t* buf, std::size_t len) {
     return true;
 }
 
+Bytes wrap_structured_json(const std::string& json) {
+    Bytes wire;
+    const char magic[4] = {'T', 'D', 'X', 'J'};
+    wire.insert(wire.end(), magic, magic + 4);
+    put_u32(wire, static_cast<std::uint32_t>(json.size()));
+    wire.insert(wire.end(), json.begin(), json.end());
+    return wire;
+}
+
 // Native structured transport (Python gateway): the client wraps a normal TDX
 // request frame in this envelope and receives the parsed semantic document
 // JSON directly (no TDX rebuild + Python reparse).
@@ -145,12 +154,228 @@ Bytes build_structured_reply(const Bytes& body, SemanticService* svc) {
         json += json_quote(error);
         json += "}";
     }
-    Bytes wire;
-    const char magic[4] = {'T', 'D', 'X', 'J'};
-    wire.insert(wire.end(), magic, magic + 4);
-    put_u32(wire, static_cast<std::uint32_t>(json.size()));
-    wire.insert(wire.end(), json.begin(), json.end());
-    return wire;
+    return wrap_structured_json(json);
+}
+
+// High-level semantic RPC: Python sends only method name + typed parameters;
+// C++ owns the legacy request-body layout so Python no longer needs protocol
+// parser classes or field bitmaps.
+bool put_code_field(Bytes& out, const std::string& code, std::size_t width) {
+    if (code.size() > width) return false;
+    out.insert(out.end(), code.begin(), code.end());
+    out.insert(out.end(), width - code.size(), 0);
+    return true;
+}
+
+Bytes frame_tdx_request(const Bytes& body) {
+    Bytes raw;
+    raw.reserve(10 + body.size());
+    raw.push_back(0x0C);
+    put_u32(raw, 0);
+    raw.push_back(1);
+    put_u16(raw, static_cast<std::uint16_t>(body.size()));
+    put_u16(raw, static_cast<std::uint16_t>(body.size()));
+    raw.insert(raw.end(), body.begin(), body.end());
+    return raw;
+}
+
+std::int64_t json_int(const Json* params, const char* key, std::int64_t fallback) {
+    if (!params) return fallback;
+    const Json* value = params->get(key);
+    if (!value) return fallback;
+    return value->as_int(fallback);
+}
+
+std::string json_str(const Json* params, const char* key, const std::string& fallback = "") {
+    if (!params) return fallback;
+    const Json* value = params->get(key);
+    if (!value || value->type != Json::Type::String) return fallback;
+    return value->string;
+}
+
+bool build_rpc_bitmap(const Json* params, std::size_t bytes, Bytes& out, std::string& error) {
+    out.assign(bytes, 0);
+    const Json* fields = params ? params->get("fields") : nullptr;
+    if (!fields) return true;
+    if (fields->type != Json::Type::Array) {
+        error = "fields must be an integer array";
+        return false;
+    }
+    for (const Json& field : fields->array) {
+        if (field.type != Json::Type::Int) {
+            error = "fields must be an integer array";
+            return false;
+        }
+        const std::int64_t bit = field.integer;
+        if (bit < 0 || bit >= static_cast<std::int64_t>(bytes * 8)) {
+            error = "field bit out of range for this request";
+            return false;
+        }
+        out[static_cast<std::size_t>(bit / 8)] |=
+            static_cast<std::uint8_t>(1u << (bit % 8));
+    }
+    return true;
+}
+
+Bytes build_method_reply(const Bytes& body, SemanticService* svc) {
+    std::string error;
+    try {
+        if (body.size() < 3) {
+            error = "method envelope is empty";
+        } else {
+            Json root;
+            const std::string text(reinterpret_cast<const char*>(body.data() + 2),
+                                   body.size() - 2);
+            if (!json_parse(text, root, error) || root.type != Json::Type::Object) {
+                if (error.empty()) error = "method envelope must be a JSON object";
+            } else {
+                const Json* method_json = root.get("method");
+                const Json* params = root.get("params");
+                const std::string method = method_json && method_json->type == Json::Type::String
+                                               ? method_json->string
+                                               : "";
+                Bytes req;
+                std::string code = json_str(params, "code");
+                const std::int64_t market = json_int(params, "market", 0);
+
+                if (method == "stock_kline") {
+                    put_u16(req, 0x122E);
+                    put_u16(req, static_cast<std::uint16_t>(market));
+                    if (!put_code_field(req, code, 22)) {
+                        error = "code exceeds 22 bytes";
+                    } else {
+                        put_u16(req, static_cast<std::uint16_t>(json_int(params, "period", 4)));
+                        put_u16(req, static_cast<std::uint16_t>(json_int(params, "times", 1)));
+                        put_u32(req, static_cast<std::uint32_t>(json_int(params, "start", 0)));
+                        put_u16(req, static_cast<std::uint16_t>(json_int(params, "count", 700)));
+                        put_u16(req, static_cast<std::uint16_t>(json_int(params, "adjust", 0)));
+                        req.push_back(1);
+                        req.push_back(1);
+                        req.push_back(0);
+                        req.push_back(1);
+                        put_u16(req, 0);
+                        for (int i = 0; i < 4; ++i) req.push_back(0);
+                    }
+                } else if (method == "stock_tick_chart") {
+                    put_u16(req, 0x122D);
+                    put_u16(req, static_cast<std::uint16_t>(market));
+                    if (!put_code_field(req, code, 22)) {
+                        error = "code exceeds 22 bytes";
+                    } else {
+                        put_u32(req, static_cast<std::uint32_t>(json_int(params, "ymd", 0)));
+                        for (int i = 0; i < 5; ++i) put_u16(req, i == 0 ? 1 : 0);
+                    }
+                } else if (method == "stock_auction") {
+                    put_u16(req, 0x123D);
+                    put_u16(req, static_cast<std::uint16_t>(market));
+                    if (!put_code_field(req, code, 22)) {
+                        error = "code exceeds 22 bytes";
+                    } else {
+                        put_u32(req, static_cast<std::uint32_t>(json_int(params, "start", 0)));
+                        put_u32(req, static_cast<std::uint32_t>(json_int(params, "count", 500)));
+                        for (int i = 0; i < 10; ++i) req.push_back(0);
+                    }
+                } else if (method == "stock_board_list") {
+                    put_u16(req, 0x1231);
+                    put_u16(req, static_cast<std::uint16_t>(json_int(params, "page_size", 150)));
+                    put_u16(req, static_cast<std::uint16_t>(json_int(params, "board_type", 10000)));
+                    req.push_back(0);
+                    req.push_back(1);
+                    put_u16(req, static_cast<std::uint16_t>(json_int(params, "start", 0)));
+                    put_u16(req, 1);
+                    for (int i = 0; i < 8; ++i) req.push_back(0);
+                } else if (method == "stock_board_members") {
+                    put_u16(req, 0x122C);
+                    put_u32(req, static_cast<std::uint32_t>(json_int(params, "board_code", 0)));
+                    for (int i = 0; i < 9; ++i) req.push_back(0);
+                    put_u16(req, static_cast<std::uint16_t>(json_int(params, "sort_type", 2)));
+                    put_u32(req, static_cast<std::uint32_t>(json_int(params, "start", 0)));
+                    put_u16(req, static_cast<std::uint16_t>(json_int(params, "page_size", 80)));
+                    req.push_back(static_cast<std::uint8_t>(json_int(params, "sort_order", 0)));
+                    req.push_back(0);
+                    Bytes bitmap;
+                    if (!build_rpc_bitmap(params, 16, bitmap, error)) {
+                        req.clear();
+                    } else {
+                        req.insert(req.end(), bitmap.begin(), bitmap.end());
+                        req.push_back(0);
+                        req.push_back(static_cast<std::uint8_t>(json_int(params, "exclude_byte", 0)));
+                        req.push_back(0);
+                        req.push_back(1);  // CTRL_EXTENDED
+                    }
+                } else if (method == "stock_quotes_fields") {
+                    put_u16(req, 0x122B);
+                    Bytes bitmap;
+                    if (!build_rpc_bitmap(params, 20, bitmap, error)) {
+                        req.clear();
+                    } else {
+                        req.insert(req.end(), bitmap.begin(), bitmap.end());
+                        const Json* pairs = params ? params->get("pairs") : nullptr;
+                        const std::size_t count = pairs && pairs->type == Json::Type::Array
+                                                      ? pairs->array.size()
+                                                      : 0;
+                        if (count > 0xFFFFu) {
+                            error = "too many quote pairs";
+                            req.clear();
+                        } else {
+                            put_u16(req, static_cast<std::uint16_t>(count));
+                            for (const Json& pair : pairs->array) {
+                                if (pair.type != Json::Type::Array || pair.array.size() != 2 ||
+                                    pair.array[0].type != Json::Type::Int ||
+                                    pair.array[1].type != Json::Type::String) {
+                                    error = "each quote pair must be [market, code]";
+                                    req.clear();
+                                    break;
+                                }
+                                put_u16(req, static_cast<std::uint16_t>(pair.array[0].integer));
+                                if (!put_code_field(req, pair.array[1].string, 22)) {
+                                    error = "code exceeds 22 bytes";
+                                    req.clear();
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                } else if (method == "stock_belong_board" || method == "stock_capital_flow") {
+                    put_u16(req, 0x1218);
+                    put_u16(req, static_cast<std::uint16_t>(market));
+                    if (!put_code_field(req, code, 8)) {
+                        error = "code exceeds 8 bytes";
+                    } else {
+                        for (int i = 0; i < 16; ++i) req.push_back(0);
+                        put_code_field(req, method == "stock_belong_board"
+                                                ? "Stock_GLHQ" : "Stock_ZJLX", 21);
+                    }
+                } else if (method == "stock_symbol_info") {
+                    put_u16(req, 0x122A);
+                    put_u16(req, static_cast<std::uint16_t>(market));
+                    if (!put_code_field(req, code, 22)) {
+                        error = "code exceeds 22 bytes";
+                    } else {
+                        put_u32(req, 1);
+                        for (int i = 0; i < 12; ++i) req.push_back(0);
+                    }
+                } else {
+                    error = "unknown semantic method: " + method;
+                }
+
+                if (error.empty() && !req.empty()) {
+                    const Bytes raw = frame_tdx_request(req);
+                    Bytes inner;
+                    put_u16(inner, 0x7FFE);
+                    inner.insert(inner.end(), raw.begin(), raw.end());
+                    return build_structured_reply(inner, svc);
+                }
+                if (error.empty()) error = "request body assembly failed";
+            }
+        }
+    } catch (const std::exception& exc) {
+        error = std::string("method RPC error: ") + exc.what();
+    }
+    std::string json = "{\"ok\":false,\"error\":";
+    json += json_quote(error);
+    json += "}";
+    return wrap_structured_json(json);
 }
 
 void handle_client(SOCKET sock, SemanticService* svc, UpstreamGateway* gw) {
@@ -182,6 +407,15 @@ void handle_client(SOCKET sock, SemanticService* svc, UpstreamGateway* gw) {
             if (!send_all(sock, wire.data(), wire.size())) break;
             if (!g_quiet.load()) {
                 log_line("STRUCTURED envelope reply_bytes=", wire.size());
+            }
+            continue;
+        }
+        if (msg_id == 0x7FFDu) {
+            const Bytes wire = build_method_reply(body, svc);
+            g_bytes_out.fetch_add(wire.size());
+            if (!send_all(sock, wire.data(), wire.size())) break;
+            if (!g_quiet.load()) {
+                log_line("METHOD RPC reply_bytes=", wire.size());
             }
             continue;
         }

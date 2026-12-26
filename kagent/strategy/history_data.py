@@ -33,7 +33,7 @@ def _path(code: str) -> Path:
 
 
 def _market_of(code: str):
-    from opentdx import MARKET
+    from kagent.data.enums import MARKET
 
     c = code.strip().upper()
     if c.startswith(("SH", "6", "5")):
@@ -84,7 +84,7 @@ def bars(code: str, client, *, as_of: str = "", refresh: bool = False,
         # 没有实时连接：只能用磁盘缓存，取不到就是空（不编造）
         return _read_cache(bc) or []
     try:
-        from opentdx import ADJUST, PERIOD
+        from kagent.data.enums import ADJUST, PERIOD
 
         kl = client.stock_kline(_market_of(bc), bc, PERIOD.DAILY, start=0,
                                 count=count, adjust=ADJUST.QFQ) or []
@@ -152,7 +152,7 @@ def batch_quotes(codes: list[str], client, fields=None) -> dict[str, dict]:
     """
     if not codes or client is None:
         return {}
-    from opentdx.utils.bitmap import FieldBit, PresetField
+    from kagent.data.fields import FieldBit, PresetField
 
     f = fields or (PresetField.BASIC + FieldBit.VOL_RATIO + FieldBit.TURNOVER)
     pairs = [(_market_of(_bare(c)), _bare(c)) for c in codes]
@@ -194,7 +194,7 @@ def batch_change(codes: list[str], client) -> dict[str, dict]:
     """
     if not codes or client is None:
         return {}
-    from opentdx.utils.bitmap import FieldBit, PresetField
+    from kagent.data.fields import FieldBit, PresetField
 
     fields = PresetField.BASIC + FieldBit.CHANGE_5D_PCT + FieldBit.CHANGE_20D_PCT
     out: dict[str, dict] = {}

@@ -3,6 +3,8 @@
 > **数据层最新口径见 [`DATA_LAYER.md`](DATA_LAYER.md)。** 下文的 `kagent/data/tdxview/`、
 > `tdxview_bridge.py` 与“实时同进程会话池”已被 `opentdxd` C++ Socket 守护进程 +
 > `kagent/data/catalog.py` 取代；其余目录/业务模块/传输链路仍适用。
+> **2026-12-26 更新：Python `opentdx` / `opentdx_protocol` 目录已删除，Gateway 改为
+> `SemanticClient` 向 opentdxd 发方法级 JSON-RPC；下文的 `opentdx/` 节点仅作历史参考。**
 
 > 口径：本文按清理与数据源迁移后的实际目录写；箭头是主要调用方向。当前数据源方案是
 > **仓库内 vendor 的 TDX 客户端 + 迁入的 tdxview DataService/canonical Parquet**，运行时不依赖

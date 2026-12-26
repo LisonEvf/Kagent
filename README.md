@@ -89,7 +89,8 @@ Windows 桌面有两个版本，功能与界面一致。`main` 分支默认 **lo
 - **本地桌面版（local）**：双击即用，不连接远端。在「更多 → 模型接入」里自行填写
   OpenAI 兼容接口；历史行情由精简后的 `kagent.data.catalog` 直接读 canonical 数据库，
   实时行情走本机 `opentdxd` C++ 服务（多上游调度/失败切换；只开回环 Socket，
-  `--no-http` 关掉 HTTP/SSE），Python `opentdx` 客户端只负责 TDX 帧编解码。
+  `--no-http` 关掉 HTTP/SSE）；Python 侧只发方法级 JSON-RPC 与做薄结果适配，
+  运行时不再包含 Python `opentdx` / `opentdx_protocol` 协议包。
   桌面版主链路走 **Electron preload IPC + JSON-RPC over stdio**；浏览器调试回退 HTTP + Vite。
   详见 [`docs/TRANSPORT_BRIDGE.md`](docs/TRANSPORT_BRIDGE.md)。
 - **云端网关版（cloud）**：首次带 `--remote-url` 启动；LLM / 模型与账户由远端后端

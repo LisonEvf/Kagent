@@ -3,6 +3,8 @@
 > **当前实现以 [`DATA_LAYER.md`](DATA_LAYER.md) 为准。** 现行实时链路增加本机
 > `opentdxd` Socket 守护进程，历史层改名为 `kagent/data/catalog.py`；下文旧的
 > `tdxview_bridge` / `DataService` 文件名与 Mermaid 节点仅作历史参考。
+> **2026-12-26 更新：Python `opentdx` / `opentdx_protocol` 已删除，现行 Gateway 用
+> `SemanticClient` 发 opentdxd 方法级 JSON-RPC；下文 `opentdx 0.2.4` 链路仅作历史参考。**
 
 > 2026-12-25 清理与补齐：`data/history` 仅保留运行所需的 `names.json` + `kline/`（其余回测缓存与 `var/` 已移除）；canonical 仓库 `data/warehouse/` 保留。TDX 客户端源码已迁入仓库根 `opentdx/` + `opentdx_protocol/`，不再依赖外部 `opentdx` 安装或 tdxview 目录；下文相关数字为生成时记录。
 >

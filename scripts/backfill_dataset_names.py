@@ -31,7 +31,7 @@ def main() -> None:
     ap.add_argument("--data", default=str(ROOT / "data" / "history"))
     args = ap.parse_args()
 
-    from opentdx import CATEGORY, MARKET
+    from kagent.data.enums import CATEGORY, MARKET
     from kagent.data.gateway import new_tdx_client
 
     base = Path(args.data)

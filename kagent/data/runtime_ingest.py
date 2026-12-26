@@ -99,7 +99,7 @@ def _discover_universe() -> list[str]:
     """没有本地历史/快照时的兜底：从 TDX 全 A + ETF 板块取代码。"""
     try:
         from kagent.data.gateway import get_pool
-        from opentdx import CATEGORY
+        from kagent.data.enums import CATEGORY
 
         # 独立池名：不能占用 canonical-ingest（否则先 size=1 再要 8 会沿用单连接）。
         pool = get_pool("universe-discovery", size=1)
