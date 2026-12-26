@@ -449,6 +449,14 @@ def test_output_budget_not_stuck_at_900(monkeypatch):
     assert StockAnalyst()._output_budget() == 4000
 
 
+def test_output_budget_uses_runtime_override():
+    """UI 的运行时覆盖必须生效，不能被启动时静态 settings 的 16000 盖掉。"""
+    from kagent.llm import settings_store
+
+    settings_store.save_override({"llm_max_output_tokens": 4321})
+    assert StockAnalyst()._output_budget() == 4321
+
+
 @pytest.fixture(autouse=True)
 def _no_network_layers(monkeypatch):
     """测试绝不访问 openkph 网络。

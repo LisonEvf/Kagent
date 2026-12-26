@@ -80,6 +80,40 @@ def test_envelope_has_three_elements(snapshot):
         assert step.input_field in allowed
 
 
+def test_review_filters_non_whitelisted_reasoning_fields(snapshot):
+    """即使 LLM 输出越界的 input_field，也不能进入统一信封。"""
+    from types import SimpleNamespace
+
+    class BadChainLLM:
+        def invoke(self, *args, **kwargs):
+            return SimpleNamespace(parsed_output={
+                "guess": "若涨停家数维持62以上则延续，否则转向",
+                "reasoning_chain": [
+                    {"step": 1, "input_field": "结构类型;候选结构",
+                     "rule": "R_STRUCT_01", "conclusion": "越界字段"},
+                    {"step": 2, "input_field": "limit_up",
+                     "rule": "R_STRUCT_01", "conclusion": "合法字段"},
+                ],
+            })
+
+    rev = ReviewAgent(llm=BadChainLLM())
+    card, hyp = rev.run(snapshot, holdings=[])
+    env = rev.to_envelope(card, hyp)
+    allowed = {"limit_up", "limit_down", "fail_limit", "advance_count",
+               "decline_count", "large_small_diff", "limit_up_ratio"}
+    assert env.reasoning_chain
+    assert all(step.input_field in allowed for step in env.reasoning_chain)
+    assert any(step.input_field == "limit_up" for step in env.reasoning_chain)
+
+
+def test_plan_falls_back_on_overlong_llm_scenario():
+    """LLM 给出的 condition 超出契约 300 字时整份回退，而不是抛 ValidationError。"""
+    long_text = "如果" + "涨" * 320
+    bad = {key: {"condition": long_text, "action": "就观察", "falsify": ["不成立"]}
+           for key in ("above", "inline", "below")}
+    assert PlanAgent._build_from_parsed(bad, None, []) is None
+
+
 def test_flow_agent_only_annotates(snapshot):
     """FlowAgent 只标注，confirmed=False，不触发交易。"""
     flags = FlowAgent().run(snapshot, sector_flows={"机器人": -5.2})

@@ -172,9 +172,11 @@ class FakeProvider:
     def __init__(self, text: str):
         self.text = text
         self.calls = 0
+        self.kwargs: dict = {}
 
     def complete(self, *a, **kw):
         self.calls += 1
+        self.kwargs = kw
         return ProviderResult(text=self.text, model="fake-model", provider="fake", latency_ms=5)
 
 
@@ -191,6 +193,27 @@ def test_llm_analysis_accepted():
     a = analyst.analyze("INTRADAY_MONITOR", snap)
     assert a["source"] == "llm" and a["confidence"] == 0.72
     assert a["model"] == "fake-model"
+
+
+def test_llm_analysis_uses_runtime_output_budget(monkeypatch):
+    from types import SimpleNamespace
+
+    from kagent.llm import settings_store
+
+    monkeypatch.setattr(settings_store, "effective", lambda: SimpleNamespace(
+        llm_max_output_tokens=4321, llm_reasoning_mode="off", llm_model="fake-model"))
+    good = json.dumps({
+        "headline": "盘中抱团延续：涨停 534 家",
+        "view": "量能 1.36 倍支撑，主线未散。",
+        "confidence": 0.72,
+        "evidence": ["涨停 534 家", "量能 1.36 倍"],
+        "falsify": "涨停跌回 207 家以下则证伪",
+    }, ensure_ascii=False)
+    provider = FakeProvider(good)
+    provider.model = "fake-model"
+    a = PhaseAnalyst(provider).analyze("INTRADAY_MONITOR", make_snapshot())
+    assert a["source"] == "llm"
+    assert provider.kwargs["max_tokens"] == 4321
 
 
 def test_llm_analysis_rejected_on_bad_number():

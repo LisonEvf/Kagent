@@ -18,6 +18,7 @@ import threading
 import time
 from typing import Any
 
+from kagent.llm.budget import resolve_output_budget
 from kagent.live import theme_lines as tl
 from kagent.live.service import PERIOD, market_of
 
@@ -229,9 +230,11 @@ def name_line(names: list[str], provider=None) -> tuple[str, str]:
         "3. 只输出名字本身，不要任何解释、不要标点。"
     )
     try:
+        budget = resolve_output_budget(
+            model=str(getattr(provider, "model", "") or ""), minimum=32)
         res = provider.complete(
             [{"role": "user", "content": prompt}],
-            temperature=0.2, max_tokens=32, json_mode=False,
+            temperature=0.2, max_tokens=budget, json_mode=False,
         )
         raw = str(getattr(res, "text", "") or "").strip()
         name = raw.splitlines()[0].strip().strip("「」\"'。.,，")

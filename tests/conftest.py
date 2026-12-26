@@ -164,9 +164,18 @@ def _isolate_all_data_writes(tmp_path_factory):
     os.environ["KAGENT_PREDICTIONS_PATH"] = str(tmp / "memory" / "predictions.jsonl")
     _old_challenges = os.environ.get("KAGENT_CHALLENGES_PATH")
     os.environ["KAGENT_CHALLENGES_PATH"] = str(tmp / "memory" / "decision_challenges.jsonl")
+    # LLM 配置也必须隔离：本机 data/settings/llm.json 里可能是真实 provider/key。
+    # 不隔离时，旧 Agent 的单测会真的联网（全套从十几秒变成几十分钟），
+    # 还会让断言随模型输出波动——测试本应全部走离线 fallback。
+    _old_llm_settings = os.environ.get("KAGENT_LLM_SETTINGS")
+    os.environ["KAGENT_LLM_SETTINGS"] = str(tmp / "settings" / "llm.json")
 
     yield
 
+    if _old_llm_settings is None:
+        os.environ.pop("KAGENT_LLM_SETTINGS", None)
+    else:
+        os.environ["KAGENT_LLM_SETTINGS"] = _old_llm_settings
     if _old_challenges is None:
         os.environ.pop("KAGENT_CHALLENGES_PATH", None)
     else:

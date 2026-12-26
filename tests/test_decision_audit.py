@@ -18,8 +18,10 @@ class FakeProvider:
 
     def __init__(self, payload: dict):
         self.payload = payload
+        self.kwargs: dict = {}
 
     def complete(self, messages, **kwargs):
+        self.kwargs = kwargs
         return SimpleNamespace(text=json.dumps(self.payload, ensure_ascii=False))
 
 
@@ -90,6 +92,19 @@ def test_challenge_rejects_forbidden_or_unknown_target():
         provider=FakeProvider(_payload(cards, claim="买入并满仓。")),
     )
     assert bad["ok"] is False and bad["challenges"] == []
+
+
+def test_challenge_uses_runtime_output_budget(monkeypatch):
+    from kagent.llm import settings_store
+
+    snap = make_snapshot()
+    cards = build_judgements(snap)
+    provider = FakeProvider(_payload(cards))
+    monkeypatch.setattr(settings_store, "effective", lambda: SimpleNamespace(
+        llm_max_output_tokens=4321, llm_reasoning_mode="off", llm_model="fake-model"))
+    res = dc.generate(snap, cards, provider=provider)
+    assert res["ok"] is True
+    assert provider.kwargs["max_tokens"] == 4321
 
 
 def test_challenge_store_roundtrip(tmp_path, monkeypatch):

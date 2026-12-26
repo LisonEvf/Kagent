@@ -20,6 +20,7 @@ from datetime import datetime
 
 from kagent.config import settings
 from kagent.contracts.llm import LLMCallRecord, LLMValidation
+from kagent.llm.budget import resolve_output_budget
 from kagent.llm.gateway import FallbackLLMProvider, StreamProxyClient, build_provider
 from kagent.llm.validation import (
     validate,
@@ -41,11 +42,20 @@ class _OpenAICompatibleLLMAdapter:
 
     def complete(self, model, context, options) -> str:
         options = options or {}
+        budget = options.get("max_tokens")
+        if budget is None:
+            from kagent.llm import settings_store
+
+            budget = resolve_output_budget(
+                settings_store.effective(),
+                model=str(model or getattr(self.provider, "model", "") or ""),
+                minimum=800,
+            )
         result = self.provider.complete(
             context,
             model=model or None,
             temperature=float(options.get("temperature", 0.2)),
-            max_tokens=int(options.get("max_tokens", 800)),
+            max_tokens=int(budget),
             json_mode=bool(options.get("response_format")),
         )
         return result.text
@@ -60,7 +70,7 @@ class LLMClient:
         auth_token: str | None = None,
         default_model: str | None = None,
         temperature: float | None = None,
-        max_tokens: int = 800,
+        max_tokens: int | None = None,
         cache: dict | None = None,
     ) -> None:
         # 运行时 LLM 配置（UI/桌面激活写入 settings_store）优先于启动时的全局 settings。
@@ -80,7 +90,10 @@ class LLMClient:
         self.temperature = (
             temperature if temperature is not None else eff.llm_temperature
         )
-        self.max_tokens = max_tokens
+        self.max_tokens = (
+            int(max_tokens) if max_tokens is not None
+            else resolve_output_budget(eff, model=self.default_model, minimum=800)
+        )
         self._cache = cache if cache is not None else {}
         provider_kind = (getattr(eff, "llm_provider", "") or "").lower()
         # gateway_url 显式传入（例如测试里的 gateway_url=""）时仍走旧的网关路径；

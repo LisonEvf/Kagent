@@ -31,11 +31,13 @@ class FakeProvider:
     def __init__(self, payload: str):
         self.payload = payload
         self.calls = 0
+        self.kwargs: dict = {}
 
     def complete(self, messages, **kwargs):
         from kagent.llm.providers import ProviderResult
 
         self.calls += 1
+        self.kwargs = kwargs
         return ProviderResult(text=self.payload, model=self.model,
                               provider=self.name, latency_ms=1)
 
@@ -119,6 +121,20 @@ def test_rejects_too_many_observations():
     res = RotationAnalyst(FakeProvider(_wrap([_good_obs()] * 5))).analyze(snap)
     assert res["ok"] is False
     assert "超过" in res["meta"]["reason"]
+
+
+def test_rotation_uses_runtime_output_budget(monkeypatch):
+    from types import SimpleNamespace
+
+    from kagent.llm import settings_store
+
+    monkeypatch.setattr(settings_store, "effective", lambda: SimpleNamespace(
+        llm_max_output_tokens=4321, llm_reasoning_mode="off",
+        llm_model="fake-model", llm_temperature=0.2))
+    provider = FakeProvider(_wrap([_good_obs()]))
+    res = RotationAnalyst(provider).analyze(make_snapshot())
+    assert res["ok"] is True
+    assert provider.kwargs["max_tokens"] == 4321
 
 
 def test_rejects_non_json():

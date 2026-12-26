@@ -59,7 +59,7 @@ class LlmConfigBody(BaseModel):
 
 
 def _reset_llm_runtime() -> None:
-    """热切换：重建 narrator + PhaseAnalyst provider + 清空叙述缓存与 bootstrap 缓存。"""
+    """热切换：重建 narrator / 阶段分析 / 单票分析 / 轮动观察 + 清空缓存。"""
     from kagent.live.narrator import reset_narrator
 
     reset_narrator()
@@ -74,6 +74,22 @@ def _reset_llm_runtime() -> None:
         except Exception as exc:  # noqa: BLE001
             from kagent.runtime import faults as _faults
             _faults.record('silent.live.api_llm:74', exc, kind="degraded")
+    # 单票分析、轮动观察各自持有进程级单例 provider/预算快照；不重建就会
+    # 继续用旧模型和旧 max_tokens，直到重启进程。
+    try:
+        from kagent.live import stock_analyst as _stock_analyst
+
+        _stock_analyst.get_analyst().reload_provider()
+    except Exception as exc:  # noqa: BLE001
+        from kagent.runtime import faults as _faults
+        _faults.record('silent.live.api_llm:80', exc, kind="degraded")
+    try:
+        from kagent.live.rotation import reset_rotation_analyst
+
+        reset_rotation_analyst()
+    except Exception as exc:  # noqa: BLE001
+        from kagent.runtime import faults as _faults
+        _faults.record('silent.live.api_llm:86', exc, kind="degraded")
 
 
 @router_llm.get("/llm/config")
@@ -151,7 +167,7 @@ def llm_models(body: LlmModelsBody) -> dict:
 @router_llm.post("/llm/test")
 def llm_test(body: LlmConfigBody) -> dict:
     """用当前表单（未保存）试连通：发一条 16 token 的极短请求。"""
-    from kagent.llm.providers import ProviderError, build_provider
+    from kagent.llm.providers import ProviderError, build_provider, classify_failure
 
     try:
         merged = settings_store.merge_payload(body.model_dump())
@@ -170,6 +186,19 @@ def llm_test(body: LlmConfigBody) -> dict:
         return {"ok": False, "provider": provider.name, "error": str(exc)}
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "provider": provider.name, "error": f"{type(exc).__name__}: {exc}"}
+    failure = classify_failure(res) or ("TRUNCATED" if res.truncated else None)
+    if failure:
+        detail = {
+            "EMPTY_CONTENT": "模型返回空内容",
+            "TRUNCATED": "输出被 max_tokens 截断",
+            "REASONING_ONLY": "推理模型把预算用在思考过程，content 为空",
+        }.get(failure, failure)
+        return {
+            "ok": False, "provider": res.provider, "model": res.model,
+            "latency_ms": res.latency_ms, "failure": failure,
+            "finish_reason": res.finish_reason,
+            "error": f"模型返回不可用输出（{failure}）：{detail}",
+        }
     return {
         "ok": True,
         "provider": res.provider,

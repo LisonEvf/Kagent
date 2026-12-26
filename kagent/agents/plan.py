@@ -99,7 +99,12 @@ class PlanAgent:
                 return None
             if not falsify or (isinstance(falsify, list) and len(falsify) < 1):
                 return None
-            return Scenario(condition=condition, action=action, falsify=list(falsify))
+            try:
+                return Scenario(condition=condition, action=action, falsify=list(falsify))
+            except (TypeError, ValueError):
+                # LLM 输出可能超出契约的 300 字上限：这一档视为无效，
+                # 由调用方整体退回规则模板，不能让 ValidationError 打断全天闭环。
+                return None
 
         above = build_gear("above")
         inline = build_gear("inline")

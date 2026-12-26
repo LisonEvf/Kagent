@@ -24,10 +24,10 @@ from typing import Any
 
 from kagent.config import settings
 from kagent.llm import settings_store
+from kagent.llm.budget import resolve_output_budget
 from kagent.llm.providers import (
     LLMProvider,
     ProviderError,
-    _is_reasoning_model,
     build_provider,
     classify_failure,
     describe,
@@ -712,13 +712,12 @@ class JudgementNarrator:
         D11-28：推理模型的思考过程会吃掉大部分预算，3000 往往连 thinking 都不够。
         推理型自动 ×2.5（下限 8000），普通模型保持原有下限 3000。
         """
-        base = max(MIN_OUTPUT_TOKENS,
-                   int(getattr(self.cfg, "llm_max_output_tokens",
-                               settings.llm_max_output_tokens)))
-        mode = str(getattr(self.cfg, "llm_reasoning_mode", "auto") or "auto").lower()
-        model = str(getattr(self.provider, "model", "") or "")
-        reasoning = (mode == "on") or (mode == "auto" and _is_reasoning_model(model))
-        return max(base, 8000) if reasoning else base
+        return resolve_output_budget(
+            self.cfg,
+            model=str(getattr(self.provider, "model", "") or ""),
+            minimum=MIN_OUTPUT_TOKENS,
+            reasoning_minimum=8000,
+        )
 
     @staticmethod
     def _degrade(meta: dict) -> dict:

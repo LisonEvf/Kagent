@@ -25,6 +25,7 @@ from datetime import datetime
 from math import isfinite
 
 from kagent.config import settings
+from kagent.llm.budget import resolve_output_budget
 from kagent.live.narrator import (
     PROMPT_VERSION,
     build_allowed_numbers,
@@ -383,10 +384,12 @@ class PhaseAnalyst:
             '"evidence":["string"],"falsify":"string"}'
         )
         try:
+            budget = resolve_output_budget(
+                model=str(getattr(self.provider, "model", "") or ""), minimum=400)
             res = self.provider.complete(
                 [{"role": "system", "content": "你是交易复盘系统的阶段分析模块。只输出 JSON。"},
                  {"role": "user", "content": prompt}],
-                temperature=0.2, max_tokens=400, json_mode=True,
+                temperature=0.2, max_tokens=budget, json_mode=True,
             )
         except ProviderError:
             return None

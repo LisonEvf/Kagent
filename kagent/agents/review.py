@@ -25,6 +25,12 @@ from kagent.rules.engine import RuleEngine
 # Area 3：结构判定校准器（持久化到 data/calibration.json）
 _calibrators = CalibrationStore(settings.calibration_store_path)
 
+# P_REVIEW_01 允许引用的输入字段白名单（validate 与结果兜底共用，避免两处漂移）
+REVIEW_INPUT_FIELDS = (
+    "limit_up", "limit_down", "fail_limit", "advance_count",
+    "decline_count", "large_small_diff", "limit_up_ratio",
+)
+
 
 class ReviewAgent:
     """盘后复盘：结构判定 + 可证伪假设卡。"""
@@ -158,8 +164,7 @@ class ReviewAgent:
             prompt_id="P_REVIEW_01",
             prompt_version=prompt.version,
             context=context,
-            allowed_inputs=["limit_up", "limit_down", "fail_limit", "advance_count",
-                            "decline_count", "large_small_diff", "limit_up_ratio"],
+            allowed_inputs=list(REVIEW_INPUT_FIELDS),
             expected_structure=structure_type,  # Area 6：LLM 输出结构类型冲突时一致性降级
         )
         parsed = rec.parsed_output
@@ -167,6 +172,19 @@ class ReviewAgent:
         reasoning_chain = (parsed.get("reasoning_chain") if isinstance(parsed, dict) else []) or []
         if not guess or not self._is_falsifiable(guess):
             guess = self._fallback_guess(structure_type, snapshot)
+        # reasoning_chain 的 input_field 必须在本次 allowed_inputs 白名单内。
+        # LLMClient 的校验是主防线；这里再兜一次，防止模型输出游离字段后
+        # 进入 to_envelope 的契约层（类型: list[ReasoningChainStep]）。
+        allowed_fields = set(REVIEW_INPUT_FIELDS)
+        reasoning_chain = [
+            {**s, "step": i}
+            for i, s in enumerate(
+                (s for s in reasoning_chain
+                 if isinstance(s, dict)
+                 and str(s.get("input_field") or "") in allowed_fields),
+                1,
+            )
+        ]
         if not reasoning_chain:
             # 规则模板降级：构造一条最小推理链
             reasoning_chain = [{

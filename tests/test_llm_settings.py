@@ -43,6 +43,18 @@ def test_merge_rejects_bad_url_and_ranges():
         settings_store.merge_payload({"provider": "nope"})
 
 
+def test_merge_allows_default_and_high_max_tokens():
+    from kagent.config import settings
+
+    default = settings.llm_max_output_tokens
+    merged = settings_store.merge_payload({"provider": "offline", "max_tokens": default})
+    assert merged["llm_max_output_tokens"] == default
+    assert settings_store.merge_payload(
+        {"provider": "offline", "max_tokens": 65536})["llm_max_output_tokens"] == 65536
+    with pytest.raises(ValueError, match="max_tokens"):
+        settings_store.merge_payload({"provider": "offline", "max_tokens": 65537})
+
+
 def test_apply_persists_and_masks_key(temp_settings):
     merged = settings_store.apply_payload({
         "provider": "openai", "base_url": "https://api.deepseek.com/v1",
@@ -183,6 +195,46 @@ def test_api_llm_test_ok_and_error(client, monkeypatch):
 def test_api_llm_test_offline(client):
     body = client.post("/api/v2/llm/test", json={"provider": "offline"}).json()
     assert body["ok"] is False and "offline" in body["error"]
+
+
+def test_api_llm_test_reports_empty_output(client, monkeypatch):
+    from kagent.llm import providers
+
+    class Empty:
+        name = "openai"
+        model = "m"
+
+        def complete(self, *a, **kw):
+            return ProviderResult(text="", model="m", provider="openai",
+                                  latency_ms=5, finish_reason="length")
+
+    monkeypatch.setattr(providers, "build_provider", lambda cfg=None: Empty())
+    body = client.post("/api/v2/llm/test", json={
+        "provider": "openai", "base_url": "https://x/v1", "api_key": "k", "model": "m",
+    }).json()
+    assert body["ok"] is False
+    assert body["failure"] == "TRUNCATED"
+
+
+def test_llm_runtime_reset_reloads_all_singletons(monkeypatch):
+    import kagent.live.api  # noqa: F401 - 先完成 api 的循环导入
+    from kagent.live import api_llm, narrator, rotation, stock_analyst
+
+    called: dict = {}
+    monkeypatch.setattr(narrator, "reset_narrator",
+                        lambda: called.setdefault("narrator", True))
+    monkeypatch.setattr(api_llm, "get_analyst", lambda: None)
+
+    class Stock:
+        def reload_provider(self):
+            called["stock"] = True
+
+    monkeypatch.setattr(stock_analyst, "get_analyst", lambda: Stock())
+    rotation._analyst = object()
+    api_llm._reset_llm_runtime()
+    assert called.get("narrator") is True
+    assert called.get("stock") is True
+    assert rotation._analyst is None
 
 
 def test_api_regenerate_clears_cache(client):

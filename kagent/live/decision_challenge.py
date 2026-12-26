@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from kagent.paths import data_root
+from kagent.llm.budget import resolve_output_budget
 
 DEFAULT_PATH = data_root() / "memory" / "decision_challenges.jsonl"
 PROMPT_ID = "P_CHALLENGE_01"
@@ -180,11 +181,13 @@ def generate(snap: dict, cards: list[dict], *, provider=None) -> dict:
         "prompt_version": PROMPT_VERSION, "reason": "",
     }
     try:
+        from kagent.llm import settings_store
+
+        cfg = settings_store.effective()
         if provider is None:
-            from kagent.llm import settings_store
             from kagent.llm.providers import build_provider
 
-            provider = build_provider(settings_store.effective())
+            provider = build_provider(cfg)
         meta["provider"] = str(getattr(provider, "name", "") or "")
         meta["model"] = str(getattr(provider, "model", "") or "")
         if meta["provider"] == "offline":
@@ -206,7 +209,9 @@ def generate(snap: dict, cards: list[dict], *, provider=None) -> dict:
                 facts="\n".join(facts),
                 cards=json.dumps(slim_cards, ensure_ascii=False))},
         ]
-        res = provider.complete(messages, temperature=0.2, max_tokens=1200,
+        budget = resolve_output_budget(
+            cfg, model=str(getattr(provider, "model", "") or ""), minimum=1200)
+        res = provider.complete(messages, temperature=0.2, max_tokens=budget,
                                 json_mode=True)
         text = str(getattr(res, "text", "") or "")
         raw = _salvage_json(text)

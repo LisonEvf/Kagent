@@ -156,7 +156,9 @@ def merge_payload(payload: dict, require_model: bool = True) -> dict:
         # 默认 llm_request_timeout_s 已是 300（慢推理模型要 1~3 分钟）；旧的
         # 120 上限会让「打开设置直接保存」都报 timeout_s 需在 3~120 之间。
         "llm_request_timeout_s": num("timeout_s", "llm_request_timeout_s", 3, 600),
-        "llm_max_output_tokens": num("max_tokens", "llm_max_output_tokens", 128, 4096, int),
+        # 与 config.py 的默认值 16000、前端输入上限保持一致：推理模型需要
+        # 8000+ 的预算（见 narrator 的提示），旧的 4096 上限让 UI 根本存不进去。
+        "llm_max_output_tokens": num("max_tokens", "llm_max_output_tokens", 128, 65536, int),
         "llm_temperature": num("temperature", "llm_temperature", 0.0, 1.0),
         "llm_gateway_url": gateway_url or (eff.llm_gateway_url or ""),
         "llm_gateway_auth_token": (

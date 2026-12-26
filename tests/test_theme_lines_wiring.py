@@ -119,6 +119,32 @@ def test_name_falls_back_without_llm():
         assert ln["name"]
 
 
+def test_name_line_uses_runtime_output_budget(monkeypatch):
+    from types import SimpleNamespace
+
+    from kagent.llm import settings_store
+
+    class Provider:
+        name = "fake"
+        model = "fake-model"
+
+        def __init__(self):
+            self.kwargs: dict = {}
+
+        def complete(self, *args, **kwargs):
+            self.kwargs = kwargs
+            return SimpleNamespace(text="芯片")
+
+    monkeypatch.setattr(settings_store, "effective", lambda: SimpleNamespace(
+        llm_max_output_tokens=4321, llm_reasoning_mode="off", llm_model="fake-model"))
+    provider = Provider()
+    theme_lines_source.clear_cache()
+    name, by = theme_lines_source.name_line(["中芯国际", "寒武纪", "海光信息"],
+                                            provider=provider)
+    assert (name, by) == ("芯片", "llm")
+    assert provider.kwargs["max_tokens"] == 4321
+
+
 def test_cache_avoids_recompute():
     seq = _co_moving(8, 1.0)
     closes = {f"60{i:04d}": seq for i in range(8)}

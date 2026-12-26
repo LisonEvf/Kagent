@@ -24,7 +24,7 @@ interface Form {
 
 const EMPTY: Form = {
   preset: 'offline', provider: 'offline', base_url: '', api_key: '', model: '',
-  gateway_url: '', gateway_token: '', temperature: 0.2, timeout_s: 20, max_tokens: 900,
+  gateway_url: '', gateway_token: '', temperature: 0.2, timeout_s: 300, max_tokens: 16000,
   clearKey: false,
 }
 
@@ -290,12 +290,12 @@ export function LlmSettings() {
                   </label>
                   <label className="fld">
                     <span>超时（秒）</span>
-                    <input className="inp" type="number" min={3} max={120} value={form.timeout_s}
+                    <input className="inp" type="number" min={3} max={600} value={form.timeout_s}
                       onChange={(e) => setForm({ ...form, timeout_s: Number(e.target.value) })} />
                   </label>
                   <label className="fld">
                     <span>输出上限 tokens</span>
-                    <input className="inp" type="number" min={128} max={4096} step={64} value={form.max_tokens}
+                    <input className="inp" type="number" min={128} max={65536} step={64} value={form.max_tokens}
                       onChange={(e) => setForm({ ...form, max_tokens: Number(e.target.value) })} />
                   </label>
                 </div>

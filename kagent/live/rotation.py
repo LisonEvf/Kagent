@@ -31,6 +31,7 @@ from typing import Any
 
 from kagent.config import settings
 from kagent.llm import settings_store
+from kagent.llm.budget import resolve_output_budget
 from kagent.llm.providers import LLMProvider, ProviderError, build_provider
 from kagent.llm.validation import check_forbidden_words
 
@@ -230,6 +231,8 @@ class RotationAnalyst:
             history = mirror_prompt_text()
         except Exception:  # noqa: BLE001 - 记忆缺失不影响分析
             history = "（历史不可用）"
+        budget = resolve_output_budget(
+            self.cfg, model=str(getattr(self.provider, "model", "") or ""), minimum=800)
         prompt = USER_TEMPLATE.format(
             facts="\n".join(f"- {f}" for f in facts),
             verdicts=json.dumps(verdicts, ensure_ascii=False, indent=1),
@@ -248,7 +251,7 @@ class RotationAnalyst:
                 [{"role": "system", "content": SYSTEM_PROMPT},
                  {"role": "user", "content": prompt}],
                 temperature=getattr(self.cfg, "llm_temperature", 0.2),
-                max_tokens=int(getattr(self.cfg, "llm_max_output_tokens", 800)),
+                max_tokens=budget,
                 json_mode=True,
             )
         except ProviderError as exc:
@@ -265,7 +268,7 @@ class RotationAnalyst:
                     [{"role": "system", "content": SYSTEM_PROMPT},
                      {"role": "user", "content": prompt}],
                     temperature=getattr(self.cfg, "llm_temperature", 0.2),
-                    max_tokens=int(getattr(self.cfg, "llm_max_output_tokens", 800)),
+                    max_tokens=budget,
                     json_mode=True,
                 )
             except ProviderError as exc:
@@ -354,3 +357,9 @@ def get_rotation_analyst() -> RotationAnalyst:
     if _analyst is None:
         _analyst = RotationAnalyst()
     return _analyst
+
+
+def reset_rotation_analyst() -> None:
+    """LLM 配置热切换后丢弃旧单例（含旧 provider 与预算快照）。"""
+    global _analyst
+    _analyst = None

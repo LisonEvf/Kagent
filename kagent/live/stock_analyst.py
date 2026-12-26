@@ -1176,17 +1176,19 @@ class StockAnalyst:
     def _output_budget(self) -> int:
         """单次分析的输出 token 预算。
 
-        优先级：``stock_analysis.max_tokens`` 阈值覆盖 > 全局 ``llm_max_output_tokens``。
+        优先级：``stock_analysis.max_tokens`` 阈值覆盖 > 运行时
+        ``settings_store.effective().llm_max_output_tokens``（含 UI 覆盖）。
         之前写死 900 —— 而全局配置是 4000，等于让单票分析拿最紧的预算：
         推理模型把思考写满 900 后 content 为空，表现为"模型返回空内容"，
-        用户却以为是模型不行。现在跟随全局，需要单独收紧时再配置阈值键。
+        用户却以为是模型不行。现在跟随运行时全局，需要单独收紧时再配置阈值键。
         """
-        from kagent.config import settings
+        from kagent.llm import settings_store
+        from kagent.llm.budget import resolve_output_budget
 
         override = threshold_config("stock_analysis.max_tokens", None)
-        if override is not None:
-            return int(override)
-        return int(getattr(settings, "llm_max_output_tokens", 4000) or 4000)
+        eff = settings_store.effective()
+        model = str(getattr(self._provider or {}, "model", "") or getattr(eff, "llm_model", ""))
+        return resolve_output_budget(eff, model=model, override=override)
 
     @staticmethod
     def _effective_timeout() -> float:
