@@ -23,7 +23,7 @@
 
 **Kagent 不等你开口。** 每个交易日，它沿着交易时钟自己走完一圈：
 
-`盘前归因 → 集合竞价 → 等开盘 → 开盘 30 分钟 → 上午盘中 → 午间休市 → 午后重开 → 下午盘中 → 尾盘 → 收盘竞价 → 收盘复盘 → 三档预案`
+`盘前归因 → 竞价验证 → 等开盘 → 开盘 30 分钟 → 盘中监控 → 午间休市 → 午后重开 → 尾盘 → 收盘竞价 → 收盘复盘 → 三档预案`
 
 | | 对话式 Agent | Kagent |
 |---|---|---|
@@ -32,11 +32,11 @@
 | **昨天说过的话** | 留在聊天记录里 | **次日按验证点对账** |
 | **你不看它时** | 什么都不做 | **照常计算，把当天的账记完** |
 
-它把「可靠」放在「会聊」前面：**规则引擎负责结构判断、风控和仓位；顶层判断卡的 LLM 只改写措辞**。单票分析里的 LLM 结论明确标为“研究观点（非规则）”：`buy/加仓` 会被硬降级为 `watch`，自报仓位会被清空；开仓只能由规则链 `regime → gating → playbook → entry_gate` 产生，旧 `RiskAgent` 不在当前实时主链。不接模型也能用——自动退回规则模板，工作台照常运行。
+它把「可靠」放在「会聊」前面：**规则引擎与策略链负责结构读数、风控和仓位；页面主读 `market_read` 四维，不造综合分；顶层判断卡的 LLM 只改写措辞**。单票分析里的 LLM 结论明确标为“研究观点（非规则）”：`buy/加仓` 会被硬降级为 `watch`，自报仓位会被清空；开仓只能由规则链 `regime → gating → playbook → entry_gate` 产生，旧 `RiskAgent` 不在当前实时主链。不接模型也能用——自动退回规则模板，工作台照常运行。
 
-**验证口径（本版）**：日终把最终判断卡冻结到 `data/memory/predictions.jsonl`，每张卡带原 checks/阈值/到期日；**次一交易日到期后**才按冻结表达式验证。每个检查时点后的首次刷新会把当时的快照冻结到 `data/memory/prediction_snapshots.jsonl`（宽限 10 分钟），求值只读这份时点快照、只用检查时点本身，晚些打开软件不能拿晚到的行情冒充当时盘面；检查时点没捕获到快照的，当日 15:05 记 `expired` 而不是补考。内容变化的同 ID nowcast 不再继承验证状态，旧 `verdict_log` 只留作迁移审计（只读，不再写新 seal）。预测账本至少 60 条有效已决预测才开始给出调权建议，且仍需人工确认；n<30 只显示计数，不显示“命中率/已提升”；`expired` 单独计数。
+**验证口径（本版）**：日终把最终判断卡冻结到 `data/memory/predictions.jsonl`，每张卡带原 checks/阈值/到期日；**次一交易日到期后**才按冻结表达式验证。每个检查时点后的首次刷新会把当时的快照冻结到 `data/memory/prediction_snapshots.jsonl`（宽限 10 分钟），求值只读这份时点快照、只用检查时点本身，晚些打开软件不能拿晚到的行情冒充当时盘面；检查时点没捕获到快照的，当日 15:05 记 `expired` 而不是补考。内容变化的同 ID nowcast 不再继承验证状态；新预测账本启用后，旧 `verdict_log` 只留作迁移审计（写入口返回 410，不再写新 seal）。预测账本至少 60 条有效已决预测才开始给出调权建议，且仍需人工确认；n<30 只显示计数，不显示“命中率/已提升”；`expired` 单独计数。
 
-**运行边界**：live 主链是 `kagent.live.*` 的规则函数与 `decision_audit`/`prediction_ledger`；`kagent.agents.*` 是旧 LangGraph 编排路径，不属于当前 bootstrap/action/pulse，不得把它的类名当作独立的实时 Agent。旧模板讨论 `discussion.py` 已删除；bootstrap 里的 `discussion: []` 只是给旧客户端的空字段兼容。
+**运行边界**：live 主链是 `kagent.live.*` 的规则函数与 `decision_audit`/`prediction_ledger`；`kagent.agents` 的旧 orchestrator 不属于当前 bootstrap/action/pulse，但 `iv_scan` job 仍走它的 LangGraph StateGraph，顾问 API 与徽章校验也仍有引用，不能把整个包当作死代码。旧模板讨论 `discussion.py` 已删除；bootstrap 里的 `discussion: []` 只是给旧客户端的空字段兼容。
 
 ## 它能做什么
 
@@ -83,10 +83,11 @@ Python 后端进程；后端再拉起 vendor 的 `opentdxd` C++ 服务，只开 
 TDX Socket 兼容口。详见 [`docs/DESKTOP.md`](docs/DESKTOP.md) 与
 [`docs/DATA_LAYER.md`](docs/DATA_LAYER.md)。
 
-Windows 桌面有两个版本，功能与界面一致。`main` 分支默认 **local**，`cloud` 分支默认
-**cloud**（均可用 `--edition` 覆盖）：
+Windows 桌面有两个版本，功能与界面一致。源码态默认 **local**；要用 **cloud** 可启动时加
+`--edition cloud`，或构建时执行 `.\scripts\build_win.ps1 -Edition cloud`（打包目录名 /
+`edition.txt` 会使其默认 cloud，仍可用 `--edition` 覆盖）：
 
-- **本地桌面版（local）**：双击即用，不连接远端。在「更多 → 模型接入」里自行填写
+- **本地桌面版（local）**：双击即用，不依赖 Kagent 远端后端。在「更多 → 模型接入」里自行填写
   OpenAI 兼容接口；历史行情由精简后的 `kagent.data.catalog` 直接读 canonical 数据库，
   实时行情走本机 `opentdxd` C++ 服务（多上游调度/失败切换；只开回环 Socket，
   `--no-http` 关掉 HTTP/SSE）；Python 侧只发方法级 JSON-RPC 与做薄结果适配，
@@ -103,13 +104,13 @@ Windows 桌面有两个版本，功能与界面一致。`main` 分支默认 **lo
 ## 边界
 
 - **不接券商、不替你下单。** 它给判断、预案、提醒与风险否决；最后按不按、买多少，由你决定。
-- **分配建议默认开启，但不是自动下单。** `KAGENT_ALLOC_AUTOMATION` / `KAGENT_REGIME_TRUSTED` / `KAGENT_SETUP_ALLOC_ENABLED` 默认是 `1`（D16-19）；任一设为 `0` 可回到纯研究观察态。所有分配仍须经过 regime、判断门控、playbook 与建仓确认，且只进入纸面账户。
+- **分配建议默认开启，但不是自动下单。** `KAGENT_ALLOC_AUTOMATION` / `KAGENT_REGIME_TRUSTED` / `KAGENT_SETUP_ALLOC_ENABLED` 默认是 `1`（D16-19）。`KAGENT_ALLOC_AUTOMATION=0` 或 `KAGENT_REGIME_TRUSTED=0` 会回到纯研究观察态；`KAGENT_SETUP_ALLOC_ENABLED=0` 只关闭入场模板候选进入 plans/allocations，不关闭龙头计划。所有分配仍须经过 regime、判断门控、playbook 与建仓确认，且只进入纸面账户。
 - **不是稳赚系统。** 规则回测的净期望目前为负，这套规则还没有被证明能赚钱。
 - **没有离线推送。** 提醒只在页面里出现；但关闭窗口会**最小化到托盘而不是退出**，盘中 pulse 与收盘冻结/核验继续运行；打包版可在托盘菜单勾选“开机自启（最小化到托盘）”。进程完全退出后不会计算，也不会补发推送。
 - **置信度不是概率。** 它只是规则公式分；目前的可验证样本还很少，不足以谈胜率。
 - **纸面账户会持久化到本地 workspace。** 状态写入 `data/memory/paper_account.json`（可用
   `KAGENT_PAPER_STATE` 覆盖）；文件损坏会被隔离并在纸面账户页提示，不会静默归零。
-- **数据不全会直说。** 宁可显示不可用，也不用过期数据硬撑。
+- **数据不全会直说。** 缺数据时标记不可用；只有磁盘降级缓存可用时会明确标注 `stale / degraded`，不冒充实时数据。
 
 ## 继续读
 
@@ -126,7 +127,7 @@ Windows 桌面有两个版本，功能与界面一致。`main` 分支默认 **lo
 >
 > **本项目仅供学习与研究用途。**
 >
-> - **不接任何券商下单 API**，只输出 `TradeIntent` 供人工确认后自行执行
+> - **不接任何券商下单 API**，只输出规则计划、仓位建议与纸面成交供人工确认；不产生真实委托
 > - 不构成任何投资建议
 > - 历史回测表现不代表未来收益，市场有风险，决策需独立判断
 > - 文中数据均为开发期实测记录，用于说明工程方法，**不构成收益承诺**
