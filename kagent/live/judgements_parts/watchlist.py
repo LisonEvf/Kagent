@@ -244,7 +244,6 @@ def build_verification(snap: dict, cards: list[dict]) -> dict:
     nxt = next_trading_day()
     j1 = cards[0] if cards else {}
     j2 = cards[1] if len(cards) > 1 else {}
-    hot = "、".join((snap.get("hot_concepts") or [{}])[0].get("name", "").split("、"))
     concept = (snap.get("hot_concepts") or [{"name": "科技"}])[0]["name"]
     lead = _leader_of(snap).get("name") or "情绪龙头（未确认）"
     return {

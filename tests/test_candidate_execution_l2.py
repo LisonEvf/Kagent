@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from kagent.live import api as live_api
-from kagent.strategy import gating, regime
+from kagent.strategy import regime
 
 
 def _setup(code: str, name: str, *, score: float = 80.0,

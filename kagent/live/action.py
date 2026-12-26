@@ -79,9 +79,6 @@ def _window_states(phase: str) -> list[str]:
 def build_windows(snap: dict, cards: list[dict]) -> list[dict]:
     b = snap["breadth"]
     liq = snap["liquidity"]
-    idx = {x["code"]: x for x in snap.get("indexes", [])}
-    kc = idx.get("000688", {})
-    cyb = idx.get("399006", {})
     spread = snap["size_bias"]["spread"]
     hot = snap.get("hot_concepts") or [{"name": "主线", "limit_ups": 0}]
     from kagent.live import roles as role_rules
@@ -223,7 +220,6 @@ def build_plan(leader: dict, stock: dict, cards: list[dict]) -> dict:
     close = q["close"] or (closes[-1] if closes else 0.0)
     atr = _atr(bars) or close * 0.03
     ma5, ma20 = _ma(closes, 5), _ma(closes, 20)
-    prev_high5 = max(highs[-6:-1]) if len(highs) >= 6 else close
     prev_low5 = min(lows[-6:-1]) if len(lows) >= 6 else close * 0.95
 
     # D7-16：分板阈值——溢价被吃线 / 止损幅度封顶（主板 8%、创业·科创 12%、北交 15%）

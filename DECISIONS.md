@@ -2930,3 +2930,65 @@ python 直连去掉**。
   `tests/test_structured_transport.py` 与 `tests/test_opentdxd.py -m live`
   通过；全量回归 **2,678 passed / 1 skipped / 13 deselected，18:23**，exit 0
   （`var/full_pytest_no_opentdx2.log`）。
+
+## D16-24 清理多余代码、脚本、文档、截图（2026-12-26 下午）
+
+用户要求「清理多余代码、脚本、文档、截图」。原则：只删无入口 / 已落地 / 已被新链路取代
+的内容；运行时必需数据与 README 用图不动；过程决策留在本文件。
+
+- **死代码**：删除 `kagent/live/discussion.py`（旧模板讨论，无生产 importer；
+  `tests/test_live_v2.py` 两条同步删，api 里 `discussion: []` 兼容字段保留）。
+  删除 16 个全仓零引用 helper（`_public_snap` `_round4` `is_limit_price_settings`
+  `_round_price` `reset_rotation_analyst` `_snapshot_note` `_fmt_num` `_hm`
+  `_load_for_write` `_resolve_bar_index_deprecated` `_ret_from_entry` `_repo_root`
+  `coverage_to_json` `_norm_code` `_exclude_byte` `_PoolLike`）。清掉 kagent 内
+  F401/F841（未用局部变量删整句而不是留空表达式），
+  `ruff check kagent --select F401,F811,F821,F841` → 0 error。
+- **修清理残留 bug**：
+  - `/api/v2/trade-types` 的 `regime_factors` 从已不存在的 `kagent.strategy` 改回
+    `kagent.live`（此前 `except` 吞掉 ImportError，`light={}`，streak/persist 恒空、
+    LIMIT_UP 恒不成立）；
+  - `kagent.spec` 删 3 个已删除的 tdxview hiddenimports（`tdxview_bridge` /
+    `tdxview.data_service` / `tdxview.warehouse_schema`）；
+  - `start.ps1` 依赖探测 `opentdx` → `duckdb`（否则干净环境永远探测失败）；
+  - `scripts/build_win.ps1` 打包冒烟从 `_internal/opentdx*` 改为校验
+    `_internal\vendor\opentdx\bin\tdx_server.exe`；
+  - `tests/test_iv_infer.py` 去掉注入仓库外 `../../opentdx/scanner` 的 sys.path；
+  - `scripts/calibrate_iv_rules.py` 补 `SEMANTIC_SIGN` 导入（原 F821）。
+- **脚本**：删除 17 个一次性 / 已落地 / 坏脚本：`a2_invalidate` `g5_cache` `h1_auc`
+  `i1_hist` `shot_ui` `docs_metrics` `verify.ps1` `mock_llm_server` `ornith_ask`
+  `pilot_intraday_loop` `check_regime_parity` `eval_volstructure` `feedback_cleanup`
+  `rebuild_calibration` `rebuild_review_actuals` `calibrate_regime`
+  `backfill_dataset_names`；删除 `tools/backfill_iv.py`、`tools/simulate_shadow.py`。
+  `test_gate.py` 去掉 docs_metrics 步骤并重编号 1/7..7/7；`scripts/README.md` 按现存
+  脚本重写。保留 `iv_evidence_value.py`（`calibrate_iv_rules.py` 依赖它）。
+- **文档**：删 `docs/DATA_FLOW.md`、`docs/MARKET_DATA_PATH.md`、
+  `docs/architecture/*.png`（均已被 DATA_LAYER 取代 / 图仍画旧 opentdx）；
+  `ARCHITECTURE_MAP.md` 重写为清理后的目录/运行链；同步
+  `INDEX` `README` `PRODUCT` `CLOUD` `DATA_SOURCE_CAPABILITIES`
+  `FORWARD_EVALUATION` `frontend/README` `TESTING` `DATA_LAYER`。
+  保留 `docs/ui-shots/`（README 用图）、`docs/spec/`（历史计划存档，`plan_refs` 与
+  `test_plan_refs` 守卫）、`docs/contracts/`、`CAUSAL_LINKS`/`STRATEGY_LIBRARY`。
+- **前端**：删 7 个无引用 / 已失效脚本（`cdp-shots` `check-1366`
+  `check-desktop-window` `gen_ui_proposal` `proto-shot` `smoke` `ui-audit`），
+  `package.json` 去掉 `check:desktop`，`TopBar.tsx` 注释同步。保留 npm test /
+  typecheck / 构建 / readme-shots / ui-hierarchy / ui-review / frontend-smoke-*。
+- **截图 / 临时产物（未入库）**：删 `var/` 下评审截图（clarity-phase-*.png、
+  clarity-ui-initial.png、ui_decision_audit_wide.png、agent_review_*_png、
+  time_segments_review_png、3 份 review md）、`var/` 临时库/探针/日志、
+  `frontend/var/` 3 张 png、`__pycache__`、`.pytest_cache`、`.ruff_cache`、`build/`、
+  `vendor/opentdx/bin/obj`，合计约 207MB。保留 `var/iv`、`var/iv_snapshot`、
+  `var/minute_review`、`var/forward_baseline_eval.json` 与 data 全部运行数据。
+  **未动**（需用户确认）：`dist/`（约 17GB，12-25 旧包 + 与 Kagent-local 同哈希的
+  backend 中间副本）、`var/warehouse_backup_20261225_pre_etf`（4.6GB，无文档说明
+  可删）、`data/cache`（运行中 opentdxd 在用）、`frontend/node_modules`（dev 进程在用）、
+  `.dsh`、`docs/spec` 历史存档。
+- **验证**：默认后端全量 2674 passed / 2 failed / 1 skipped / 13 deselected；
+  2 条失败是 apply_patch 剥掉 `start.ps1` 的 UTF-8 BOM（`test_bootstrap`），
+  补回 BOM+CRLF 后 `tests/test_bootstrap.py tests/test_console_encoding.py`
+  13 passed → 2676 passed。随后清 F841 又跑了相关目标回归 **450 passed /
+  1 deselected**（action / entry_gate / fills / iv_evidence / self_context /
+  watchlist / live_v2 / history_memory / iv_infer 等）。当前收集 **2690**
+  （2677 selected）。前端 `npm test` **58/58**、`npm run typecheck` 通过；
+  `gen_types --check`、`strategy_library --check`、`causal_links`、
+  `plan_refs --check` 均通过。

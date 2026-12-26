@@ -24,7 +24,7 @@ Kagent 把行情、规则判定、LLM 判断、证据、讨论与验证结果放
 
 ## Capabilities and Constraints
 
-- 真实数据来自 opentdx 链路；后端不可用时明确报错并提供重试，不注入演示数据。
+- 真实数据来自本机 `opentdxd` 链路（`SemanticClient` 方法级 RPC）与 canonical 历史库；后端不可用时明确报错并提供重试，不注入演示数据。
 - 规则结构由 `classify_structure` 判定，必须与 LLM 判断卡区分展示，不能把 LLM 观点写成规则结论。
 - 资金流只作为交叉验证，不进入触发条件；徽章只由验证 Agent 写入；挂起判断置信度上限为 0.90。
 - 不接券商下单 API；UI 唯一的写操作是人工二次确认留痕，不产生交易指令。

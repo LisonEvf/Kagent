@@ -229,7 +229,6 @@ def summarize_hits(code: str, hits: list[dict]) -> IvEvidence:
         best = max(items, key=lambda x: abs(x["_contrib"]))
         per_iv.append(best)
 
-    contribs = [x["_contrib"] for x in per_iv]
     # 同向刷分保护：只取绝对值最大的 MAX_CONTRIB 条
     per_iv.sort(key=lambda x: abs(x["_contrib"]), reverse=True)
     kept = per_iv[:MAX_CONTRIB]

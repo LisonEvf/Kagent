@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import time
 from concurrent.futures import ThreadPoolExecutor
-from types import SimpleNamespace
 
 
 def test_action_singleflight_and_cache_timestamp_after_build(monkeypatch):

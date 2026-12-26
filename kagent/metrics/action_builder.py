@@ -97,8 +97,6 @@ def _build_auction_items(verdict: dict | None) -> list[ActionItem]:
         return []
     items = []
     result = verdict.get("result", "")
-    stage = verdict.get("stage", "auction")
-
     if result == "confirmed":
         items.append(ActionItem(
             priority="DO", category="开仓", target="观察池标的",
@@ -159,11 +157,9 @@ def _build_intraday_items(events: list | None) -> list[ActionItem]:
         if isinstance(evt, dict):
             conclusion = evt.get("conclusion", "")
             code = evt.get("code", "全市场")
-            evidence = evt.get("evidence", [])
         else:
             conclusion = getattr(evt, "conclusion", "")
             code = getattr(evt, "code", "全市场") or "全市场"
-            evidence = getattr(evt, "evidence", [])
 
         if conclusion in ("bull_trap",):
             items.append(ActionItem(

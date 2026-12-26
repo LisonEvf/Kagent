@@ -51,7 +51,7 @@ def _next_ret(ds, code: str, date: str) -> float | None:
 
 def analyze(days: list[str]) -> dict:
     from kagent.ivchannel import store
-    from kagent.live.iv_evidence import DECISION_RULES, _LEVEL_W, _RULE_SIGN, admitted
+    from kagent.live.iv_evidence import DECISION_RULES, SEMANTIC_SIGN, _LEVEL_W, _RULE_SIGN, admitted
     from kagent.strategy import history_dataset
 
     ds = history_dataset.load()

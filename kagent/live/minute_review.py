@@ -99,11 +99,6 @@ def _f(v: Any) -> float | None:
     return x if math.isfinite(x) else None
 
 
-def _round_price(x: float) -> float:
-    """交易所的涨跌停价是四舍五入（half-up），不是 Python 的银行家舍入。"""
-    return float(Decimal(str(x)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
-
-
 def _limit_prices(pre_close: float | None, limit_pct: float | None) -> tuple[float | None, float | None]:
     if pre_close is None or pre_close <= 0 or limit_pct is None or limit_pct <= 0:
         return None, None

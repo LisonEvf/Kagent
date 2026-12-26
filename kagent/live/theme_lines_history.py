@@ -19,7 +19,6 @@ KEEP_DAYS = 120
 def _prune() -> None:
     """保留最近 KEEP_DAYS 个交易日，其余删除。"""
     try:
-        keep = dates()[:KEEP_DAYS]
         for d in dates()[KEEP_DAYS:]:
             (_DIR / f"{d}.json").unlink(missing_ok=True)
     except Exception as exc:  # noqa: BLE001 - 清理失败不影响主流程

@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     构建 Kagent Electron 桌面应用（无边框窗口，one-folder）的 local 或 cloud 版。
@@ -225,17 +225,10 @@ if (Test-Path $packagedBackendExe) { Write-Ok 'Python 后端已随包（resource
 else { throw 'Python 后端未进包，Electron 启动会弹错误' }
 
 $internal = Join-Path $packagedBackend '_internal'
-$opentdxDir = Join-Path $internal 'opentdx'
-if (Test-Path $opentdxDir) {
-    $n = (Get-ChildItem $opentdxDir -Recurse -File).Count
-    Write-Ok "opentdx 已随包（$n 个文件）"
-} else { throw 'opentdx 未进包，取数会全部失败' }
-
-$opentdxProtocolDir = Join-Path $internal 'opentdx_protocol'
-if (Test-Path $opentdxProtocolDir) {
-    $n = (Get-ChildItem $opentdxProtocolDir -Recurse -File).Count
-    Write-Ok "opentdx_protocol 已随包（$n 个文件）"
-} else { throw 'opentdx_protocol 未进包，实时行情解析会失败（检查 kagent.spec 的 collect_all）' }
+$opentdxdExe = Join-Path $internal 'vendor\opentdx\bin\tdx_server.exe'
+if (Test-Path $opentdxdExe) {
+    Write-Ok 'opentdxd (tdx_server.exe) 已随包（vendor\opentdx\bin）'
+} else { throw 'opentdxd 未进包，实时行情会全部失败（检查 kagent.spec 的 vendor/opentdx/bin 收集）' }
 
 foreach ($dep in @('numpy', 'pandas', 'pyarrow')) {
     $depPath = Join-Path $internal $dep

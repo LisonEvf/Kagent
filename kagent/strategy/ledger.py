@@ -583,10 +583,6 @@ def resolve_plan(row: dict, bars_list: list[dict], *, hold_days: int | None = No
     return out
 
 
-def _resolve_bar_index_deprecated() -> None:  # pragma: no cover - 说明用占位
-    """（历史说明）旧实现用 ``bars_list[i0 + n]`` 取第 n 个持有日，停牌会越界。"""
-
-
 def _trim_returns(out: "Outcome", n: int) -> None:
     """离场之后不再保留后续交易日的收益（否则会被误读成「还在持有」）。"""
     for k in list(out.returns):
@@ -671,13 +667,6 @@ def days_close(bars_list: list[dict], date: str) -> float | None:
         if b["d"] == date:
             return b["c"]
     return None
-
-
-def _ret_from_entry(bars_list: list[dict], entry: float, date: str) -> float | None:
-    close = days_close(bars_list, date)
-    if not close or not entry:
-        return None
-    return round((close / entry - 1) * 100, 3)
 
 
 def resolve_card(row: dict, bars_map: dict[str, list[dict]]) -> Outcome:

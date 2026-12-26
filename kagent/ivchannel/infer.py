@@ -476,7 +476,6 @@ def _synthesise_intent(seq: list[DaySlice], trans: dict, pos: dict, battle: dict
     #   「转折向上」= 前段空、后段多；但单看最近一天，「低位放量推进」只说明
     #   承接在增强，并没有经历「空 → 多」的完整切换（前段本来就是多）。这种情况下
     #   迁移标签的方向不能直接加持到最近的形态上，否则结论会偏两次。
-    trans_dir = trans.get("direction") or "neutral"
     cur_polarity = INTENT_POLARITY.get(group_intent, 0)
     if direction in ("bullish", "bearish") and cur_polarity:
         from_p = INTENT_POLARITY.get(trans.get("from_intent") or "", 0)

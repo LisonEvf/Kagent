@@ -28,14 +28,6 @@ def _round2(value: Any) -> float:
     return round(num, 2)
 
 
-def _round4(value: Any) -> float:
-    """Coerce ``value`` to a float rounded to 4 decimals, defaulting to 0."""
-    num = _safe_float(value)
-    if num is None:
-        return 0.0
-    return round(num, 4)
-
-
 def _safe_int(value: Any) -> int:
     """Coerce ``value`` to an int, defaulting to 0 on bad input."""
     num = _safe_float(value)

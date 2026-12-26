@@ -67,10 +67,6 @@ def _board_code(board_symbol) -> int:
     return int(symbol)
 
 
-def _exclude_byte(exclude_flags) -> int:
-    return sum(int(f.value) for f in (exclude_flags or []))
-
-
 def _normalize_code_list(code_list):
     if code_list is None:
         return []

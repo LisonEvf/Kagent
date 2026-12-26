@@ -179,7 +179,7 @@ class IvScanner:
                 # (``kagent.ivchannel.snapshot``) + 日线语境。两者同名不同物。
                 #
                 # 所以这里只记一笔 quality=degraded 的**来源说明**，不再刷警告：
-                # 回放工具（tools/simulate_shadow.py）本来就不传快照，旧实现对每个
+                # 回放调用方本来就不传快照，旧实现对每个
                 # 区间都打一条 WARNING，看起来像全链路降级，实际是误报。
                 snap_degraded = True
                 log.info(
@@ -192,7 +192,7 @@ class IvScanner:
             # 2026-12-10/11 线上落库为空，根因就是这里：实盘调度器的 job
             # 从来只传 hday + boundary，intraday 恒为 {}，于是计算层收到
             # 空矩阵 → 返回 [] → 落 0 行，而 status 依旧是 ok。
-            # 只有回放工具（tools/simulate_shadow.py）才会显式传 intraday。
+            # 只有回放/测试调用方才会显式传 intraday。
             #
             # 区分「没传」与「传了空」：前者要自己去取，后者是调用方明确表示
             # 「没有分时」（测试桩、非交易时段），如实报 no_data，不再去取数。

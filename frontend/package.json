@@ -21,7 +21,6 @@
     "test": "node --test tests/*.test.mjs",
     "smoke": "node smoke-test.mjs",
     "hierarchy": "node scripts/ui-hierarchy.mjs",
-    "check:desktop": "node scripts/check-desktop-window.mjs",
     "perf": "node perf-test.mjs",
     "perf:firstscreen": "node perf-firstscreen.mjs",
     "shots:readme": "node scripts/readme-shots.mjs ../docs/ui-shots",

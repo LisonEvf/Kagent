@@ -50,7 +50,7 @@ Kagent.exe（每台机器 / 每个 Windows 用户一份本地 workspace）
 ```
 
 **行情来源说明**：云端的 `/api/v2/*` 是独立的公共行情数据源；桌面本地 agent
-里原有的 `LiveMarketService` 仍保留（它只读公共行情、直连 opentdx，不承载任何个人
+里原有的 `LiveMarketService` 仍保留（它只读公共行情、经 `SemanticClient` 走本机 opentdxd，不承载任何个人
 状态，也仍支持离线/降级缓存）。要把本地 agent 的行情读取也统一收口到云 API，下一步
 只需把 `get_service()` 换成 HTTP market adapter —— 数据契约已经分开。
 
@@ -359,5 +359,5 @@ CPU/BIOS → SHA-256 → `KAG-XXXX-XXXX-XXXX-XXXX`；写 `%LOCALAPPDATA%/Kagent/
 ## 本地运行（开发）
 
 - 前端 + agent 本地开发仍用 `python run_backend.py 8000` + `cd frontend && npm run dev`。
-- 桌面构建：`scripts/build_win.ps1`（恢复本地完整 app 包：前端 `web/`、opentdx、agent 依赖）。
+- 桌面构建：`scripts/build_win.ps1`（恢复本地完整 app 包：前端 `web/`、`vendor/opentdx/bin` opentdxd、agent 依赖）。
 - 本机 `KAGENT_DATA_DIR` 可指向临时目录做端到端测试，不污染真实持仓。

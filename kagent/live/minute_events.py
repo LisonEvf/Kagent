@@ -289,15 +289,6 @@ def extract_stock_events(
     return out
 
 
-def is_limit_price_settings(limit_pct: float | None) -> dict[str, float]:
-    """``limit_pct``（百分数，如 10.0）→ 上下浮比例（小数）。仅供取价用。"""
-    try:
-        p = float(limit_pct) / 100.0
-    except (TypeError, ValueError):
-        return {}
-    return {"up": p, "down": p} if p > 0 else {}
-
-
 __all__ = [
     "DEFAULT_FADE_PCT",
     "EVENT_LABELS",

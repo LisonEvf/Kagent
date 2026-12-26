@@ -117,7 +117,7 @@ function Test-BackendDeps {
     $prev = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        & python -c "import fastapi, uvicorn, opentdx" *> $null
+        & python -c "import fastapi, uvicorn, duckdb" *> $null
         return ($LASTEXITCODE -eq 0)
     } finally {
         $ErrorActionPreference = $prev
@@ -141,7 +141,7 @@ if (-not (Test-BackendDeps)) {
         exit 1
     }
     if (-not (Test-BackendDeps)) {
-        Write-Fail '安装后仍无法导入 fastapi / uvicorn / opentdx'
+        Write-Fail '安装后仍无法导入 fastapi / uvicorn / duckdb'
         exit 1
     }
 }

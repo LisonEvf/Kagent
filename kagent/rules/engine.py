@@ -30,14 +30,6 @@ from kagent.contracts.base import (
 from kagent.contracts.market import MarketSnapshot
 
 
-@dataclass
-class _PoolLike:
-    """最小涨停池接口：boards(code, date) / 提供 max_boards()。"""
-
-    def max_boards(self, date: str) -> int:  # pragma: no cover - 抽象
-        raise NotImplementedError
-
-
 class RuleEngine:
     """结构类型判定引擎。阈值来自 threshold_config（语义记忆），默认值见 plan §6.1。
 

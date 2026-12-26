@@ -21,7 +21,7 @@ npm run dev:desktop
 浏览器调试仍保留：
 
 ```bash
-# 1) 后端（真实行情，仓库内 vendor 的 opentdx 0.2.4）
+# 1) 后端（真实行情，本机 vendor 的 opentdxd 守护进程）
 python run_backend.py 8000
 
 # 2) 前端
@@ -95,11 +95,12 @@ npm run dev        # http://localhost:5173（/api 代理到 127.0.0.1:8000，仅
 ## 数据流
 
 ```
-opentdx 0.2.4（仓库根 vendor）──► kagent/live/service.py（全 A + 指数 + 板块 + 个股 + 筹码，45s TTL / 磁盘降级）
-                     │
-                     ├─ judgements.py（挂起判断 + 置信度演化 + WHEN/WHY/HOW）
-                     ├─ discussion.py（讨论流）
-                     └─ api.py  /api/v2/*  ──►  frontend（bootstrap 一次 + judgements 轮询 + stock 按需）
+kagent/live/service.py（全 A + 指数 + 板块 + 个股 + 筹码，45s TTL / 磁盘降级）
+        │  经 kagent/data/gateway.py → SemanticClient → 本机 opentdxd (vendor/opentdx/bin)
+        │  历史查询 → kagent/data/catalog.py（DuckDB 只读 canonical 仓库）
+        ├─ judgements.py（挂起判断 + 置信度演化 + WHEN/WHY/HOW）
+        ├─ decision_audit.py（决策审计流；旧 discussion.py 已删除）
+        └─ api.py  /api/v2/*  ──►  frontend（bootstrap 一次 + judgements 轮询 + stock 按需）
 ```
 
 关键约束：

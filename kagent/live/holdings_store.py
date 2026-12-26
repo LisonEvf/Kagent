@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import re
 import threading
-from pathlib import Path
 
 from kagent.paths import data_root
 PATH = data_root() / "settings" / "holdings.json"

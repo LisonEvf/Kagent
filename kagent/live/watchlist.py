@@ -221,7 +221,6 @@ def observe(snap: dict, items: list[dict] | None = None,
             continue
         name = str(row.get("name") or it.get("name") or code)
         close = float(row.get("close") or 0)
-        pre = float(row.get("pre_close") or 0)
         main_net = float(row.get("main_net") or 0)
         prev = session.prev.get(code) or {}
 

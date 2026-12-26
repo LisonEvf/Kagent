@@ -354,9 +354,3 @@ def get_rotation_analyst() -> RotationAnalyst:
     if _analyst is None:
         _analyst = RotationAnalyst()
     return _analyst
-
-
-def reset_rotation_analyst() -> None:
-    """测试用：重建（切换 env 后生效）。"""
-    global _analyst
-    _analyst = None

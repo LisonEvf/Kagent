@@ -169,10 +169,3 @@ def _recent_days(n: int, end: date) -> list[str]:
         cursor -= timedelta(days=1)
         guard += 1
     return out
-
-
-def _norm_code(code: str) -> str:
-    """统一成 ``SZ.000001`` 形式，与落库键一致。"""
-    from kagent.ivchannel.datasource import _warehouse_key
-
-    return _warehouse_key(code)

@@ -23,7 +23,6 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
-from pathlib import Path
 
 from kagent.paths import data_root
 PATH = data_root() / "settings" / "fills.json"

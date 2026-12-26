@@ -22,7 +22,6 @@ import math
 from datetime import datetime
 from typing import Any
 
-from kagent.paths import data_root
 
 MIN_EVAL_N = 30
 FINAL_EOD_AT = "15:05"

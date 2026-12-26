@@ -5,7 +5,7 @@ Electron 外壳（frontend/electron/main.cjs）通过 stdin/stdout JSON Lines �
 后端；构建入口是 ``kagent.desktop:main``。产物：
 
     dist/backend/Kagent-backend/Kagent-backend.exe
-    dist/backend/Kagent-backend/_internal/ ← Python、opentdx/duckdb、tdxview 数据库…
+    dist/backend/Kagent-backend/_internal/ ← Python、duckdb、vendor/opentdx/bin、canonical 数据库…
 
 之后 electron-builder 会把这个目录作为 ``resources/backend`` 随 Electron app
 一起分发；最终 exe 名是 ``Kagent-local.exe`` / ``Kagent-cloud.exe``。
@@ -51,9 +51,6 @@ hiddenimports = [
     # ② 延迟导入、但一定会在用到时用的
     "kagent.client_cloud",
     "kagent.edition",
-    "kagent.data.tdxview_bridge",
-    "kagent.data.tdxview.data_service",
-    "kagent.data.tdxview.warehouse_schema",
     "kagent.data.runtime_ingest",
     "kagent.data.canonical_ingest",
     "kagent.live.api_ingest",

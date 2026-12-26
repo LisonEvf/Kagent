@@ -150,8 +150,6 @@ def evaluate_entry(
     close = _num(q.get("close"))
     pre = _num(q.get("pre_close"))
     high = _num(q.get("high")) or close
-    low = _num(q.get("low")) or close
-
     # ---- ⑦ 剧本动作（硬拦） ----
     if on["playbook"] and playbook_action in ("HOLD_ONLY", "NO_TRADE"):
         failed.append(f"剧本动作 {playbook_action}：今天不开新仓")

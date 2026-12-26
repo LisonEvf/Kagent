@@ -164,7 +164,6 @@ def parse_fills(text: str) -> Dict[str, Any]:
             continue
         if stripped[0].startswith("#"):
             continue
-        norm = [_clean_cell(c).lower() for c in row]
         detected = _detect_columns(row)
         if detected is not None:
             header_idx = line_no

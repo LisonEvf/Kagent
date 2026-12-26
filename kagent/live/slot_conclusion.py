@@ -112,10 +112,6 @@ def _fmt_pct(x: float | None, digits: int = 0) -> str:
     return "—" if x is None else f"{x * 100:.{digits}f}%"
 
 
-def _fmt_num(x: float | None, digits: int = 2) -> str:
-    return "—" if x is None else f"{x:.{digits}f}"
-
-
 def _dedupe(items: list[str]) -> list[str]:
     out: list[str] = []
     for x in items:

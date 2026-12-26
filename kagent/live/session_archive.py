@@ -151,8 +151,6 @@ def _extract_from_session(path: Path) -> list[HistoryHit]:
             continue
         body = content[:8000]
         codes = set(CODE_RE.findall(body))
-        has_action = any(w in body for w in ACTION_WORDS)
-
         for sent in _sentences(body):
             # 句子长度窗口：太短是碎片（"买入"），太长是整段报告
             if not (10 <= len(sent) <= 160):

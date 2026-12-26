@@ -372,7 +372,6 @@ class BackfillWorker:
             return
 
         fetched = []
-        n = len(missing)
         # **每 FLUSH_EVERY 只落一次盘**：否则中断（关进程/断网/被 kill）会丢掉
         # 整天进度，断点续补形同虚设。实测单只 19ms，落盘间隔取 200 只 ≈ 4 秒一次。
         FLUSH_EVERY = int(os.environ.get("IV_FLUSH_EVERY", "800"))

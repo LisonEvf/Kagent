@@ -19,7 +19,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 from collections.abc import Iterable
 from datetime import date
@@ -33,10 +32,6 @@ DEFAULT_HDAYS_REQUIRED = int(os.environ.get("IV_HDAYS_REQUIRED", "20"))
 # 某个交易日文件至少覆盖多少只才算「已覆盖」。
 # 全 A 约 5500–5600 只；取 5000 留出停牌与新股余量，但不至于把半截文件当完整。
 DEFAULT_MIN_SYMBOLS = int(os.environ.get("IV_MIN_SYMBOLS", "5000"))
-
-
-def _repo_root() -> Path:
-    return Path(__file__).resolve().parents[2]  # …/Kagent
 
 
 def intraday_dir() -> Path:
@@ -154,7 +149,3 @@ def missing_symbols(hday: str, symbols: Iterable[str], base: Path | None = None)
     except Exception:  # noqa: BLE001
         return list(symbols)
     return [s for s in symbols if s not in have]
-
-
-def coverage_to_json(rep: CoverageReport) -> str:
-    return json.dumps(rep.model_dump(), ensure_ascii=False)

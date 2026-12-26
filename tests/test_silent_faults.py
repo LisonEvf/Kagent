@@ -29,7 +29,6 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -149,7 +148,6 @@ def test_faults_import_is_local_not_top_level():
     实测 26 个文件原本完全没有 import faults。如果在顶层加 import，
     会让这些模块在导入时就拉起 runtime 依赖 —— 有意延迟导入的模块会受影响。
     """
-    import re
 
     offenders: list[str] = []
     for p in (ROOT / "kagent").rglob("*.py"):

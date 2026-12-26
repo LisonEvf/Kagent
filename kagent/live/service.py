@@ -34,7 +34,10 @@ CONCEPT_TIMEOUT_S = 8.0
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, ClassVar
+from typing import TYPE_CHECKING, Any, Callable, ClassVar
+
+if TYPE_CHECKING:
+    from kagent.contracts.market import MarketSnapshot
 
 from kagent.data.enums import CATEGORY
 from kagent.data.enums import ADJUST, BOARD_TYPE, MARKET, PERIOD
@@ -405,14 +408,10 @@ def _daily_context(hist: dict[str, list[dict]], n: int = 8) -> list[dict]:
     dates = [b["d"] for b in base][-n:]
     idx_by_key = {k: {x["d"]: x for x in v} for k, v in hist.items()}
     rows: list[dict] = []
-    amounts: list[float] = []
     for d in dates:
         cyb = idx_by_key["cyb"].get(d)
         sh = idx_by_key["sh"].get(d)
         sz = idx_by_key["sz"].get(d)
-        kc = idx_by_key["kc50"].get(d)
-        zz = idx_by_key["zz1000"].get(d)
-        s50 = idx_by_key["sz50"].get(d)
         if not cyb:
             continue
         amt_total = _f(sh and sh["amt"]) + _f(sz and sz["amt"])
@@ -2177,7 +2176,6 @@ def next_trading_day(now: datetime | None = None, n: int = 1) -> str:
 
     now = now or datetime.now()
     n = max(1, int(n or 1))
-    base = now
     # 今天仍是交易日且未收盘 → 今天就是"下一个交易日"
     if is_trading_day(now) and now.hour < 15:
         first = now.date().isoformat()

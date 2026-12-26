@@ -11,20 +11,6 @@
 from __future__ import annotations
 
 import json
-import os
-import sys
-
-import pytest
-
-SCANNER = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "opentdx", "scanner"))
-
-
-@pytest.fixture(autouse=True)
-def _path():
-    if SCANNER not in sys.path:
-        sys.path.insert(0, SCANNER)
-    yield
-
 
 # ───────────────────────── 构造数据 ─────────────────────────
 def _hit(hday, iv_code, rule_id, direction="bullish", z=1.0, close_pos=0.5):

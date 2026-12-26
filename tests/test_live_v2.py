@@ -22,7 +22,6 @@ from kagent.api.app import create_app
 from kagent.api.event_bus import EventBus
 from kagent.live import api as live_api
 from kagent.live.chips import chip_distribution
-from kagent.live.discussion import build_discussion
 from kagent.live.judgements import (
     build_alerts,
     build_judgements,
@@ -748,44 +747,6 @@ def test_alerts_carry_judgement_and_real_numbers():
     assert top["need_confirm"] is True
     assert any("207" in w for w in top["why"])
     assert top["judgement_id"] == cards[0]["id"]
-
-
-def test_discussion_has_event_ids_and_references():
-    snap = make_snapshot()
-    cards = build_judgements(snap)
-    msgs = build_discussion(snap, cards)
-    assert len(msgs) >= 8
-    ids = [m["event_id"] for m in msgs]
-    assert len(set(ids)) == len(ids)
-    assert any(m["at"] for m in msgs), "应有 @ 责任链"
-    assert any(m["tone"] == "block" for m in msgs), "应有风控红线消息"
-    for m in msgs:
-        assert m["agent"] and m["time"] and m["rule_version"]
-        assert m["text"]
-        for r in m["refs"]:
-            assert r["label"] and r["value"] and r["field"]
-
-
-def test_discussion_is_marked_simulated_and_drops_false_static_claims():
-    """团队讨论是模板推演：必须标注；不能在缩量时写“增量”，在空仓时写“持股不动”。"""
-    snap = make_snapshot()
-    snap["_intraday_partial"] = True
-    snap["liquidity"] = {"amount_yi": 2405.0, "ratio": 0.17,
-                         "state": "CONTRACTING", "main_net_yi": -32.9}
-    snap["breadth"].update({"limit_up": 18, "limit_down": 12, "up_ratio": 0.24})
-    cards = build_judgements(snap)
-    now = datetime(2026, 12, 23, 9, 43)
-    msgs = build_discussion(snap, cards, now=now)
-    assert all(m.get("simulated") is True for m in msgs)
-    all_text = "\n".join(m["text"] for m in msgs)
-    assert "这是增量不是存量搬家" not in all_text
-    assert "情绪高潮的宽度" not in all_text
-    assert "持股不动" not in all_text
-    flow = next(m for m in msgs if m["agent"] == "FlowAgent")
-    assert "待归一" in flow["text"]
-    journal = next(m for m in msgs if m["agent"] == "JournalAgent")
-    assert next_phase_check(now) in journal["text"]
-    assert "09:15" not in journal["text"]
 
 
 def test_verification_plan_three_stages_pending():

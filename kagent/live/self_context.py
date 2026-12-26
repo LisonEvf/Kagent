@@ -410,10 +410,6 @@ def experience_block(code: str = "") -> dict:
 
 # ---------------------------------------------------------------- 组装
 
-def _snapshot_note() -> str:
-    return ""
-
-
 def build_market_context(snap: dict | None = None) -> dict:
     """市场级的自持上下文：情绪 + 经验（+ 宽度）。不需要 code。"""
     if snap is None:
@@ -450,7 +446,7 @@ def build_stock_context(code: str, *, snap: dict | None = None,
         try:
             from kagent.live.api import get_service
             snap = get_service().market_snapshot() or {}
-        except Exception as exc:  # noqa: BLE001
+        except Exception:  # noqa: BLE001
             snap = {}
             missing.append("snapshot")
     hday = hday or str(snap.get("as_of") or "")
@@ -461,7 +457,7 @@ def build_stock_context(code: str, *, snap: dict | None = None,
         try:
             from kagent.live.api import get_service
             stock = get_service().stock(code) or {}
-        except Exception as exc:  # noqa: BLE001
+        except Exception:  # noqa: BLE001
             stock = {}
             missing.append("stock")
 

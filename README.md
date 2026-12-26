@@ -36,7 +36,7 @@
 
 **验证口径（本版）**：日终把最终判断卡冻结到 `data/memory/predictions.jsonl`，每张卡带原 checks/阈值/到期日；**次一交易日到期后**才按冻结表达式验证。每个检查时点后的首次刷新会把当时的快照冻结到 `data/memory/prediction_snapshots.jsonl`（宽限 10 分钟），求值只读这份时点快照、只用检查时点本身，晚些打开软件不能拿晚到的行情冒充当时盘面；检查时点没捕获到快照的，当日 15:05 记 `expired` 而不是补考。内容变化的同 ID nowcast 不再继承验证状态，旧 `verdict_log` 只留作迁移审计（只读，不再写新 seal）。预测账本至少 60 条有效已决预测才开始给出调权建议，且仍需人工确认；n<30 只显示计数，不显示“命中率/已提升”；`expired` 单独计数。
 
-**运行边界**：live 主链是 `kagent.live.*` 的规则函数与 `decision_audit`/`prediction_ledger`；`kagent.agents.*` 是旧 LangGraph 编排路径，不属于当前 bootstrap/action/pulse，不得把它的类名当作独立的实时 Agent。旧 `discussion.py` 只留迁移/测试用途，已从 `kagent.live` 主导出和 bootstrap 主接口移除。
+**运行边界**：live 主链是 `kagent.live.*` 的规则函数与 `decision_audit`/`prediction_ledger`；`kagent.agents.*` 是旧 LangGraph 编排路径，不属于当前 bootstrap/action/pulse，不得把它的类名当作独立的实时 Agent。旧模板讨论 `discussion.py` 已删除；bootstrap 里的 `discussion: []` 只是给旧客户端的空字段兼容。
 
 ## 它能做什么
 
@@ -115,7 +115,7 @@ Windows 桌面有两个版本，功能与界面一致。`main` 分支默认 **lo
 - 文档地图（先看这里）：[`docs/INDEX.md`](docs/INDEX.md)
 - 前端与启动：[`frontend/README.md`](frontend/README.md)
 - 设计与产品边界：[`DESIGN.md`](DESIGN.md) · [`PRODUCT.md`](PRODUCT.md)
-- 行情数据完整路径：[`docs/MARKET_DATA_PATH.md`](docs/MARKET_DATA_PATH.md)
+- 行情数据层口径：[`docs/DATA_LAYER.md`](docs/DATA_LAYER.md)
 - 桌面应用：[`docs/DESKTOP.md`](docs/DESKTOP.md)
 - 本地版传输层（JSON-RPC over bridge）：[`docs/TRANSPORT_BRIDGE.md`](docs/TRANSPORT_BRIDGE.md)
 - 云端网关（机器码 / 充值 / Token 计费）：[`docs/CLOUD.md`](docs/CLOUD.md)

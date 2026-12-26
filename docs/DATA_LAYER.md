@@ -151,7 +151,7 @@ curl http://127.0.0.1:8765/api/v2/ingest/status
 改造前基线实测：Kagent 实际使用的 10 个高层方法里，9 个数据方法的返回与直连逐项一致，
 `server_info` 正常返回；统一 daemon 后
 `/api/v2/bootstrap`、`/api/v2/tick`、`/api/v2/stock/600000` 正常返回。
-全量后端回归：**2,678 passed / 1 skipped / 13 deselected，18:23**（`-q` 默认排除
+全量后端回归（2026-12-26 清理后）：**2,676 passed / 1 skipped / 13 deselected**（`-q` 默认排除
 slow/live/integration）。
 
 ## 已知边界

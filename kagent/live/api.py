@@ -3069,11 +3069,6 @@ def _market_block(snap: dict) -> dict:
     }
 
 
-def _public_snap(snap: dict) -> dict:
-    """剥离策略层内部字段（``_rows`` 等），保证不影响既有 API 契约。"""
-    return {k: v for k, v in (snap or {}).items() if not str(k).startswith("_")}
-
-
 @router.get("/market")
 def market_slice() -> dict:
     """轻量行情切片（前端脉冲刷新用）：指数/宽度/量能/板块/观察池 + 脉冲状态。"""
@@ -3160,9 +3155,8 @@ def trade_types() -> dict:
     rg = ctx["regime"]
     b = snap.get("breadth") or {}
     holdings = holdings_store.list_holdings()
-    fills = fills_store.list_fills()
     try:
-        from kagent.strategy import regime_factors
+        from kagent.live import regime_factors
         light = regime_factors.collect_cached(
             snap, snap.get("_rows") or [],
             svc.client() if hasattr(svc, "client") else None, svc, light=True)

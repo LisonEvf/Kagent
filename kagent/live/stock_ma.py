@@ -140,12 +140,10 @@ def detect_breakout(bars: list[dict[str, Any]], period: int = 55,
         return None
 
     window = bars[-lookback:]
-    off = len(bars) - len(window)
     above = [(_f(b.get("c")) >= ma) for b in window]
     crosses = sum(1 for a, b in zip(above, above[1:]) if a != b)
 
     close = closes[-1]
-    vol = _vol_ratio(bars, len(bars) - 1)
     body = _body_pct(bars[-1])
     last = bars[-1]
     bullish = _f(last.get("c")) >= _f(last.get("o"))

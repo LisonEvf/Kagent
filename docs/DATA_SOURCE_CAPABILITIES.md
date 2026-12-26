@@ -5,7 +5,7 @@
 
 - 调查脚本：[scripts/audit_data_capabilities.py](../scripts/audit_data_capabilities.py)
 - 仓库：`data/warehouse/2026_12_parquet`
-- live 探针：`opentdx 0.2.4`，样本 `SH600519`，只读；探活延迟 55–123ms，不代表批量或高峰吞吐
+- live 探针：当前 `opentdxd` 方法级 RPC（`scripts/audit_data_capabilities.py --live`），样本 `SH600519`，只读
 - 所有数字来自实际文件统计或实际接口响应；`_schema/*.parquet` 存在但无数据文件的表，全部算作不可用
 
 复现：
@@ -39,6 +39,9 @@ python scripts\audit_data_capabilities.py --live --json
 - 把 `md.trade_tick` 当作全市场逐笔（只有 1 只股票、1 天）。
 
 因此，下一阶段最现实的补充方向是：**先用现有日线/分钟线和复权事件做收益标签、样本外验证和成本后收益评估；不使用没有历史的数据做“因子历史回测”。**
+
+> 注：本文是 2026-12-25 的实测记录；当时 Python `opentdx 0.2.4` 客户端仍在仓库，现已删除。
+> 当前数据层口径见 [`DATA_LAYER.md`](DATA_LAYER.md)。
 
 ## 一、live opentdx 实测
 

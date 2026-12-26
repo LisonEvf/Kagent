@@ -126,9 +126,8 @@
 - 已实测 `quality=OK` 的 60 个交易日：2026-09-24..2026-12-25；670 个更早的
   `PARTIAL` 日不进入研究面板。
 
-旧的 `kagent.data.intraday_store` / `tdxview_bridge.load_day_minutes` 仍服务历史图表与
-兼容读取（其旧契约是“手”，默认不做质量筛选）；新研究代码必须走上述 strict 入口。
-不应把旧兼容入口拿来做正式分钟因子回测。
+历史图表与兼容读取仍走 `kagent.data.intraday_store` / `catalog`（旧契约是“手”，默认不做
+质量筛选）；新研究代码必须走上述 strict 入口。不应把旧兼容入口拿来做正式分钟因子回测。
 
 ## 8. 未做 / 下一步
 

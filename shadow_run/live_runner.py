@@ -15,9 +15,8 @@ from typing import Any
 
 from kagent.data.adapter import DataAdapter
 from kagent.agents.orchestrator import invoke_orchestrator
-from kagent.agents.sentinel import IntradaySentinel
 from kagent.metrics.calibration import CalibrationStore
-from shadow_run.labeler import Bar, DayLabels, label_structure
+from shadow_run.labeler import Bar, DayLabels
 from shadow_run.scenarios import HOLDINGS
 
 # 市场代理标的：kline 覆盖全部影子交易日，用于结构/T 标签（plan §1.3.2 结构判定用次日日线）

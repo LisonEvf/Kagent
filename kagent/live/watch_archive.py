@@ -56,7 +56,7 @@ import copy
 import json
 import os
 import threading
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -111,10 +111,6 @@ def _path(date: str) -> Path:
 
 def _iso(now: datetime | None = None) -> str:
     return (now or datetime.now()).isoformat(timespec="seconds")
-
-
-def _hm(now: datetime) -> str:
-    return now.strftime("%H:%M:%S")
 
 
 def _today() -> str:
@@ -599,14 +595,6 @@ def _expire_doc(doc: dict, now: datetime | None = None) -> bool:
         if cur and cur.get("state") == "frozen":
             doc["current_slot"] = None
     return changed
-
-
-def _load_for_write(date: str, now: datetime) -> dict:
-    doc = _read_doc(date)
-    if doc is None:
-        return _new_doc(date, now)
-    _expire_doc(doc, now)
-    return doc
 
 
 # ------------------------------------------------------------------ 观察 / 冻结
