@@ -40,7 +40,10 @@ public:
                     std::int64_t reference_long_ttl_ms = 3600000);
 
     ServiceReply handle(const QuerySpec& spec, const Bytes& raw_request);
-    ServiceReply handle_extra(const ExtraCodec& codec, const Bytes& raw_request);
+    // structured_only: skip TDX binary assembly; return the parsed document JSON
+    // in ServiceReply::document_json for the native structured socket transport.
+    ServiceReply handle_extra(const ExtraCodec& codec, const Bytes& raw_request,
+                              bool structured_only = false);
 
     std::atomic<std::uint64_t> semantic_hits{0};
     std::atomic<std::uint64_t> semantic_misses{0};
@@ -73,11 +76,12 @@ private:
                  ServiceReply& reply, std::string& error);
     bool try_extra_ready(const ExtraCodec& codec, const std::string& identity,
                          bool historical, const Bytes& raw_request,
-                         std::int64_t now, ServiceReply& reply,
+                         std::int64_t now, bool structured_only,
+                         ServiceReply& reply,
                          std::string& error);
     bool refresh_extra(const ExtraCodec& codec, const std::string& identity,
                        bool historical, const Bytes& raw_request,
-                       std::int64_t ttl_ms,
+                       std::int64_t ttl_ms, bool structured_only,
                        ServiceReply& reply, std::string& error);
     bool canonical_history_orders(const QuerySpec& spec, Bytes& body,
                                   std::string& error);

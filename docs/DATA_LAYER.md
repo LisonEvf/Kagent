@@ -64,6 +64,38 @@
 序列化（保留 `*_hex` 供重编码），以及构建输出路径。没有这些补丁，0x122e/0x122d/
 0x1218 的文档会因 DuckDB `Invalid unicode` 失败。
 
+### 结构化语义应答（2026-12-26，去掉 C++ 装配 + Python 二次解析）
+
+高频的 9 个 `TdxClient` 方法不再走 TDX 二进制帧：
+
+```text
+Python parser（构造原始请求帧）
+  └─ 外层 envelope [0x7FFE][原请求帧]  ── 同一回环 Socket ──► C++
+        C++ SemanticService::handle_extra(..., structured_only=true)
+          命中：直接返回已解析 document_json（跳过 codec.build）
+          回源：parse → 存 DuckDB → 用内存中的 document 应答（跳过回读/重建）
+  ◄── 结构化帧: b"TDXJ" + uint32 长度 + JSON envelope
+Python json.loads（C 实现）→ 薄适配器还原原 parser 返回结构
+```
+
+- 覆盖：`stock_kline`、`stock_tick_chart`（实时/历史）、`stock_auction`、
+  `stock_board_list`、`stock_board_members`、`stock_belong_board`、
+  `stock_capital_flow`、`stock_quotes_fields`、`stock_symbol_info`；分页/排序/
+  股本单位换算等仍在 Python 侧按原逻辑处理，对外返回与旧二进制解析逐项相等。
+- `gateway.new_tdx_client()` 返回 `TdxClient(..., structured_docs=True)`；
+  其他未覆盖的方法继续走同一 Socket 的旧二进制协议兜底（例如 `server_info`）。
+- 协议常量在 `opentdx/client/transport.py`，适配器在
+  `opentdx/client/structured_docs.py`；C++ 侧在 `main.cpp` / `service.cpp`。
+- 实测 warm 命中对比（同一 temp daemon，median）：kline 0.66→0.68ms、
+  tick 1.83→1.73ms、auction 0.69→0.71ms、boards 0.74→0.72ms、
+  members 2.33→1.43ms、belong 0.62→0.62ms、capital 0.55→0.57ms、
+  quotes 0.66→0.62ms、info 0.56→0.61ms。省掉了装配/解析步骤，但
+  `json.loads` + 适配器成本接近原来，整体延迟基本持平；没有为速度做大改，
+  目标是消除重复的协议转换。分页 `kline` 750 / 会员 100 / 列表 200 / 报价 81
+  与旧路径逐项相等。
+- 测试：`tests/test_structured_transport.py`（适配器单测 + live 全量对账），
+  `python -m pytest -q tests/test_structured_transport.py -m live`。
+
 ## 历史：catalog.py
 
 `kagent/data/catalog.py` 同时承担原 `tdxview_bridge.py` 的路径/单例/K 线形状适配
@@ -115,7 +147,7 @@ curl http://127.0.0.1:8765/api/v2/ingest/status
 改造前基线实测：Kagent 实际使用的 10 个高层方法里，9 个数据方法的返回与直连逐项一致，
 `server_info` 正常返回；统一 daemon 后
 `/api/v2/bootstrap`、`/api/v2/tick`、`/api/v2/stock/600000` 正常返回。
-全量后端回归：**2,678 passed / 1 skipped / 12 deselected，17:56**（`-q` 默认排除
+全量后端回归：**2,682 passed / 1 skipped / 13 deselected，17:21**（`-q` 默认排除
 slow/live/integration）。
 
 ## 已知边界

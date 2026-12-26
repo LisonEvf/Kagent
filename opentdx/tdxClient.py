@@ -66,7 +66,7 @@ class TdxClient:
     """通达信行情统一路由（内部持有 MacStandardClient + MacExtendedClient）。"""
 
     def __init__(self, share_connection: bool = True, raise_exception: bool = False,
-                 endpoint: tuple[str, int] | None = None):
+                 endpoint: tuple[str, int] | None = None, structured_docs: bool = False):
         self._quotation_client = None
         self._ex_quotation_client = None
         self._share_connection = share_connection
@@ -78,6 +78,7 @@ class TdxClient:
         # raise_exception=True：网络/解析失败时抛异常给调用方判断，
         # 而不是静默返回 None/[]（那会让「断网」伪装成「停牌/无数据」）。
         self._raise_exception = bool(raise_exception)
+        self._structured_docs = bool(structured_docs)
         self._acquired: list[str] = []  # 本实例从共享池拿到的 client，退出时逐个归还
 
     # ---- 上下文管理器 ----
@@ -94,15 +95,21 @@ class TdxClient:
         if self._share_connection:
             if self._quotation_client is None:
                 self._quotation_client = _acquire_shared('q')
+                if self._structured_docs:
+                    self._quotation_client._structured_docs = True
                 self._acquired.append('q')
             if self._ex_quotation_client is None:
                 self._ex_quotation_client = _acquire_shared('eq')
+                if self._structured_docs:
+                    self._ex_quotation_client._structured_docs = True
                 self._acquired.append('eq')
         else:
             self._quotation_client = self._quotation_client or MacStandardClient(
-                True, True, False, self._raise_exception, endpoint=self._endpoint)
+                True, True, False, self._raise_exception, endpoint=self._endpoint,
+                structured_docs=self._structured_docs)
             self._ex_quotation_client = self._ex_quotation_client or MacExtendedClient(
-                True, True, False, self._raise_exception, endpoint=self._endpoint)
+                True, True, False, self._raise_exception, endpoint=self._endpoint,
+                structured_docs=self._structured_docs)
 
         try:
             self._ensure_connected(self._quotation_client, 'A股客户端')
@@ -140,8 +147,11 @@ class TdxClient:
             self._quotation_client = (_acquire_shared('q') if self._share_connection
                                       else MacStandardClient(True, True, False,
                                                              self._raise_exception,
-                                                             endpoint=self._endpoint))
+                                                             endpoint=self._endpoint,
+                                                             structured_docs=self._structured_docs))
             if self._share_connection:
+                if self._structured_docs:
+                    self._quotation_client._structured_docs = True
                 self._acquired.append('q')
         # 首次创建后也必须连接：此前这里只在"已存在但断开"时重连，
         # 导致新实例的第一次数据调用静默返回 []/None。
@@ -153,8 +163,11 @@ class TdxClient:
             self._ex_quotation_client = (_acquire_shared('eq') if self._share_connection
                                          else MacExtendedClient(True, True, False,
                                                                 self._raise_exception,
-                                                                endpoint=self._endpoint))
+                                                                endpoint=self._endpoint,
+                                                                structured_docs=self._structured_docs))
             if self._share_connection:
+                if self._structured_docs:
+                    self._ex_quotation_client._structured_docs = True
                 self._acquired.append('eq')
         return self._ensure_connected(self._ex_quotation_client, '扩展市场客户端')
 

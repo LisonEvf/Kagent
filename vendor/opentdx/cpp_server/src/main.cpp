@@ -112,6 +112,75 @@ void handle_client(SOCKET sock, SemanticService* svc, UpstreamGateway* gw) {
         raw.insert(raw.end(), body.begin(), body.end());
         g_req_total.fetch_add(1);
 
+        // Native structured transport (Python gateway): the client wraps a
+        // normal TDX request frame in this envelope and receives the parsed
+        // semantic document JSON directly (no TDX rebuild + Python reparse).
+        // Request body: [0x7FFE][original 10-byte request header + body].
+        if (msg_id == 0x7FFEu) {
+            std::string error;
+            std::string json;
+            bool ok = false;
+            if (body.size() < 2 + 12) {
+                error = "structured envelope shorter than original TDX frame";
+            } else {
+                Bytes original(body.begin() + 2, body.end());
+                const std::uint16_t b1 = read_u16(original.data() + 6);
+                const std::uint16_t b2 = read_u16(original.data() + 8);
+                const std::size_t declared = b1 ? b1 : b2;
+                if (declared < 2 || original.size() < 10 + declared) {
+                    error = "structured envelope carries a truncated original request";
+                } else {
+                    const std::uint16_t original_msg = read_u16(original.data() + 10);
+                    const ExtraCodec* native_codec = find_extra_codec(original_msg);
+                    if (!native_codec) {
+                        error = "structured transport only supports semantic document codecs";
+                    } else {
+                        ServiceReply reply = svc->handle_extra(*native_codec, original, true);
+                        if (reply.ok) {
+                            json = "{\"ok\":true,\"kind\":\"document\",\"msg_id\":";
+                            json += std::to_string(original_msg);
+                            json += ",\"codec\":";
+                            json += json_quote(native_codec->name);
+                            json += ",\"document\":";
+                            json += reply.document_json;
+                            json += ",\"meta\":{\"from_store\":";
+                            json += reply.from_store ? "true" : "false";
+                            json += ",\"refreshed\":";
+                            json += reply.refreshed ? "true" : "false";
+                            json += ",\"finalized\":";
+                            json += reply.document_finalized ? "true" : "false";
+                            json += ",\"observed_ms\":";
+                            json += std::to_string(reply.document_observed_ms);
+                            json += ",\"expires_ms\":";
+                            json += std::to_string(reply.document_expires_ms);
+                            json += ",\"note\":";
+                            json += json_quote(reply.note);
+                            json += "}}";
+                            ok = true;
+                        } else {
+                            error = reply.error.empty() ? "semantic document failed" : reply.error;
+                        }
+                    }
+                }
+            }
+            if (!ok) {
+                json = "{\"ok\":false,\"error\":";
+                json += json_quote(error);
+                json += "}";
+            }
+            Bytes wire;
+            const char magic[4] = {'T', 'D', 'X', 'J'};
+            wire.insert(wire.end(), magic, magic + 4);
+            put_u32(wire, static_cast<std::uint32_t>(json.size()));
+            wire.insert(wire.end(), json.begin(), json.end());
+            g_bytes_out.fetch_add(wire.size());
+            if (!send_all(sock, wire.data(), wire.size())) break;
+            if (!g_quiet.load()) {
+                log_line("STRUCTURED envelope json_bytes=", json.size());
+            }
+            continue;
+        }
+
         Bytes out_body;
         std::string note;
         bool ok = false;

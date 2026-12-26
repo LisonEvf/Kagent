@@ -84,6 +84,29 @@ class BaseClient:
                 raise
             return None
 
+    def call_structured(self, parser):
+        """Send ``parser`` through opentdxd's native structured envelope.
+
+        Returns the parsed semantic document dict directly; no Python binary
+        ``deserialize`` pass.  Falls back to ``None`` on failure when
+        ``raise_exception`` is false, matching ``call`` behaviour.
+        """
+        ht = getattr(self._t, "heartbeat_thread", None)
+        if ht and ht.is_alive():
+            ht.update_last_ack_time()
+        resp = self._t.send_structured(parser.serialize())
+        if resp is None:
+            return None
+        if ht and ht.is_alive():
+            ht.update_last_ack_time()
+        if not resp.get("ok"):
+            message = str(resp.get("error") or "structured semantic reply failed")
+            if self.raise_exception:
+                raise RuntimeError(message)
+            log.warning("structured semantic reply failed: %s", message)
+            return None
+        return resp.get("document")
+
     def _download_file_impl(self, fetch_cls, filename: str, filesize=0, report_hook=None):
         def fetch(fn, offset):
             return self.call(fetch_cls(fn, offset))

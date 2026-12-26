@@ -1,3 +1,4 @@
+import json
 import socket
 import threading
 import time
@@ -12,6 +13,12 @@ from opentdx.utils.heartbeat import HeartBeatThread
 CONNECT_TIMEOUT = 5.0
 RSP_HEADER_FMT = '<IBIBHHH'
 RSP_HEADER_LEN = struct.calcsize(RSP_HEADER_FMT)  # 16 bytes
+
+# Native structured reply used by the Kagent gateway.  Requests still use the
+# normal 10-byte TDX request header; the body is an envelope containing the
+# original frame.  The reply is `TDXJ` + uint32 length + JSON document.
+STRUCTURED_REQUEST_MSG_ID = 0x7FFE
+STRUCTURED_REPLY_MAGIC = b"TDXJ"
 
 
 # ── 响应解析辅助 ──
@@ -382,6 +389,42 @@ class Transport:
             self._cleanup_client()
             if self.raise_exception:
                 raise Exception("send error") from e
+
+    # ── 结构化语义应答（opentdxd 原生；跳过 TDX 装配与 Python 二次解析）──
+
+    def send_structured(self, request_frame):
+        body = struct.pack("<H", STRUCTURED_REQUEST_MSG_ID) + request_frame
+        if len(body) > 0xFFFF:
+            raise ValueError("structured request exceeds the 16-bit TDX frame limit")
+        frame = struct.pack("<BIBHH", 0x0C, 0, 1, len(body), len(body)) + body
+        if self.lock:
+            with self.lock:
+                return self._send_structured(frame)
+        return self._send_structured(frame)
+
+    def _send_structured(self, frame):
+        if not self.client:
+            log.debug("not connected")
+            if self.raise_exception:
+                raise RuntimeError("not connected")
+            return None
+        try:
+            self.client.sendall(frame)
+            head = _recv_exact(self.client, 8)
+            if head[:4] != STRUCTURED_REPLY_MAGIC:
+                raise ConnectionError("unexpected structured reply magic")
+            size = struct.unpack("<I", head[4:])[0]
+            if size > 64 * 1024 * 1024:
+                raise ConnectionError("structured reply exceeds 64 MiB limit")
+            payload = _recv_exact(self.client, size)
+            return json.loads(payload.decode("utf-8"))
+        except Exception as e:
+            log.warning("send structured error: %s", e)
+            self.connected = False
+            self._cleanup_client()
+            if self.raise_exception:
+                raise Exception("send structured error") from e
+            return None
 
     # ── 文件下载 ──
 

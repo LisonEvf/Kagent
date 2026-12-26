@@ -386,13 +386,27 @@ ServiceReply SemanticService::handle(const QuerySpec& spec, const Bytes& raw_req
 bool SemanticService::try_extra_ready(const ExtraCodec& codec,
                                       const std::string& identity, bool historical,
                                       const Bytes& raw_request, std::int64_t now,
-                                      ServiceReply& reply,
+                                      bool structured_only, ServiceReply& reply,
                                       std::string& error) {
     std::string document;
     DocumentMeta document_meta;
     LookupStatus st = store_.lookup_document(codec.name, identity, historical, now,
                                              document, error, &document_meta);
     if (st != LookupStatus::Ready) return false;
+    if (structured_only) {
+        // Native structured reply: skip json_parse + codec.build entirely.
+        reply = ServiceReply{};
+        reply.ok = true;
+        reply.from_store = true;
+        reply.note = historical
+                         ? "structured document hit (finalized; no TDX assembly)"
+                         : "structured document hit (no TDX assembly)";
+        reply.document_json = std::move(document);
+        reply.document_observed_ms = document_meta.observed_ms;
+        reply.document_expires_ms = document_meta.expires_ms;
+        reply.document_finalized = document_meta.finalized;
+        return true;
+    }
     Json parsed;
     if (!json_parse(document, parsed, error)) return false;
     Bytes body;
@@ -412,7 +426,7 @@ bool SemanticService::try_extra_ready(const ExtraCodec& codec,
 
 bool SemanticService::refresh_extra(const ExtraCodec& codec, const std::string& identity,
                                     bool historical, const Bytes& raw_request,
-                                    std::int64_t ttl_ms,
+                                    std::int64_t ttl_ms, bool structured_only,
                                     ServiceReply& reply, std::string& error) {
     if (!gateway_.enabled) {
         error = "semantic document miss and upstream is disabled";
@@ -436,6 +450,23 @@ bool SemanticService::refresh_extra(const ExtraCodec& codec, const std::string& 
                               expires, historical, error)) {
         ++refresh_fail;
         return false;
+    }
+    if (structured_only) {
+        // Persisted above for semantic reuse; build the reply from the
+        // in-memory parsed document, not a second lookup + parse + TDX build.
+        reply = ServiceReply{};
+        reply.ok = true;
+        reply.from_store = true;
+        reply.refreshed = true;
+        reply.note = historical
+                         ? "fetched, parsed, finalized (structured reply)"
+                         : "fetched, parsed, TTL stored (structured reply)";
+        reply.document_json = std::move(json);
+        reply.document_observed_ms = observed;
+        reply.document_expires_ms = expires;
+        reply.document_finalized = historical;
+        ++refresh_ok;
+        return true;
     }
     std::string stored;
     std::string read_error;
@@ -474,7 +505,8 @@ bool SemanticService::refresh_extra(const ExtraCodec& codec, const std::string& 
 }
 
 ServiceReply SemanticService::handle_extra(const ExtraCodec& codec,
-                                           const Bytes& raw_request) {
+                                           const Bytes& raw_request,
+                                           bool structured_only) {
     const std::string identity = normalize_extra_request_hex(raw_request);
     std::string trade_date;
     if (codec.date_policy) codec.date_policy(raw_request, trade_date);
@@ -505,7 +537,8 @@ ServiceReply SemanticService::handle_extra(const ExtraCodec& codec,
             live_reply.error = live_error;
             return live_reply;
         }
-        if (!codec.build(raw_request, document, live_reply.body, live_error)) {
+        if (!structured_only &&
+            !codec.build(raw_request, document, live_reply.body, live_error)) {
             ++refresh_fail;
             live_reply.error = live_error;
             return live_reply;
@@ -525,7 +558,8 @@ ServiceReply SemanticService::handle_extra(const ExtraCodec& codec,
 
     ServiceReply reply;
     std::string error;
-    if (try_extra_ready(codec, identity, historical, raw_request, now_ms(), reply, error)) {
+    if (try_extra_ready(codec, identity, historical, raw_request, now_ms(),
+                        structured_only, reply, error)) {
         ++semantic_hits;
         return reply;
     }
@@ -533,7 +567,8 @@ ServiceReply SemanticService::handle_extra(const ExtraCodec& codec,
 
     std::shared_ptr<Flight> mine;
     for (;;) {
-        if (try_extra_ready(codec, identity, historical, raw_request, now_ms(), reply, error)) {
+        if (try_extra_ready(codec, identity, historical, raw_request, now_ms(),
+                            structured_only, reply, error)) {
             ++semantic_hits;
             return reply;
         }
@@ -560,7 +595,7 @@ ServiceReply SemanticService::handle_extra(const ExtraCodec& codec,
     }
 
     const bool ok = refresh_extra(codec, identity, historical, raw_request,
-                                  extra_ttl, reply, error);
+                                  extra_ttl, structured_only, reply, error);
     if (!ok && reply.error.empty()) reply.error = error;
     {
         std::lock_guard<std::mutex> lk(flight_mu_);

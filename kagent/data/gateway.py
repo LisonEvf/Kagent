@@ -42,7 +42,8 @@ def new_tdx_client():
         endpoint = handle.endpoint if handle else opentdxd.active_endpoint()
     if endpoint is None:
         raise RuntimeError("opentdxd 未就绪：行情数据层拒绝退回 Python 上游直连")
-    return opentdx.TdxClient(share_connection=False, endpoint=endpoint)
+    return opentdx.TdxClient(share_connection=False, endpoint=endpoint,
+                             structured_docs=True)
 
 
 class TdxSessionPool:

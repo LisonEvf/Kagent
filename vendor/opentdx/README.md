@@ -21,6 +21,11 @@ commit `5812523`（2026-12-26 复制）。MIT License，见同目录 `LICENSE`�
 3. `codecs_mac_series.cpp::parse_market_tail` 的 `name` 展示字段做同样的
    UTF-8 安全处理（双保险；`name_hex` 保留）。
 4. `build.ps1` 默认输出到 `../bin`，与 Python 侧 `binary_path()` 对齐。
+5. 原生结构化 Socket 应答（Kagent 侧）：Socket 请求 msg `0x7FFE` 包裹一条
+   原始请求帧，服务端以 `TDXJ` + uint32 长度 + JSON envelope 返回已解析的
+   `document_json`；`SemanticService::handle_extra(..., structured_only=true)`
+   跳过 `codec.build`，回源后也用内存中的解析结果应答（不再次回读/重建）。
+   该路径与旧 TDX 帧 Socket 共用同一端口，未覆盖的协议继续走旧帧。
 
 ## 重建
 

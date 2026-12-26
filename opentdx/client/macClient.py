@@ -43,7 +43,7 @@ class MacClient(BaseClient):
     is_extended = False  # MacExtendedClient 覆盖为 True
 
     def __init__(self, multithread=False, heartbeat=False, auto_retry=False,
-                 raise_exception=False, endpoint=None):
+                 raise_exception=False, endpoint=None, structured_docs=False):
         hosts = self.hosts
         port = self.port
         if endpoint:
@@ -51,6 +51,7 @@ class MacClient(BaseClient):
             hosts = [("opentdxd", str(ip), int(local_port))]
             port = int(local_port)
         super().__init__(hosts, port, multithread, heartbeat, auto_retry, raise_exception)
+        self._structured_docs = bool(structured_docs)
 
     # ── 连接 ──
 
@@ -126,6 +127,16 @@ class MacClient(BaseClient):
         MAX_LIST_COUNT = 150
         log.debug("TDX 板块列表：%s 查询总量%s", market, count)
 
+        if getattr(self, "_structured_docs", False):
+            from . import structured_docs as _sd
+
+            return _paginate(
+                lambda start, page_size: _sd.get_board_list_page(
+                    self, market=market, start=start, page_size=page_size
+                ),
+                MAX_LIST_COUNT, count,
+            )
+
         def _fetch(start, page_size):
             return self.call(BoardList(board_type=market, start=start, page_size=page_size))
 
@@ -143,6 +154,18 @@ class MacClient(BaseClient):
             return None
         MAX_LIST_COUNT = 80
         log.debug("TDX 板块成分报价：%s 查询总量%s", board_symbol, count)
+
+        if getattr(self, "_structured_docs", False):
+            from . import structured_docs as _sd
+
+            return _paginate(
+                lambda start, page_size: _sd.get_board_members_page(
+                    self, board_symbol=board_symbol, start=start, page_size=page_size,
+                    sort_type=sort_type, sort_order=sort_order,
+                    fields=fields, exclude_flags=exclude_flags,
+                ),
+                MAX_LIST_COUNT, count,
+            )
 
         def _fetch(start, page_size):
             result = self.call(BoardMembersQuotes(
@@ -204,12 +227,20 @@ class MacClient(BaseClient):
 
     @update_last_ack_time
     def get_symbol_belong_board(self, symbol: str, market: MARKET) -> dict:
+        if getattr(self, "_structured_docs", False):
+            from . import structured_docs as _sd
+
+            return _sd.get_belong_board_doc(self, market=market, code=symbol)
         return self.call(SymbolBelongBoard(symbol=symbol, market=market))
 
     @update_last_ack_time
     def get_symbol_zjlx(self, symbol: str, market: MARKET) -> dict:
         if not isinstance(market, MARKET):
             raise TypeError(f"market 参数必须为 MARKET 类型，当前类型: {type(market).__name__}")
+        if getattr(self, "_structured_docs", False):
+            from . import structured_docs as _sd
+
+            return _sd.get_capital_flow_doc(self, market=market, code=symbol)
         return self.call(SymbolCapitalFlow(symbol=symbol, market=market))
 
     # ── 数据规范化（接口层统一） ──
@@ -231,6 +262,18 @@ class MacClient(BaseClient):
         MAX_LIST_COUNT = 700
         log.debug("TDX bar :%s %s %s 查询总量%s %s", market, code, period, count, start)
         hk_lot = isinstance(market, EX_MARKET) and market in _HK_LOT_MARKETS
+
+        if getattr(self, "_structured_docs", False):
+            from . import structured_docs as _sd
+
+            def _fetch_structured(start_pos, page_size):
+                return _sd.get_kline_charts(
+                    self, market=market, code=code, period=period, times=times,
+                    start=start_pos, count=page_size, adjust=fq, hk_lot=hk_lot,
+                )
+
+            return _paginate(_fetch_structured, MAX_LIST_COUNT, count,
+                             start=start, prepend=True)
 
         def _fetch(start_pos, page_size):
             parser = SymbolBar(market=market, code=code, period=period, times=times,
@@ -257,6 +300,12 @@ class MacClient(BaseClient):
     def get_symbol_tick_chart(
         self, market: MARKET | EX_MARKET, code: str, query_date: date = None,
     ):
+        if getattr(self, "_structured_docs", False):
+            from . import structured_docs as _sd
+
+            return {"charts": _sd.get_tick_charts(
+                self, market=market, code=code, query_date=query_date,
+            )}
         result = self.call(SymbolTickChart(market=market, code=code, query_date=query_date))
         # 尾部 turnover 已经是百分比（与 0x122B 报价一致），不能再除 10000
         return result
@@ -271,6 +320,16 @@ class MacClient(BaseClient):
         if not pairs:
             # 旧文档写"空列表=全市场"，实际服务端直接报错/返回空；返回空结构避免 None 崩溃
             return {'count': 0, 'total': 0, 'stocks': []}
+
+        if getattr(self, "_structured_docs", False):
+            from . import structured_docs as _sd
+
+            stocks = []
+            for i in range(0, len(pairs), MAX_QUOTE_COUNT):
+                stocks.extend(_sd.get_quotes_page(
+                    self, pairs=pairs[i:i + MAX_QUOTE_COUNT], fields=fields,
+                ))
+            return {'count': len(stocks), 'total': len(stocks), 'stocks': stocks}
 
         stocks: list[dict] = []
         # 0x122B 服务端单次最多 80 只，超过必须分片；否则静默丢失后面的标的
@@ -318,6 +377,10 @@ class MacClient(BaseClient):
     @update_last_ack_time
     def get_auction(self, market: MARKET, code: str, start: int = 0, count: int = 500) -> dict:
         """MAC竞价数据 — 比旧版竞价协议字段更完整"""
+        if getattr(self, "_structured_docs", False):
+            from . import structured_docs as _sd
+
+            return _sd.get_auction(self, market=market, code=code, start=start, count=count)
         return self.call(Auction(market, code, start, count))
 
     @update_last_ack_time
@@ -330,6 +393,10 @@ class MacClient(BaseClient):
     @update_last_ack_time
     def get_symbol_info(self, market: MARKET, code: str) -> dict:
         """获取个股简要特征（现价/涨跌/内外盘/换手等）"""
+        if getattr(self, "_structured_docs", False):
+            from . import structured_docs as _sd
+
+            return _sd.get_symbol_info(self, market=market, code=code)
         return self.call(SymbolInfo(market, code))
 
     @update_last_ack_time

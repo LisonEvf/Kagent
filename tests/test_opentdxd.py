@@ -82,6 +82,7 @@ def test_gateway_uses_daemon_endpoint_and_never_direct(monkeypatch):
     try:
         assert client._endpoint == endpoint
         assert client._share_connection is False
+        assert client._structured_docs is True
     finally:
         client.__exit__(None, None, None)
 
@@ -111,6 +112,7 @@ def test_gateway_autostarts_daemon_when_no_active_endpoint(monkeypatch):
     client = gw.new_tdx_client()
     try:
         assert client._endpoint == endpoint
+        assert client._structured_docs is True
     finally:
         client.__exit__(None, None, None)
 

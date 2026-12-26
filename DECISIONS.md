@@ -2860,3 +2860,36 @@ python 直连去掉**。
   后台线程把 daemon 自动拉起；`opentdxd.status()` 增加 `stateBytes/stateWalBytes`
   供监控。全量回归：**2,678 passed / 1 skipped / 12 deselected，17:56**，exit 0
   （`var/full_pytest_unified2.log`）。
+
+## D16-22 方案 A：结构化语义应答去掉 C++ 装配 + Python 二次解析（2026-12-26 中午）
+
+用户选择「方案 A」：在现有回环 Socket 上加结构化语义应答，不做 HTTP 迁移。
+
+- **协议**：Python 在普通 10B 请求头里发 msg `0x7FFE`，body 为
+  `[0x7FFE][原始 TDX 请求帧]`；C++ 原 Socket 入口识别后调用
+  `SemanticService::handle_extra(..., structured_only=true)`，以
+  `b"TDXJ" + uint32 长度 + JSON envelope` 回包（同一 Socket，不新增端口）。
+  JSON 复用已解析的 `document_json`；未覆盖的协议继续走旧 TDX 帧。
+- **C++ 去重**：`try_extra_ready` 的 structured 分支不再 `json_parse +
+  codec.build`；`refresh_extra` 落库后用内存 `document` 直接应答，不再
+  lookup/parse/build 回读；NoCache 分支 structured 也跳过 build。旧 binary
+  API 默认参数 `false`，行为不变。
+- **Python**：`Transport.send_structured` 负责 8B 结构化头；`BaseClient.
+  call_structured` 更新心跳并取 `document`；`MacClient` 增加
+  `structured_docs` 分支，覆盖 9 个 Kagent 实际使用方法及分页/校验：
+  `stock_kline / stock_tick_chart / stock_auction / stock_board_list /
+  stock_board_members / stock_belong_board / stock_capital_flow /
+  stock_quotes_fields / stock_symbol_info`。适配器在
+  `opentdx/client/structured_docs.py`，把 `*_hex` 按 GBK 还原、market 还原
+  枚举、股本单位按 `×10000`、`SymbolInfo` padding 字段解码，返回与旧
+  parser 逐项相等。`gateway.new_tdx_client()` 传 `structured_docs=True`。
+- **验证**：临时 daemon 下 new/old 客户端对 11 组调用（含 tick 实时/历史、
+  HANDICAP）逐项相等；分页 kline 750、boards 200、members 100、quotes 81
+  也相等；`tests/test_structured_transport.py -m live` 通过。
+- **性能实测（warm median）**：kline 0.66→0.68ms、tick 1.83→1.73ms、
+  members 2.33→1.43ms、boards 0.74→0.72ms、quotes 0.66→0.62ms、info
+  0.56→0.61ms 等；整体基本持平（JSON 解码+适配器成本接近旧的 build+parse），
+  目标是消除重复协议转换而非速度大改。`server_info` 未结构化，仍走旧帧。
+- **全量回归**：**2,682 passed / 1 skipped / 13 deselected，17:21**，exit 0
+  （`var/full_pytest_structured.log`；新增 4 个适配器单测，live 对账 1 个
+  默认 deselect，已用 `-m live` 单独通过）。
