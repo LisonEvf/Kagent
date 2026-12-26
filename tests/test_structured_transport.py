@@ -24,7 +24,7 @@ def test_kline_adapter_builds_legacy_shaped_charts():
         "open": 10.38, "high": 10.60, "low": 10.38, "close": 10.50,
         "vol": 46418372, "amount": 487937792, "float_shares": 3330583.75,
     }]}
-    out = kline_charts(doc, period=PERIOD.DAILY, requested_market=MARKET.SH, hk_lot=False)
+    out = kline_charts(doc, period=PERIOD.DAILY, hk_lot=False)
     assert out == [{
         "datetime": datetime(2026, 12, 25),
         "open": 10.38, "high": 10.60, "low": 10.38, "close": 10.50,
@@ -113,10 +113,9 @@ def test_symbol_info_adapter_restores_fields_from_padding_hex():
 @pytest.mark.live
 def test_live_structured_replies_match_legacy_frames(monkeypatch, tmp_path):
     """Network + real opentdxd binary; excluded from default pytest."""
+    from kagent.data import opentdxd
     from opentdx import ADJUST, BOARD_TYPE, TdxClient
     from opentdx.utils.bitmap import PresetField
-
-    from kagent.data import opentdxd
 
     monkeypatch.setenv("KAGENT_OPENTDXD_STATE_DB", str(tmp_path / "state.duckdb"))
     monkeypatch.setenv("KAGENT_OPENTDXD_LOG", str(tmp_path / "daemon.log"))

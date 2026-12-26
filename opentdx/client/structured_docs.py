@@ -14,8 +14,15 @@ from datetime import datetime, time
 
 from opentdx.const import ADJUST, EX_MARKET, MARKET, PERIOD, SORT_ORDER, SORT_TYPE
 from opentdx.parser.mac_quotation import (
-    Auction, BoardList, BoardMembersQuotes, SymbolBar, SymbolInfo,
-    SymbolBelongBoard, SymbolCapitalFlow, SymbolQuotes, SymbolTickChart,
+    Auction,
+    BoardList,
+    BoardMembersQuotes,
+    SymbolBar,
+    SymbolBelongBoard,
+    SymbolCapitalFlow,
+    SymbolInfo,
+    SymbolQuotes,
+    SymbolTickChart,
 )
 from opentdx.utils.bitmap import PresetField
 from opentdx_protocol.help import combine_to_datetime
@@ -44,11 +51,7 @@ def _market_for_requested(value, requested_market):
         return _market_enum(value)
 
 
-def _f32(value) -> float:
-    return struct.unpack("<f", struct.pack("<f", float(value)))[0]
-
-
-def kline_charts(doc: dict, *, period, requested_market, hk_lot: bool) -> list[dict]:
+def kline_charts(doc: dict, *, period, hk_lot: bool) -> list[dict]:
     p = period.value if isinstance(period, PERIOD) else int(period)
     daily_flag = p < 4 or p == 7 or p == 8
     out: list[dict] = []
@@ -199,7 +202,7 @@ def get_kline_charts(client, *, market, code, period, times=1, start=0, count=70
     doc = client.call_structured(parser)
     if not doc:
         return []
-    return kline_charts(doc, period=period, requested_market=market, hk_lot=hk_lot)
+    return kline_charts(doc, period=period, hk_lot=hk_lot)
 
 
 def get_tick_charts(client, *, market, code, query_date=None) -> list[dict]:

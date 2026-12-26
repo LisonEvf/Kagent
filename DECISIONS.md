@@ -2893,3 +2893,4 @@ python 直连去掉**。
 - **全量回归**：**2,682 passed / 1 skipped / 13 deselected，17:21**，exit 0
   （`var/full_pytest_structured.log`；新增 4 个适配器单测，live 对账 1 个
   默认 deselect，已用 `-m live` 单独通过）。
+- **收尾清理**：结构化应答的 JSON 拼装在 `main.cpp` 抽成 `build_structured_reply()`（不再堆在 `handle_client` 主循环）；删除未用 `_f32` 参数/导入、`test_tdx_pool` 遗留导入，新建/测试文件做 ruff 导入排序；移除 `var/structured_shapes` 与 `bin/obj` 临时产物。结构化对账 live 再次通过。

@@ -6,7 +6,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from kagent.data.gateway import TdxSessionPool, new_tdx_client
+from kagent.data.gateway import TdxSessionPool
 
 
 class _FakeClient:

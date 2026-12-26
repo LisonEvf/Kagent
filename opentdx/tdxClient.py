@@ -21,7 +21,7 @@ from opentdx.client import MacStandardClient, MacExtendedClient
 from opentdx.client.transport import _normalize_code_list
 from opentdx.const import (
     ADJUST, BOARD_TYPE, CATEGORY, EX_BOARD_TYPE, EX_CATEGORY, EX_MARKET,
-    FILTER_TYPE, MARKET, PERIOD, SORT_ORDER, SORT_TYPE,
+    MARKET, PERIOD, SORT_ORDER, SORT_TYPE,
 )
 from opentdx.utils.bitmap import Fields
 
