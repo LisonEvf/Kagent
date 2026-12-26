@@ -13,10 +13,10 @@ from pathlib import Path
 
 import opentdx
 from opentdx import BOARD_TYPE, MARKET, PERIOD, ADJUST
-from opentdx.tdxClient import TdxClient
+from kagent.data.gateway import new_tdx_client
 
 OUT = Path(__file__).resolve().parents[1] / "docs" / "real-data-audit.json"
-c = TdxClient()
+c = new_tdx_client()
 
 
 def safe(label, fn, default=None):

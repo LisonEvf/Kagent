@@ -56,7 +56,7 @@ def trigger_auto_ingest() -> dict:
 
 
 def start_opentdxd():
-    """启动本机 opentdxd（不可用时返回 None，上层自动退回 Python 直连）。"""
+    """启动本机 opentdxd（不可用时返回 None；行情调用会报错，不走直连旁路）。"""
     from kagent.data import opentdxd
 
     return opentdxd.ensure_started()

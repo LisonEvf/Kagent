@@ -64,13 +64,3 @@ def test_pool_serializes_calls_when_only_one_session():
     assert time.time() - t0 >= 0.25
     assert len(set(outs)) == 1, "只有一个会话时复用同一个 client"
     assert clients[0].max_active == 1
-
-
-def test_new_tdx_client_accepts_legacy_zero_arg_monkeypatch(monkeypatch):
-    """旧版/测试替身 TdxClient 不接受 share_connection 关键字时退回无参构造。"""
-    import opentdx
-
-    fake = object()
-    monkeypatch.setattr(opentdx, "TdxClient", lambda: fake)
-    assert new_tdx_client() is fake
-

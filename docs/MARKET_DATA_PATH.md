@@ -1,8 +1,9 @@
 # 行情数据完整路径（2026-12-24 详录；已由 DATA_LAYER 取代）
 
 > **2026-12-26 重构后请先读 [`DATA_LAYER.md`](DATA_LAYER.md)。** 现行链路是：
-> `opentdxd` C++ 守护进程（只开回环 Socket，多上游调度）→ Python `TdxClient` 解析；
-> 批量入库/区间扫描直连；历史统一走精简后的 `kagent/data/catalog.py`。
+> `opentdxd` C++ 守护进程（只开回环 Socket，多上游调度、全量语义缓存）→ Python
+> `TdxClient` 解析；实时与批量统一走它，无直连旁路；历史统一走精简后的
+> `kagent/data/catalog.py`。
 > 下文关于 `kagent/data/tdxview`、`tdxview_bridge.py`、同进程会话池和“不监听端口”
 > 的描述属于上一版，保留为数据口径/迁移背景，不再是当前实现说明。
 

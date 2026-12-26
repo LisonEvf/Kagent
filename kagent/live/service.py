@@ -1381,19 +1381,10 @@ class LiveMarketService:
             structure_ref = None
             rule_tags, rule_basis = [], "unavailable"
 
-        try:
-            from kagent.data import api as _data_api
-
-            _daemon = _data_api.opentdxd_status().get("running")
-        except Exception:  # noqa: BLE001
-            _daemon = False
         snap = {
             "as_of": daily[-1]["d"] if daily else datetime.now().strftime("%Y-%m-%d"),
             "collected_at": datetime.now().isoformat(timespec="seconds"),
-            "source": (
-                "opentdxd C++ 语义服务（TDX Socket 兼容口）"
-                if _daemon else "opentdx 0.2.4 Python 客户端（直连）"
-            ),
+            "source": "opentdxd C++ 语义服务（TDX Socket 兼容口）",
             "quality": "ok",
             "breadth": breadth,
             "indexes": indexes,

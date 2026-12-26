@@ -1,22 +1,20 @@
 """本机 opentdxd 行情守护进程的生命周期与连接参数（数据层内部）。
 
 opentdxd 是随仓库 vendor 的 C++17 行情服务（``vendor/opentdx``）。它负责
-多上游端点调度、节流、失败冷却和（可选）语义缓存；Kagent 的 Python 协议
+多上游端点调度、节流、失败冷却和语义缓存；Kagent 的 Python 协议
 客户端通过它的 TDX Socket 兼容入口读取数据。
 
-默认由应用 lifespan 以「有语义缓存、仅 Socket」的方式启动：
+应用 lifespan 以「全量语义缓存、仅 Socket」的方式启动，实时与批量车道都走它：
 
 - ``--no-http``：不开放 HTTP/SSE 监听，保持本机版的最小暴露面；
 - 实时/参考 TTL 默认 1 秒（可用环境变量覆盖），避免在 Kagent 自己的
   30s/120s/300s 缓存下面再藏一层更长的旧数据；
-- 入库、区间扫描、历史回补仍走直连（见 ``gateway.BATCH_POOL_NAMES``），
-  避免把几万到几十万条历史请求写进 DuckDB 语义状态库。
+- 不再有 Python 直连上游的旁路，也不使用 ``--forward-ephemeral``；
+  canonical 入库、区间扫描、历史回补同样写入语义状态库（显式历史日期
+  finalized 后会累积，需监控 state DB/磁盘）。
 
 可用环境变量：
 
-- ``KAGENT_OPENTDX_DAEMON=0``：禁用守护进程，全部退回 Python 直连；
-- ``KAGENT_OPENTDXD_MODE=relay``：以 ``--forward-ephemeral`` 启动，只做
-  多上游代理，不写语义状态库；
 - ``KAGENT_OPENTDXD_HTTP=1``：开放 HTTP/SSE（动态端口，只绑回环）；
 - ``KAGENT_OPENTDXD_STATE_DB`` / ``KAGENT_OPENTDXD_LOG``：覆盖运行文件位置。
 """
@@ -40,7 +38,6 @@ from kagent.data._paths import bundle_dir, data_root
 log = logging.getLogger("kagent.data.opentdxd")
 
 HOST = "127.0.0.1"
-_ENV_DAEMON = "KAGENT_OPENTDX_DAEMON"
 _lock = threading.RLock()
 _handle: "DaemonHandle | None" = None
 _atexit_registered = False
@@ -62,15 +59,6 @@ class DaemonHandle:
 
     def alive(self) -> bool:
         return self.process.poll() is None
-
-
-def _disabled() -> bool:
-    return os.environ.get(_ENV_DAEMON, "").strip().lower() in {"0", "false", "off", "no"}
-
-
-def _mode() -> str:
-    raw = os.environ.get("KAGENT_OPENTDXD_MODE", "semantic").strip().lower()
-    return "relay" if raw in {"relay", "proxy", "ephemeral"} else "semantic"
 
 
 def _http_enabled() -> bool:
@@ -154,7 +142,6 @@ def _build_command(
     feedback_file: Path,
     socket_port: int,
     http_port: int | None,
-    mode: str,
 ) -> list[str]:
     ttl_default = "1.0"
     args = [
@@ -175,8 +162,6 @@ def _build_command(
         "--duckdb-memory-limit", os.environ.get("KAGENT_OPENTDXD_MEMORY_LIMIT", "512MB"),
         "--quiet",
     ]
-    if mode == "relay":
-        args.append("--forward-ephemeral")
     if http_port is None:
         args.append("--no-http")
     else:
@@ -185,7 +170,7 @@ def _build_command(
 
 
 def ensure_started() -> DaemonHandle | None:
-    """启动（或复用）本进程的 opentdxd；不可用时返回 None，由上层退回直连。"""
+    """启动（或复用）本进程的 opentdxd；不可用时返回 None，上层将报错。"""
     global _handle, _atexit_registered
     with _lock:
         if _handle is not None and _handle.alive():
@@ -193,18 +178,15 @@ def ensure_started() -> DaemonHandle | None:
         if _handle is not None:
             log.warning("opentdxd 已退出，将尝试重启：pid=%s code=%s", _handle.pid, _handle.process.returncode)
             _handle = None
-        if _disabled():
-            return None
         binary = binary_path()
         if binary is None:
-            log.warning("未找到 vendor/opentdx/bin/tdx_server.exe；继续使用 Python 直连")
+            log.error("未找到 vendor/opentdx/bin/tdx_server.exe；行情数据层不可用（无直连旁路）")
             return None
         try:
             warehouse, state_db, log_path, feedback_file = _resolve_paths()
             socket_port = _free_port()
             http_port = _free_port() if _http_enabled() else None
-            mode = _mode()
-            args = _build_command(binary, warehouse, state_db, feedback_file, socket_port, http_port, mode)
+            args = _build_command(binary, warehouse, state_db, feedback_file, socket_port, http_port)
             log_file = open(log_path, "ab", buffering=0)  # noqa: SIM115 - 交给子进程继承后关闭
             try:
                 flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -223,7 +205,7 @@ def ensure_started() -> DaemonHandle | None:
                 process=proc,
                 endpoint=(HOST, socket_port),
                 http_port=http_port,
-                mode=mode,
+                mode="semantic",
                 state_db=str(state_db),
                 log_path=str(log_path),
                 parquet_root=str(warehouse),
@@ -239,12 +221,12 @@ def ensure_started() -> DaemonHandle | None:
                 atexit.register(stop)
                 _atexit_registered = True
             log.info(
-                "opentdxd 已启动 pid=%s mode=%s socket=%s http=%s parquet=%s state=%s",
-                proc.pid, mode, socket_port, http_port or "off", warehouse, state_db,
+                "opentdxd 已启动 pid=%s mode=semantic socket=%s http=%s parquet=%s state=%s",
+                proc.pid, socket_port, http_port or "off", warehouse, state_db,
             )
             return handle
         except Exception as exc:  # noqa: BLE001 - 守护进程失败不能炸主服务
-            log.warning("opentdxd 启动异常，回退 Python 直连：%s: %s", type(exc).__name__, exc)
+            log.error("opentdxd 启动异常；行情数据层不可用（无直连旁路）：%s: %s", type(exc).__name__, exc)
             return None
 
 
@@ -290,14 +272,25 @@ def status() -> dict[str, Any]:
     with _lock:
         handle = _handle
         alive = bool(handle and handle.alive())
+        state_bytes: int | None = None
+        wal_bytes: int | None = None
+        if alive and handle:
+            state = Path(handle.state_db)
+            wal = Path(handle.state_db + ".wal")
+            if state.exists():
+                state_bytes = state.stat().st_size
+            if wal.exists():
+                wal_bytes = wal.stat().st_size
         return {
-            "enabled": not _disabled(),
+            "enabled": True,
             "running": alive,
             "pid": handle.pid if alive and handle else None,
-            "mode": handle.mode if handle else _mode(),
+            "mode": handle.mode if handle else "semantic",
             "endpoint": f"{HOST}:{handle.endpoint[1]}" if alive and handle else None,
             "http": f"http://{HOST}:{handle.http_port}" if alive and handle and handle.http_port else None,
             "stateDb": handle.state_db if handle else None,
+            "stateBytes": state_bytes,
+            "stateWalBytes": wal_bytes,
             "log": handle.log_path if handle else None,
         }
 

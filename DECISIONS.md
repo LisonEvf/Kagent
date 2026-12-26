@@ -2825,3 +2825,38 @@ canonical_ingest/gateway，不复制 live/backfill 的重复路径）。
   universe/search/因子查询已删除。最近 60 天 Kagent 自入库 meta 的 `pre_close/
   first_avg_increment_raw` 仍 NULL，opentdxd 的 canonical HistoryOrders 快路径
   会回退上游，未在本次伪装成已修。
+
+## D16-21 全量统一 opentdxd / 移除 Python 直连旁路（2026-12-26 上午）
+
+用户追问批量车道直连原因后明确要求：**统一走 opentdxd，全量语义缓存试试，
+python 直连去掉**。
+
+- **网关**：删除 `gateway.BATCH_POOL_NAMES` 与 `use_daemon` 参数；
+  `canonical-ingest` / `iv-scan` / `iv-backfill` 与实时池一样走同一个
+  opentdxd。`new_tdx_client()` 在 `active_endpoint()` 为空时调用
+  `ensure_started()` 并始终带 `endpoint` 构造；daemon 不可用时抛
+  `RuntimeError`，不再有无参数/直连回退。opentdxd 启动失败只记错误，由上层
+  降级，不能悄悄绕过数据源。
+- **opentdxd 模式**：删除 `KAGENT_OPENTDX_DAEMON=0` 回退与
+  `KAGENT_OPENTDXD_MODE=relay` / `--forward-ephemeral` 分支；daemon 恒为
+  semantic，仍只开回环 Socket（HTTP 默认关闭）。TTL 保持 1s。
+- **脚本**：audit_data_capabilities / backfill_dataset_names /
+  build_history_dataset / build_shares_snapshot / probe_mcp_live(2) 的
+  `TdxClient()` 直连全部改为 `gateway.new_tdx_client()`；运行时已无
+  `TdxClient(` 直连上游实例（仅 gateway 带 endpoint 构造）。
+- **测试**：`test_opentdxd.py` 改断言所有命名池都走 daemon、daemon 不可用时
+  fail-closed、显式 endpoint 来自 opentdxd、HTTP 开也不会打开 ephemeral；
+  `test_tdx_pool.py` 删掉“旧版零参 TdxClient 回退”用例；`test_vendored_opentdx.py`
+  改用 fake active_endpoint 并断言 `_endpoint`。live 测试不再对比 Python 直连。
+- **实测（隔离临时状态库）**：canonical-ingest 历史分时 240 点、iv-scan
+  实时分时 240 点、iv-backfill 历史分时 240 点均经 semantic opentdxd 返回，
+  daemon 日志 0 FAIL，state.wal 约 128KB（3 份文档）。
+- **明确代价**：全量语义缓存下 `canonical-ingest` 数万到数十万历史 key 会写入
+  DuckDB 状态库，显式历史日期 finalized 不 prune；`iv-scan` 每轮约 5,500 只
+  也会持续写。单连接全局锁会与实时请求竞争、state DB 会增长；需要监控磁盘并
+  安排收盘/维护窗口，这是用户选择该模式的直接代价，不再用直连旁路规避。
+- **收尾**：`app` 退出顺序改为先 `stop_auto_ingest` / `_iv_shutdown` /
+  `scheduler.stop`，再停 monitor / 关池 / 停 daemon，避免全量模式下退出阶段
+  后台线程把 daemon 自动拉起；`opentdxd.status()` 增加 `stateBytes/stateWalBytes`
+  供监控。全量回归：**2,678 passed / 1 skipped / 12 deselected，17:56**，exit 0
+  （`var/full_pytest_unified2.log`）。

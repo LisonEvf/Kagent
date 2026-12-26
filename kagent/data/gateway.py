@@ -1,16 +1,17 @@
 """上游行情网关：Kagent **唯一**创建 TdxClient 的入口。
 
-当前运行时优先把 TdxClient 指向本机 opentdxd（C++ 双入口行情服务，
-``kagent/data/opentdxd.py``）的 TDX Socket 兼容口：
+所有调用——实时、全市场扫描、canonical 入库、历史回补——统一连接本机
+opentdxd（C++ 语义行情服务，``kagent/data/opentdxd.py``）的 TDX Socket 兼容口：
 
 - 多上游端点、每端点会话池、节流、失败冷却与换点由 C++ 完成；
-- Python 侧仍保留 ``TdxClient`` 做 TDX 帧的编解码，业务返回结构不变；
-- 没有 opentdxd（测试、脚本、禁用环境变量）时自动退回 Python 直连。
+- 全量请求共享 opentdxd 的语义缓存（实时/参考 TTL、历史 finalized）；
+- Python 侧只保留 ``TdxClient`` 做 TDX 帧的编解码，业务返回结构不变；
+- 不保留 Python 直连上游的旁路：opentdxd 不可用时直接抛错，由上层降级/
+  报错，不能悄悄绕过统一数据源。
 
 每个 ``TdxSessionPool`` 仍用 N 个独立 ``TdxClient(share_connection=False)`` 会话，
-保证同一 socket 不跨线程共用。命名池的用途隔离继续保留；其中批量车道
-（``BATCH_POOL_NAMES``）默认绕开语义缓存直连上游：全市场区间扫描和入库是海量
-一次性请求，写进 opentdxd 的 DuckDB 状态库只会放大磁盘和锁竞争。
+保证同一 socket 不跨线程共用。命名池的用途隔离继续保留，但只是连接车道，
+不再代表第二套上游取数路径。
 """
 
 from __future__ import annotations
@@ -22,43 +23,34 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
+from kagent.data import opentdxd
+
 log = logging.getLogger("kagent.data.gateway")
 
-BATCH_POOL_NAMES = frozenset({"canonical-ingest", "iv-scan", "iv-backfill"})
 
-
-def new_tdx_client(*, use_daemon: bool = True):
+def new_tdx_client():
     """创建一个不共享连接的 TdxClient。
 
-    ``use_daemon=True`` 且本进程 opentdxd 已就绪时，A 股与扩展市场两个逻辑
-    客户端都连它的同一个 Socket 兼容端口；否则直连上游。兼容旧版测试替身：
-    不接受 ``share_connection`` 关键字时退回无参构造。
+    A 股与扩展市场两个逻辑客户端都连 opentdxd 的同一个 Socket 兼容端口。
+    opentdxd 未启动时会先尝试拉起；启动失败直接抛错，绝不回退直连上游。
     """
     import opentdx
-    from kagent.data import opentdxd
 
-    if use_daemon and os.environ.get("KAGENT_OPENTDX_DAEMON", "").strip().lower() in {
-        "1", "on", "true", "yes",
-    }:
-        opentdxd.ensure_started()
-    endpoint = opentdxd.active_endpoint() if use_daemon else None
-
-    try:
-        if endpoint:
-            return opentdx.TdxClient(share_connection=False, endpoint=endpoint)
-        return opentdx.TdxClient(share_connection=False)
-    except TypeError:
-        return opentdx.TdxClient()
+    endpoint = opentdxd.active_endpoint()
+    if endpoint is None:
+        handle = opentdxd.ensure_started()
+        endpoint = handle.endpoint if handle else opentdxd.active_endpoint()
+    if endpoint is None:
+        raise RuntimeError("opentdxd 未就绪：行情数据层拒绝退回 Python 上游直连")
+    return opentdx.TdxClient(share_connection=False, endpoint=endpoint)
 
 
 class TdxSessionPool:
     """按调用租借的 TdxClient 会话池；对外透传客户端的任意公开方法。"""
 
-    def __init__(self, size: int = 4, factory: Callable[[], Any] | None = None,
-                 *, use_daemon: bool = True):
+    def __init__(self, size: int = 4, factory: Callable[[], Any] | None = None):
         self.size = max(1, int(size or 1))
-        self.use_daemon = bool(use_daemon)
-        self._factory = factory or (lambda: new_tdx_client(use_daemon=self.use_daemon))
+        self._factory = factory or new_tdx_client
         self._q: queue.Queue[Any] = queue.Queue()
         self._clients: list[Any] = []
         self._grow_lock = threading.Lock()
@@ -122,14 +114,14 @@ class TdxSessionPool:
                 log.warning("关闭行情会话失败：%s: %s", type(exc).__name__, exc)
 
 
-def make_session_pool(size: int | None = None, *, use_daemon: bool = True) -> TdxSessionPool:
+def make_session_pool(size: int | None = None) -> TdxSessionPool:
     """按配置创建会话池；数据层只读环境变量，不依赖应用配置模块。"""
     if size is None:
         try:
             size = int(os.environ.get("KAGENT_OPENTDX_POOL_SIZE", "4") or 4)
         except (TypeError, ValueError):
             size = 4
-    return TdxSessionPool(size=int(size or 4), use_daemon=use_daemon)
+    return TdxSessionPool(size=int(size or 4))
 
 
 _pools: dict[str, TdxSessionPool] = {}
@@ -144,7 +136,7 @@ def get_pool(name: str, *, size: int | None = None) -> TdxSessionPool:
     with _pools_lock:
         pool = _pools.get(name)
         if pool is None or getattr(pool, "_closed", False):
-            pool = make_session_pool(size=size, use_daemon=name not in BATCH_POOL_NAMES)
+            pool = make_session_pool(size=size)
             _pools[name] = pool
         elif size is not None and int(size) > int(getattr(pool, "size", 0) or 0):
             grow = getattr(pool, "ensure_size", None)

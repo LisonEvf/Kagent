@@ -9,10 +9,10 @@ from datetime import datetime
 from pathlib import Path
 
 from opentdx import BOARD_TYPE, MARKET, PERIOD, ADJUST
-from opentdx.tdxClient import TdxClient
+from kagent.data.gateway import new_tdx_client
 
 OUT = Path(__file__).resolve().parents[1] / "docs" / "real-data-audit2.json"
-c = TdxClient()
+c = new_tdx_client()
 
 print("== GN board 字段样例 ==")
 gn = c.stock_board_list(BOARD_TYPE.GN) or []

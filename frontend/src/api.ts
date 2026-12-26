@@ -586,6 +586,8 @@ export interface IngestStatus {
     endpoint?: string | null
     http?: string | null
     stateDb?: string | null
+    stateBytes?: number | null
+    stateWalBytes?: number | null
     log?: string | null
   }
 }

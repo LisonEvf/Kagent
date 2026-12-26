@@ -27,9 +27,9 @@ class FakeService:
 
 
 def test_fast_ticker_build_indexes(monkeypatch):
-    import opentdx
+    from kagent.data import gateway as gw
 
-    monkeypatch.setattr(opentdx, "TdxClient", lambda: FakeClient())
+    monkeypatch.setattr(gw, "new_tdx_client", lambda: FakeClient())
     t = FastTicker(FakeService())  # type: ignore[arg-type]
     tick = t._build()
     assert tick["quality"] in ("ok", "degraded")
@@ -40,11 +40,10 @@ def test_fast_ticker_build_indexes(monkeypatch):
 
 
 def test_fast_ticker_loop_increments_seq(monkeypatch):
-    import opentdx
-
     import kagent.live.fast as fast_mod
+    from kagent.data import gateway as gw
 
-    monkeypatch.setattr(opentdx, "TdxClient", lambda: FakeClient())
+    monkeypatch.setattr(gw, "new_tdx_client", lambda: FakeClient())
     monkeypatch.setattr(fast_mod, "market_open_now", lambda: True)
     t = FastTicker(FakeService(), interval_s=0.5)  # type: ignore[arg-type]
     t.start()

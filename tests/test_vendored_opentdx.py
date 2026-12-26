@@ -21,13 +21,18 @@ def test_opentdx_imports_resolve_inside_repo():
         assert path.is_relative_to(ROOT), f"{mod.__name__} 仍在仓库外：{path}"
 
 
-def test_gateway_default_client_is_the_vendored_independent_session():
+def test_gateway_default_client_is_the_vendored_independent_session(monkeypatch):
+    from kagent.data import opentdxd
     from kagent.data.gateway import new_tdx_client
 
+    endpoint = ("127.0.0.1", 19001)
+    monkeypatch.setattr(opentdxd, "active_endpoint", lambda: endpoint)
+    monkeypatch.setattr(opentdxd, "ensure_started", lambda: None)
     client = new_tdx_client()
     try:
         assert type(client).__module__.startswith("opentdx")
         assert getattr(client, "_share_connection", None) is False
+        assert client._endpoint == endpoint
     finally:
         client.__exit__(None, None, None)
 

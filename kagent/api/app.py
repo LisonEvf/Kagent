@@ -139,10 +139,10 @@ async def lifespan(app: FastAPI):
         from kagent.data import api as market_data
 
         market_data.start_opentdxd()
-    except Exception as exc:  # noqa: BLE001 - 守护进程失败自动退回 Python 直连
+    except Exception as exc:  # noqa: BLE001 - 守护进程失败会由数据层报错，不退回直连
         import logging
 
-        logging.getLogger("kagent.ingest").warning("[opentdxd] 启动失败，回退直连：%s", exc)
+        logging.getLogger("kagent.ingest").warning("[opentdxd] 启动失败，行情数据层不可用（无直连旁路）：%s", exc)
     # 空库/收盘后自动落库：与行情预热并行，绝不阻塞首屏；状态在 /api/v2/ingest/*。
     try:
         from kagent.data import api as market_data
@@ -262,6 +262,11 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001
         from kagent.runtime import faults as _faults
         _faults.record("silent.api.app.ingest_close", exc, kind="degraded")
+    # 先停掉所有会发行情请求的后台生产者，再关池/停 daemon；否则全量走
+    # opentdxd 且 new_tdx_client 自动拉起时，退出阶段可能把 daemon 再拉起来。
+    _iv_shutdown()
+    await scheduler.stop()
+    _scheduler_instance = None
     try:
         stop_monitor()
     except Exception as exc:  # noqa: BLE001
@@ -288,9 +293,6 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001
         from kagent.runtime import faults as _faults
         _faults.record("silent.api.app.opentdxd_close", exc, kind="degraded")
-    _iv_shutdown()
-    await scheduler.stop()
-    _scheduler_instance = None
 
 
 def _iv_shutdown() -> None:

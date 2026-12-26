@@ -13,7 +13,7 @@
 | LLM 配置文件 | `data/settings/llm.json`（本地版独立） | `data/settings/llm.cloud.json`（启动时指向后端，不覆盖本地版） |
 | 机器码 / 账户 / 遥测 | 不需要，不显示账户入口 | 沿用当前分支：机器码 + 远端账户 / 余额 / 兑换码 / 遥测 |
 | 历史数据库 | 进程内 catalog（DuckDB）读取随包 canonical Parquet | 进程内 catalog（DuckDB）读取随包 canonical Parquet；云端网关也使用同一份数据层 |
-| 实时行情 | 本机 opentdxd C++ 子进程（`--no-http`，仅回环 Socket）+ TdxClient 解析；批量车道直连 | 同左，沿用同一 gateway 与缓存 |
+| 实时/批量行情 | 本机 opentdxd C++ 子进程（`--no-http`，仅回环 Socket，全量语义缓存）+ TdxClient 解析 | 同左，沿用同一 gateway 与缓存 |
 | 个人状态 | `%LOCALAPPDATA%/Kagent/data`（本地） | `%LOCALAPPDATA%/Kagent/data`（本地；与后端账户分离） |
 
 两个版本共享同一份源码、同一套前端 bundle、同一套规则与 `kagent.data` 数据层。没有第三套
@@ -54,8 +54,9 @@ sidecar 据此建立机器码会话、装 `/cloud/v1/*` 透视桥、启用行情
   用户另装数据库或 DuckDB 服务。
 - 云端版的云端网关同样读取 canonical 仓库与 `catalog.DataService`；桌面
   本地 agent 也使用同一数据层，所以离线/降级时表现一致。
-- 实时行情走 `kagent/data/gateway.py` → 本机 `opentdxd`（`vendor/opentdx/bin/tdx_server.exe`，
-  多上游调度，默认 `--no-http`）；入库/区间扫描/回补等批量车道保持直连。
+- 所有实时与批量行情（含入库/区间扫描/回补）统一走 `kagent/data/gateway.py` →
+  本机 `opentdxd`（`vendor/opentdx/bin/tdx_server.exe`，多上游调度，默认 `--no-http`）；
+  不再保留 Python 直连上游旁路。
 - 打包 spec 显式收 `duckdb`、`schema/`、`vendor/opentdx/bin`、canonical 仓库；构建脚本冒烟检查这些项，
   防止「源码能跑、exe 缺数据库」。
 

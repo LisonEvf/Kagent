@@ -31,13 +31,14 @@ def main() -> None:
     ap.add_argument("--data", default=str(ROOT / "data" / "history"))
     args = ap.parse_args()
 
-    from opentdx import CATEGORY, MARKET, TdxClient
+    from opentdx import CATEGORY, MARKET
+    from kagent.data.gateway import new_tdx_client
 
     base = Path(args.data)
     if not (base / "kline").exists():
         raise SystemExit(f"没有数据集：{base}\n先运行 scripts.build_history_dataset")
 
-    client = TdxClient()
+    client = new_tdx_client()
     try:
         client.stock_symbol_info(MARKET.SH, "000001")
     except Exception:  # noqa: BLE001

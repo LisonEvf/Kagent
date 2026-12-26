@@ -6,7 +6,7 @@
 "回测机制是通的"，却证明不了"参数是好的"。本脚本补齐前半段：
 
     tdxview canonical `md.bar`（默认）  →  本地数据集(JSONL)  →  breadth/因子重建  →  run_backtest(days)
-    （`--source opentdx` 仍可用：旧直连抓取路径）
+    （`--source opentdx` 仍可用：经 gateway → opentdxd 抓取，无 Python 直连）
 
 ## 抓什么
 
@@ -147,17 +147,18 @@ def main() -> None:
 
     try:
         import opentdx
-        from opentdx import ADJUST, CATEGORY, PERIOD, MARKET, TdxClient
+        from opentdx import ADJUST, CATEGORY, PERIOD, MARKET
     except Exception as exc:  # pragma: no cover - 依赖缺失时给出明确指引
         raise SystemExit(f"需要 opentdx（pip install -e .）：{exc}")
 
     from kagent.data.calendar import is_trading_day
+    from kagent.data.gateway import new_tdx_client
 
     out_dir = Path(args.out)
     kline_dir = out_dir / "kline"
     kline_dir.mkdir(parents=True, exist_ok=True)
 
-    client = TdxClient()
+    client = new_tdx_client()
     # 首连握手：opentdx 新建连接后第一次请求可能被丢
     try:
         client.stock_symbol_info(MARKET.SH, "000001")

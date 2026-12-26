@@ -204,8 +204,9 @@ def audit_live(code: str = "600519") -> dict[str, Any]:
     """小样本实盘探针：只判断字段是否存在，不做行情结论。"""
     from kagent.data.health import health_check
     from kagent.data.normalize import norm_capital_flow
-    from opentdx import MARKET, TdxClient
+    from opentdx import MARKET
     from opentdx_protocol.bitmap import PresetField
+    from kagent.data.gateway import new_tdx_client
 
     h = health_check()
     out: dict[str, Any] = {"health": {
@@ -215,7 +216,7 @@ def audit_live(code: str = "600519") -> dict[str, Any]:
     if not h.live_healthy:
         return out
     stock = (MARKET.SH if code.startswith(("6", "5")) else MARKET.SZ, code)
-    with TdxClient() as client:
+    with new_tdx_client() as client:
         info = client.stock_symbol_info(*stock)
         q = client.stock_quotes_fields([stock])[0]
         depth = client.stock_quotes_fields([stock], fields=PresetField.HANDICAP)[0]

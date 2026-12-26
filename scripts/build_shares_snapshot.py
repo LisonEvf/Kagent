@@ -60,15 +60,14 @@ def fetch(*, retries: int = 3, sleep_s: float = 3.0) -> dict:
     ``stock_board_members`` 的 ``count`` 默认 10 万，一次就能覆盖全 A；
     难点是服务端**间歇限流**（返回空），所以重试而不是分页。
     """
-    from opentdx import TdxClient
-
     from kagent.data.enums import SORT_ORDER, SORT_TYPE
+    from kagent.data.gateway import new_tdx_client
 
     last_err = ""
     for attempt in range(1, retries + 1):
         out: dict[str, dict] = {}
         try:
-            with TdxClient() as client:
+            with new_tdx_client() as client:
                 rows = client.stock_board_members(
                     "A", count=100000,
                     sort_type=SORT_TYPE.TOTAL_AMOUNT, sort_order=SORT_ORDER.DESC)

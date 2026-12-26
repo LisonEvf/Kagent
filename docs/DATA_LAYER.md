@@ -1,21 +1,19 @@
 # 数据层（2026-12-26 重构后）
 
-这一版把「实时取数」和「canonical 历史查询」彻底分开：
+这一版把「实时/批量取数」统一到 opentdxd，并把「canonical 历史查询」保留在本地
+只读 catalog：
 
 ```text
-实时/盘中
-  LiveMarketService / FastTicker / IV / Adapter
+实时 + 批量（canonical 入库 / 区间扫描 / 历史回补）
+  LiveMarketService / FastTicker / IV / Adapter / canonical_ingest
         │  租借 TdxClient(share_connection=False)
         ▼
   kagent/data/gateway.py  ──►  127.0.0.1:<随机 socket 端口>
                                     │
                               vendor/opentdx/bin/tdx_server.exe
-                              （--no-http，语义缓存 TTL=1s）
+                              （--no-http，全量语义缓存 TTL=1s，无 ephemeral）
                                     │
                               多上游端点池 / 节流 / 失败冷却 / 换点
-
-批量（入库、全市场区间扫描、历史回补）
-  named pool ──► Python TdxClient 直连上游（不写 opentdxd 状态库）
 
 历史
   ivchannel / scanner / minute_review / strategy / scripts
@@ -27,7 +25,7 @@
         └─ DataService  精简后的 OHLCV（1D/1W/1M，qfq/hfq/none）
 ```
 
-## 实时：opentdxd
+## 实时与批量：opentdxd（全量语义缓存）
 
 - 入口：`kagent/data/opentdxd.py::ensure_started()`，由 FastAPI lifespan 在行情预热和
   自动入库之前启动；`api.py` 暴露 `start_opentdxd/stop_opentdxd/opentdxd_status`。
@@ -37,17 +35,15 @@
 - 协议：A 股客户端与扩展市场客户端都连同一个本地端口，由 `tdx_server.exe` 按
   `msg_id` 路由到 std/mac/ex 上游族。`opentdx.TdxClient(endpoint=...)` 只改连接端点，
   仍由 vendored Python 客户端编码请求、解析响应。
-- 批量绕行：`gateway.BATCH_POOL_NAMES = {"canonical-ingest", "iv-scan", "iv-backfill"}`
-  继续直连。这些场景是逐票、海量、一次性的请求，写进语义状态库会放大磁盘与全局锁。
-  其余命名池/匿名池走 opentdxd。
+- 全量统一：`canonical-ingest` / `iv-scan` / `iv-backfill` 也走同一个 opentdxd；
+  `gateway` 不再有直连旁路，opentdxd 不可用时 `new_tdx_client()` 直接抛
+  `RuntimeError`。daemon 恒为 semantic 模式，不启用 `--forward-ephemeral`。
 - 环境变量：
-  - `KAGENT_OPENTDX_DAEMON=0`：全部退回 Python 直连（测试/排障）；
-  - `KAGENT_OPENTDXD_MODE=relay`：守护进程用 `--forward-ephemeral`，只做多上游代理；
   - `KAGENT_OPENTDXD_HTTP=1`：额外开放 HTTP/SSE（动态回环端口）；默认关闭；
   - `KAGENT_OPENTDXD_STATE_DB` / `KAGENT_OPENTDXD_LOG` / `KAGENT_OPENTDXD_REALTIME_TTL`
     等覆盖默认运行参数。
 - 状态可观测：`GET /api/v2/ingest/status` 的 `opentdxd` 字段（running / pid / mode /
-  endpoint / stateDb / log）。HTTP 默认关闭，所以没有 `/healthz` 作为就绪信号；
+  endpoint / stateDb / stateBytes / stateWalBytes / log）。HTTP 默认关闭，所以没有 `/healthz` 作为就绪信号；
   管理器用 TCP connect 判断 Socket 就绪。
 
 ### 守护进程相对旧直连的改动
@@ -55,8 +51,9 @@
 - 多上游：std 16 / mac 3 / ex 16 个候选、每端点 4 个会话（可调）、每端点 100ms
   启动节流、失败冷却（30s 起、线性到 8×）、单次 fetch 最多换 2 个端点。
 - 语义缓存：相同语义 key 的并发只回源一次；Live/Reference/History 分层 TTL。
-  Kagent 默认把三层都压到 1 秒，并让实时/盘中调用走它、批量直连，避免语义库被
-  海量一次性请求淹没。
+  Kagent 默认把三层都压到 1 秒。批量请求同样写状态库；显式历史日期 finalized
+  后不随 TTL 过期，state DB 会随着 `canonical-ingest`/`iv-backfill` 增长，这是
+  全量语义缓存模式的明确代价（见“已知边界”）。
 - 仍复用 Python 协议层：业务调用面和返回 dict 不变，所有 `opentdx` 枚举/位图类型
   继续可用。彻底去掉 Python 协议栈不是本次目标，HTTP 文档接口仍需要调用方自己
   构造 TDX hex。
@@ -95,7 +92,7 @@
 
 | 旧 | 新 |
 |---|---|
-| `opentdx` Python 直连会话池 | TdxClient → 本机 opentdxd Socket（批量车道仍直连） |
+| `opentdx` Python 直连会话池 | TdxClient → 本机 opentdxd Socket（全量、无直连旁路） |
 | `kagent/data/tdxview/data_service.py`（1,257 行） | `kagent/data/catalog.py::DataService`（约 600 行，含历史桥接） |
 | `kagent/data/tdxview_bridge.py`（323 行） | 合并进 `catalog.py` |
 | `kagent/data/tdxview/qlib_alpha158.py`（690 行） | 删除（无消费者） |
@@ -115,16 +112,18 @@ python run_backend.py 8765
 curl http://127.0.0.1:8765/api/v2/ingest/status
 ```
 
-实时链路实测：Kagent 实际使用的 10 个高层方法里，9 个数据方法的返回与直连逐项一致，
-`server_info` 正常返回；启动 daemon 后
+改造前基线实测：Kagent 实际使用的 10 个高层方法里，9 个数据方法的返回与直连逐项一致，
+`server_info` 正常返回；统一 daemon 后
 `/api/v2/bootstrap`、`/api/v2/tick`、`/api/v2/stock/600000` 正常返回。
-全量后端回归：**2,676 passed / 1 skipped / 12 deselected，14:47**（`-q` 默认排除
+全量后端回归：**2,678 passed / 1 skipped / 12 deselected，17:56**（`-q` 默认排除
 slow/live/integration）。
 
 ## 已知边界
 
-- opentdxd 的状态库是单个 DuckDB 连接 + 全局锁；因此不用于批量入库/全市场扫描，
-  这些车道继续直连。SSE 在 `--no-http` 默认模式下不可用。
+- opentdxd 的状态库是单个 DuckDB 连接 + 全局锁；全量语义缓存后，批量入库、
+  全市场扫描、历史回补都会与实时请求争这把锁，且 finalized 历史不 prune，
+  `state.duckdb` 会持续增长。需要监控磁盘/锁竞争，必要时在收盘窗口运行或
+  做状态库维护/重建。SSE 在 `--no-http` 默认模式下不可用。
 - 最近 60 天 Kagent 自己入库的分钟 meta 仍有 `pre_close/first_avg_increment_raw=NULL`；
   C++ 的 canonical `HistoryOrders` 离线快路径要求这两个字段非空，因此这些天会回退
   上游。数据修复是独立任务，不在本次层替换里伪装为已完成。
