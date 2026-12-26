@@ -14,11 +14,11 @@ class MARKET(Enum):
     SH = 1
     BJ = 2
 
-    
+
 #获取方式 tcpdump port 7709 or 7727 -X |grep 2c12 -C 10 |grep "000e"
 #页面点击获取数据 [沪股通]
 #0x0040:  f92a 0000 0000 0000 0000 0000 000e 0000
-#因为是小端数据, 所以把前4个字节复制 [f92a]下来,然后翻转 [2af9] 
+#因为是小端数据, 所以把前4个字节复制 [f92a]下来,然后翻转 [2af9]
 # TODO 类似 EX_CATEGORY 添加扩展属性
 class CATEGORY(Enum):
     SH = 0      # 上证A
@@ -36,20 +36,20 @@ class CATEGORY(Enum):
     BOARD_FG = 10005            #158
     BOARD_DQ = 10006            #32
     BOARD_OTHER = 10007         #其他 397个
-    
+
     BOARD_YJ_LEVEL1 = 10008     #研究板一级分类 30个
     BOARD_YJ_LEVEL2 = 10009     #研究板二级分类 127个
     BOARD_YJ_LEVEL3 = 10010     #研究板三级分类 344个
 
-    
+
     HGT = 0x2af9    #沪股通
     SGT = 0x2b01    #深股通
     FXJS = 0x2aff   #风险警示
     ETF = 0x2afd   #ETF基金
     LOF = 0x2b04   #LOF基金
-    
+
     ZS = 0x2b2c   #沪深系列指数
-    
+
     @property
     def code(self):
         """返回真实的数字code,预留,避免结构变化"""
@@ -69,11 +69,11 @@ class EX_CATEGORY(Enum):
     HSKJ =    (0x2eec, "恒生科技")
     USZGG =   (0x32c9, "美股中概股")
     USZM =    (0x32ca, "知名美股")
-    
+
     def __init__(self, code: int, display_name: str):
         self._code = code
         self._display_name = display_name
-    
+
     @property
     def code(self):
         """返回真实的数字code"""
@@ -93,7 +93,7 @@ class EX_CATEGORY(Enum):
 
         return int(code) in {item.code for item in cls}
 
-    
+
 class PERIOD(Enum):
     MIN_1   = 7     # 1 分钟K 线
     MIN_5   = 0     # 5 分钟K 线
@@ -310,7 +310,7 @@ class BOARD_TYPE(Enum):
     FG = 4              #158
     DQ = 5              #32
     OTHER = 6           #其他 397个
-    
+
     YJ_LEVEL1 = 7     #研究板一级分类 30个
     YJ_LEVEL2 = 8     #研究板二级分类 127个
     YJ_LEVEL3 = 9     #研究板三级分类 344个
